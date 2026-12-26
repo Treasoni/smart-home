@@ -1,9 +1,10 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Minus, Plus, Scan } from 'lucide-react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { SVGRenderer } from 'three/addons/renderers/SVGRenderer.js'
-import { createFurnitureModels } from './FurnitureModels'
+import { createFurnitureModels, svgTriangleLimit } from './FurnitureModels'
+import type { ExternalModel } from './externalModels'
 import { edges, itemSize, outline, type Edge, type Item, type Opening, type PlanRoom } from './plan'
 import { openingHeight, openingWidth, sillHeight, sweepPoints, sweeps, type Sector } from './swing'
 
@@ -12,6 +13,7 @@ type Props = {
   selected: string
   selectedOpening?: number
   selectedItem?: number
+  customModels?: ReadonlyMap<string, ExternalModel>
   lit: string[]
   onItem?: (roomId: string, index: number) => void
 }
@@ -97,7 +99,7 @@ function wallSections(boundary: Perimeter, edge: Edge, plan: Perimeter[]) {
 }
 
 // Share geometry and materials over the entire lifetime of the editor, including drags.
-function createModel(webgl: boolean) {
+function createModel(webgl: boolean, reportLimit?: (limited: boolean) => void) {
   const cube = new THREE.BoxGeometry()
   const models = createFurnitureModels(webgl)
   const arc = new THREE.RingGeometry(.977, 1, 24, 1, 0, Math.PI / 2)
@@ -133,8 +135,8 @@ function createModel(webgl: boolean) {
     return mesh
   }
 
-  function furnish(parent: THREE.Group, item: Item, isOn: boolean, active: boolean) {
-    const group = models.build(item, isOn)
+  function furnish(parent: THREE.Group, item: Item, isOn: boolean, active: boolean, source?: ExternalModel) {
+    const group = models.build(item, isOn, source)
     group.position.set(item.x, 0, item.y)
     group.rotation.y = -item.rotation * Math.PI / 180
     parent.add(group)
@@ -320,9 +322,12 @@ function createModel(webgl: boolean) {
     pickable.clear()
   }
 
-  function update({ rooms, selected, selectedOpening, selectedItem, lit }: Props) {
+  function update({ rooms, selected, selectedOpening, selectedItem, lit, customModels }: Props) {
     clear()
     bounds.makeEmpty()
+    // Keep the editor responsive even if a large asset is placed many times.
+    let faces = webgl ? 2_000_000 : svgTriangleLimit
+    let meshes = 4096, limited = false
     const plan = rooms.map((room, index) => ({
       room, edges: edges(room), rank: room.room_id === selected ? -1 : index,
       active: room.room_id === selected && selectedOpening !== undefined ? room.openings[selectedOpening] : undefined,
@@ -354,11 +359,22 @@ function createModel(webgl: boolean) {
       boundary.edges.forEach((_, index) => addWall(group, boundary, index, plan))
       room.items.forEach((item, index) => {
         const active = selected === room_id && selectedItem === index
-        const object = furnish(group, item, !!item.binding_id && lit.includes(item.binding_id), active)
+        let source = item.kind === 'custom' && item.model_id ? customModels?.get(item.model_id) : undefined
+        if (source) {
+          if (source.triangles > faces || source.meshes > meshes) {
+            limited = true
+            source = undefined
+          } else {
+            faces -= source.triangles
+            meshes -= source.meshes
+          }
+        }
+        const object = furnish(group, item, !!item.binding_id && lit.includes(item.binding_id), active, source)
         pickable.set(object, { id: room_id, index })
       })
     }
     models.prune()
+    reportLimit?.(limited)
     root.position.copy(bounds.getCenter(new THREE.Vector3())).negate()
     return bounds.getSize(new THREE.Vector3())
   }
@@ -408,10 +424,10 @@ function makeRenderer() {
   return renderer
 }
 
-function createView(host: HTMLDivElement) {
+function createView(host: HTMLDivElement, reportLimit: (limited: boolean) => void) {
   const renderer = makeRenderer()
   const webgl = renderer instanceof THREE.WebGLRenderer
-  const model = createModel(webgl)
+  const model = createModel(webgl, reportLimit)
   const scene = new THREE.Scene()
   const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 100000)
   const sun = new THREE.DirectionalLight(0xfff7e8, webgl ? 2.15 : .57)
@@ -440,6 +456,7 @@ function createView(host: HTMLDivElement) {
   let width = host.clientWidth, height = host.clientHeight
   let pending: Props | undefined
   let lastKey = ''
+  let lastModels: Props['customModels']
   function render() {
     frame = 0
     if (!width || !height) return
@@ -492,10 +509,19 @@ function createView(host: HTMLDivElement) {
     const ray = new THREE.Raycaster()
     ray.setFromCamera(new THREE.Vector2((e.clientX - rect.left) * 2 / rect.width - 1,
       1 - (e.clientY - rect.top) * 2 / rect.height), camera)
-    // Raycaster also returns hidden meshes behind the cutaway.
-    const hit = ray.intersectObject(model.root).find(h => h.object.parent?.visible)
-    const target = hit?.object.parent && model.pickable.get(hit.object.parent)
-    if (target) onItem(target.id, target.index)
+    // Imported meshes can be nested. Ignore hidden ancestors in the cutaway,
+    // but never select through the first visible wall or piece of furniture.
+    for (const hit of ray.intersectObject(model.root)) {
+      let node: THREE.Object3D | null = hit.object
+      let target
+      while (node?.visible) {
+        target ??= model.pickable.get(node)
+        node = node.parent
+      }
+      if (node) continue
+      if (target) onItem(target.id, target.index)
+      break
+    }
   }
   host.addEventListener('pointerdown', down)
   host.addEventListener('pointerup', up)
@@ -504,8 +530,9 @@ function createView(host: HTMLDivElement) {
     update(props: Props) {
       onItem = props.onItem
       const key = JSON.stringify([props.rooms, props.selected, props.selectedOpening, props.selectedItem, props.lit])
-      if (key === lastKey) return
+      if (key === lastKey && lastModels === props.customModels) return
       lastKey = key
+      lastModels = props.customModels
       pending = props
       invalidate()
     },
@@ -534,10 +561,11 @@ function createView(host: HTMLDivElement) {
 }
 
 export default function PlanPreview(props: Props) {
+  const [limited, setLimited] = useState(false)
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<ReturnType<typeof createView> | null>(null)
   useEffect(() => {
-    view.current = createView(host.current!)
+    view.current = createView(host.current!, setLimited)
     return () => { view.current?.dispose(); view.current = null }
   }, [])
   useEffect(() => { view.current?.update(props) }, [props])
@@ -545,7 +573,7 @@ export default function PlanPreview(props: Props) {
   return <div style={{ position: 'absolute', inset: 0, overflow: 'hidden', background: '#f4f0e8' }}>
     <div ref={host} aria-label="3D 户型预览" role="img"
       style={{ width: '100%', height: '100%', cursor: 'grab' }} />
-    <span className="fp-grid-label">拖动旋转 · 双指或滚轮缩放</span>
+    <span className="fp-grid-label">{limited ? '部分复杂模型以方块显示' : '拖动旋转 · 双指或滚轮缩放'}</span>
     <div className="fp-zoom">
       <button aria-label="缩小 3D 视图" title="缩小" onClick={() => view.current?.zoom(.8)}><Minus /></button>
       <button aria-label="重置 3D 视角" title="重置视角" onClick={() => view.current?.reset()}><Scan /></button>

@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { SVGRenderer } from 'three/addons/renderers/SVGRenderer.js'
-import { createFurnitureModels } from './FurnitureModels'
+import { createFurnitureModels, svgTriangleLimit } from './FurnitureModels'
+import type { ExternalModel } from './externalModels'
 import { furniture, type ItemKind } from './plan'
 
 // Only stock models go into this memory cache. Do not serialize the user's layout.
@@ -23,12 +24,10 @@ function rendererForCards() {
   return renderer
 }
 
-// One temporary renderer for the entire shelf. The main preview keeps its camera.
-async function renderCards() {
+function createStage() {
   const width = 384, height = 224
   const renderer = rendererForCards()
   const gl = renderer instanceof THREE.WebGLRenderer
-  const models = createFurnitureModels(gl)
   const scene = new THREE.Scene()
   const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 3000)
   const eye = new THREE.Vector3(.58, .63, 1)
@@ -50,47 +49,76 @@ async function renderCards() {
   camera.position.copy(eye).setLength(1200)
   camera.lookAt(0, 0, 0)
   camera.updateMatrixWorld()
-  try {
-    for (const kind of Object.keys(furniture) as ItemKind[]) {
-      const group = models.build({ kind, x: 0, y: 0, binding_id: null, rotation: 0 })
-      scene.add(group)
-      // Fit the projected parts, so a tall lamp and a wide sofa each fill the frame.
-      const limits = new THREE.Box3()
-      group.updateMatrixWorld()
+  function draw(group: THREE.Group, bounds?: THREE.Box3) {
+    scene.add(group)
+    // Fit the projected parts, so a tall lamp and a wide sofa each fill the frame.
+    const limits = new THREE.Box3()
+    group.updateMatrixWorld()
+    if (bounds) limits.copy(bounds).applyMatrix4(camera.matrixWorldInverse)
+    else {
       group.traverse(mesh => {
         if (!(mesh instanceof THREE.Mesh)) return
         if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox()
         const toCamera = new THREE.Matrix4().multiplyMatrices(camera.matrixWorldInverse, mesh.matrixWorld)
         limits.union(mesh.geometry.boundingBox.clone().applyMatrix4(toCamera))
       })
-      const center = limits.getCenter(new THREE.Vector3()), size = limits.getSize(new THREE.Vector3())
-      const unit = Math.max(size.x / width, size.y / height) * .595
-      camera.left = center.x - unit * width
-      camera.right = center.x + unit * width
-      camera.top = center.y + unit * height
-      camera.bottom = center.y - unit * height
-      camera.updateProjectionMatrix()
-      if (!gl) models.orderSVG(group, eye)
-      renderer.render(scene, camera)
-      if (gl) cache.set(kind, renderer.domElement.toDataURL('image/png'))
-      else {
-        renderer.domElement.style.backgroundColor = 'transparent'
-        const xml = new XMLSerializer().serializeToString(renderer.domElement)
-        cache.set(kind, 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(xml))
-      }
-      scene.remove(group)
-      if (cache.size % 4 === 0) await new Promise(resolve => setTimeout(resolve, 0))
     }
-    return cache
-  } finally {
+    const center = limits.getCenter(new THREE.Vector3()), size = limits.getSize(new THREE.Vector3())
+    const unit = Math.max(size.x / width, size.y / height) * .595
+    camera.left = center.x - unit * width
+    camera.right = center.x + unit * width
+    camera.top = center.y + unit * height
+    camera.bottom = center.y - unit * height
+    camera.updateProjectionMatrix()
+    renderer.render(scene, camera)
+    scene.remove(group)
+    if (gl) return renderer.domElement.toDataURL('image/png')
+    renderer.domElement.style.backgroundColor = 'transparent'
+    const xml = new XMLSerializer().serializeToString(renderer.domElement)
+    return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(xml)
+  }
+
+  function dispose() {
     floor.geometry.dispose()
     floor.material.dispose()
     light.shadow.dispose()
-    models.dispose()
     if (gl) {
       renderer.dispose()
       renderer.forceContextLoss()
     }
+  }
+  return { gl, eye, draw, dispose }
+}
+
+// One temporary renderer for the entire shelf. The main preview keeps its camera.
+async function renderCards() {
+  const stage = createStage()
+  const models = createFurnitureModels(stage.gl)
+  try {
+    for (const kind of Object.keys(furniture) as ItemKind[]) {
+      const group = models.build({ kind, x: 0, y: 0, binding_id: null, rotation: 0 })
+      if (!stage.gl) models.orderSVG(group, stage.eye)
+      cache.set(kind, stage.draw(group))
+      if (cache.size % 4 === 0) await new Promise(resolve => setTimeout(resolve, 0))
+    }
+    return cache
+  } finally {
+    models.dispose()
+    stage.dispose()
+  }
+}
+
+export function modelThumbnail(model: ExternalModel): string {
+  const stage = createStage()
+  try {
+    if (!stage.gl && model.triangles > svgTriangleLimit) return ''
+    // Leave room for the shadows even if the file needs unit calibration.
+    const scale = 180 / Math.max(model.width, model.depth, model.height)
+    const width = model.width * scale, depth = model.depth * scale, height = model.height * scale
+    const bounds = new THREE.Box3(new THREE.Vector3(-width / 2, 0, -depth / 2), new THREE.Vector3(width / 2, height, depth / 2))
+    return stage.draw(model.instance({ width, depth, height }), bounds)
+  } finally {
+    stage.dispose()
   }
 }
 

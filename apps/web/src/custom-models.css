@@ -1,0 +1,101 @@
+.fp dialog:has(.fp-library) {
+  margin-top: max(20px, calc((100dvh - min(62dvh, 755px) - 252px) / 2));
+}
+.fp-library .fp-model-grid { max-height: min(62dvh, 755px) }
+.fp-sources, .fp-storage, .fp-card-actions, .fp-pages, .fp-file-info, .fp-editor-actions, .fp-editor-actions span {
+  display: flex; align-items: center; gap: 8px;
+}
+.fp-sources { border-bottom: 1px solid var(--stroke); padding-bottom: 13px; margin-bottom: 14px }
+.fp-sources button { min-height: 37px; padding-inline: 14px; border-radius: 11px; white-space: nowrap; font-weight: 560 }
+.fp-sources button:not(.primary) { color: var(--muted) }
+.fp-sources button[aria-pressed=true] { background: var(--tint); color: var(--accent) }
+.fp-sources .primary { margin-left: auto }
+.fp-sources svg { width: 17px; height: 17px }
+.fp-storage, .fp-file-info { justify-content: space-between; flex-wrap: wrap; font-size: 12px; color: var(--muted) }
+.fp-storage { margin: -2px 0 14px }
+.fp-storage [role=status], .fp-file-info button { color: var(--accent) }
+.fp-library .fp-categories button { padding-inline: clamp(7px, 1.3vw, 15px) }
+.fp-item-title strong { overflow-wrap: anywhere }
+.fp-palette > select { max-width: min(100%, 300px) }
+.fp-my-card {
+  min-width: 0; display: flex; flex-direction: column; border-radius: 15px; border: 1px solid var(--stroke);
+}
+.fp .fp-my-card button[data-model-kind] { width: 100%; border: 0; border-radius: 14px 14px 0 0; flex: 1 }
+.fp-my-card .fp-model-image { position: relative; overflow: hidden }
+.fp-my-card .fp-model-image small {
+  position: absolute; top: 9px; left: 9px; letter-spacing: .5px; font-size: 10px;
+  color: var(--muted); background: var(--surface); border-radius: 6px; padding: 3px 6px;
+}
+.fp-my-card .fp-model-info strong { white-space: nowrap; text-overflow: ellipsis; overflow: hidden }
+.fp-my-card .fp-model-info small { flex-shrink: 0 }
+.fp-card-actions { border-top: 1px solid var(--stroke); margin: 0 10px; padding: 3px 0; gap: 0 }
+.fp-card-actions small { font-size: 12px; color: var(--muted); margin-right: auto }
+.fp-card-actions button, .fp-pages button { min-width: 34px; min-height: 36px; color: var(--accent); border-radius: 9px }
+.fp-card-actions button:last-child { color: var(--red) }
+.fp-card-actions svg, .fp-pages svg { width: 16px; height: 16px }
+.fp-card-actions button:enabled:hover, .fp-pages button:enabled:hover { background: var(--tint) }
+.fp-pages { gap: 6px }
+.fp-no-models { text-align: center; font-size: 14px }
+.fp-no-models strong { color: var(--text); font-size: 17px }
+.fp dialog:has(.fp-editor) { width: min(755px, calc(100vw - 30px)); max-height: calc(100dvh - 36px); overflow-y: auto }
+.fp-editor { display: grid; gap: 18px }
+.fp-editor .fp-error { margin: 0 }
+.fp-editor p { color: var(--muted); font-size: 13px; line-height: 1.7 }
+.fp .fp-editor .fp-drop {
+  border: 1.5px dashed var(--stroke); min-height: 264px; background: var(--bg); border-radius: 16px;
+  padding: 22px 12px; flex-direction: column; gap: 10px;
+}
+.fp-editor .fp-drop:is(:hover,[data-over=true]) { border-color: var(--accent); background: var(--tint) }
+.fp-drop > * { pointer-events: none }
+.fp-drop > span:first-child {
+  display: grid; place-items: center; width: 64px; height: 64px; margin-bottom: 6px;
+  border-radius: 21px; background: var(--tint); color: var(--accent);
+}
+.fp-drop strong { font-size: 17px }
+.fp-drop small { font-size: 13px; color: var(--muted) }
+.fp-drop .secondary { margin-top: 10px; color: var(--accent) }
+.fp-editor-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 1fr); align-items: center; gap: 24px }
+.fp-editor-body .fp-model-image { border-radius: 16px; aspect-ratio: 1.3; margin-bottom: 10px }
+.fp-editor-body .fp-model-image img { object-fit: contain }
+.fp-model-fields, .fp-model-fields label { display: grid; gap: 14px; min-width: 0 }
+.fp-model-fields label { color: var(--muted); gap: 6px; font-size: 13px }
+.fp .fp-model-fields :is(input,select) {
+  height: 40px; width: 100%; min-width: 0; border-radius: 10px; border: 1px solid var(--stroke);
+  color: var(--text); background: var(--bg); font-size: 15px; padding: 0 10px;
+}
+.fp-model-dims { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px }
+.fp-delete-text { overflow-wrap: anywhere }
+.fp-delete-text h3 { margin-bottom: 10px }
+.fp-editor-actions { padding-top: 16px; border-top: 1px solid var(--stroke); justify-content: flex-end; flex-wrap: wrap }
+.fp-editor-actions span { font-size: 13px; color: var(--muted); margin-right: auto }
+@media (max-width: 760px) {
+  .fp dialog:has(.fp-library) { margin-top: 12px }
+  .fp-library .fp-model-grid { max-height: max(175px, calc(100dvh - 350px)) }
+  .fp-library .fp-categories button { padding-inline: 5px }
+  .fp-editor-body { grid-template-columns: minmax(0, 1fr); gap: 14px }
+  .fp-editor-body .fp-model-image { max-height: 190px; aspect-ratio: auto; height: 25dvh; grid-template-rows: 100% }
+  .fp .fp-model-fields :is(input,select) { font-size: 16px }
+  .fp-editor-actions button { padding-inline: 12px }
+  .fp-editor-actions span { width: 100% }
+  .fp-editor-body .fp-file-info { margin-top: -4px }
+  .fp-palette > select { max-width: 100% }
+}
+@media (max-width: 500px) {
+  .fp-sources { gap: 3px; margin-bottom: 10px; padding-bottom: 10px }
+  .fp-sources button { padding-inline: 10px; font-size: 13px }
+  .fp-sources button[aria-pressed] svg { display: none }
+  .fp-card-actions { margin-inline: 6px }
+  .fp-card-actions small { font-size: 11px }
+  .fp-storage { font-size: 11px; gap: 3px 8px }
+  .fp .fp-editor .fp-drop { min-height: 220px }
+  .fp-my-card .fp-model-size { font-size: 10px }
+  .fp-my-card .fp-model-image small { font-size: 9px; left: 4px; top: 4px; padding: 2px 3px }
+}
+@media (max-width: 359px) {
+  .fp-library .fp-categories button { padding-inline: 3px; font-size: 12px }
+  .fp-sources button { padding-inline: 7px; font-size: 12px }
+  .fp-editor .fp-drop strong { font-size: 15px }
+  .fp-card-actions button { min-width: 28px }
+  .fp-editor-actions button { padding-inline: 9px; font-size: 13px }
+  .fp-my-card .fp-model-size { padding: 0 4px }
+}

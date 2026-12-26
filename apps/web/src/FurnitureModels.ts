@@ -1,7 +1,12 @@
 import * as THREE from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
-import { appearance, furniture, itemSize, type Material } from './furniture'
+import { appearance, preset, itemSize, type Material } from './furniture'
+import type { ExternalModel } from './externalModels'
 import type { Item } from './plan'
+
+// SVG creates projected vertices and a path for each visible face.
+export const svgTriangleLimit = 20_000
+type Surface = THREE.MeshBasicMaterial | THREE.MeshStandardMaterial
 
 const finishes = {
   fabric:  { roughness: .96, metalness: 0,   bump: .32, svg: 1.03 },
@@ -59,8 +64,8 @@ function grain(kind: Material) {
   return map
 }
 
-// A scene or thumbnail renderer owns one library. All meshes in a model
-// are direct children of the group, including the pickable lamp shade.
+// A scene or thumbnail renderer owns one library. Imported instances borrow
+// their geometry and original materials from the caller's model registry.
 export function createFurnitureModels(webgl: boolean) {
   const cube = new THREE.BoxGeometry()
   const cushion = webgl ? new RoundedBoxGeometry(1, 1, 1, 2, .15) : cube
@@ -74,7 +79,8 @@ export function createFurnitureModels(webgl: boolean) {
   ].map(([r, y]) => new THREE.Vector2(r, y)), 32) : rod
   const maps = new Map<Material, THREE.Texture>()
   const paints = new Map<string, THREE.MeshStandardMaterial>()
-  const used = new Set<THREE.MeshStandardMaterial>()
+  const overrides = new Map<string, Surface>()
+  const used = new Set<THREE.Material>()
 
   function paint(kind: Material, color: string | number, tone = 1, lit = false) {
     const key = [kind, color, tone, lit].join(':')
@@ -94,9 +100,48 @@ export function createFurnitureModels(webgl: boolean) {
     return result
   }
 
-  function build(item: Item, isOn = false) {
+  function imported(item: Item, model: ExternalModel) {
+    const group = model.instance(itemSize(item))
+    group.userData.imported = true
+    if (!item.material && !item.color) return group
+    function override(source: Surface, flat: boolean) {
+      const key = [source.uuid, item.material, item.color, flat].join(':')
+      let result = overrides.get(key)
+      if (!result) {
+        if (item.material) {
+          const coating = paint(item.material, item.color ?? source.color.getHex()).clone()
+          coating.flatShading = flat
+          coating.side = source.side
+          coating.transparent = source.transparent
+          coating.opacity = source.opacity
+          coating.alphaTest = source.alphaTest
+          coating.depthWrite = source.depthWrite
+          coating.vertexColors = source.vertexColors && !item.color
+          result = coating
+        } else {
+          // A tint alone keeps the source's maps, surface and unlit behaviour.
+          result = source.clone()
+          result.color.set(item.color!)
+        }
+        overrides.set(key, result)
+      }
+      used.add(result)
+      return result
+    }
+    group.traverse(node => {
+      if (!(node instanceof THREE.Mesh)) return
+      const flat = !node.geometry.hasAttribute('normal')
+      node.material = Array.isArray(node.material)
+        ? node.material.map(m => override(m, flat))
+        : override(node.material, flat)
+    })
+    return group
+  }
+
+  function build(item: Item, isOn = false, model?: ExternalModel) {
+    if (item.kind === 'custom' && model) return imported(item, model)
     const group = new THREE.Group()
-    const { width: w, depth: d, height: h } = furniture[item.kind]
+    const { width: w, depth: d, height: h } = preset(item)
     const size = itemSize(item)
     // Reference models sit on the floor at (0,0,0). Scale in local axes
     // before the plan applies its clockwise rotation and translation.
@@ -130,6 +175,10 @@ export function createFurnitureModels(webgl: boolean) {
     }
 
     switch (item.kind) {
+      case 'custom':
+        // Maintain the saved footprint and pick target while an asset loads.
+        part(body, 0, h / 2, 0, w, h, d, slab)
+        break
       case 'sofa':
         part(walnut, 0, 9, 0, 182, 18, 72)
         part(tone(.73), 0, 25, 0, w, 23, d, cushion)
@@ -263,6 +312,10 @@ export function createFurnitureModels(webgl: boolean) {
   // SVG paints triangles in order without a depth buffer. Preserve the stack
   // of cushions and drawers, drawing the panel closest to the camera last.
   function orderSVG(group: THREE.Group, eye: THREE.Vector3, start = 0, end = 1) {
+    if (group.userData.imported) {
+      group.traverse(node => { node.renderOrder = start })
+      return
+    }
     const yaw = group.rotation.y
     const rear = Math.sin(yaw) * eye.x + Math.cos(yaw) * eye.z < 0
     const side = Math.sign(Math.cos(yaw) * eye.x - Math.sin(yaw) * eye.z)
@@ -276,10 +329,10 @@ export function createFurnitureModels(webgl: boolean) {
   // Discard colours no longer present after a scene rebuild. While dragging
   // or changing colours the same meshes' geometry and maps remain shared.
   function prune() {
-    for (const [key, material] of paints) {
+    for (const cache of [paints, overrides]) for (const [key, material] of cache) {
       if (!used.has(material)) {
         material.dispose()
-        paints.delete(key)
+        cache.delete(key)
       }
     }
     used.clear()

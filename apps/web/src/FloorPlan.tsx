@@ -16,6 +16,8 @@ import { openingHeight, openingWidth, sillHeight } from './swing'
 import PlanBoard from './PlanBoard'
 import PlanLights from './PlanLights'
 import { FinishFields, ModelLibrary } from './ModelLibrary'
+import { useCustomModels, usesModel, type CustomModel } from './customModels'
+import { preset } from './furniture'
 import './floor-plan.css'
 
 const Preview = lazy(() => import('./PlanPreview'))
@@ -57,22 +59,25 @@ function Dimension({ label, value, update, invalid }: {
   </span></label>
 }
 
-function FurnitureFields({ room, picked, edit, invalid, remove, replace }: {
-  room: PlanRoom; picked: Item; edit: (next: Item, merge?: boolean) => void
+function FurnitureFields({ room, picked, edit, invalid, remove, replace, model }: {
+  room: PlanRoom; picked: Item; model?: CustomModel; edit: (next: Item, merge?: boolean) => void
   invalid: (message: string) => void; remove: () => void; replace: () => void
 }) {
   const [angle, setAngle] = useState<string>()
   const { width, depth, height, ...original } = picked
   const size = itemSize(picked)
-  const Icon = Object.hasOwn(icons, picked.kind) ? icons[picked.kind as keyof typeof icons] :
+  const reset = model ? { ...original, width: model.width, depth: model.depth, height: model.height } : original
+  const Icon = picked.kind === 'custom' ? Box : Object.hasOwn(icons, picked.kind) ? icons[picked.kind as keyof typeof icons] :
     { 座椅: Armchair, 床具: BedDouble, 桌几: Table2, 收纳: Box, 灯具: LampFloor }[furniture[picked.kind].category]
   return <div className="fp-picked" role="group" aria-label="家具属性">
     <div className="fp-item-title">
-      <strong><Icon size={18} />{furniture[picked.kind].label}</strong>
+      <strong><Icon size={18} />{model?.name ?? preset(picked).label}</strong>
       <button className="fp-replace" disabled={!!picked.binding_id} title={picked.binding_id ? '请先解除灯具关联' : '从模型库选择新款式'}
         onClick={replace}>更换模型</button>
-      <button disabled={width == null && depth == null && height == null}
-        onClick={() => edit(original)}>恢复默认尺寸</button>
+      <button disabled={picked.kind === 'custom'
+        ? !model || (width === model.width && depth === model.depth && height === model.height)
+        : width == null && depth == null && height == null}
+        onClick={() => edit(reset)}>恢复默认尺寸</button>
       <button className="fp-remove" onClick={remove}><Trash2 />移除家具</button>
     </div>
     <div className="fp-dims">
@@ -185,6 +190,8 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
   }, [])
   const lit = useMemo(() => Object.values(lights).flat(), [lights])
   const current = history[step]
+  const collection = useCustomModels(current, saved?.revision, !!library)
+  const byId = new Map(collection.records.map(row => [row.id, row]))
   const layout = preview ?? current
   const names = new Map(rooms.map(r => [r.id, r.name]))
   const available = rooms.filter(r => !current.some(p => p.room_id === r.id))
@@ -377,20 +384,33 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
     if (update(next)) setWall(split ? wall + 1 : (wall + vertices.length - 1) % vertices.length)
   }
 
-  function chooseModel(kind: ItemKind) {
+  function forgetModel(id: string) {
+    collection.deleted(id)
+    // Retire snapshots that could otherwise resurrect a deleted model.
+    const states = history.filter(rooms => !usesModel(rooms, id))
+    setHistory(states)
+    setStep(states.indexOf(current))
+  }
+
+  function chooseModel(choice: ItemKind | CustomModel) {
+    if (!active) return '请先在户型中放入房间'
+    const source = typeof choice === 'string' ? { kind: choice } : {
+      kind: 'custom' as const, model_id: choice.id, width: choice.width, depth: choice.depth, height: choice.height,
+    }
+    const { kind } = source
     let updated: Item[]
     if (library === 'replace') {
       if (!picked || picked.binding_id) return '请先解除灯具关联'
       const { x, y, rotation, color, material } = picked
-      const replacement = { x, y, rotation, color, material, kind, binding_id: null }
+      const replacement = { x, y, rotation, color, material, ...source, binding_id: null }
       updated = active.items.map((it, i) => i === item ? replacement : it)
     } else {
       if (active.items.length >= 32) return '每个房间最多放置 32 件家具'
-      const base = furniture[kind]
+      const base = typeof choice === 'string' ? furniture[choice] : { ...choice, label: choice.name }
       const x = kind === 'lamp' ? active.width - 45 : Math.round(active.width / 2)
       const y = kind === 'lamp' ? 50 : kind === 'sofa' ? 65 : kind === 'table' ? Math.round(active.depth * .65) :
         base.category === '床具' || base.category === '收纳' ? Math.ceil(base.depth / 2) + 10 : Math.round(active.depth / 2)
-      const next = placeItem(active, { x, y, rotation: 0, kind, binding_id: null }, current)
+      const next = placeItem(active, { x, y, rotation: 0, ...source, binding_id: null }, current)
       if (!next) return '没有找到能放下' + base.label + '的空位，请调整布局'
       updated = [...active.items, next]
     }
@@ -433,6 +453,13 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
       {!conflict && <button aria-label="关闭提示" onClick={() => setError('')}><X size={18} /></button>}
       {conflict && <button className="secondary" onClick={() => { refresh(); void load() }}>重新加载</button>}
     </div>}
+    {collection.failed && <div className="fp-error" role="alert">
+      部分自定义模型未能加载，已保留占位和尺寸。
+      <button className="secondary" onClick={collection.retry}>重试加载模型</button>
+    </div>}
+    {collection.limited && <div className="fp-error" role="status">
+      模型和贴图总量超过预览内存预算，部分家具以等尺寸方块显示。可精简贴图后重新导入。
+    </div>}
     <div inert={busy}>
       <div className="fp-add">
         <PanelsTopLeft size={19} />
@@ -456,6 +483,9 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
               <button className="secondary" onClick={() => place(false)}><SquareDashed />放入 4 × 3 m</button>
             </> : <span>{rooms.length ? '所有房间已放入户型' : '先添加房间，再绘制户型'}</span>}
             <button className="fp-create" onClick={create}><Plus size={17} />新建房间</button>
+            {empty && <button className="secondary" onClick={() => setLibrary('add')} aria-label="家具模型库">
+              <Boxes size={17} />管理模型
+            </button>}
           </>}
       </div>
       <div className="fp-views" onPointerDownCapture={() => {
@@ -473,7 +503,7 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
               picked ? '拉角调尺寸 · 拖圆柄旋转' : active.vertices ? '拖动顶点 · 点墙选中' : '拖动圆点调整墙体'}</span>
           </div>
           <div className="fp-view">
-            <PlanBoard rooms={current} preview={preview} names={names} selected={active?.room_id ?? ''}
+            <PlanBoard rooms={current} preview={preview} names={names} models={byId} selected={active?.room_id ?? ''}
               item={item} snapping={snapping} drawing={drawing} select={select} change={change}
               sketch={sketch} addPoint={addPoint} wall={wall} setWall={setWall} selectedOpening={custom ? -1 : gapIndex} />
             {dragError && <div className="fp-error">{dragError}</div>}
@@ -498,6 +528,7 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
             </div> : <PreviewBoundary>
               <Suspense fallback={<div className="fp-empty">正在加载 3D 预览…</div>}>
                 <Preview rooms={model.length ? model : sample} selected={drawing || active?.room_id || 'sample'} lit={lit}
+                  customModels={collection.models}
                   selectedItem={drawing || empty || !picked ? undefined : item}
                   selectedOpening={drawing || empty || custom || picked ? undefined : gapIndex}
                   onItem={empty || drawing ? undefined : select} />
@@ -545,10 +576,11 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
           </div>
           {!!active.items.length && <select aria-label="选择家具" value={picked ? item : -1} onChange={e => setItem(+e.target.value)}>
             <option value="-1">选择家具</option>
-            {active.items.map((v, i) => <option key={i} value={i}>{i + 1} · {furniture[v.kind].label}</option>)}
+            {active.items.map((v, i) => <option key={i} value={i}>{i + 1} · {byId.get(v.model_id ?? '')?.name ?? preset(v).label}</option>)}
           </select>}
         </div>
-        {picked && <FurnitureFields key={active.room_id + ':' + item + picked.kind} room={active} picked={picked}
+        {picked && <FurnitureFields key={active.room_id + ':' + item + (picked.model_id ?? picked.kind)} room={active} picked={picked}
+          model={byId.get(picked.model_id ?? '')}
           replace={() => setLibrary('replace')}
           edit={edit} invalid={setError} remove={() => {
             if (update({ ...active, items: active.items.filter((_, i) => i !== item) })) setItem(-1)
@@ -592,7 +624,8 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
           </div>}
         </div>
       </section>}
-      {library && active && <ModelLibrary choose={chooseModel} close={() => setLibrary(undefined)}
+      {library && <ModelLibrary choose={chooseModel} close={() => setLibrary(undefined)}
+        collection={collection} rooms={current} forget={forgetModel}
         replacing={library === 'replace' ? picked : undefined} />}
       {current.map(r => {
         const lamp = !drawing && active?.room_id === r.room_id && picked?.kind === 'lamp' ? r.items[item] : undefined

@@ -23,8 +23,12 @@
 !/apps/api/app/database.py
 !/apps/api/app/rooms.py
 !/apps/api/app/floor_plan.py
+!/apps/api/app/models.py
+!/apps/api/app/model_validation.py
 !/apps/api/app/geometry.py
 !/apps/api/tests/test_floor_plan.py
+!/apps/api/tests/test_models.py
+!/apps/api/tests/test_model_validation.py
 !/apps/api/app/auth.py
 !/apps/api/app/security.py
 !/apps/api/app/users.py
@@ -72,6 +76,11 @@
 !/apps/web/src/FurnitureSymbol.tsx
 !/apps/web/src/ModelLibrary.tsx
 !/apps/web/src/modelThumbnails.ts
+!/apps/web/src/externalModels.ts
+!/apps/web/src/gltfImport.ts
+!/apps/web/src/customModels.ts
+!/apps/web/src/ModelEditor.tsx
+!/apps/web/src/custom-models.css
 !/apps/web/src/model-library.css
 !/apps/web/src/alignment.ts
 !/apps/web/src/FloorPlan.tsx
@@ -83,6 +92,7 @@
 !/apps/web/e2e/spatial-openings.spec.ts
 !/apps/web/e2e/spatial-furniture.spec.ts
 !/apps/web/e2e/spatial-library.spec.ts
+!/apps/web/e2e/spatial-import.spec.ts
 !/apps/web/src/theme.css
 !/apps/web/src/Design.tsx
 !/apps/web/src/inventory.css

@@ -31,6 +31,11 @@ src/**
 !src/FurnitureSymbol.tsx
 !src/ModelLibrary.tsx
 !src/modelThumbnails.ts
+!src/externalModels.ts
+!src/gltfImport.ts
+!src/customModels.ts
+!src/ModelEditor.tsx
+!src/custom-models.css
 !src/model-library.css
 !src/alignment.ts
 !src/FloorPlan.tsx

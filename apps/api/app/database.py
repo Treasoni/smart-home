@@ -87,6 +87,18 @@ def initialize(path: Path) -> None:
                 position INTEGER NOT NULL,
                 layout TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS furniture_models (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                name_key TEXT NOT NULL UNIQUE,
+                category TEXT NOT NULL,
+                width INTEGER NOT NULL,
+                depth INTEGER NOT NULL,
+                height INTEGER NOT NULL,
+                format TEXT NOT NULL CHECK (format IN ('glb', 'gltf')),
+                digest BLOB NOT NULL UNIQUE,
+                data BLOB NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS floor_items (
                 room_id TEXT NOT NULL REFERENCES floor_rooms(room_id) ON DELETE CASCADE,
                 position INTEGER NOT NULL,
@@ -100,6 +112,7 @@ def initialize(path: Path) -> None:
                 height INTEGER,
                 material TEXT,
                 color TEXT,
+                model_id TEXT REFERENCES furniture_models(id) ON DELETE RESTRICT,
                 PRIMARY KEY (room_id, position)
             );
             -- Invalidate open editors even when a change came from the room or HA API.
@@ -119,7 +132,11 @@ def initialize(path: Path) -> None:
         # NULL keeps the model defaults. Add only missing overrides and preserve
         # existing dimensions, bindings, order and revision under the write lock.
         columns = {row["name"] for row in db.execute("PRAGMA table_info(floor_items)")}
-        overrides = {"width": "INTEGER", "depth": "INTEGER", "height": "INTEGER", "material": "TEXT", "color": "TEXT"}
+        overrides = {
+            "width": "INTEGER", "depth": "INTEGER", "height": "INTEGER", "material": "TEXT", "color": "TEXT",
+            "model_id": "TEXT REFERENCES furniture_models(id) ON DELETE RESTRICT",
+        }
         for name, affinity in overrides.items():
             if name not in columns:
                 db.execute(f"ALTER TABLE floor_items ADD COLUMN {name} {affinity}")
+        db.execute("CREATE INDEX IF NOT EXISTS model_placements ON floor_items(model_id) WHERE model_id IS NOT NULL")

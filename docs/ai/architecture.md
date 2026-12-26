@@ -12,7 +12,7 @@ smart-home 使用 Monorepo、模块化单体后端和 Docker Compose。Web 使�
 - `auth.py` 处理首次设置、登录、退出和密码变更。`users.py` 管理角色和账号状态。`security.py` 处理来源、口令哈希和会话验证。房间和成员业务在同一事务中核对登录状态与权限再访问数据。
 - `permissions.py` 管理逐房间授权与冲突校验。`RoomPermissions.tsx` 为管理员提供三档授权与批量保存。
 - `floor_plan.py` 维护本机单层户型。管理员读写使用同一个事务核对身份、版本、房间和灯具绑定。`floor_plan` 保存版本，`floor_rooms` 按房间保存几何与门窗，`floor_items` 保存家具和可空的绑定引用。删除房间会级联删除图中房间，解除或替换设备绑定只会清空引用，涉及户型的操作同步更新版本。
-- `FloorPlan.tsx` 负责草稿、撤销重做和保存。`plan.ts` 用整数厘米表达左上角坐标、宽度、进深、墙高、各面墙的门窗以及相对房间左上角的家具中心点。`PlanBoard.tsx` 用 SVG 和指针事件编辑，`PlanPreview.tsx` 按需加载 Three.js，从相同数据生成可旋转的模型。无 WebGL 2 时使用 SVG 渲染同一场景。家具模型和地板纹理均在浏览器本地生成。
+- `FloorPlan.tsx` 负责草稿、撤销重做和保存。`plan.ts` 用整数厘米表达左上角坐标、宽度、进深、墙高、各面墙的门窗以及相对房间左上角的家具中心点。`PlanBoard.tsx` 用 SVG 和指针事件编辑，`PlanPreview.tsx` 按需加载 Three.js，从相同数据生成可旋转的模型。无 WebGL 2 时使用 SVG 渲染同一场景。内置家具和地板纹理在浏览器本地生成。自定义网格仅从同源、管理员可访问的模型库加载。
 - `PlanLights.tsx` 复用 `RoomDevices.tsx` 的房间设备读取、控制与确认逻辑。编辑只保存绑定 ID，画布事件和保存不会调用设备控制接口。选中灯具时约每 2 秒刷新相应房间，其他有关联灯具的房间约每 10 秒刷新，隐藏时暂停。
 - `ha.py` 管理管理员接口和后台同步，`ha_client.py` 负责本地 WebSocket 通信与字段筛选，`ha_store.py` 负责凭据和快照。`DeviceCenter.tsx` 与 `Inventory.tsx` 展示连接和清单。
 - `devices.py` 管理设备绑定、按房间读取及单灯控制，`ha_events.py` 处理状态订阅。`BindingEditor.tsx` 负责绑定操作，`RoomDevices.tsx` 在房间详情中展示实体状态与可用开关。
@@ -31,6 +31,9 @@ smart-home 使用 Monorepo、模块化单体后端和 Docker Compose。Web 使�
 | `/api/users` | GET、POST | 管理员列出或新增账号 |
 | `/api/users/{id}` | PATCH | 管理员调整其他账号的角色、启用状态或密码 |
 | `/api/users/{id}/room-permissions` | GET、PATCH | 管理员查询或按差异批量修改指定成员的房间权限 |
+| `/api/models` | GET、POST | 管理员获取模型元数据和已保存引用次数，或写入单个自包含 GLB，成功返回 201 |
+| `/api/models/{id}` | PATCH、DELETE | 管理员修改名称、分类和默认尺寸或删除无引用的模型。删除成功返回 204 |
+| `/api/models/{id}/file` | GET | 管理员读取自包含文件，响应类型为 `model/gltf-binary` |
 | `/api/floor-plan` | GET、PUT | 管理员读取或整份保存 `{revision, rooms}`，初始版本为 0。携带旧版本或失效引用返回 409，几何错误返回 422 |
 | `/api/ha` | GET | 管理员读取连接状态、配置版本、上次尝试与成功时间及本地清单 |
 | `/api/ha/test` | POST | 以 `url`、`token` 只读试连，返回版本和设备、实体数量 |
@@ -57,11 +60,21 @@ smart-home 使用 Monorepo、模块化单体后端和 Docker Compose。Web 使�
 
 切换门型保留中心和宽高，移除新门型不支持的字段。开口参数不能显式传空值，字段与门型不符时返回 422。推拉门的两片面板在洞口内重叠，通行净宽为总宽一半，无门扇扫掠区。
 
-家具中心 `x`、`y` 为房间局部整数厘米，`rotation` 是俯视时顺时针的整数角度，范围 0–359°。可分别省略局部尺寸 `width`、`depth`、`height`，显式传入空值返回 422。宽与深各 10–2000 厘米，高 10 厘米至墙高。启动时在同一写事务内检查并补齐 `floor_items` 的三列尺寸和两列外观，空列沿用预设，返回时省略。既有记录、灯具关联和版本号保持不变。
+家具中心 `x`、`y` 为房间局部整数厘米，`rotation` 是俯视时顺时针的整数角度，范围 0–359°。内置款可分别省略局部尺寸 `width`、`depth`、`height`，显式传入空值返回 422。宽与深各 10–2000 厘米，高 10 厘米至墙高。启动时在同一写事务内检查并补齐 `floor_items` 的三列尺寸和两列外观，空列沿用预设，返回时省略。既有记录、灯具关联和版本号保持不变。
 
-家具 `kind` 从内置的 16 款模型中选择。前端 `furniture.ts` 中的默认尺寸与 API 的 `DEFAULT_DIMENSIONS` 一致。可分别指定 `material` 和 `color`，前者限于 `fabric`、`leather`、`wood`、`metal`、`stone`、`matte`，后者是以 # 开头的六位十六进制字符串。无效值和显式空值均返回 422，不更改已保存的户型。仅 `lamp` 可以使用同房间的灯具绑定。
+家具 `kind` 可以是内置的 16 款之一，也可以是 `custom`。前端 `furniture.ts` 中的默认尺寸与 API 的 `DEFAULT_DIMENSIONS` 一致。可分别指定 `material` 和 `color`，前者限于 `fabric`、`leather`、`wood`、`metal`、`stone`、`matte`，后者是以 # 开头的六位十六进制字符串。无效值和显式空值均返回 422，不更改已保存的户型。仅 `lamp` 可以使用同房间的灯具绑定。
 
-`ModelLibrary.tsx` 负责搜索、选款及单件家具外观。`FurnitureSymbol.tsx` 为平面图生成矢量图形与纹理。`modelThumbnails.ts` 和 `PlanPreview.tsx` 复用 `FurnitureModels.ts` 构建的模型，缩略图只在内存中缓存内置款式。WebGL 使用本地生成的纹理、凹凸贴图、粗糙度和金属度。无 WebGL 时使用 SVG，通过颜色和明暗近似材质，缺少三维渲染时仍可用平面图选款。相同材质和色值可共用资源，灯光状态使用独立材质，场景更新时释放闲置材质。点选模型只改变选中项。
+`ModelLibrary.tsx` 负责搜索、选款及单件家具外观。`FurnitureSymbol.tsx` 为平面图生成矢量图形与纹理。`modelThumbnails.ts` 和 `PlanPreview.tsx` 复用 `FurnitureModels.ts` 构建的模型，内置缩略图在页面内存中复用，自定义缩略图按页生成并在离开户型编辑器时释放。WebGL 使用本地生成的纹理、凹凸贴图、粗糙度和金属度。无 WebGL 时使用 SVG，通过颜色和明暗近似材质，缺少三维渲染时仍可用平面图选款。相同材质和色值可共用资源，灯光状态使用独立材质，场景更新时释放闲置材质。点选模型只改变选中项。
+
+### 自定义家具库
+
+`gltfImport.ts` 只读取明确选择的文件，支持 glTF 2.0 内嵌数据与独立 BIN、PNG、JPEG。使用相对路径的最后一个文件名唯一匹配所选资源，禁止上级目录与网络地址。对齐并合并缓冲区，移除名称与 extras，将图片嵌入 bufferView。导入和场景预览都通过 `externalModels.ts` 调用按需加载的 GLTFLoader，资源解析只允许内部生成的 blob URL。默认场景按世界坐标测量，几何居中落地，转换为厘米。纹理原始元数据可能保留。
+
+`POST /api/models` 使用 `application/octet-stream`，请求头 `X-Model-Meta` 为 `encodeURIComponent(JSON.stringify({name, category, width, depth, height, format}))`，格式为来源文件类型 glb 或 gltf。PATCH 使用相同字段但不含 format。Nginx 仅对上传路径放宽为 20 MiB，应用鉴权后限量读取，校验完成再在写事务内核对管理员身份、名称、文件摘要与容量。模型库最多 100 款且总计不超过 200 MiB。格式不符返回 415，文件过大 413，结构或字段非法 422，重名、同内容、超库容量及删除已引用资产返回 409。
+
+`model_validation.py` 检查 GLB 分块、视图边界、节点图、索引、材质引用、PNG/JPEG 结构和像素预算。每款限制 512 个节点、64 层、1024 个图元、30 万顶点和 20 万三角面。浏览器实际解码贴图，按唯一模型复用几何与材质，限制场景估算内存和渲染面数。无 WebGL 时 SVG 不显示真实贴图。超限保留占位，加载失败可原地重试。
+
+`furniture_models` 保存模型及其元数据，`floor_items.model_id` 是可空且禁止级联删除的外键。自定义家具必须传入有效 ID 和完整宽深高，禁止关联设备。实例尺寸、方向、位置与外观各自保存，修改库默认值不重排已有户型。删除时编辑器检查草稿并清理相关历史记录，服务端在事务中核对已保存引用。数据库、外部资产与本地预览图均不进入版本库。
 
 `furniture.ts` 提供局部坐标轴、四角、尺寸和投影。`alignment.ts` 拖动时按当前缩放比例寻找有限墙段、其他家具、中心线与网格，旋转在相差 3° 以内吸附到 15° 的倍数、墙体或家具方向。候选须通过放置校验，松手后只记录最终位置、尺寸与朝向。2D 和 3D 按同一中心先局部缩放再旋转。触控与鼠标共用手柄，直接输入绕过吸附。
 

@@ -5,9 +5,11 @@ import json
 import os
 from pathlib import Path
 import secrets
+import struct
 import subprocess
 import time
 from urllib.error import HTTPError
+from urllib.parse import quote
 from urllib.request import HTTPCookieProcessor, ProxyHandler, Request, build_opener
 from uuid import uuid4
 
@@ -17,6 +19,7 @@ ROOMS = "/api/rooms"
 SESSION = "/api/auth/session"
 BINDINGS = "/api/bindings"
 PLAN = "/api/floor-plan"
+MODELS = "/api/models"
 HA = "/api/ha"
 HA_URL = "http://127.0.0.1:18733"
 
@@ -56,11 +59,16 @@ def web_client(address):
     check(host == "127.0.0.1", "Web 必须只监听本机")
     client = build_opener(ProxyHandler({}), HTTPCookieProcessor())
 
-    def request(method, path, body=None, status=200):
-        data = json.dumps(body).encode() if body is not None else None
+    def request(method, path, body=None, status=200, *, metadata=None):
         headers = {"X-Smart-Home": "1", "Origin": f"http://{address}"} if method != "GET" else {}
-        if data:
-            headers["Content-Type"] = "application/json"
+        if metadata is not None:
+            data = body
+            headers["Content-Type"] = "application/octet-stream"
+            headers["X-Model-Meta"] = quote(json.dumps(metadata, ensure_ascii=False), safe="")
+        else:
+            data = json.dumps(body).encode() if body is not None else None
+            if data:
+                headers["Content-Type"] = "application/json"
         req = Request(f"http://{address}{path}", data, headers, method=method)
         try:
             response = client.open(req, timeout=5)
@@ -69,6 +77,9 @@ def web_client(address):
         with response:
             payload = response.read()
             check(response.status == status, f"{method} {path} 预期 {status}，实际 {response.status}")
+            if path.endswith("/file") and status == 200:
+                check(response.headers.get_content_type() == "model/gltf-binary", "模型媒体类型错误")
+                return payload
             if path.endswith(".webp"):
                 check(payload[:4] == b"RIFF" and payload[8:12] == b"WEBP", f"空间配图缺失 {path}")
                 return
@@ -93,6 +104,22 @@ def web_client(address):
 
 def credentials():
     return {"username": f"test{secrets.token_hex(5)}", "password": secrets.token_urlsafe(24)}
+
+
+def model_fixture():
+    # Exercise the reverse proxy with a GLB larger than Nginx's default 1 MiB.
+    binary = struct.pack("<9f", 0, 0, 0, 1, 0, 1, 0, 1, 0) * 30_000
+    doc = {
+        "asset": {"version": "2.0"}, "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0}],
+        "meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}],
+        "buffers": [{"byteLength": len(binary)}], "bufferViews": [{"buffer": 0, "byteLength": len(binary)}],
+        "accessors": [{"bufferView": 0, "componentType": 5126, "type": "VEC3", "count": len(binary) // 12,
+                       "min": [0, 0, 0], "max": [1, 1, 1]}],
+    }
+    info = json.dumps(doc).encode()
+    info += b" " * (-len(info) % 4)
+    return (struct.pack("<4sIII4s", b"glTF", 2, 28 + len(info) + len(binary), len(info), b"JSON")
+            + info + struct.pack("<I4s", len(binary), b"BIN\0") + binary)
 
 
 def main():
@@ -135,6 +162,7 @@ def main():
         request("GET", ROOMS, status=401)
         request("GET", HA, status=401)
         request("GET", PLAN, status=401)
+        request("GET", MODELS, status=401)
         owner, reader = credentials(), credentials()
         admin = request("POST", "/api/auth/setup", owner, 201)
         check(admin["role"] == "admin" and admin["enabled"], "首个账户应为可用的管理员")
@@ -231,6 +259,22 @@ def main():
         turn_on = {"entity_id": lamp, "state": "on"}
         as_member("PUT", BINDINGS, {**target, "previous_id": binding_id, "room_id": None}, 403)
 
+        metadata = {"name": "木凳", "category": "座椅", "width": 38, "depth": 36, "height": 42, "format": "gltf"}
+        packed = model_fixture()
+        request("POST", MODELS, packed[:-4], 422, metadata=metadata)
+        check(request("GET", MODELS) == [], "损坏的模型不应入库")
+        model = request("POST", MODELS, packed, 201, metadata=metadata)
+        model_path = f"{MODELS}/{model['id']}"
+        check(model == {**metadata, "id": model["id"], "size": len(packed), "uses": 0}, "模型导入信息错误")
+        request("POST", MODELS, packed, 409, metadata={**metadata, "name": "重复文件"})
+        as_member("GET", MODELS, status=403)
+        as_member("GET", model_path + "/file", status=403)
+        as_member("DELETE", model_path, status=403)
+        stool = {
+            "kind": "custom", "model_id": model["id"], "x": 264, "y": 198, "rotation": 0, "binding_id": None,
+            "width": 38, "depth": 36, "height": 42, "material": "wood", "color": "#B56845",
+        }
+
         # The bounding boxes overlap. Measured perpendicular to the long edges,
         # the centres are 36 / sqrt(2) cm apart, just over the 25 cm needed.
         fixture = {
@@ -264,11 +308,16 @@ def main():
                 (0, 0), (400, 0), (400, 300), (220, 300), (220, 180), (0, 180),
             )],
             "openings": openings,
-            "items": [fixture, table, aligned, neighbor, tangent, chair, bench],
+            "items": [fixture, table, aligned, neighbor, tangent, chair, bench, stool],
         }
         empty_plan = request("GET", PLAN)
         plan = request("PUT", PLAN, {**empty_plan, "rooms": [layout]})
         check(plan["rooms"] == [layout] and plan["revision"] > empty_plan["revision"], "异形户型保存失败")
+        request("DELETE", model_path, status=409)
+        details = {"name": "圆木凳", "category": "座椅", "width": 40, "depth": 40, "height": 45}
+        updated_model = {**model, **details, "uses": 1}
+        check(request("PATCH", model_path, details) == updated_model, "修改模型默认尺寸或引用计数错误")
+        check(request("GET", PLAN) == plan, "修改库内默认尺寸不应调整已放置家具")
 
         def replace_opening(original, **changes):
             return {"openings": [{**gap, **changes} if gap is original else gap for gap in openings]}
@@ -292,6 +341,7 @@ def main():
             (replace_item(chair, color="#123"), "颜色使用三位简写"),
             (replace_item(chair, color="#12gg56"), "颜色包含非十六进制字符"),
             (replace_item(fixture, color=None), "颜色显式传空值"),
+            (replace_item(bench, model_id=model["id"]), "内置家具带有自定义模型引用"),
             (replace_opening(door, hinge="start"), "换铰链后门扇撞灯"),
             (replace_opening(window, offset=101), "同墙门窗间距不足"),
             (replace_opening(window, sill=106), "窗顶超出墙高"),
@@ -349,6 +399,9 @@ def main():
         check(as_member("POST", "/api/auth/login", reader) == member, "重建后原成员无法登录")
         check(as_member("GET", ROOMS) == [{**expected, "access": "control"}], "成员权限未持久化")
         check(request("GET", binding_path) == bindings, "重建后房间绑定发生变化")
+        check(request("GET", MODELS) == [updated_model], "重建后模型库或引用计数发生变化")
+        check(request("GET", model_path + "/file") == packed, "重建后模型数据发生变化")
+        as_member("GET", model_path + "/file", status=403)
         check(request("GET", PLAN) == plan, "重建后轮廓、门窗、家具型号、外观、尺寸、角度、位置或绑定发生变化")
 
         # Wait for the startup refresh before requesting a manual sync.
@@ -396,6 +449,12 @@ def main():
         restored = request("PUT", PLAN, detached)
         check(restored["rooms"] == detached["rooms"] and request("GET", PLAN) == restored,
               "恢复灯具默认外观后不应再返回材质或颜色，其他家具应保持原样")
+        request("DELETE", model_path, status=409)
+        restored["rooms"][0]["items"].remove(stool)
+        request("PUT", PLAN, restored)
+        request("DELETE", model_path, status=204)
+        request("GET", model_path + "/file", status=404)
+        check(request("GET", MODELS) == [], "移除全部引用后应可删除模型")
         check(request("GET", HA) == initial_ha, "断开 HA 后仍保留连接或设备")
         request("POST", f"{HA}/sync", status=409)
     finally:

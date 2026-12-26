@@ -33,15 +33,22 @@ export const furniture = {
   lamp: model('落地灯', '灯具', 40, 40, 165, 'fabric', '#f7e7ca', '灯光 照明 客厅 卧室'),
 }
 
+const imported = { label: '自定义家具', category: '其他' as const, width: 100, depth: 100, height: 100,
+  material: 'matte' as const, color: '#b9a996' }
+
+export function preset(item: Item) {
+  return item.kind === 'custom' ? imported : furniture[item.kind]
+}
+
 export function appearance(item: Item) {
-  const base = furniture[item.kind]
+  const base = preset(item)
   return { material: item.material ?? base.material, color: item.color ?? base.color }
 }
 
 export const validColor = (value: string) => /^#[0-9a-fA-F]{6}$/.test(value)
 
 export function itemSize(item: Item) {
-  const defaults = furniture[item.kind]
+  const defaults = preset(item)
   return { width: item.width ?? defaults.width, depth: item.depth ?? defaults.depth, height: item.height ?? defaults.height }
 }
 
@@ -112,7 +119,9 @@ export function collide(a: Item, b: Item) {
 }
 
 export function itemError(room: PlanRoom, it: Item) {
-  if (!Object.hasOwn(furniture, it.kind)) return '请选择模型库内的家具'
+  if (it.kind === 'custom') {
+    if (!it.model_id || it.width == null || it.depth == null || it.height == null) return '请选择完整的自定义家具'
+  } else if (!Object.hasOwn(furniture, it.kind) || it.model_id != null) return '请选择模型库内的家具'
   if (it.material !== undefined && !Object.hasOwn(materials, it.material)) return '请选择有效的家具材质'
   if (it.color !== undefined && !validColor(it.color)) return '请填写六位十六进制颜色，例如 #A46C52'
   if (it.binding_id && it.kind !== 'lamp') return '只有落地灯可以关联灯具'

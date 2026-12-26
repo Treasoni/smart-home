@@ -1,5 +1,5 @@
 import { useId } from 'react'
-import { appearance, furniture, itemSize, type Material } from './furniture'
+import { appearance, preset, itemSize, type Material } from './furniture'
 import type { Item } from './plan'
 
 // Vector textures stay legible at editing zoom and work without a GPU.
@@ -29,7 +29,7 @@ function Finish({ id, material, color }: { id: string; material: Material; color
 export function FurnitureSymbol({ item }: { item: Item }) {
   const id = useId()
   const { width, depth } = itemSize(item)
-  const base = furniture[item.kind]
+  const base = preset(item)
   const { color, material } = appearance(item)
   const legacy = !item.color && !item.material
   const finish = `url(#${id})`
@@ -41,11 +41,21 @@ export function FurnitureSymbol({ item }: { item: Item }) {
 }
 
 function Shape({ item, fill, legacy }: { item: Item; fill: string; legacy: boolean }) {
-  const { width: w, depth: d } = furniture[item.kind]
+  const { width: w, depth: d } = preset(item)
   const top = (radius = 3) =>
     <rect x={-w / 2} y={-d / 2} width={w} height={d} rx={radius} fill={fill} />
   const accent = '#f8eddc'
   switch (item.kind) {
+    case 'custom': {
+      const { width, depth } = itemSize(item)
+      const edge = Math.min(width, depth)
+      return <>
+        {top(6)}
+        <path d="M0 -24 22 -12V12L0 24 -22 12V-12ZM-22 -12 0 0 22 -12M0 0V24"
+          transform={`scale(${edge / width} ${edge / depth})`}
+          fill="white" fillOpacity=".28" strokeWidth="3" strokeLinejoin="round" />
+      </>
+    }
     case 'sofa': return <>
       <rect x="-100" y="-42.5" width="200" height="85" rx="10" fill={legacy ? '#b4bfad' : fill} />
       {[-82, 1].map(x => <rect key={x} x={x} y="-24" width="81" height="65" rx="7"

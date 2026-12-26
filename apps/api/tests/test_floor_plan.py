@@ -532,6 +532,9 @@ def test_upgrade_preserves_legacy_dimensions_binding_and_revision(browser, owner
 
     # Simulate the previous schema on the isolated test database with both rows in place.
     with connect(database) as db:
+        db.execute("DROP INDEX model_placements")
+        db.execute("ALTER TABLE floor_items DROP COLUMN model_id")
+        db.execute("DROP TABLE furniture_models")
         missing = ["material", "color"]
         if not has_dimensions:
             missing.extend(["width", "depth", "height"])
@@ -539,6 +542,10 @@ def test_upgrade_preserves_legacy_dimensions_binding_and_revision(browser, owner
             db.execute(f"ALTER TABLE floor_items DROP COLUMN {column}")
     with ThreadPoolExecutor(2) as pool:
         list(pool.map(initialize, [database, database]))
+    with connect(database) as db:
+        refs = db.execute("PRAGMA foreign_key_list(floor_items)").fetchall()
+        assert any(row["from"] == "model_id" and row["table"] == "furniture_models" for row in refs)
+        assert db.execute("PRAGMA foreign_key_check").fetchall() == []
     with browser() as upgraded:
         upgraded.post("/api/auth/login", json=owner).raise_for_status()
         assert upgraded.get(PLAN).json() == saved == {"revision": 1, "rooms": [layout]}

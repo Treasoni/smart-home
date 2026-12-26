@@ -1,11 +1,11 @@
 import { useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from 'react'
 import { Maximize, Minus, Plus } from 'lucide-react'
 import {
-  area, bounds, clamp, itemSize, furniture, metres, replaceRoom, resize, roomAt, snap, walls, edges,
+  area, bounds, clamp, itemSize, metres, replaceRoom, resize, roomAt, snap, walls, edges,
   moveOpening, offsetRange, openingWidth, openingConflicts, polygonRoom, worldPoints, wallName, collisionPairs, footprint, outline,
   type Item, type Opening, type PlanRoom, type Point, type Wall, type Edge,
 } from './plan'
-import { axes } from './furniture'
+import { axes, preset } from './furniture'
 import { FurnitureSymbol } from './FurnitureSymbol'
 import { labelPoint, twiceArea } from './geometry'
 import { sweepPoints, sweeps } from './swing'
@@ -14,6 +14,7 @@ import { adjustItem, adjustmentText, type Grip, type Adjustment } from './alignm
 type Part = Grip | number | keyof typeof walls | { vertex: number } | { gap: Opening; edge: Edge; index: number; handle?: number }
 type Drag = { start: Point; room?: PlanRoom; part?: Part; origin: Point; dx: number; dy: number }
 type Props = {
+  models: ReadonlyMap<string, { name: string }>
   rooms: PlanRoom[]; preview?: PlanRoom[]; names: Map<string, string>; selected: string; item: number; drawing: string
   snapping: boolean; sketch?: Point[]; addPoint: (p: Point, close: boolean) => void
   wall: Wall; selectedOpening: number; setWall: (wall: Wall, index?: number) => void
@@ -137,7 +138,7 @@ function drawingBounds(rooms: PlanRoom[]) {
   return { x, y, width: right - x, depth: bottom - y }
 }
 
-export default function PlanBoard({ rooms, preview, names, selected, item, drawing, select, change,
+export default function PlanBoard({ rooms, preview, names, models, selected, item, drawing, select, change,
   sketch, addPoint, wall, setWall, selectedOpening, snapping }: Props) {
   const [feedback, setFeedback] = useState<{ room: PlanRoom; guides: Adjustment['guides']; text: string }>()
   const [cursor, setCursor] = useState<Point>()
@@ -341,7 +342,7 @@ export default function PlanBoard({ rooms, preview, names, selected, item, drawi
               data-item={it.kind} stroke={conflicts.has(i) ? 'var(--red)' : active && i === item ? 'var(--action)' : '#766550'}
               style={{ strokeWidth: (active && i === item || conflicts.has(i)) ? 2.2 : 1.4 }}
               onPointerDown={e => start(e, room, i)}>
-              <title>{furniture[it.kind].label}</title><FurnitureSymbol item={it} />
+              <title>{models.get(it.model_id ?? '')?.name ?? preset(it).label}</title><FurnitureSymbol item={it} />
             </g>)}
           {big && <g pointerEvents="none" textAnchor="middle" transform={`translate(${label.x} ${label.y}) scale(${unit})`}>
             <text className="fp-label" y={room.items.length ? 5 : -3}>

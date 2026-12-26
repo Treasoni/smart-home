@@ -1,7 +1,7 @@
 import { request } from './http'
 import { blocksSweep, cutsSweep, openingWidth, openingHeight, sillHeight, sweeps, sweepsOverlap, type Sector } from './swing'
 import { twiceArea, contourError, polygonsOverlap } from './geometry'
-import { furniture, collide, fits, footprint, itemError, type Material } from './furniture'
+import { furniture, preset, collide, fits, footprint, itemError, type Material } from './furniture'
 export { furniture, itemSize, collide, fits, footprint } from './furniture'
 export { openingWidth } from './swing'
 
@@ -10,7 +10,7 @@ export type ItemKind = keyof typeof furniture
 export type Wall = keyof typeof walls | number
 export type Point = { x: number; y: number }
 export type Item = Point & {
-  kind: ItemKind; rotation: number; binding_id: string | null
+  kind: ItemKind | 'custom'; rotation: number; binding_id: string | null; model_id?: string
   width?: number; depth?: number; height?: number
   material?: Material; color?: string
 }
@@ -132,7 +132,7 @@ function peerConflict(room: PlanRoom, sector: Sector, outward: boolean, peers: R
     if (outward && near(leaf, peer.room)) {
       if (peer.parts.some(e => cutsSweep(leaf, e.a, e.b))) return '外开门会碰到相邻房间的墙体'
       for (const it of peer.room.items) {
-        if (blocksSweep(leaf, it)) return '外开门会碰到相邻房间的' + furniture[it.kind].label
+        if (blocksSweep(leaf, it)) return '外开门会碰到相邻房间的' + preset(it).label
       }
     }
     // Two exterior leaves can meet between rooms, outside both footprints.
@@ -162,7 +162,7 @@ function* checkOpening(room: PlanRoom, parts: Edge[], existing: ReturnType<typeo
     }
     for (const [i, item] of room.items.entries()) {
       if (blocksSweep(sector, item)) {
-        yield { opening: index, item: i, message: '门扇开启时会碰到' + furniture[item.kind].label + '，请移开家具或调整门' }
+        yield { opening: index, item: i, message: '门扇开启时会碰到' + preset(item).label + '，请移开家具或调整门' }
       }
     }
     for (const other of existing) {
@@ -360,7 +360,7 @@ export function validate(rooms: PlanRoom[], previous: PlanRoom[] = []) {
     for (const [i, j] of collisionPairs(room)) {
       const a = room.items[i], b = room.items[j]
       if (!prior?.items.includes(a) || !prior.items.includes(b)) {
-        return '家具重叠：' + furniture[a.kind].label + '与' + furniture[b.kind].label + '占用了同一位置'
+        return '家具重叠：' + preset(a).label + '与' + preset(b).label + '占用了同一位置'
       }
     }
   }
