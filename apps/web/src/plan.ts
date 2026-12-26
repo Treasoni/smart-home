@@ -1,7 +1,7 @@
 import { request } from './http'
 import { blocksSweep, cutsSweep, openingWidth, openingHeight, sillHeight, sweeps, sweepsOverlap, type Sector } from './swing'
 import { twiceArea, contourError, polygonsOverlap } from './geometry'
-import { furniture, collide, fits, footprint, itemError } from './furniture'
+import { furniture, collide, fits, footprint, itemError, type Material } from './furniture'
 export { furniture, itemSize, collide, fits, footprint } from './furniture'
 export { openingWidth } from './swing'
 
@@ -12,6 +12,7 @@ export type Point = { x: number; y: number }
 export type Item = Point & {
   kind: ItemKind; rotation: number; binding_id: string | null
   width?: number; depth?: number; height?: number
+  material?: Material; color?: string
 }
 export type Opening = {
   wall: Wall; kind: 'door' | 'window'; offset?: number; width?: number; height?: number; sill?: number

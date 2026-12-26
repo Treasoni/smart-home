@@ -2,9 +2,9 @@ import { useEffect, useRef } from 'react'
 import { Minus, Plus, Scan } from 'lucide-react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
-import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { SVGRenderer } from 'three/addons/renderers/SVGRenderer.js'
-import { edges, furniture, itemSize, outline, type Edge, type Item, type Opening, type PlanRoom } from './plan'
+import { createFurnitureModels } from './FurnitureModels'
+import { edges, itemSize, outline, type Edge, type Item, type Opening, type PlanRoom } from './plan'
 import { openingHeight, openingWidth, sillHeight, sweepPoints, sweeps, type Sector } from './swing'
 
 type Props = {
@@ -13,7 +13,7 @@ type Props = {
   selectedOpening?: number
   selectedItem?: number
   lit: string[]
-  onLamp?: (roomId: string, index: number) => void
+  onItem?: (roomId: string, index: number) => void
 }
 
 // Tile in world units, so resizing the room never stretches the oak boards.
@@ -99,9 +99,7 @@ function wallSections(boundary: Perimeter, edge: Edge, plan: Perimeter[]) {
 // Share geometry and materials over the entire lifetime of the editor, including drags.
 function createModel(webgl: boolean) {
   const cube = new THREE.BoxGeometry()
-  const cushion = webgl ? new RoundedBoxGeometry(1, 1, 1, 2, .15) : cube
-  const rod = new THREE.CylinderGeometry(.5, .5, 1, webgl ? 24 : 8)
-  const shade = new THREE.CylinderGeometry(.33, .5, 1, webgl ? 32 : 8)
+  const models = createFurnitureModels(webgl)
   const arc = new THREE.RingGeometry(.977, 1, 24, 1, 0, Math.PI / 2)
   const accent = 0xb36237
   const arcMaterial = new THREE.MeshBasicMaterial({ color: accent, side: THREE.DoubleSide })
@@ -120,8 +118,8 @@ function createModel(webgl: boolean) {
   const root = new THREE.Group()
   const bounds = new THREE.Box3()
   const sides: { wall: THREE.Group; cut?: THREE.Group; dx: number; dz: number }[] = []
-  const svgStacks: { group: THREE.Group; center: THREE.Vector3; back: THREE.Object3D[] }[] = []
-  const lamps = new Map<THREE.Object3D, { id: string; index: number }>()
+  const svgStacks: { group: THREE.Group; center: THREE.Vector3 }[] = []
+  const pickable = new Map<THREE.Object3D, { id: string; index: number }>()
   const generated: THREE.BufferGeometry[] = []
 
   function part(parent: THREE.Group, color: number | THREE.MeshLambertMaterial, x: number, y: number, z: number,
@@ -136,56 +134,22 @@ function createModel(webgl: boolean) {
   }
 
   function furnish(parent: THREE.Group, item: Item, isOn: boolean, active: boolean) {
-    const { width, depth, height } = itemSize(item)
-    const base = furniture[item.kind]
-    const group = new THREE.Group()
+    const group = models.build(item, isOn)
     group.position.set(item.x, 0, item.y)
-    // Models sit on the floor, centred at their local origin. Scale the local
-    // axes before yaw so the rotated footprint stays aligned with the plan.
-    group.scale.set(width / base.width, height / base.height, depth / base.depth)
     group.rotation.y = -item.rotation * Math.PI / 180
     parent.add(group)
     if (active) {
+      const { width, depth } = itemSize(item)
       const line = new THREE.Line(footprint, copper)
       const padding = Math.min(6, width / 10, depth / 10)
       line.position.set(item.x, .5, item.y)
       line.rotation.y = group.rotation.y
       line.scale.set(width + padding, 1, depth + padding)
       line.renderOrder = -1
-      line.raycast = () => {} // A floor marker must never toggle a lamp.
+      line.raycast = () => {} // Keep selection outlines out of hit testing.
       parent.add(line)
     }
-    const walnut = 0x84573d
-    const back: THREE.Object3D[] = []
-    if (item.kind === 'sofa') {
-      part(group, walnut, 0, 9, 0, 182, 18, 72)
-      part(group, 0x74877d, 0, 25, 0, 200, 23, 85, cushion)
-      for (const k of [-1, 1]) {
-        part(group, 0x85998d, k * 92, 44, 0, 16, 42, 85, cushion)
-        back.push(part(group, 0x899e91, k * 42, 59.5, -31.5, 83, 51, 22, cushion))
-        part(group, 0x99ac9e, k * 42, 43, 10, 83, 18, 65, cushion)
-        const pillow = part(group, k > 0 ? 0xce8054 : 0xf5e4cb, k * 61, 62, -4, 38, 36, 13, cushion)
-        pillow.rotation.set(-.28, -.25 * k, .16 * k)
-      }
-    } else if (item.kind === 'bed') {
-      part(group, walnut, 0, 16, 0, 158, 32, 198)
-      back.push(part(group, 0xb68a67, 0, 54, -95, 160, 104, 10, cushion))
-      part(group, 0xfff6e7, 0, 43, 5, 158, 27, 188, cushion)
-      part(group, 0xadbbc2, 0, 57, 35, 160, 18, 130, cushion)
-      part(group, 0x788e98, 0, 66, 65, 160, 5, 32, cushion)
-      for (const k of [-1, 1]) part(group, 0xfffaf0, 38 * k, 65, -64, 70, 16, 38, cushion)
-    } else if (item.kind === 'table') {
-      for (const i of [-1, 1]) for (const j of [-1, 1]) {
-        part(group, walnut, i * 51, 36, j * 29, 7, 72, 7, rod)
-      }
-      part(group, 0xb37a4e, 0, 74, 0, 120, 6, 75, cushion)
-    } else {
-      part(group, 0x634e3d, 0, 2, 0, 33, 4, 33, rod)
-      part(group, 0xa47b49, 0, 74, 0, 3, 146, 3, rod)
-      const cover = part(group, isOn ? 0xffc353 : 0xf7e7ca, 0, 147, 0, 40, 36, 40, shade)
-      if (isOn) cover.material.emissive.set(0xffba50)
-    }
-    if (!webgl) svgStacks.push({ group, center: group.position.clone().add(parent.position), back })
+    if (!webgl) svgStacks.push({ group, center: group.position.clone().add(parent.position) })
     return group
   }
 
@@ -353,7 +317,7 @@ function createModel(webgl: boolean) {
     root.clear()
     for (const geometry of generated) geometry.dispose()
     generated.length = sides.length = svgStacks.length = 0
-    lamps.clear()
+    pickable.clear()
   }
 
   function update({ rooms, selected, selectedOpening, selectedItem, lit }: Props) {
@@ -391,26 +355,17 @@ function createModel(webgl: boolean) {
       room.items.forEach((item, index) => {
         const active = selected === room_id && selectedItem === index
         const object = furnish(group, item, !!item.binding_id && lit.includes(item.binding_id), active)
-        if (item.kind === 'lamp') lamps.set(object, { id: room_id, index })
+        pickable.set(object, { id: room_id, index })
       })
     }
+    models.prune()
     root.position.copy(bounds.getCenter(new THREE.Vector3())).negate()
     return bounds.getSize(new THREE.Vector3())
   }
 
   function cutaway(eye: THREE.Vector3) {
-    // SVG has no depth buffer. Draw each piece from base to top, putting
-    // headboards and backrests last when the camera looks from behind.
     svgStacks.sort((a, b) => a.center.dot(eye) - b.center.dot(eye))
-    svgStacks.forEach(({ group, back }, i) => {
-      const parts = group.children
-      const order = (j: number) => (i + j / (parts.length + 1)) / svgStacks.length
-      parts.forEach((part, j) => { part.renderOrder = order(j) })
-      const yaw = group.rotation.y
-      if (Math.sin(yaw) * eye.x + Math.cos(yaw) * eye.z < 0) {
-        for (const panel of back) panel.renderOrder = order(parts.length)
-      }
-    })
+    svgStacks.forEach(({ group }, i) => models.orderSVG(group, eye, i / svgStacks.length, (i + 1) / svgStacks.length))
     for (const { wall, cut, dx, dz } of sides) {
       const near = dx * eye.x + dz * eye.z > 0
       if (cut) cut.visible = near
@@ -424,14 +379,15 @@ function createModel(webgl: boolean) {
 
   function dispose() {
     clear()
+    models.dispose()
     for (const resource of new Set([
-      cube, cushion, rod, shade, arc, arcMaterial, footprint, copper, glazing, floor, ...colors.values(),
+      cube, arc, arcMaterial, footprint, copper, glazing, floor, ...colors.values(),
     ])) {
       resource.dispose()
     }
     oak?.dispose()
   }
-  return { root, lamps, update, cutaway, dispose }
+  return { root, pickable, update, cutaway, dispose }
 }
 
 function makeRenderer() {
@@ -526,27 +482,27 @@ function createView(host: HTMLDivElement) {
   element.addEventListener('webglcontextrestored', invalidate)
 
   let start: THREE.Vector2 | undefined
-  let onLamp: Props['onLamp']
+  let onItem: Props['onItem']
   function down(e: PointerEvent) {
     start = e.isPrimary && e.button === 0 ? new THREE.Vector2(e.clientX, e.clientY) : undefined
   }
   function up(e: PointerEvent) {
-    if (!onLamp || !start || start.distanceTo(new THREE.Vector2(e.clientX, e.clientY)) > 4) return
+    if (!e.isPrimary || !onItem || !start || start.distanceTo(new THREE.Vector2(e.clientX, e.clientY)) > 4) return
     const rect = host.getBoundingClientRect()
     const ray = new THREE.Raycaster()
     ray.setFromCamera(new THREE.Vector2((e.clientX - rect.left) * 2 / rect.width - 1,
       1 - (e.clientY - rect.top) * 2 / rect.height), camera)
     // Raycaster also returns hidden meshes behind the cutaway.
     const hit = ray.intersectObject(model.root).find(h => h.object.parent?.visible)
-    const lamp = hit?.object.parent && model.lamps.get(hit.object.parent)
-    if (lamp) onLamp(lamp.id, lamp.index)
+    const target = hit?.object.parent && model.pickable.get(hit.object.parent)
+    if (target) onItem(target.id, target.index)
   }
   host.addEventListener('pointerdown', down)
   host.addEventListener('pointerup', up)
 
   return {
     update(props: Props) {
-      onLamp = props.onLamp
+      onItem = props.onItem
       const key = JSON.stringify([props.rooms, props.selected, props.selectedOpening, props.selectedItem, props.lit])
       if (key === lastKey) return
       lastKey = key

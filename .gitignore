@@ -68,6 +68,11 @@
 !/apps/web/src/geometry.ts
 !/apps/web/src/swing.ts
 !/apps/web/src/furniture.ts
+!/apps/web/src/FurnitureModels.ts
+!/apps/web/src/FurnitureSymbol.tsx
+!/apps/web/src/ModelLibrary.tsx
+!/apps/web/src/modelThumbnails.ts
+!/apps/web/src/model-library.css
 !/apps/web/src/alignment.ts
 !/apps/web/src/FloorPlan.tsx
 !/apps/web/src/PlanBoard.tsx
@@ -77,6 +82,7 @@
 !/apps/web/e2e/spatial.spec.ts
 !/apps/web/e2e/spatial-openings.spec.ts
 !/apps/web/e2e/spatial-furniture.spec.ts
+!/apps/web/e2e/spatial-library.spec.ts
 !/apps/web/src/theme.css
 !/apps/web/src/Design.tsx
 !/apps/web/src/inventory.css

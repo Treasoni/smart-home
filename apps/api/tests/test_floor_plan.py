@@ -57,13 +57,19 @@ def test_round_trip_restart_and_room_lifecycle(browser, owner):
         assert len(restarted.get(ROOMS).json()) == 2
 
 
-def test_member_with_room_control_cannot_read_or_save_layout(client, browser, rooms):
+def test_member_with_room_control_cannot_read_or_save_layout(client, browser, rooms, database):
     data = {"username": "家人", "password": secrets.token_urlsafe(16)}
     user = client.post("/api/users", json=data).json()
     client.patch(f"/api/users/{user['id']}/room-permissions", json={
         "changes": [{"room_id": rooms[0], "previous": "none", "access": "control"}],
     }).raise_for_status()
-    saved = client.put(PLAN, json={"revision": 0, "rooms": [room(rooms[1])]}).json()
+    with connect(database) as db:
+        db.execute("""INSERT INTO room_bindings (id, kind, target_id, name, room_id)
+                      VALUES ('desk', 'entity', 'desk', '台灯', ?)""", (rooms[1],))
+    light = {**LAMP, "material": "metal", "color": "#AAbb66", "binding_id": "desk"}
+    layout = {**room(rooms[1]), "items": [light]}
+    saved = client.put(PLAN, json={"revision": 0, "rooms": [layout]}).json()
+    assert saved["rooms"] == [layout]
     assert client.get(PLAN).headers["cache-control"] == "no-store"
     guest = browser()
     for status in (401, 403):
@@ -71,7 +77,14 @@ def test_member_with_room_control_cannot_read_or_save_layout(client, browser, ro
             guest.post("/api/auth/login", json=data).raise_for_status()
         for response in (guest.get(PLAN), guest.put(PLAN, json={"revision": 1, "rooms": []})):
             assert response.status_code == status
-            assert rooms[1] not in response.text
+            assert rooms[1] not in response.text and light["color"] not in response.text
+    command = {"entity_id": "light.desk", "state": "on"}
+    control = f"{ROOMS}/{rooms[1]}/devices/desk/control"
+    assert guest.post(control, json=command).status_code == 404
+    client.patch(f"/api/users/{user['id']}/room-permissions", json={
+        "changes": [{"room_id": rooms[1], "previous": "none", "access": "view"}],
+    }).raise_for_status()
+    assert guest.post(control, json=command).status_code == 403
     assert client.get(PLAN).json() == saved
 
 
@@ -122,7 +135,7 @@ def test_lamp_reference_follows_binding_lifecycle(client, rooms, monkeypatch, ac
     client.put("/api/ha", json=config).raise_for_status()
     change = dict(kind="entity", target_id="desk", room_id=rooms[0], previous_id=None, config_version=1)
     binding, = client.put("/api/bindings", json=change).json()
-    lamp = {**LAMP, "binding_id": binding["id"]}
+    lamp = {**LAMP, "binding_id": binding["id"], "material": "metal", "color": "#B8b0Ef"}
     layout = {**room(rooms[0]), "items": [lamp]}
 
     def save(**overrides):
@@ -130,7 +143,8 @@ def test_lamp_reference_follows_binding_lifecycle(client, rooms, monkeypatch, ac
 
     assert save(room_id=rooms[1]).status_code == 409
     assert save(items=[lamp, {**lamp, "x": 60}]).status_code == 422
-    assert save(items=[{**lamp, "kind": "table", "x": 90, "y": 90}]).status_code == 422
+    for kind in ("table", "chair", "nightstand", "wardrobe"):
+        assert save(items=[{**lamp, "kind": kind, "x": 90, "y": 90}]).status_code == 422
     assert save().json() == {"revision": 1, "rooms": [layout]}
     assert client.get("/api/bindings?config_version=1").json() == [binding]
     assert client.get(PLAN).json()["rooms"] == [layout]
@@ -142,7 +156,7 @@ def test_lamp_reference_follows_binding_lifecycle(client, rooms, monkeypatch, ac
     else:
         change.update(previous_id=binding["id"], room_id=rooms[1] if action == "move" else None)
         client.put("/api/bindings", json=change).raise_for_status()
-    expected = [] if action == "delete_room" else [{**layout, "items": [LAMP]}]
+    expected = [] if action == "delete_room" else [{**layout, "items": [{**lamp, "binding_id": None}]}]
     assert client.get(PLAN).json() == {"revision": 2, "rooms": expected}
     assert client.put(PLAN, json={"revision": 1, "rooms": []}).status_code == 409
     control.assert_not_awaited()
@@ -502,7 +516,8 @@ def test_maximum_room_and_double_door_counts(client):
     assert result.json() == {"revision": 1, "rooms": layouts}
 
 
-def test_upgrade_preserves_legacy_dimensions_binding_and_revision(browser, owner, database):
+@pytest.mark.parametrize("has_dimensions", [False, True])
+def test_upgrade_preserves_legacy_dimensions_binding_and_revision(browser, owner, database, has_dimensions):
     with browser() as client:
         client.post("/api/auth/setup", json=owner).raise_for_status()
         room_id = client.post(ROOMS, json={"name": "书房"}).json()["id"]
@@ -511,18 +526,24 @@ def test_upgrade_preserves_legacy_dimensions_binding_and_revision(browser, owner
                           VALUES ('legacy', 'entity', 'desk', '台灯', ?)""", (room_id,))
         layout = room(room_id)
         layout["items"][1] = {**LAMP, "binding_id": "legacy"}
+        if has_dimensions:
+            layout["items"][1].update(width=19, depth=23, height=191, rotation=37)
         saved = client.put(PLAN, json={"revision": 0, "rooms": [layout]}).json()
 
     # Simulate the previous schema on the isolated test database with both rows in place.
     with connect(database) as db:
-        for column in ("width", "depth", "height"):
+        missing = ["material", "color"]
+        if not has_dimensions:
+            missing.extend(["width", "depth", "height"])
+        for column in missing:
             db.execute(f"ALTER TABLE floor_items DROP COLUMN {column}")
     with ThreadPoolExecutor(2) as pool:
         list(pool.map(initialize, [database, database]))
     with browser() as upgraded:
         upgraded.post("/api/auth/login", json=owner).raise_for_status()
         assert upgraded.get(PLAN).json() == saved == {"revision": 1, "rooms": [layout]}
-        light = {**layout["items"][1], "x": 285, "y": 100, "rotation": 37, "width": 39, "depth": 65, "height": 280}
+        light = {**layout["items"][1], "x": 285, "y": 100, "rotation": 37, "width": 39,
+                 "depth": 65, "height": 280, "material": "matte", "color": "#DA38aF"}
         layout["items"][1] = light
         updated = upgraded.put(PLAN, json={"revision": 1, "rooms": [layout]})
         assert updated.json() == {"revision": 2, "rooms": [layout]}
@@ -611,3 +632,63 @@ def test_outward_door_uses_neighbour_rotated_edges_not_bounding_box(client, room
         assert response.status_code == expected
         if expected == 422:
             assert "门扇开启时与家具相撞" in response.json()["detail"]
+
+
+def test_model_library_and_independent_appearance_overrides(client, rooms):
+    kinds = (
+        "sofa", "bed", "table", "lamp", "armchair", "ottoman", "bench", "chair",
+        "coffee_table", "desk", "nightstand", "dresser", "wardrobe", "bookcase", "tv_console", "single_bed",
+    )
+    materials = ("fabric", "leather", "wood", "metal", "stone", "matte")
+    items = []
+    for i, kind in enumerate(kinds):
+        item = {"kind": kind, "x": 150 + 300 * (i % 4), "y": 150 + 300 * (i // 4),
+                "rotation": i * 21, "binding_id": None}
+        # Each row includes default, material only, colour only and both.
+        if i % 2:
+            item["material"] = materials[(i // 2) % len(materials)]
+        if i % 4 >= 2:
+            item["color"] = "#aB900F"
+        items.append(item)
+    layout = {**room(rooms[0]), "width": 1200, "depth": 1200, "openings": [], "items": items}
+    saved = client.put(PLAN, json={"revision": 0, "rooms": [layout]})
+    assert saved.json() == client.get(PLAN).json() == {"revision": 1, "rooms": [layout]}
+    for item in items:
+        item.pop("material", None)
+        item.pop("color", None)
+    reset = client.put(PLAN, json={"revision": 1, "rooms": [layout]})
+    assert reset.json() == client.get(PLAN).json() == {"revision": 2, "rooms": [layout]}
+
+
+def test_invalid_model_or_appearance_rejected_atomically(client, rooms):
+    desk = {**LAMP, "kind": "desk", "x": 100, "y": 90, "material": "wood", "color": "#000000"}
+    layout = {**room(rooms[0]), "openings": [], "items": [desk]}
+    saved = client.put(PLAN, json={"revision": 0, "rooms": [layout]}).json()
+    assert saved == {"revision": 1, "rooms": [layout]}
+    for change in (
+        {"kind": "custom"}, {"kind": "Armchair"}, {"texture": "wall.png"},
+        {"material": "plastic"}, {"material": "Wood"}, {"material": ""}, {"material": True},
+        {"material": None}, {"color": None}, {"color": 123456}, {"color": ["#abcdef"]},
+        {"color": "#aaa"}, {"color": "#11223344"}, {"color": "abcdef"}, {"color": "#12x345"},
+        {"color": " #aabbcc"}, {"color": "#ffffff\n"}, {"color": "rgb(10,20,30)"}, {"color": "url(abc)"},
+    ):
+        invalid = {**layout, "items": [{**desk, **change}]}
+        data = {"revision": 1, "rooms": [room(rooms[1], 400), invalid]}
+        assert client.put(PLAN, json=data).status_code == 422, change
+    assert client.get(PLAN).json() == saved
+
+
+def test_new_models_use_rotated_default_dimensions_even_with_materials(client, rooms):
+    # The 160 × 60 cm wardrobe rotated 90° touches the west wall at x=30.
+    wardrobe = {**LAMP, "kind": "wardrobe", "x": 30, "y": 80, "rotation": 90, "material": "metal"}
+    bed = {**LAMP, "kind": "single_bed", "x": 110, "y": 100, "color": "#ffffff"}
+    layout = {**room(rooms[0]), "height": 220, "openings": [], "items": [wardrobe, bed]}
+    saved = client.put(PLAN, json={"revision": 0, "rooms": [layout]}).json()
+    assert saved == {"revision": 1, "rooms": [layout]}
+    for pair in (
+        [{**wardrobe, "x": 29}, bed], [wardrobe, {**bed, "x": 109}],
+        [wardrobe, {**bed, "height": 221}], [{**wardrobe, "depth": 61}, bed],
+    ):
+        invalid = {**layout, "items": pair}
+        assert client.put(PLAN, json={"revision": 1, "rooms": [invalid]}).status_code == 422
+    assert client.get(PLAN).json() == saved

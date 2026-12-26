@@ -1,6 +1,6 @@
 import { Component, lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode, type RefObject } from 'react'
 import {
-  BedDouble, Box, Check, DoorOpen, Grid2X2, LampFloor, PanelsTopLeft, PenTool, Plus,
+  Armchair, BedDouble, Box, Boxes, Check, DoorOpen, Grid2X2, LampFloor, PanelsTopLeft, PenTool, Plus,
   Magnet, Redo2, RotateCw, Save, Sofa, SquareDashed, Table2, Trash2, Undo2, X, Pentagon, GitCommitHorizontal, SlidersHorizontal,
 } from 'lucide-react'
 import { flushSync } from 'react-dom'
@@ -15,6 +15,7 @@ import { contourError } from './geometry'
 import { openingHeight, openingWidth, sillHeight } from './swing'
 import PlanBoard from './PlanBoard'
 import PlanLights from './PlanLights'
+import { FinishFields, ModelLibrary } from './ModelLibrary'
 import './floor-plan.css'
 
 const Preview = lazy(() => import('./PlanPreview'))
@@ -56,16 +57,20 @@ function Dimension({ label, value, update, invalid }: {
   </span></label>
 }
 
-function FurnitureFields({ room, picked, edit, invalid, remove }: {
-  room: PlanRoom; picked: Item; edit: (next: Item) => void; invalid: (message: string) => void; remove: () => void
+function FurnitureFields({ room, picked, edit, invalid, remove, replace }: {
+  room: PlanRoom; picked: Item; edit: (next: Item, merge?: boolean) => void
+  invalid: (message: string) => void; remove: () => void; replace: () => void
 }) {
   const [angle, setAngle] = useState<string>()
   const { width, depth, height, ...original } = picked
   const size = itemSize(picked)
-  const Icon = icons[picked.kind]
+  const Icon = Object.hasOwn(icons, picked.kind) ? icons[picked.kind as keyof typeof icons] :
+    { 座椅: Armchair, 床具: BedDouble, 桌几: Table2, 收纳: Box, 灯具: LampFloor }[furniture[picked.kind].category]
   return <div className="fp-picked" role="group" aria-label="家具属性">
     <div className="fp-item-title">
       <strong><Icon size={18} />{furniture[picked.kind].label}</strong>
+      <button className="fp-replace" disabled={!!picked.binding_id} title={picked.binding_id ? '请先解除灯具关联' : '从模型库选择新款式'}
+        onClick={replace}>更换模型</button>
       <button disabled={width == null && depth == null && height == null}
         onClick={() => edit(original)}>恢复默认尺寸</button>
       <button className="fp-remove" onClick={remove}><Trash2 />移除家具</button>
@@ -96,6 +101,7 @@ function FurnitureFields({ room, picked, edit, invalid, remove }: {
       onClick={() => edit(contain(room, { ...picked, rotation: (picked.rotation + 90) % 360 }))}>
       <RotateCw />+90°
     </button>
+    <FinishFields item={picked} edit={edit} invalid={invalid} />
   </div>
 }
 
@@ -161,6 +167,7 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
   const [preview, setPreview] = useState<PlanRoom[]>()
   const [selected, setSelected] = useState('')
   const [item, setItem] = useState(-1)
+  const [library, setLibrary] = useState<'add' | 'replace'>()
   const [snapping, setSnapping] = useState(true)
   const [chosenWall, chooseWall] = useState<Wall>('north')
   const [chosenOpening, chooseOpening] = useState(-1)
@@ -264,7 +271,15 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
     } finally { setBusy(false) }
   }
 
-  function change(next?: PlanRoom[], end = false) {
+  function record(next: PlanRoom[], merge = false) {
+    // Dragging through the native colour picker should undo in one step.
+    const keep = merge && step > 0 && current !== saved?.rooms ? step : step + 1
+    const states = [...history.slice(Math.max(0, keep - 49), keep), next]
+    setHistory(states)
+    setStep(states.length - 1)
+  }
+
+  function change(next?: PlanRoom[], end = false, merge = false) {
     setDragError('')
     if (!next) { setPreview(undefined); return false }
     const issue = validate(next, current)
@@ -272,9 +287,7 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
     else if (issue) setDragError(issue)
     setPreview(!end && !issue ? next : undefined)
     if (!end || issue) return !issue
-    const states = [...history.slice(Math.max(0, step - 48), step + 1), next]
-    setHistory(states)
-    setStep(states.length - 1)
+    record(next, merge)
     if (drawing) select(drawing)
     return true
   }
@@ -283,7 +296,7 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
     setStep(step + offset)
     const next = history[step + offset]
     const room = next.find(r => r.room_id === selected)
-    const same = room && picked && room.items.length === active.items.length && room.items[item]?.kind === picked.kind
+    const same = room && picked && room.items.length === active.items.length
     select(room?.room_id ?? next[0]?.room_id ?? '', same ? item : -1)
   }
 
@@ -364,16 +377,33 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
     if (update(next)) setWall(split ? wall + 1 : (wall + vertices.length - 1) % vertices.length)
   }
 
-  function add(kind: ItemKind) {
-    const x = kind === 'lamp' ? active.width - 45 : Math.round(active.width / 2)
-    const y = { sofa: 65, bed: 110, table: Math.round(active.depth * .65), lamp: 50 }[kind]
-    const next = placeItem(active, { x, y, rotation: 0, kind, binding_id: null }, current)
-    if (!next) return setError('没有找到能放下' + furniture[kind].label + '的空位，请调整布局')
-    if (update({ ...active, items: [...active.items, next] })) setItem(active.items.length)
+  function chooseModel(kind: ItemKind) {
+    let updated: Item[]
+    if (library === 'replace') {
+      if (!picked || picked.binding_id) return '请先解除灯具关联'
+      const { x, y, rotation, color, material } = picked
+      const replacement = { x, y, rotation, color, material, kind, binding_id: null }
+      updated = active.items.map((it, i) => i === item ? replacement : it)
+    } else {
+      if (active.items.length >= 32) return '每个房间最多放置 32 件家具'
+      const base = furniture[kind]
+      const x = kind === 'lamp' ? active.width - 45 : Math.round(active.width / 2)
+      const y = kind === 'lamp' ? 50 : kind === 'sofa' ? 65 : kind === 'table' ? Math.round(active.depth * .65) :
+        base.category === '床具' || base.category === '收纳' ? Math.ceil(base.depth / 2) + 10 : Math.round(active.depth / 2)
+      const next = placeItem(active, { x, y, rotation: 0, kind, binding_id: null }, current)
+      if (!next) return '没有找到能放下' + base.label + '的空位，请调整布局'
+      updated = [...active.items, next]
+    }
+    const next = replaceRoom(current, { ...active, items: updated })
+    const issue = validate(next, current)
+    if (issue) return issue
+    record(next)
+    select(active.room_id, library === 'replace' ? item : active.items.length)
+    return ''
   }
 
-  function edit(next: Item) {
-    update({ ...active, items: active.items.map((v, i) => i === item ? next : v) })
+  function edit(next: Item, merge = false) {
+    change(replaceRoom(current, { ...active, items: active.items.map((v, i) => i === item ? next : v) }), true, merge)
   }
 
   if (!saved) return <main className="container fp">
@@ -428,7 +458,11 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
             <button className="fp-create" onClick={create}><Plus size={17} />新建房间</button>
           </>}
       </div>
-      <div className="fp-views">
+      <div className="fp-views" onPointerDownCapture={() => {
+        // Commit a colour or measurement before selection or a drag reads the item.
+        const input = document.activeElement
+        if (input instanceof HTMLInputElement && input.closest('.fp-dims, .fp-color-entry')) flushSync(() => input.blur())
+      }}>
         <section>
           <div className="fp-bar"><h2><Grid2X2 />2D 平面图</h2>
             {!empty && !drawing && <button className="fp-snap" aria-pressed={snapping} aria-label="吸附对齐"
@@ -438,11 +472,7 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
             <span>{sketch ? '点击加点 · 拖动平移' : drawing ? '拖动绘制' : empty ? '按实际尺寸绘制' :
               picked ? '拉角调尺寸 · 拖圆柄旋转' : active.vertices ? '拖动顶点 · 点墙选中' : '拖动圆点调整墙体'}</span>
           </div>
-          <div className="fp-view" onPointerDownCapture={() => {
-            // Commit a focused measurement before the board reads its drag snapshot.
-            const input = document.activeElement
-            if (input instanceof HTMLInputElement && input.closest('.fp-dims')) flushSync(() => input.blur())
-          }}>
+          <div className="fp-view">
             <PlanBoard rooms={current} preview={preview} names={names} selected={active?.room_id ?? ''}
               item={item} snapping={snapping} drawing={drawing} select={select} change={change}
               sketch={sketch} addPoint={addPoint} wall={wall} setWall={setWall} selectedOpening={custom ? -1 : gapIndex} />
@@ -459,7 +489,7 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
         <section>
           <div className="fp-bar"><h2><Box />3D 实时预览</h2>
             <span>{draft && model === draft ? '草稿 · ' + area(draft.at(-1)!) + ' m²' :
-              drawing && !model.length ? '等待绘制' : empty ? '示例 · 4 × 3 m' : '随平面图更新'}</span>
+              drawing && !model.length ? '等待绘制' : empty ? '示例 · 4 × 3 m' : !drawing && active?.items.length ? '点选家具可调外观' : '随平面图更新'}</span>
           </div>
           <div className="fp-view">
             {drawing && !model.length ? <div className="fp-empty">
@@ -470,7 +500,7 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
                 <Preview rooms={model.length ? model : sample} selected={drawing || active?.room_id || 'sample'} lit={lit}
                   selectedItem={drawing || empty || !picked ? undefined : item}
                   selectedOpening={drawing || empty || custom || picked ? undefined : gapIndex}
-                  onLamp={empty || drawing ? undefined : select} />
+                  onItem={empty || drawing ? undefined : select} />
               </Suspense>
             </PreviewBoundary>}
           </div>
@@ -503,9 +533,12 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
               </button>)}
           </div>
           <div>
-            {(Object.keys(icons) as ItemKind[]).map(k => {
+            <button className="fp-open-library" onClick={() => setLibrary('add')} aria-label="家具模型库">
+              <Boxes />模型库
+            </button>
+            {(Object.keys(icons) as (keyof typeof icons)[]).map(k => {
               const Icon = icons[k]
-              return <button key={k} onClick={() => add(k)} aria-label={'添加' + furniture[k].label}>
+              return <button key={k} onClick={() => setError(chooseModel(k))} aria-label={'添加' + furniture[k].label}>
                 <Icon />{furniture[k].label}
               </button>
             })}
@@ -515,7 +548,8 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
             {active.items.map((v, i) => <option key={i} value={i}>{i + 1} · {furniture[v.kind].label}</option>)}
           </select>}
         </div>
-        {picked && <FurnitureFields key={active.room_id + ':' + item} room={active} picked={picked}
+        {picked && <FurnitureFields key={active.room_id + ':' + item + picked.kind} room={active} picked={picked}
+          replace={() => setLibrary('replace')}
           edit={edit} invalid={setError} remove={() => {
             if (update({ ...active, items: active.items.filter((_, i) => i !== item) })) setItem(-1)
           }} />}
@@ -558,6 +592,8 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
           </div>}
         </div>
       </section>}
+      {library && active && <ModelLibrary choose={chooseModel} close={() => setLibrary(undefined)}
+        replacing={library === 'replace' ? picked : undefined} />}
       {current.map(r => {
         const lamp = !drawing && active?.room_id === r.room_id && picked?.kind === 'lamp' ? r.items[item] : undefined
         return (lamp || r.items.some(i => i.binding_id)) ? <PlanLights key={r.room_id} room={r}

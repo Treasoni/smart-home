@@ -16,6 +16,10 @@ from .security import authorized
 router = APIRouter(prefix="/api/floor-plan", tags=["floor plan"])
 DEFAULT_DIMENSIONS = {
     "sofa": (200, 85, 85), "bed": (160, 200, 106), "table": (120, 75, 77), "lamp": (40, 40, 165),
+    "armchair": (85, 82, 82), "ottoman": (54, 54, 42), "bench": (120, 40, 45), "chair": (48, 52, 84),
+    "coffee_table": (100, 55, 40), "desk": (140, 65, 75), "nightstand": (50, 40, 52),
+    "dresser": (100, 45, 85), "wardrobe": (160, 60, 210), "bookcase": (90, 35, 180),
+    "tv_console": (180, 42, 50), "single_bed": (100, 200, 96),
 }
 
 
@@ -67,11 +71,18 @@ class Opening(PlanModel):
 
 
 class Item(Point):
-    kind: Literal["sofa", "bed", "table", "lamp"]
+    kind: Literal[
+        "sofa", "bed", "table", "lamp", "armchair", "ottoman", "bench", "chair", "coffee_table",
+        "desk", "nightstand", "dresser", "wardrobe", "bookcase", "tv_console", "single_bed",
+    ]
     rotation: int = Field(ge=0, le=359)
     width: int | None = Field(default=None, ge=10, le=2000, exclude_if=lambda value: value is None)
     depth: int | None = Field(default=None, ge=10, le=2000, exclude_if=lambda value: value is None)
     height: int | None = Field(default=None, ge=10, le=450, exclude_if=lambda value: value is None)
+    material: Literal["fabric", "leather", "wood", "metal", "stone", "matte"] | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+    )
+    color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$", exclude_if=lambda value: value is None)
     binding_id: str | None = Field(default=None, min_length=1, max_length=128)
 
 
@@ -165,8 +176,8 @@ def _validate_sweeps(doors: list[geometry.DoorSweep], layouts: list[_Layout]) ->
 
 
 def _footprint(room: PlanRoom, item: Item) -> geometry.Footprint:
-    if any(getattr(item, key) is None for key in item.model_fields_set & {"width", "depth", "height"}):
-        raise HTTPException(422, "家具尺寸不能留空")
+    if any(getattr(item, key) is None for key in item.model_fields_set - {"binding_id"}):
+        raise HTTPException(422, "家具尺寸和外观参数不能留空")
     width, depth, height = DEFAULT_DIMENSIONS[item.kind]
     if (item.height or height) > room.height:
         raise HTTPException(422, "家具高度不能超过墙高")
@@ -222,6 +233,7 @@ def get_plan(request: Request) -> FloorPlan:
             items[row["room_id"]].append(Item(
                 kind=row["kind"], x=row["x"], y=row["y"], rotation=row["rotation"], binding_id=row["binding_id"],
                 width=row["width"], depth=row["depth"], height=row["height"],
+                material=row["material"], color=row["color"],
             ))
         rooms = [
             PlanRoom(room_id=row["room_id"], items=items[row["room_id"]], **json.loads(row["layout"]))
@@ -244,10 +256,11 @@ def save_plan(request: Request, data: FloorPlan) -> FloorPlan:
                 (room.room_id, position, room.model_dump_json(exclude={"room_id", "items"})),
             )
             db.executemany(
-                """INSERT INTO floor_items (room_id, position, kind, x, y, rotation, binding_id, width, depth, height)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                """INSERT INTO floor_items
+                   (room_id, position, kind, x, y, rotation, binding_id, width, depth, height, material, color)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 [(room.room_id, i, item.kind, item.x, item.y, item.rotation, item.binding_id,
-                  item.width, item.depth, item.height)
+                  item.width, item.depth, item.height, item.material, item.color)
                  for i, item in enumerate(room.items)],
             )
         db.execute("UPDATE floor_plan SET revision = revision + 1 WHERE id = 1")

@@ -235,11 +235,16 @@ def main():
         # the centres are 36 / sqrt(2) cm apart, just over the 25 cm needed.
         fixture = {
             "kind": "lamp", "x": 100, "y": 50, "rotation": 45, "binding_id": binding_id,
-            "width": 50, "depth": 20, "height": 178,
+            "width": 50, "depth": 20, "height": 178, "material": "metal", "color": "#a1B2c3",
         }
         table = {
             "kind": "table", "x": 100, "y": 86, "rotation": 45, "binding_id": None,
-            "width": 84, "depth": 30, "height": 76,
+            "width": 84, "depth": 30, "height": 76, "material": "wood",
+        }
+        chair = {"kind": "chair", "x": 260, "y": 148, "rotation": 0, "binding_id": None, "color": "#D4b399"}
+        bench = {
+            "kind": "bench", "x": 30, "y": 100, "rotation": 90, "binding_id": None,
+            "material": "leather", "color": "#8A6B42",
         }
         # Default-size lamp bases still touch at x=320.
         aligned = {"kind": "lamp", "x": 340, "y": 60, "rotation": 90, "binding_id": None}
@@ -259,7 +264,7 @@ def main():
                 (0, 0), (400, 0), (400, 300), (220, 300), (220, 180), (0, 180),
             )],
             "openings": openings,
-            "items": [fixture, table, aligned, neighbor, tangent],
+            "items": [fixture, table, aligned, neighbor, tangent, chair, bench],
         }
         empty_plan = request("GET", PLAN)
         plan = request("PUT", PLAN, {**empty_plan, "rooms": [layout]})
@@ -280,6 +285,13 @@ def main():
             (replace_item(fixture, height=281), "灯具高度超过墙高"),
             (replace_item(table, width=None), "桌宽显式传空值"),
             (replace_item(table, rotation=360), "旋转角度超出范围"),
+            (replace_item(bench, x=40), "默认尺寸的长凳撞桌"),
+            (replace_item(fixture, kind="chair"), "餐椅占用灯具绑定"),
+            (replace_item(bench, material="plastic"), "材质不在目录内"),
+            (replace_item(table, material=None), "材质显式传空值"),
+            (replace_item(chair, color="#123"), "颜色使用三位简写"),
+            (replace_item(chair, color="#12gg56"), "颜色包含非十六进制字符"),
+            (replace_item(fixture, color=None), "颜色显式传空值"),
             (replace_opening(door, hinge="start"), "换铰链后门扇撞灯"),
             (replace_opening(window, offset=101), "同墙门窗间距不足"),
             (replace_opening(window, sill=106), "窗顶超出墙高"),
@@ -337,7 +349,7 @@ def main():
         check(as_member("POST", "/api/auth/login", reader) == member, "重建后原成员无法登录")
         check(as_member("GET", ROOMS) == [{**expected, "access": "control"}], "成员权限未持久化")
         check(request("GET", binding_path) == bindings, "重建后房间绑定发生变化")
-        check(request("GET", PLAN) == plan, "重建后轮廓、门窗、家具尺寸、角度、位置或灯具绑定发生变化")
+        check(request("GET", PLAN) == plan, "重建后轮廓、门窗、家具型号、外观、尺寸、角度、位置或绑定发生变化")
 
         # Wait for the startup refresh before requesting a manual sync.
         deadline = time.monotonic() + 15
@@ -378,7 +390,12 @@ def main():
         check(request("GET", devices)["devices"] == [], "断开后房间中仍有设备")
         detached = request("GET", PLAN)
         check(detached["rooms"] == [{**layout, **replace_item(fixture, binding_id=None)}]
-              and detached["revision"] > plan["revision"], "断开 HA 后应保留户型并清除灯具绑定")
+              and detached["revision"] > plan["revision"], "断开 HA 后应保留户型和材质颜色并清除灯具绑定")
+        reset_lamp = detached["rooms"][0]["items"][0]
+        del reset_lamp["material"], reset_lamp["color"]
+        restored = request("PUT", PLAN, detached)
+        check(restored["rooms"] == detached["rooms"] and request("GET", PLAN) == restored,
+              "恢复灯具默认外观后不应再返回材质或颜色，其他家具应保持原样")
         check(request("GET", HA) == initial_ha, "断开 HA 后仍保留连接或设备")
         request("POST", f"{HA}/sync", status=409)
     finally:

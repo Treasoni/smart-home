@@ -27,6 +27,11 @@ src/**
 !src/geometry.ts
 !src/swing.ts
 !src/furniture.ts
+!src/FurnitureModels.ts
+!src/FurnitureSymbol.tsx
+!src/ModelLibrary.tsx
+!src/modelThumbnails.ts
+!src/model-library.css
 !src/alignment.ts
 !src/FloorPlan.tsx
 !src/PlanBoard.tsx

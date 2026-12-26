@@ -98,6 +98,8 @@ def initialize(path: Path) -> None:
                 width INTEGER,
                 depth INTEGER,
                 height INTEGER,
+                material TEXT,
+                color TEXT,
                 PRIMARY KEY (room_id, position)
             );
             -- Invalidate open editors even when a change came from the room or HA API.
@@ -114,9 +116,10 @@ def initialize(path: Path) -> None:
                 UPDATE floor_plan SET revision = revision + 1;
             END;
         """)
-        # Keep pre-existing row order, bindings and revision. NULL means the
-        # item uses its original dimensions. The write lock serializes upgrades.
+        # NULL keeps the model defaults. Add only missing overrides and preserve
+        # existing dimensions, bindings, order and revision under the write lock.
         columns = {row["name"] for row in db.execute("PRAGMA table_info(floor_items)")}
-        for name in ("width", "depth", "height"):
+        overrides = {"width": "INTEGER", "depth": "INTEGER", "height": "INTEGER", "material": "TEXT", "color": "TEXT"}
+        for name, affinity in overrides.items():
             if name not in columns:
-                db.execute(f"ALTER TABLE floor_items ADD COLUMN {name} INTEGER")
+                db.execute(f"ALTER TABLE floor_items ADD COLUMN {name} {affinity}")

@@ -5,6 +5,8 @@ import {
   moveOpening, offsetRange, openingWidth, openingConflicts, polygonRoom, worldPoints, wallName, collisionPairs, footprint, outline,
   type Item, type Opening, type PlanRoom, type Point, type Wall, type Edge,
 } from './plan'
+import { axes } from './furniture'
+import { FurnitureSymbol } from './FurnitureSymbol'
 import { labelPoint, twiceArea } from './geometry'
 import { sweepPoints, sweeps } from './swing'
 import { adjustItem, adjustmentText, type Grip, type Adjustment } from './alignment'
@@ -19,38 +21,6 @@ type Props = {
   change: (next?: PlanRoom[], end?: boolean) => boolean
 }
 const pairs = (points: Point[]) => points.map(p => p.x + ',' + p.y).join(' ')
-
-function Symbol2D({ item }: { item: Item }) {
-  const { width, depth } = itemSize(item)
-  const base = furniture[item.kind]
-  return <g transform={`scale(${width / base.width} ${depth / base.depth})`} className="fp-symbol">
-    <Preset item={item} />
-  </g>
-}
-
-function Preset({ item }: { item: Item }) {
-  switch (item.kind) {
-    case 'sofa': return <>
-      <rect x="-100" y="-42.5" width="200" height="85" rx="10" fill="#b4bfad" />
-      {[-82, 1].map(x => <rect key={x} x={x} y="-24" width="81" height="65" rx="7" fill="#d2d9c8" />)}
-      <path d="M-83 31V-24H83V31" fill="none" />
-    </>
-    case 'bed': return <>
-      <rect x="-80" y="-100" width="160" height="200" rx="5" fill="#eee6da" />
-      {[-70, 5].map(x => <rect key={x} x={x} y="-90" width="65" height="39" rx="6" fill="#fff" />)}
-      <rect x="-80" y="-39" width="160" height="139" rx="5" fill="#ccd4dc" />
-      <path d="M-80 -15H80" />
-    </>
-    case 'table': return <>
-      <rect x="-60" y="-37.5" width="120" height="75" rx="11" fill="#d9ad80" />
-      <rect x="-50" y="-27.5" width="100" height="55" rx="6" fill="none" opacity=".5" />
-    </>
-    case 'lamp': return <>
-      <circle r="20" fill={item.binding_id ? '#ffce7a' : '#ffedc1'} />
-      <circle r="8" fill="#fff9e9" />
-    </>
-  }
-}
 
 function ItemHandles({ room, index, unit, grab }: {
   room: PlanRoom; index: number; unit: number; grab: (e: PointerEvent, room: PlanRoom, part: Grip | number) => void
@@ -336,6 +306,9 @@ export default function PlanBoard({ rooms, preview, names, selected, item, drawi
       <rect x={x} y={y} width={width} height={height} fill="url(#fp-grid)" />
       {layers.map(({ room, active, parts, conflicts }) => {
         const { depth: h, room_id: id } = room
+        const picked = active && room.items[item]
+        const handle = picked && axes(picked).v
+        const offset = picked ? itemSize(picked).depth / 2 + unit * 27 : 0
         const label = labelPoint(outline(room), room.items.map(it => ({ ...it, ...footprint(it) })), unit)
         const big = Math.min(label.width, h) > 70 * unit
         const name = names.get(id) ?? '已移除房间'
@@ -368,7 +341,7 @@ export default function PlanBoard({ rooms, preview, names, selected, item, drawi
               data-item={it.kind} stroke={conflicts.has(i) ? 'var(--red)' : active && i === item ? 'var(--action)' : '#766550'}
               style={{ strokeWidth: (active && i === item || conflicts.has(i)) ? 2.2 : 1.4 }}
               onPointerDown={e => start(e, room, i)}>
-              <title>{furniture[it.kind].label}</title><Symbol2D item={it} />
+              <title>{furniture[it.kind].label}</title><FurnitureSymbol item={it} />
             </g>)}
           {big && <g pointerEvents="none" textAnchor="middle" transform={`translate(${label.x} ${label.y}) scale(${unit})`}>
             <text className="fp-label" y={room.items.length ? 5 : -3}>
@@ -377,7 +350,12 @@ export default function PlanBoard({ rooms, preview, names, selected, item, drawi
             {!room.items.length && <text y="17" fontSize="12" fill="var(--muted)">{area(room)} m²</text>}
           </g>}
           {active && parts.map(({ wall: side, a, b, length, nx, ny }, i) => {
-            const midX = (a.x + b.x) / 2, midY = (a.y + b.y) / 2
+            // Keep the selected piece's rotation control off the wall measurement.
+            const midX = (a.x + b.x) / 2 + nx * 20 * unit
+            const midY = (a.y + b.y) / 2 + ny * 20 * unit
+            const crowded = picked && handle &&
+              Math.hypot(midX - picked.x + handle.x * offset, midY - picked.y + handle.y * offset) < 40 * unit
+            const shift = crowded && length > 148 * unit ? 56 * unit / length : 0
             const vertex = typeof side === 'number'
             // Keep the wall handle outside a row of tightly packed openings.
             const occupied = !vertex && room.openings.some(o => o.wall === side)
@@ -388,7 +366,7 @@ export default function PlanBoard({ rooms, preview, names, selected, item, drawi
             const show = vertex ? length > unit * 72 || side === wall : side === 'north' || side === 'west'
             const angle = ((Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI + 450) % 180) - 90
             return <g key={i}>
-              {show && <text transform={`translate(${midX + nx * 20 * unit} ${midY + ny * 20 * unit}) rotate(${angle})`}
+              {show && <text transform={`translate(${midX + (b.x - a.x) * shift} ${midY + (b.y - a.y) * shift}) rotate(${angle})`}
                 fill="var(--accent)" textAnchor="middle" dominantBaseline="middle" fontSize={12 * unit} pointerEvents="none">
                 {vertex && (i + 1) + ' · '}{metres(length)} m
               </text>}
@@ -426,7 +404,7 @@ export default function PlanBoard({ rooms, preview, names, selected, item, drawi
       </g>}
       {blocked && <g transform={`translate(${blocked.room.x + blocked.it.x} ${blocked.room.y + blocked.it.y}) rotate(${blocked.it.rotation})`}
         stroke="var(--red)" opacity=".7" strokeDasharray="5 3" style={{ strokeWidth: 3 }} pointerEvents="none">
-        <Symbol2D item={blocked.it} />
+        <FurnitureSymbol item={blocked.it} />
       </g>}
       {sketch && sketch.length > 0 && <g stroke="var(--accent)" pointerEvents="none" style={{ strokeWidth: 2.5 * unit }}>
         <polyline points={pairs(sketch)} fill={sketch.length >= 3 && twiceArea(sketch) ? 'var(--tint)' : 'none'} fillOpacity=".62" />
