@@ -27,6 +27,15 @@
 !/apps/api/app/jellyfin.py
 !/apps/api/app/providers.py
 !/apps/api/app/resolver.py
+!/apps/api/app/transfer_types.py
+!/apps/api/app/transfers.py
+!/apps/api/app/transfer_115.py
+!/apps/api/app/transfer_quark.py
+!/apps/api/app/transfer_baidu.py
+!/apps/api/tests/test_transfers.py
+!/apps/api/tests/test_transfer_115.py
+!/apps/api/tests/test_transfer_quark.py
+!/apps/api/tests/test_transfer_baidu.py
 !/apps/api/tests/test_jellyfin.py
 !/apps/api/tests/test_providers.py
 !/apps/api/tests/test_resolver.py
@@ -51,6 +60,8 @@
 !/apps/web/src/entry.ts
 !/apps/web/src/Cinema.tsx
 !/apps/web/src/Playback.tsx
+!/apps/web/src/DriveTransfer.tsx
+!/apps/web/e2e/transfers.spec.ts
 !/apps/web/src/playback.css
 !/apps/web/e2e/playback.spec.ts
 !/apps/web/src/catalog.ts

@@ -11,6 +11,7 @@ smart-home 使用 Monorepo、模块化单体后端和 Docker Compose。Web 使�
 - `apps/api/app/cinema.py` 在服务端读取可选配置 `TMDB_READ_TOKEN`。配置后并行请求 TMDB 电影和剧集周榜，交错返回简中资料。成功缓存 15 分钟，失败在 20 秒内返回带 Retry-After 的 503。浏览器直接从 TMDB 图片域名加载海报和背景。
 - `resolver.py` 处理详情选片，`jellyfin.py` 用媒体类型和 TMDB ID 建立 60 秒内存索引并发放临时播放地址。片库命中或出错均不自动外搜。缺片、未配置片库或主动查找其他来源时，`providers.py` 并发查询已配置的 CMS 与 PanSou，逐组报告状态。
 - `apps/web/src/Playback.tsx` 在用户选定来源后才加载媒体。家庭视频由 API 中转，外部视频由浏览器请求，按需加载 hls.js。网盘分享在新窗口打开。
+- `DriveTransfer.tsx` 在支持的分享下显示目标目录和转存进度。`transfers.py` 为已配置网盘的分享签发 15 分钟有效的操作票据，点击后调用 `transfer_115.py`、`transfer_quark.py` 或 `transfer_baidu.py`。API 单进程运行，每家网盘同时只执行一个任务。SQLite 的 `cinema_transfers` 只保存去重摘要、状态、原因和更新时间，不保存分享或会话。
 - `apps/api/app/main.py` 负责应用生命周期、错误处理和数据库健康检查。`database.py` 负责建表、事务和连接释放。`rooms.py` 管理房间输入、名称唯一性与 CRUD。
 - `compose.yaml` 编排 Web 和 API。`SMART_HOME_PORT` 选择宿主机端口。`SMART_HOME_DB` 指定数据库文件，容器挂载整个 `/data` 目录，以保留 SQLite 的事务文件。
 - `deploy` 只包含脱敏配置示例。两个镜像分别使用应用子目录和文件白名单构建。
@@ -25,10 +26,12 @@ smart-home 使用 Monorepo、模块化单体后端和 Docker Compose。Web 使�
 | `/api/cinema/search` | POST | 按片名查询 TMDB 首页，保留电影和剧集，排除人物与成人标记条目 |
 | `/api/cinema/resolve` | POST | 返回家庭片库、在线和网盘三组状态与可选结果。主动切换来源时使用 external_only |
 | `/api/cinema/play/{ticket}` | GET、HEAD | 凭进程内有效票据中转匹配条目的原视频，支持单段 Range |
+| `/api/cinema/transfers/start` | POST | 凭票据提交整份分享或返回已有状态，只有明确失败后才允许主动重试 |
+| `/api/cinema/transfers/status` | POST | 凭票据读取本地回执，不向网盘发送保存请求 |
 | `/api/rooms` | GET、POST | 列出房间或创建并返回新房间 |
 | `/api/rooms/{id}` | GET、PUT、DELETE | 查询、替换房间属性或删除，删除成功返回 204 |
 
-写入使用 `name`、`kind`、`area`。错误响应以 `detail` 提示用户，区分不存在、名称冲突、参数无效及存储不可用。未接入认证前限本机访问。
+房间写入使用 `name`、`kind`、`area`。错误响应以 `detail` 提示用户，区分不存在、名称冲突、参数无效及存储不可用。未接入认证前限本机访问。
 
 ## 扩展与验证
 

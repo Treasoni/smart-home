@@ -100,6 +100,14 @@ def _link(raw: str) -> SplitResult | None:
     return None
 
 
+def share_link(address: str, drive: str) -> SplitResult | None:
+    url = _link(address)
+    if (url and url.scheme == "https" and url.netloc.lower() in DRIVES[drive][1]
+            and re.fullmatch(r"/s/[a-zA-Z0-9_-]{1,128}/?", url.path)):
+        return url
+    return None
+
+
 def _direct(raw: str, endpoint: httpx.URL) -> bool:
     url = _link(raw)
     if not url or not url.path.lower().endswith((".mp4", ".webm", ".m3u8")):
@@ -210,7 +218,7 @@ async def search_online(selection: Selection) -> Source:
 
 def _drive_matches(selection: Selection, groups: dict, token: str) -> list[Ranked]:
     matches = []
-    for key, (name, hosts) in DRIVES.items():
+    for key, (name, _) in DRIVES.items():
         entries = groups.get(key, [])
         if not isinstance(entries, list):
             continue
@@ -219,9 +227,8 @@ def _drive_matches(selection: Selection, groups: dict, token: str) -> list[Ranke
             if not isinstance(row, dict):
                 continue
             address = _text(row.get("url"))
-            url = _link(address)
-            if (not url or url.scheme != "https" or url.netloc.lower() not in hosts
-                    or not re.fullmatch(r"/s/[a-zA-Z0-9_-]+/?", url.path)):
+            url = share_link(address, key)
+            if not url:
                 continue
             label = _label(row.get("note")) or "网盘分享"
             code = _text(row.get("password"))

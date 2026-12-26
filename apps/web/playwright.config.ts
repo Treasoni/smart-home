@@ -20,6 +20,8 @@ export default defineConfig({
         SMART_HOME_DB: join(tmpdir(), 'smart-home-e2e-' + randomUUID() + '.sqlite3'),
         TMDB_READ_TOKEN: '', JELLYFIN_URL: '', JELLYFIN_API_KEY: '', JELLYFIN_USER_ID: '',
         TVBOX_API_URL: '', PANSOU_URL: '', PANSOU_TOKEN: '',
+        PAN115_COOKIE: '', PAN115_FOLDER_ID: '', QUARK_COOKIE: '', QUARK_FOLDER_ID: '',
+        BAIDU_COOKIE: '', BAIDU_FOLDER_PATH: '',
       },
     },
     {

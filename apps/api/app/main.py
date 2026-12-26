@@ -7,7 +7,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from . import cinema, jellyfin, resolver, rooms
+from . import cinema, jellyfin, resolver, rooms, transfers
 from .database import connect, initialize
 
 
@@ -16,11 +16,13 @@ async def lifespan(app: FastAPI):
     app.state.db_path = Path(os.getenv("SMART_HOME_DB", "data/smart-home.sqlite3"))
     initialize(app.state.db_path)
     app.state.trending = cinema.TrendingCache()
+    app.state.transfers = transfers.Transfers(app.state.db_path)
     app.state.jellyfin = jellyfin.Jellyfin()
     try:
         yield
     finally:
         await app.state.jellyfin.close()
+        await app.state.transfers.close()
 
 
 app = FastAPI(title="Smart Home", lifespan=lifespan)
@@ -28,6 +30,7 @@ app.include_router(rooms.router)
 app.include_router(cinema.router)
 app.include_router(resolver.router)
 app.include_router(jellyfin.router)
+app.include_router(transfers.router)
 
 
 @app.get("/api/health")

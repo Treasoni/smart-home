@@ -11,6 +11,7 @@
 .watch-heading svg, .watch-option > svg { color: var(--gold); flex: none }
 .watch-heading span { margin-left: auto; font-weight: 400; font-size: 12px; color: var(--quiet) }
 .watch-choices { max-height: 235px; overflow-y: auto; overscroll-behavior: contain }
+.watch-choices:has(.drive-save) { max-height: min(370px, 47vh) }
 .playback .watch-option {
   width: 100%; min-height: 52px; border: 0; border-top: 1px solid #ffffff10; text-align: left;
   padding: 10px 14px; text-decoration: none; color: #f2f3f5; font: inherit; cursor: pointer;
@@ -27,7 +28,20 @@
 .watch-player > div { justify-content: space-between; min-width: 0 }
 .watch-player strong { font-weight: 500; color: var(--gold); overflow-wrap: anywhere }
 .watch-player video { display: block; width: 100%; aspect-ratio: 16/9; background: black; border-radius: 10px }
+.drive-save { display: flex; align-items: center; gap: 10px; padding: 0 14px 13px; background: #ffffff03 }
+.drive-save > div { flex: 1; min-width: 0; font-size: 12px; line-height: 1.55; overflow-wrap: anywhere }
+.drive-folder { color: #c5c9ce }
+.drive-save button { min-height: 32px; padding-inline: 12px; flex-shrink: 0 }
+.drive-state { display: flex; align-items: center; gap: 5px; color: var(--gold) }
+.drive-state:not(:empty) { margin-top: 4px }
+.drive-save[data-status=saved] > div { display: flex; flex-wrap: wrap; gap: 4px 14px; justify-content: space-between }
+.drive-save[data-status=saved] .drive-state { margin-top: 0 }
+.drive-save[data-status=saved] .drive-state { color: #88dabc }
+.drive-save[data-status=failed] .drive-state { color: #ffbe99 }
 @media (max-width: 440px) {
+  .drive-save { flex-wrap: wrap; padding: 0 10px 12px }
+  .drive-save > div { min-width: 115px }
+  .drive-save button { min-height: 36px }
   .playback { font-size: 13px }
   .watch-heading, .playback .watch-option { padding: 10px; gap: 7px }
   .watch-go { padding: 5px 9px; font-size: 12px }

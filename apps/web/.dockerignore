@@ -20,6 +20,7 @@ src/**
 !src/entry.ts
 !src/Cinema.tsx
 !src/Playback.tsx
+!src/DriveTransfer.tsx
 !src/playback.css
 !src/catalog.ts
 !src/cinema.css

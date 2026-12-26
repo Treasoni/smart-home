@@ -11,3 +11,8 @@ app/**
 !app/jellyfin.py
 !app/providers.py
 !app/resolver.py
+!app/transfer_types.py
+!app/transfers.py
+!app/transfer_115.py
+!app/transfer_quark.py
+!app/transfer_baidu.py

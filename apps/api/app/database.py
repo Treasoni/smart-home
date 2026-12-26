@@ -24,3 +24,11 @@ def initialize(path: Path) -> None:
                 area REAL
             )
         """)
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS cinema_transfers (
+                fingerprint TEXT PRIMARY KEY,
+                status TEXT NOT NULL,
+                reason TEXT NOT NULL,
+                updated INTEGER NOT NULL
+            )
+        """)

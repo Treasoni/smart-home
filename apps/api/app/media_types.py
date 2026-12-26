@@ -3,6 +3,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from .transfer_types import Reason
+
 
 class Selection(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, strict=True)
@@ -15,11 +17,22 @@ class Selection(BaseModel):
     external_only: bool = False
 
 
+class TransferState(BaseModel):
+    status: Literal["ready", "running", "saved", "submitted", "unknown", "failed"]
+    reason: Reason = "other"
+
+
+class TransferOffer(TransferState):
+    ticket: str
+    destination: str
+
+
 class Choice(BaseModel):
     label: str
     url: str
     code: str = ""
     provider: str = ""
+    transfer: TransferOffer | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class Source(BaseModel):

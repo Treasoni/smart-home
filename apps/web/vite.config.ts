@@ -7,6 +7,7 @@ export default defineConfig(({ mode }) => ({
   plugins: [react()],
   server: {
     host: '127.0.0.1',
-    proxy: { '/api': process.env.API_ORIGIN || 'http://127.0.0.1:8000' },
+    // Preserve the browser's host and port for same-origin checks on drive writes.
+    proxy: { '/api': { target: process.env.API_ORIGIN || 'http://127.0.0.1:8000', changeOrigin: false } },
   },
 }))

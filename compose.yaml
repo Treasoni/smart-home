@@ -12,6 +12,15 @@ services:
       TVBOX_API_URL: "${TVBOX_API_URL:-}"
       PANSOU_URL: "${PANSOU_URL:-}"
       PANSOU_TOKEN: "${PANSOU_TOKEN:-}"
+      PAN115_COOKIE: "${PAN115_COOKIE:-}"
+      PAN115_FOLDER_ID: "${PAN115_FOLDER_ID:-}"
+      QUARK_COOKIE: "${QUARK_COOKIE:-}"
+      QUARK_FOLDER_ID: "${QUARK_FOLDER_ID:-}"
+      BAIDU_COOKIE: "${BAIDU_COOKIE:-}"
+      BAIDU_FOLDER_PATH: "${BAIDU_FOLDER_PATH:-}"
+      PAN115_PROFILE: "${PAN115_PROFILE:-home}"
+      QUARK_PROFILE: "${QUARK_PROFILE:-home}"
+      BAIDU_PROFILE: "${BAIDU_PROFILE:-home}"
     volumes:
       - room_data:/data
     healthcheck:
