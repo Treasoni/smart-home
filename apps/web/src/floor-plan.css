@@ -82,7 +82,15 @@
 .fp-add strong { overflow-wrap: anywhere; max-width: 100% }
 .fp-add .primary { min-height: 38px; border-radius: 10px }
 .fp-error { overflow-wrap: anywhere }
-.fp-palette button[aria-pressed=true] { background: var(--tint); color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent) }
+.fp-feedback { position: sticky; top: 8px; z-index: 2; flex-wrap: nowrap; justify-content: space-between }
+.fp-feedback button { flex-shrink: 0; min-width: 32px; min-height: 32px }
+.fp-opening, .fp-hinge { display: flex; flex-wrap: wrap; align-items: center; gap: 8px }
+.fp-opening { width: 100%; padding-top: 10px; border-top: 1px solid var(--stroke) }
+.fp-opening select { height: 34px; margin-right: 6px }
+.fp-opening .fp-remove { margin-left: auto; color: var(--red) }
+.fp-hinge { margin-left: 6px; color: var(--muted); gap: 4px }
+.fp-hinge span { margin-right: 4px }
+.fp-hinge button[aria-pressed=true] { background: var(--tint); color: var(--accent); border-color: var(--accent) }
 .fp-picked span, .fp-lights > span { color: var(--muted); font-size: 13px }
 .fp-lights { padding-block: 10px }
 .fp-lights label { min-width: 0; white-space: nowrap }
@@ -105,7 +113,10 @@
 @media (max-width: 760px) {
   .fp-add { gap: 6px }
   .fp-wall { gap: 8px; padding-inline: 9px }
-  .fp-wall b { width: 100% }
+  .fp-wall b, .fp-opening select { width: 100% }
+  .fp-opening select, .fp-opening button, .fp-opening .fp-dims span { height: 38px; margin-right: 0 }
+  .fp-hinge { margin-left: 0 }
+  .fp-opening button { padding-inline: 7px }
   .fp-wall > span { width: 100%; margin-left: 0 }
   .fp-view { height: clamp(285px, 42vh, 380px) }
   .fp-views { grid-template-columns: 1fr }

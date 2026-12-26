@@ -66,6 +66,7 @@
 !/apps/web/src/main.tsx
 !/apps/web/src/plan.ts
 !/apps/web/src/geometry.ts
+!/apps/web/src/swing.ts
 !/apps/web/src/FloorPlan.tsx
 !/apps/web/src/PlanBoard.tsx
 !/apps/web/src/PlanPreview.tsx

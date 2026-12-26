@@ -30,6 +30,7 @@ class Opening(PlanModel):
     wall: Literal["north", "east", "south", "west"] | int
     kind: Literal["door", "window"]
     offset: int | None = Field(default=None, ge=0, exclude_if=lambda value: value is None)
+    hinge: Literal["start", "end"] | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class Item(Point):
@@ -68,11 +69,15 @@ def _outline(room: PlanRoom) -> geometry.Polygon:
     return points
 
 
-def _validate_openings(room: PlanRoom, outline: geometry.Polygon) -> None:
-    if len({opening.wall for opening in room.openings}) != len(room.openings):
-        raise HTTPException(422, "每面墙只能放置一扇门或窗")
+def _validate_openings(
+    room: PlanRoom, outline: geometry.Polygon, footprints: list[geometry.Polygon],
+) -> None:
     sides = geometry.edges(outline)
+    spans = defaultdict(list)
+    doors = []
     for opening in room.openings:
+        if "hinge" in opening.model_fields_set and (opening.kind != "door" or opening.hinge is None):
+            raise HTTPException(422, "只有门可以指定铰链位置")
         if room.vertices is None and isinstance(opening.wall, str):
             index = ("north", "east", "south", "west").index(opening.wall)
         elif room.vertices is not None and isinstance(opening.wall, int) and 0 <= opening.wall < len(sides):
@@ -80,10 +85,24 @@ def _validate_openings(room: PlanRoom, outline: geometry.Polygon) -> None:
         else:
             raise HTTPException(422, "请选择房间轮廓上的墙面")
         length = dist(*sides[index])
-        margin = (90 if opening.kind == "door" else 120) / 2 + 10
+        half = (geometry.DOOR_WIDTH if opening.kind == "door" else 120) / 2
         center = opening.offset if "offset" in opening.model_fields_set else length / 2
-        if center is None or not margin <= center <= length - margin:
+        if center is None or not half + 10 <= center <= length - half - 10:
             raise HTTPException(422, "门窗两侧须各保留至少 10 厘米墙面")
+        start, end = center - half, center + half
+        if any(start < right + 10 and left < end + 10 for left, right in spans[index]):
+            raise HTTPException(422, "同一墙面上的门窗之间须保留至少 10 厘米")
+        spans[index].append((start, end))
+        if opening.kind == "door":
+            doors.append(geometry.door_sweep(sides, index, center, opening.hinge == "end"))
+
+    for door in doors:
+        if any(door.intersects(wall) for wall in sides):
+            raise HTTPException(422, "门扇开启时与墙体相撞")
+        if any(door.hits_furniture(shape) for shape in footprints):
+            raise HTTPException(422, "门扇开启时与家具相撞")
+    if any(a.hits_door(b) for a, b in combinations(doors, 2)):
+        raise HTTPException(422, "门扇开启范围重叠")
 
 
 def _footprint(item: Item) -> geometry.Polygon:
@@ -104,8 +123,8 @@ def _validate(db: sqlite3.Connection, rooms: list[PlanRoom]) -> None:
             raise HTTPException(409, "房间已变更，请重新加载户型")
         outline = _outline(room)
         outlines.append([(room.x + x, room.y + y) for x, y in outline])
-        _validate_openings(room, outline)
         footprints = [_footprint(item) for item in room.items]
+        _validate_openings(room, outline, footprints)
         if not all(geometry.contains(outline, shape) for shape in footprints):
             raise HTTPException(422, "请将家具完整放在房间内")
         if any(geometry.overlaps(a, b) for a, b in combinations(footprints, 2)):

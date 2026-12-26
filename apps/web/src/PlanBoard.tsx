@@ -2,17 +2,17 @@ import { useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
 import { Maximize, Minus, Plus } from 'lucide-react'
 import {
   area, bounds, clamp, contain, furniture, metres, replaceRoom, resize, roomAt, snap, walls, edges,
-  moveOpening, offsetRange, openingWidth, polygonRoom, worldPoints, wallName, collisionPairs, footprint, outline,
+  moveOpening, offsetRange, openingWidth, openingConflicts, polygonRoom, worldPoints, wallName, collisionPairs, footprint, outline,
   type Item, type Opening, type PlanRoom, type Point, type Wall, type Edge,
 } from './plan'
 import { labelPoint, twiceArea } from './geometry'
 
-type Part = number | keyof typeof walls | { vertex: number } | { gap: Opening; edge: Edge }
+type Part = number | keyof typeof walls | { vertex: number } | { gap: Opening; edge: Edge; index: number }
 type Drag = { start: Point; room?: PlanRoom; part?: Part; origin: Point; dx: number; dy: number }
 type Props = {
   rooms: PlanRoom[]; preview?: PlanRoom[]; names: Map<string, string>; selected: string; item: number; drawing: string
   sketch?: Point[]; addPoint: (p: Point, close: boolean) => void
-  wall: Wall; setWall: (wall: Wall) => void
+  wall: Wall; selectedOpening: number; setWall: (wall: Wall, index?: number) => void
   select: (id: string, item?: number) => void
   change: (next?: PlanRoom[], end?: boolean) => boolean
 }
@@ -42,8 +42,9 @@ function Symbol2D({ item }: { item: Item }) {
   }
 }
 
-function Gap({ edge, opening, unit, grab }: {
-  edge: Edge; opening: Opening; unit: number; grab: (e: PointerEvent) => void
+function Gap({ edge, opening, unit, grab, chosen, conflict, index }: {
+  edge: Edge; opening: Opening; unit: number; grab?: (e: PointerEvent) => void
+  chosen?: boolean; conflict: boolean; index?: number
 }) {
   const { a, b, length, nx, ny } = edge
   const dx = (b.x - a.x) / length, dy = (b.y - a.y) / length
@@ -51,28 +52,35 @@ function Gap({ edge, opening, unit, grab }: {
   const width = openingWidth(opening.kind)
   const x = a.x + dx * offset, y = a.y + dy * offset
   const direction = dx * ny - dy * nx < 0 ? 1 : -1
-  return <g transform={`translate(${x} ${y}) rotate(${Math.atan2(dy, dx) * 180 / Math.PI}) scale(1 ${direction})`}
-    stroke="var(--fp-line)" fill="none" data-gap={opening.wall} onPointerDown={grab} style={{ cursor: 'grab' }}>
+  const mirror = opening.hinge === 'end' ? -1 : 1
+  const color = conflict ? 'var(--red)' : chosen ? 'var(--orange-9)' : 'var(--fp-line)'
+  return <g transform={`translate(${x} ${y}) rotate(${Math.atan2(dy, dx) * 180 / Math.PI}) scale(${mirror} ${direction})`}
+    stroke={color} fill="none" data-gap={grab && opening.wall} data-opening={index} data-selected={chosen}
+    onPointerDown={grab} style={{ cursor: 'grab', strokeWidth: (chosen || conflict ? 2 : 1.4) * unit }}>
     <title>沿{wallName(edge.wall)}拖动{opening.kind === 'door' ? '门' : '窗'}</title>
     {opening.kind === 'window' ? <>
       <rect x="-60" y="-5" width="120" height="10" fill="#d9edf6" />
       <path d="M-60 0H60" />
     </> : <>
       <path d="M-45 0H45" style={{ stroke: 'var(--fp-floor)', strokeWidth: 14 }} />
-      <path d="M-45 0V90" style={{ strokeWidth: 4 }} />
-      <path d="M-45 90A90 90 0 0 0 45 0" strokeDasharray="4 4" />
+      <path d="M-45 0V90A90 90 0 0 0 45 0Z" stroke="none" fill={color}
+        fillOpacity={chosen || conflict ? .19 : .08} pointerEvents="none" />
+      <path d="M-45 0V90" strokeLinecap="round" style={{ strokeWidth: 4 }} />
+      <circle cx="-45" r={4 * unit} fill="var(--surface)" />
+      <path d="M-45 90A90 90 0 0 0 45 0" strokeDasharray="4 4" pointerEvents="none" />
     </>}
     <rect x={-width / 2} y={-12 * unit} width={width} height={24 * unit} stroke="none" fill="transparent" />
-    <g transform={`scale(${unit})`} stroke="var(--accent)" pointerEvents="none">
-      <rect x="-10" y="-6" width="20" height="12" rx="5" fill="var(--surface)" />
-      <path d="M-3 -2V2M0 -2V2M3 -2V2" style={{ strokeWidth: 1.2 }} />
+    <g transform={`scale(${unit})`} stroke={color} pointerEvents="none" style={{ strokeWidth: chosen ? 2 : 1.5 }}>
+      <rect x="-10" y="-6" width="20" height="12" rx="5" fill={chosen ? color : 'var(--surface)'} />
+      <path d="M-3 -2V2M0 -2V2M3 -2V2" stroke={chosen ? 'white' : color} style={{ strokeWidth: 1.2 }} />
     </g>
   </g>
 }
 
 export default function PlanBoard({ rooms, preview, names, selected, item, drawing, select, change,
-  sketch, addPoint, wall, setWall }: Props) {
+  sketch, addPoint, wall, setWall, selectedOpening }: Props) {
   const [cursor, setCursor] = useState<Point>()
+  const [blockedGap, setBlockedGap] = useState<{ room: PlanRoom; gap: Opening; edge: Edge }>()
   const [blocked, setBlocked] = useState<{ room: PlanRoom; it: Item }>()
   const svg = useRef<SVGSVGElement>(null)
   const drag = useRef<Drag | null>(null)
@@ -121,7 +129,10 @@ export default function PlanBoard({ rooms, preview, names, selected, item, drawi
     drag.current = { start: toWorld(e), room: drawing ? undefined : room, part, origin: pan, dx: e.clientX, dy: e.clientY }
     if (room && !drawing) {
       select(room.room_id, typeof part === 'number' ? part : -1)
-      if (typeof part === 'object') setWall('gap' in part ? part.gap.wall : part.vertex)
+      if (typeof part === 'object') {
+        if ('gap' in part) setWall(part.gap.wall, part.index)
+        else setWall(part.vertex)
+      }
       if (typeof part === 'string') setWall(part)
     }
   }
@@ -131,6 +142,7 @@ export default function PlanBoard({ rooms, preview, names, selected, item, drawi
     if (sketch && e.isPrimary && !d) setCursor(toWorld(e))
     if (!d || !e.isPrimary) return
     setBlocked(undefined)
+    setBlockedGap(undefined)
     if (end) drag.current = null
     const { room, part, start, origin } = d
     const dx = (e.clientX - d.dx) * unit, dy = (e.clientY - d.dy) * unit
@@ -154,7 +166,10 @@ export default function PlanBoard({ rooms, preview, names, selected, item, drawi
       if (Math.abs(delta) < 1) return change()
       const { min, max } = offsetRange(edge, gap.kind)
       const offset = clamp(Math.round((gap.offset ?? edge.length / 2) + delta), min, max)
-      return change(replaceRoom(rooms, moveOpening(room, edge.wall, offset)), end)
+      const next = moveOpening(room, part.index, offset)
+      const valid = change(replaceRoom(rooms, next), end)
+      if (!valid && !end) setBlockedGap({ room, edge, gap: next.openings[part.index] })
+      return
     }
     const mx = snap(dx), my = snap(dy)
     if (!mx && !my) return change()
@@ -189,7 +204,7 @@ export default function PlanBoard({ rooms, preview, names, selected, item, drawi
     <svg ref={svg} className={'fp-board' + (drawing ? ' drawing' : '')} viewBox={[x, y, width, height].join(' ')}
       aria-label="2D 户型画布" onPointerDown={e => start(e)} onPointerMove={e => move(e)}
       onPointerUp={e => move(e, true)} onPointerLeave={() => setCursor(undefined)}
-      onPointerCancel={() => { drag.current = null; setBlocked(undefined); change() }}>
+      onPointerCancel={() => { drag.current = null; setBlocked(undefined); setBlockedGap(undefined); change() }}>
       <defs>
         <pattern id="fp-grid" width={grid} height={grid} patternUnits="userSpaceOnUse">
           <path d={`M${grid} 0H0V${grid}`} fill="none" stroke="var(--stroke)" style={{ strokeWidth: 1.6 * unit }} />
@@ -203,6 +218,12 @@ export default function PlanBoard({ rooms, preview, names, selected, item, drawi
         const parts = edges(room)
         const label = labelPoint(outline(room), room.items.map(it => ({ ...it, ...footprint(it) })), unit)
         const conflicts = new Set(collisionPairs(room).flat())
+        const blockedOpenings = new Set<number>()
+        for (const issue of openingConflicts(room, parts)) {
+          blockedOpenings.add(issue.opening)
+          if (issue.other != null) blockedOpenings.add(issue.other)
+          if (issue.item != null) conflicts.add(issue.item)
+        }
         const big = Math.min(label.width, h) > 70 * unit
         const name = names.get(id) ?? '已移除房间'
         const limit = Math.max(1, Math.floor((label.width / unit - 28) / 14))
@@ -236,9 +257,11 @@ export default function PlanBoard({ rooms, preview, names, selected, item, drawi
               onPointerDown={e => start(e, room, i)}>
               <title>{furniture[it.kind].label}</title><Symbol2D item={it} />
             </g>)}
-          {room.openings.map(o => {
+          {room.openings.map((o, index) => {
             const edge = parts.find(s => s.wall === o.wall)!
-            return <Gap key={o.wall} opening={o} edge={edge} unit={unit} grab={e => start(e, room, { gap: o, edge })} />
+            return <Gap key={index} opening={o} edge={edge} unit={unit} index={index}
+              chosen={active && index === selectedOpening} conflict={blockedOpenings.has(index)}
+              grab={e => start(e, room, { gap: o, edge, index })} />
           })}
           {big && <g pointerEvents="none" textAnchor="middle" transform={`translate(${label.x} ${label.y}) scale(${unit})`}>
             <text className="fp-label" y={room.items.length ? 5 : -3}>
@@ -248,11 +271,13 @@ export default function PlanBoard({ rooms, preview, names, selected, item, drawi
           </g>}
           {active && parts.map(({ wall: side, a, b, length, nx, ny }, i) => {
             const midX = (a.x + b.x) / 2, midY = (a.y + b.y) / 2
-            const opening = room.openings.find(o => o.wall === side)
-            const along = opening ? ((opening.offset ?? length / 2) >= length / 2 ? .1 : .9) : .5
             const vertex = typeof side === 'number'
-            const cx = vertex ? a.x : a.x + (b.x - a.x) * along
-            const cy = vertex ? a.y : a.y + (b.y - a.y) * along
+            // Keep the wall handle outside a row of tightly packed openings.
+            const occupied = !vertex && room.openings.some(o => o.wall === side)
+            const along = occupied ? .22 : .5
+            const outward = occupied ? unit * 21 : 0
+            const cx = vertex ? a.x : a.x + (b.x - a.x) * along + nx * outward
+            const cy = vertex ? a.y : a.y + (b.y - a.y) * along + ny * outward
             const show = vertex ? length > unit * 72 || side === wall : side === 'north' || side === 'west'
             const angle = ((Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI + 450) % 180) - 90
             return <g key={i}>
@@ -260,6 +285,8 @@ export default function PlanBoard({ rooms, preview, names, selected, item, drawi
                 fill="var(--accent)" textAnchor="middle" dominantBaseline="middle" fontSize={12 * unit} pointerEvents="none">
                 {vertex && (i + 1) + ' · '}{metres(length)} m
               </text>}
+              {occupied && <line x1={cx} y1={cy} x2={cx - nx * outward} y2={cy - ny * outward}
+                stroke="var(--accent)" strokeDasharray={3 * unit} style={{ strokeWidth: unit }} pointerEvents="none" />}
               <g data-wall={side} data-vertex={vertex ? i : undefined} transform={`translate(${cx} ${cy}) scale(${unit})`}
                 style={{ cursor: vertex ? 'move' : a.x === b.x ? 'ew-resize' : 'ns-resize' }}
                 onPointerDown={e => start(e, room, vertex ? { vertex: i } : side)}>
@@ -271,6 +298,9 @@ export default function PlanBoard({ rooms, preview, names, selected, item, drawi
           })}
         </g>
       })}
+      {blockedGap && <g transform={`translate(${blockedGap.room.x} ${blockedGap.room.y})`} opacity=".75" pointerEvents="none">
+        <Gap opening={blockedGap.gap} edge={blockedGap.edge} unit={unit} conflict />
+      </g>}
       {blocked && <g transform={`translate(${blocked.room.x + blocked.it.x} ${blocked.room.y + blocked.it.y}) rotate(${blocked.it.rotation})`}
         stroke="var(--red)" opacity=".7" strokeDasharray="5 3" style={{ strokeWidth: 3 * unit }} pointerEvents="none">
         <Symbol2D item={blocked.it} />

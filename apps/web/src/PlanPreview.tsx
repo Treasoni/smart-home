@@ -5,10 +5,12 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { SVGRenderer } from 'three/addons/renderers/SVGRenderer.js'
 import { edges, openingWidth, outline, type Edge, type Item, type Opening, type PlanRoom } from './plan'
+import { swing } from './swing'
 
 type Props = {
   rooms: PlanRoom[]
   selected: string
+  selectedOpening?: number
   lit: string[]
   onLamp?: (roomId: string, index: number) => void
 }
@@ -39,24 +41,26 @@ function floorTexture() {
   return map
 }
 
-type Perimeter = { room: PlanRoom; edges: Edge[] }
+type Perimeter = { room: PlanRoom; edges: Edge[]; active?: Opening; rank: number }
 type Span = { from: number; to: number }
 
 // Split at the exact endpoints of shared boundaries. The adjoining room may
 // traverse the same line in either direction and start partway along it.
-function wallSections(room: PlanRoom, edge: Edge, plan: Perimeter[]) {
+function wallSections(boundary: Perimeter, edge: Edge, plan: Perimeter[]) {
+  const { room } = boundary
   const { a, b, length, nx, ny } = edge
   const dx = b.x - a.x, dy = b.y - a.y
   const shared: Span[] = []
-  const gaps: (Span & { kind: Opening['kind'] })[] = []
-  function addGap(opening: Opening, center: number, start = 0, end = length) {
+  const gaps: (Span & { kind: Opening['kind']; active: boolean })[] = []
+  function addGap(opening: Opening, center: number, active: boolean, start = 0, end = length) {
     const radius = openingWidth(opening.kind) / 2
     const from = Math.max(start, center - radius), to = Math.min(end, center + radius)
-    if (from < to) gaps.push({ from, to, kind: opening.kind })
+    if (from < to) gaps.push({ from, to, kind: opening.kind, active })
   }
-  const local = room.openings.find(o => o.wall === edge.wall)
-  if (local) addGap(local, local.offset ?? length / 2)
-  for (const { room: next, edges } of plan) {
+  const local = room.openings.filter(o => o.wall === edge.wall)
+  for (const gap of local) addGap(gap, gap.offset ?? length / 2, gap === boundary.active)
+  const doors = local.filter(o => o.kind === 'door')
+  for (const { room: next, edges, active, rank } of plan) {
     if (room === next || room.x > next.x + next.width || next.x > room.x + room.width ||
       room.y > next.y + next.depth || next.y > room.y + room.depth) continue
     for (const other of edges) {
@@ -70,16 +74,25 @@ function wallSections(room: PlanRoom, edge: Edge, plan: Perimeter[]) {
       const from = Math.max(0, Math.min(start, end)), to = Math.min(length, Math.max(start, end))
       if (to - from < 1e-6) continue
       shared.push({ from, to })
-      const opposite = next.openings.find(o => o.wall === other.wall)
-      if (opposite) addGap(opposite, start + sign * (opposite.offset ?? other.length / 2), from, to)
+      for (const opposite of next.openings) {
+        if (opposite.wall !== other.wall) continue
+        const center = start + sign * (opposite.offset ?? other.length / 2)
+        addGap(opposite, center, opposite === active, from, to)
+        // A door entered on both sides has one leaf. Prefer the selected room.
+        if (opposite.kind === 'door' && rank < boundary.rank) {
+          const duplicate = doors.findIndex(o => Math.abs((o.offset ?? length / 2) - center) < 1e-6)
+          if (duplicate !== -1) doors.splice(duplicate, 1)
+        }
+      }
     }
   }
   const cuts = [0, length, ...[...shared, ...gaps].flatMap(s => [s.from, s.to])].sort((a, b) => a - b)
-  return cuts.slice(1).flatMap((to, index) => {
+  const sections = cuts.slice(1).flatMap((to, index) => {
     const from = cuts[index], center = (from + to) / 2
     const contains = (span: Span) => span.from < center && center < span.to
     return to - from < 1e-6 ? [] : [{ from, to, shared: shared.some(contains), gap: gaps.find(contains) }]
   })
+  return { sections, doors, shared }
 }
 
 // Share geometry and materials over the entire lifetime of the editor, including drags.
@@ -88,6 +101,9 @@ function createModel(webgl: boolean) {
   const cushion = webgl ? new RoundedBoxGeometry(1, 1, 1, 2, .15) : cube
   const rod = new THREE.CylinderGeometry(.5, .5, 1, webgl ? 24 : 8)
   const shade = new THREE.CylinderGeometry(.33, .5, 1, webgl ? 32 : 8)
+  const arc = new THREE.RingGeometry(.977, 1, 24, 1, 0, Math.PI / 2)
+  const accent = 0xb36237
+  const arcMaterial = new THREE.MeshBasicMaterial({ color: accent, side: THREE.DoubleSide })
   const oak = webgl ? floorTexture() : null
   const floor = new THREE.MeshLambertMaterial({ color: oak ? 0xffffff : 0xe7c09a, map: oak })
   const colors = new Map<number, THREE.MeshLambertMaterial>()
@@ -144,6 +160,39 @@ function createModel(webgl: boolean) {
     return group
   }
 
+  function addLeaf(parent: THREE.Group, edge: Edge, door: Opening, active: boolean, shared: boolean) {
+    const { origin, u, v } = swing(edge, door)
+    const width = openingWidth(door.kind)
+    // Local X follows the fully open leaf. The closed position can lie on either side.
+    const rotation = -Math.atan2(v.y, v.x)
+    function layer() {
+      const group = new THREE.Group()
+      group.position.set(origin.x, 0, origin.y)
+      group.rotation.y = rotation
+      parent.add(group)
+      return group
+    }
+    if (active) {
+      const rim = new THREE.Mesh(arc, arcMaterial)
+      rim.scale.setScalar(width)
+      rim.position.set(origin.x, .6, origin.y)
+      const side = Math.sign(v.x * u.y - v.y * u.x)
+      rim.rotation.set(side * Math.PI / 2, rotation, 0, 'YXZ')
+      rim.renderOrder = -1
+      parent.add(rim)
+    }
+    const timber = active ? accent : 0xaa7149
+    const cut = layer()
+    part(cut, timber, width / 2 + 1, 11, 0, width - 2, 18, 4)
+    if (shared) return
+    const wall = layer()
+    sides.push({ wall, cut, dx: edge.nx, dz: edge.ny })
+    part(wall, timber, width / 2 + 1, 105, 0, width - 2, 206, 4)
+    part(wall, active ? 0xd88757 : 0xd4a77f, width / 2, 105, 0, width - 20, 184, 4.6)
+    part(wall, 0x72503a, width - 8, 99, 0, 4, 4, 14)
+    for (const side of [-1, 1]) part(wall, 0x72503a, width - 13, 99, side * 7, 14, 3, 3)
+  }
+
   function addWall(parent: THREE.Group, boundary: Perimeter, index: number, plan: Perimeter[]) {
     const { room, edges: loop } = boundary
     const edge = loop[index]
@@ -186,7 +235,13 @@ function createModel(webgl: boolean) {
     const wall = layer(), cut = layer()
     sides.push({ wall, cut, dx: nx, dz: ny })
     const plaster = 0xf9f1e3, trim = 0xc39b75
-    for (const { from, to, shared, gap } of wallSections(room, edge, plan)) {
+    const { sections, doors, shared: dividers } = wallSections(boundary, edge, plan)
+    for (const door of doors) {
+      const center = door.offset ?? edge.length / 2
+      const shared = dividers.some(s => s.from <= center && center <= s.to)
+      addLeaf(parent, edge, door, door === boundary.active, shared)
+    }
+    for (const { from, to, shared, gap } of sections) {
       // Low dividers stay visible from both sides. Only outer walls face the camera.
       const low = shared ? layer() : cut
       const x = (from + to) / 2, w = to - from
@@ -200,18 +255,19 @@ function createModel(webgl: boolean) {
         continue
       }
       const door = gap.kind === 'door'
-      if (door) part(low, trim, x, 1, 0, w, 2, 8)
-      else part(low, 0x8dbfca, x, 7, 0, w, 14, 8)
+      const frame = gap.active ? accent : trim
+      if (door) part(low, frame, x, 1, 0, w, 2, 8)
+      else part(low, gap.active ? 0x4094aa : 0x8dbfca, x, 7, 0, w, 14, 8)
       if (shared) continue
       for (const end of [from - 1.8, to + 1.8]) {
-        part(wall, trim, end, door ? 106 : 150, 0, 4, door ? 211 : 119, 12)
+        part(wall, frame, end, door ? 106 : 150, 0, 4, door ? 211 : 119, 12)
       }
       part(wall, plaster, x, (height + 210) / 2, 0, w, height - 210, 8)
-      part(wall, trim, x, 212, 0, w + 8, 4, 12)
+      part(wall, frame, x, 212, 0, w + 8, 4, 12)
       if (!door) {
         part(wall, plaster, x, 45, 0, w, 90, 8)
         part(wall, trim, x, 5, inner, w, 10, 9)
-        part(wall, trim, x, 88, 0, w + 12, 4, 18)
+        part(wall, frame, x, 88, 0, w + 12, 4, 18)
         part(wall, 0xb9dce2, x, 150, 0, w, 120, 1)
         part(wall, 0xfffaf0, x, 150, 0, 4, 120, 6)
       }
@@ -225,10 +281,13 @@ function createModel(webgl: boolean) {
     lamps.clear()
   }
 
-  function update({ rooms, selected, lit }: Props) {
+  function update({ rooms, selected, selectedOpening, lit }: Props) {
     clear()
     const bounds = new THREE.Box3()
-    const plan = rooms.map(room => ({ room, edges: edges(room) }))
+    const plan = rooms.map((room, index) => ({
+      room, edges: edges(room), rank: room.room_id === selected ? -1 : index,
+      active: room.room_id === selected && selectedOpening !== undefined ? room.openings[selectedOpening] : undefined,
+    }))
     for (const boundary of plan) {
       const { room } = boundary
       const { x, y, width, depth, height, room_id } = room
@@ -276,7 +335,7 @@ function createModel(webgl: boolean) {
 
   function dispose() {
     clear()
-    for (const resource of new Set([cube, cushion, rod, shade, floor, ...colors.values()])) resource.dispose()
+    for (const resource of new Set([cube, cushion, rod, shade, arc, arcMaterial, floor, ...colors.values()])) resource.dispose()
     oak?.dispose()
   }
   return { root, lamps, update, cutaway, dispose }
@@ -395,7 +454,7 @@ function createView(host: HTMLDivElement) {
   return {
     update(props: Props) {
       onLamp = props.onLamp
-      const key = JSON.stringify([props.rooms, props.selected, props.lit])
+      const key = JSON.stringify([props.rooms, props.selected, props.selectedOpening, props.lit])
       if (key === lastKey) return
       lastKey = key
       pending = props

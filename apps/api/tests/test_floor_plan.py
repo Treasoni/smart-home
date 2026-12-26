@@ -1,3 +1,4 @@
+import json
 import secrets
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import AsyncMock
@@ -204,7 +205,8 @@ def test_opening_wall_type_actual_length_and_margins(client, rooms):
     ):
         data = {"revision": 0, "rooms": [{**shape, "openings": openings}]}
         assert client.put(PLAN, json=data).status_code == 422
-    triangle["openings"] = [{"kind": "door", "wall": 1, "offset": 445}]
+    # The outermost valid window on a 500 cm diagonal has 10 cm of wall left.
+    triangle["openings"] = [{"kind": "window", "wall": 1, "offset": 430}]
     assert client.put(PLAN, json={"revision": 0, "rooms": [triangle]}).json()["rooms"] == [triangle]
 
 
@@ -249,3 +251,121 @@ def test_legacy_furniture_overlap_remains_readable_until_repaired(client, rooms,
     assert client.get(PLAN).json() == legacy
     legacy["rooms"][0]["items"][1] = {**LAMP, "x": 60}
     assert client.put(PLAN, json=legacy).json() == {**legacy, "revision": 2}
+
+
+def test_same_wall_spacing_and_hinge_round_trip_preserves_order(client, rooms):
+    first = {"wall": "north", "kind": "door", "offset": 55}
+    middle = {"wall": "north", "kind": "window", "offset": 170}
+    last = {"wall": "north", "kind": "door", "offset": 285, "hinge": "end"}
+    layout = {**room(rooms[0]), "items": [], "openings": [last, first, middle]}
+    saved = {"revision": 1, "rooms": [layout]}
+    assert client.put(PLAN, json={"revision": 0, "rooms": [layout]}).json() == saved
+    assert client.get(PLAN).json() == saved
+    for openings in (
+        [last, first, {**middle, "offset": 169}], [{**last, "offset": 284}, first, middle],
+        [last, first, {"wall": "north", "kind": "window"}], [last, first, last],
+        [{**middle, "hinge": "end"}], [{**first, "hinge": None}], [{**first, "hinge": "north"}],
+    ):
+        invalid = {**layout, "openings": openings}
+        assert client.put(PLAN, json={"revision": 1, "rooms": [invalid]}).status_code == 422, openings
+    assert client.get(PLAN).json() == saved
+
+
+def test_opening_count_is_limited_per_room(client, rooms):
+    windows = [{"wall": wall, "kind": "window", "offset": 70 + i * 130}
+               for wall in ("north", "south", "east") for i in range(11)]
+    layout = {**room(rooms[0]), "width": 2000, "depth": 2000, "items": [], "openings": windows}
+    assert client.put(PLAN, json={"revision": 0, "rooms": [layout]}).status_code == 422
+    layout["openings"] = windows[:32]
+    assert client.put(PLAN, json={"revision": 0, "rooms": [layout]}).json()["rooms"] == [layout]
+
+
+def test_sloped_wall_spacing_and_inward_swing_in_both_windings(client, rooms):
+    triangle = polygon(rooms[0], (0, 0), (400, 0), (0, 300))
+    window = {"wall": 1, "kind": "window", "offset": 70}
+    door = {"wall": 1, "kind": "door", "offset": 185, "hinge": "start"}
+    triangle["openings"] = [door, window]
+    saved = client.put(PLAN, json={"revision": 0, "rooms": [triangle]}).json()
+    assert saved == {"revision": 1, "rooms": [triangle]}
+    triangle["openings"] = [door, {**window, "offset": 71}]
+    assert client.put(PLAN, json={"revision": 1, "rooms": [triangle]}).status_code == 422
+    # The start hinge at offset 432 is 90.4 cm from the west wall. One more
+    # centimetre along the sloped edge puts it only 89.6 cm from the wall.
+    for revision, reverse in enumerate((False, True), start=1):
+        if reverse:
+            triangle["vertices"].reverse()
+        for position in (445, 433, 432):
+            opening = {**door, "offset": position}
+            if reverse:
+                opening = {"kind": "door", "wall": 0, "offset": 500 - position, "hinge": "end"}
+            triangle["openings"] = [opening]
+            response = client.put(PLAN, json={"revision": revision, "rooms": [triangle]})
+            if position == 432:
+                assert response.json()["rooms"] == [triangle]
+            else:
+                assert response.status_code == 422 and "墙体" in response.json()["detail"]
+
+
+def test_wall_can_touch_but_not_cut_across_the_opening_arc(client, rooms):
+    # Both ends of the notch are outside the arc, but the horizontal span can cross it.
+    for y in (89, 90):
+        layout = polygon(rooms[0], (0, 0), (400, 0), (400, 300), (250, 300),
+                         (250, y), (50, y), (50, 300), (0, 300))
+        layout["openings"] = [{"wall": 0, "kind": "door", "offset": 145}]
+        response = client.put(PLAN, json={"revision": 0, "rooms": [layout]})
+        assert response.status_code == (422 if y == 89 else 200)
+
+
+def test_true_door_sector_blocks_furniture_but_allows_tangency(client, rooms):
+    door = {"wall": "north", "kind": "door", "offset": 145}
+    layout = {**room(rooms[0]), "openings": [door]}
+    # Hinge (100, 0). (54, 72) is exactly 90 cm from it. A bed covers
+    # the entire sweep without any of its four edges entering the interior.
+    revision = 0
+    for kind, x, y, expected in (
+        ("lamp", 174, 92, 200), ("lamp", 173, 92, 422),
+        ("lamp", 80, 50, 200), ("lamp", 81, 50, 422),
+        ("lamp", 200, 100, 200), ("bed", 145, 100, 422),
+    ):
+        layout["items"] = [{**LAMP, "kind": kind, "x": x, "y": y}]
+        result = client.put(PLAN, json={"revision": revision, "rooms": [layout]})
+        assert result.status_code == expected
+        if expected == 200:
+            revision += 1
+        else:
+            assert "家具" in result.json()["detail"]
+
+
+def test_door_sweep_intersections_include_aligned_radii_and_arc_lenses(client, rooms):
+    first = {"wall": "north", "kind": "door", "offset": 145}
+    layout = {**room(rooms[0]), "items": []}
+    revision = 0
+    for depth, offset, hinge, expected in (
+        (160, 255, "end", 422), (160, 345, "start", 200),  # aligned axes, same or opposite sides
+        (179, 255, "end", 422), (180, 255, "end", 200),  # exact tangent
+        (150, 246, "start", 422), (150, 245, "start", 200),  # arc-only overlap, then 1 cm farther
+    ):
+        second = {"wall": "south", "kind": "door", "offset": offset, "hinge": hinge}
+        layout.update(depth=depth, openings=[first, second])
+        result = client.put(PLAN, json={"revision": revision, "rooms": [layout]})
+        assert result.status_code == expected, (depth, offset, hinge, result.json())
+        if expected == 200:
+            revision += 1
+        else:
+            assert "门扇开启范围" in result.json()["detail"]
+
+
+def test_old_blocked_door_loads_until_hinge_repair(client, rooms, database):
+    layout = {**room(rooms[0]), "openings": [], "items": [{**LAMP, "x": 120, "y": 100}]}
+    client.put(PLAN, json={"revision": 0, "rooms": [layout]}).raise_for_status()
+    layout["openings"] = [{"wall": "north", "kind": "door", "offset": 145}]
+    with connect(database) as db:
+        shape = {key: value for key, value in layout.items() if key not in ("room_id", "items")}
+        db.execute("UPDATE floor_rooms SET layout = ?", (json.dumps(shape),))
+    old = {"revision": 1, "rooms": [layout]}
+    assert client.get(PLAN).json() == old
+    assert client.put(PLAN, json=old).status_code == 422
+    assert client.get(PLAN).json() == old
+    layout["openings"][0]["hinge"] = "end"
+    assert client.put(PLAN, json=old).json() == {**old, "revision": 2}
+    assert client.get(PLAN).json() == {**old, "revision": 2}

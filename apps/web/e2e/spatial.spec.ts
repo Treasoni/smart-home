@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import {
-  area, collide, contain, edges, example, findSpace, fits, offsetRange, placeItem, polygonRoom,
-  resize, roomAt, validate, type Plan,
+  area, collide, contain, edges, example, findSpace, fits, moveOpening, offsetRange, placeItem, placeOpening, polygonRoom,
+  resize, roomAt, validate, type Plan, type Opening,
 } from '../src/plan'
 import { contourError } from '../src/geometry'
 
@@ -31,6 +31,43 @@ test('异形轮廓、凹角、斜边和旋转家具都按实际占地校验', ()
   const second = placeItem({ ...room, items: [sofa] }, sofa)!
   expect(fits(room, second)).toBe(true)
   expect(collide(sofa, second)).toBe(false)
+})
+
+test('同墙间隔、门扇圆弧相切、反向铰链和对开门的边界', () => {
+  const room = roomAt('p', 0, 0)
+  const north = edges(room)[0]
+  for (const kind of ['door', 'window', 'window'] as const) {
+    room.openings.push(placeOpening(room, north, kind)!)
+  }
+  expect(room.openings.map(o => o.offset)).toEqual([undefined, 85, 315])
+  expect(validate([room])).toBe('')
+  expect(placeOpening(room, north, 'door')).toBeUndefined()
+  expect(validate([moveOpening(room, 1, 86)])).toContain('10 厘米')
+  expect(validate([resize(room, { width: 398 })])).toContain('10 厘米')
+  const door: Opening = { wall: 'north', kind: 'door', offset: 145 }
+  const lamp = { ...example('test').items[2], x: 174, y: 92 }
+  // The nearest corner is (54, 72) relative to the hinge, exactly 90 cm away.
+  const withLamp = (x: number, y: number, o = door) =>
+    validate([{ ...room, openings: [o], items: [{ ...lamp, x, y }] }])
+  expect(withLamp(174, 92)).toBe('')
+  expect(withLamp(173, 92)).toContain('落地灯')
+  expect(withLamp(195, 95)).toBe('')
+  expect(withLamp(110, 98, { ...door, hinge: 'end' })).toBe('')
+  expect(withLamp(110, 98)).toContain('落地灯')
+  const shallow = roomAt('p', 0, 0, 290, 160)
+  shallow.openings = [door, { ...door, wall: 'south', hinge: 'end' }]
+  expect(validate([shallow])).toContain('两扇门')
+  expect(validate([resize(shallow, { depth: 180 })])).toBe('')
+  expect(validate([resize(shallow, { depth: 179 })])).toContain('两扇门')
+  expect(validate([{ ...shallow, openings: [door, { ...door, wall: 'south', offset: 235 }] }])).toBe('')
+  const triangle = polygonRoom(room, [{ x: 0, y: 0 }, { x: 400, y: 0 }, { x: 0, y: 300 }])
+  triangle.openings = [{ ...door, wall: 1, offset: 432 }, { wall: 1, kind: 'window', offset: 250 }]
+  expect(validate([triangle])).toBe('')
+  expect(validate([moveOpening(triangle, 0, 433)])).toContain('墙体')
+  const reversed = polygonRoom(triangle, [{ x: 0, y: 300 }, { x: 400, y: 0 }, { x: 0, y: 0 }])
+  reversed.openings = [{ ...door, wall: 0, offset: 68, hinge: 'end' }]
+  expect(validate([reversed])).toBe('')
+  expect(validate([moveOpening(reversed, 0, 67)])).toContain('墙体')
 })
 
 test('厘米坐标、家具旋转、共墙与收窄房间', () => {
@@ -183,6 +220,10 @@ test('触屏从空白绘制、添加门窗家具，深色模式与无 WebGL 的 
     await click(page, '门')
     await click(page, '添加双人床')
     await click(page, '旋转 0°')
+    await expect(page.getByRole('alert')).toContainText('门扇开启')
+    await click(page, '移除家具')
+    await click(page, '添加木桌')
+    await click(page, '旋转 0°')
     await click(page, '保存户型')
     await expect(page.getByText('已保存', { exact: true })).toBeVisible()
     expect(layout.rooms[0].openings).toHaveLength(2)
@@ -296,6 +337,155 @@ test('逐点闭合、修改斜墙、沿墙移动门窗、拒绝家具碰撞并�
   } finally { await page.request.delete('/api/rooms/' + room.id, { headers }) }
 })
 
+test('同墙连续放门窗、独立拖放、切换铰链、移除撤销和保存重开', async ({ page }) => {
+  test.setTimeout(55000)
+  await page.setViewportSize({ width: 1360, height: 1020 })
+  const session = await (await page.request.get('/api/auth/session')).json()
+  const login = session.setup_required ? 'setup' : 'login'
+  const data = { username: '本地管理员', password: process.env.SMART_HOME_E2E_PASSWORD }
+  expect((await page.request.post('/api/auth/' + login, { headers, data })).ok()).toBe(true)
+  const room = await (await page.request.post('/api/rooms', { headers, data: { name: '起居室', kind: 'living' } })).json()
+  try {
+    await page.goto('/')
+    await click(page, '户型设计')
+    await page.getByLabel('待绘制房间').selectOption(room.id)
+    await click(page, '放入 4 × 3 m')
+    const board = page.locator('.fp-board')
+    const openings = board.locator('[data-gap=north]')
+    const preview = page.getByRole('img', { name: '3D 户型预览' })
+    const picker = page.getByLabel('选择门窗')
+    const position = page.getByLabel('窗中心距起点（米）')
+    const alert = page.getByRole('alert')
+    for (const k of ['门', '窗', '窗']) await click(page, k)
+    await expect(openings).toHaveCount(3)
+    await expect(position).toHaveValue('3.15')
+    await click(page, '窗')
+    await expect(alert).toContainText('空位')
+    await expect(openings).toHaveCount(3)
+    await click(page, '居中')
+    await expect(alert).toContainText('10 厘米')
+    await expect(position).toHaveValue('3.15')
+    await position.fill('3.25')
+    await position.press('Enter')
+    const drag = async (x: number, y: number, toX: number, toY: number) => {
+      const [p, q] = await board.evaluate((node, coords) => coords.map(([x, y]) => {
+        const p = new DOMPoint(x, y).matrixTransform((node as SVGSVGElement).getScreenCTM()!)
+        return { x: p.x, y: p.y }
+      }), [[x, y], [toX, toY]])
+      await page.mouse.move(p.x, p.y)
+      await page.mouse.down()
+      await page.mouse.move(q.x, q.y, { steps: 4 })
+      await page.mouse.up()
+    }
+    await drag(85, 0, 75, 0)
+    await expect(picker).toHaveValue('1')
+    expect(+await position.inputValue()).toBeCloseTo(.75, 1)
+    const left = +await position.inputValue()
+    await drag(left * 100, 0, 130, 0)
+    await expect(alert).toContainText('10 厘米')
+    expect(+await position.inputValue()).toBe(left)
+    await click(page, '移除窗')
+    await expect(openings).toHaveCount(2)
+    await click(page, '门')
+    await expect(openings).toHaveCount(3)
+    await click(page, '靠终点')
+    await expect(openings.nth(2)).toHaveAttribute('data-selected', 'true')
+    await picker.selectOption('0')
+    await expect(page.getByRole('button', { name: '靠起点' })).toHaveAttribute('aria-pressed', 'true')
+    await click(page, '撤销')
+    await click(page, '撤销')
+    await click(page, '撤销')
+    await expect(openings).toHaveCount(3)
+    await picker.selectOption('0')
+    const before = await preview.screenshot()
+    await click(page, '靠终点')
+    await expect(page.getByRole('button', { name: '靠终点' })).toHaveAttribute('aria-pressed', 'true')
+    await expect.poll(async () => (await preview.screenshot()).equals(before)).toBe(false)
+    await click(page, '添加落地灯')
+    await drag(355, 50, 225, 50)
+    await expect(alert).toContainText('门扇开启时会碰到落地灯')
+    await click(page, '添加沙发')
+    await click(page, '添加木桌')
+    await click(page, '保存户型')
+    await expect(page.getByText('已保存', { exact: true })).toBeVisible()
+    const stored = (await plan(page)).rooms.find(r => r.room_id === room.id)!
+    expect(stored.openings).toEqual([
+      { wall: 'north', kind: 'door', hinge: 'end' },
+      { wall: 'north', kind: 'window', offset: Math.round(left * 100) },
+      { wall: 'north', kind: 'window', offset: 325 },
+    ])
+    expect(stored.items).toHaveLength(3)
+    expect(stored.items[0]).toMatchObject({ x: 355, y: 50 })
+    expect(validate([stored])).toBe('')
+    await page.reload()
+    await click(page, '户型设计')
+    await expect(openings).toHaveCount(3)
+    await expect(page.getByRole('button', { name: '靠终点' })).toHaveAttribute('aria-pressed', 'true')
+    await expect(preview.locator('canvas, svg')).toBeVisible()
+    await page.screenshot({ path: 'test-results/openings.png', fullPage: true })
+    await page.setViewportSize({ width: 375, height: 850 })
+    await picker.scrollIntoViewIfNeeded()
+    await expect(page.getByRole('button', { name: '靠终点' })).toBeInViewport()
+    await expect(page.getByRole('button', { name: '移除门' })).toBeInViewport()
+    // Paint both halves of the stacked layout after the canvas resizes.
+    await board.scrollIntoViewIfNeeded()
+    await expect(openings.nth(2)).toBeInViewport()
+    await page.screenshot({ path: 'test-results/openings-mobile.png', fullPage: true })
+    for (const width of [320, 375, 768, 980]) {
+      await page.setViewportSize({ width, height: 850 })
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+    }
+    await picker.selectOption('2')
+    await expect(position).toHaveValue('3.25')
+    await page.setViewportSize({ width: 375, height: 760 })
+    await click(page, '居中')
+    await expect(alert).toBeInViewport()
+    await expect(position).toHaveValue('3.25')
+    await click(page, '关闭提示')
+    await expect(alert).toHaveCount(0)
+  } finally { await page.request.delete('/api/rooms/' + room.id, { headers }) }
+})
+
+test('旧图的多扇门可以逐项定位、换铰链修复，全部解决后才能保存', async ({ page }) => {
+  const old = roomAt('r', 0, 0)
+  old.openings = [{ wall: 'north', kind: 'door' }, { wall: 'west', kind: 'door' }]
+  const lamp = example('old').items[2]
+  old.items = [{ ...lamp, x: 165, y: 98 }, { ...lamp, x: 98, y: 185 }]
+  let layout: Plan = { revision: 2, rooms: [old] }
+  await page.route('**/api/**', route => {
+    const path = new URL(route.request().url()).pathname
+    if (path === '/api/auth/session') return route.fulfill({ json: {
+      setup_required: false, user: { id: '1', username: '管理员', role: 'admin', enabled: true },
+    } })
+    if (path === '/api/floor-plan') {
+      if (route.request().method() === 'PUT') layout = { ...route.request().postDataJSON(), revision: 3 }
+      return route.fulfill({ json: layout })
+    }
+    if (path.endsWith('/devices')) return route.fulfill({ json: { stale: false, devices: [] } })
+    return route.fulfill({ json: [{ id: 'r', name: '旧客厅', kind: 'living' }] })
+  })
+  await page.goto('/')
+  await click(page, '户型设计')
+  const alert = page.getByRole('alert')
+  const save = page.getByRole('button', { name: '保存户型' })
+  await expect(alert).toContainText('还剩 2 处')
+  await click(page, '定位冲突')
+  await click(page, '靠终点')
+  await expect(alert).toContainText('还剩 1 处')
+  await expect(save).toBeDisabled()
+  await click(page, '定位冲突')
+  await expect(page.getByLabel('选择墙面')).toHaveValue('west')
+  await click(page, '靠终点')
+  await expect(alert).toHaveCount(0)
+  await click(page, '靠起点')
+  await expect(alert).toContainText('门扇开启')
+  await expect(page.getByRole('button', { name: '靠终点' })).toHaveAttribute('aria-pressed', 'true')
+  await save.click()
+  await expect(page.getByText('已保存', { exact: true })).toBeVisible()
+  expect(layout.rooms[0].openings.map(o => o.hinge)).toEqual(['end', 'end'])
+  expect(layout.rooms[0].items).toEqual(old.items)
+})
+
 test('旧矩形中的重叠家具可逐项修复，转为异形保留门窗和家具', async ({ page }) => {
   const old = example('r')
   const [sofa, table, lamp] = old.items
@@ -337,7 +527,7 @@ test('旧矩形中的重叠家具可逐项修复，转为异形保留门窗和�
   expect(layout.rooms[0].items).toEqual([sofa, lamp, table])
 })
 
-test('触屏绘制三角形，顺着斜墙拖动门直到边界', async ({ browser, baseURL }) => {
+test('触屏绘制三角形，斜墙拖门碰墙回退，可在有效范围移动并撤销', async ({ browser, baseURL }) => {
   const context = await browser.newContext({ baseURL, hasTouch: true, viewport: { width: 390, height: 844 } })
   const page = await context.newPage()
   try {
@@ -366,11 +556,18 @@ test('触屏绘制三角形，顺着斜墙拖动门直到边界', async ({ brows
     await click(page, '门')
     await board.scrollIntoViewIfNeeded()
     const cdp = await context.newCDPSession(page)
-    const origin = await toScreen(200, 150), target = await toScreen(10, 290)
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [origin] })
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [target] })
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
-    await expect(page.getByLabel('门中心距起点（米）')).toHaveValue('4.45')
+    async function dragDoor(x: number, y: number) {
+      await board.scrollIntoViewIfNeeded()
+      const origin = await toScreen(200, 150), target = await toScreen(x, y)
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [origin] })
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [target] })
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    }
+    await dragDoor(10, 290)
+    await expect(page.getByRole('alert')).toContainText('碰到墙体')
+    await expect(page.getByLabel('门中心距起点（米）')).toHaveValue('2.5')
+    await dragDoor(80, 240)
+    expect(+await page.getByLabel('门中心距起点（米）').inputValue()).toBeCloseTo(4, 1)
     await click(page, '撤销')
     await expect(page.getByLabel('门中心距起点（米）')).toHaveValue('2.5')
   } finally { await context.close() }
