@@ -51,6 +51,9 @@ def web_client(address):
     check(request("GET", "/api/health")["status"] == "ok", "API 健康检查失败")
     check(request("GET", "/api/cinema/trending") == {"source": "unconfigured", "items": []},
           "未配置 TMDB 时应使用本地示例")
+    sources = request("POST", "/api/cinema/resolve", {"kind": "movie", "tmdb_id": 42, "title": "测试"})
+    check(sources == {key: {"status": "unconfigured", "items": []} for key in ("library", "online", "drives")},
+          "未启用片源时应明确返回未配置")
     return request
 
 
@@ -63,7 +66,9 @@ def main():
     def compose(*command, capture=False):
         result = subprocess.run(
             ["docker", "compose", "-f", "compose.yaml", "-p", project, *command],
-            cwd=ROOT, env={**os.environ, "SMART_HOME_PORT": "0", "TMDB_READ_TOKEN": ""},
+            cwd=ROOT, env={**os.environ, "SMART_HOME_PORT": "0", "TMDB_READ_TOKEN": "",
+                           "JELLYFIN_URL": "", "JELLYFIN_API_KEY": "", "JELLYFIN_USER_ID": "",
+                           "TVBOX_API_URL": "", "PANSOU_URL": "", "PANSOU_TOKEN": ""},
             stdout=subprocess.PIPE if capture else None, text=True, check=True,
         )
         if capture:

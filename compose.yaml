@@ -6,6 +6,12 @@ services:
     environment:
       SMART_HOME_DB: /data/smart-home.sqlite3
       TMDB_READ_TOKEN: "${TMDB_READ_TOKEN:-}"
+      JELLYFIN_URL: "${JELLYFIN_URL:-}"
+      JELLYFIN_API_KEY: "${JELLYFIN_API_KEY:-}"
+      JELLYFIN_USER_ID: "${JELLYFIN_USER_ID:-}"
+      TVBOX_API_URL: "${TVBOX_API_URL:-}"
+      PANSOU_URL: "${PANSOU_URL:-}"
+      PANSOU_TOKEN: "${PANSOU_TOKEN:-}"
     volumes:
       - room_data:/data
     healthcheck:

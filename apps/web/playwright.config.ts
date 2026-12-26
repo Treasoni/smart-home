@@ -16,7 +16,11 @@ export default defineConfig({
       cwd: '../api',
       command: python + ' -m uvicorn app.main:app --host 127.0.0.1 --port 18731',
       url: api + '/api/health',
-      env: { SMART_HOME_DB: join(tmpdir(), 'smart-home-e2e-' + randomUUID() + '.sqlite3'), TMDB_READ_TOKEN: '' },
+      env: {
+        SMART_HOME_DB: join(tmpdir(), 'smart-home-e2e-' + randomUUID() + '.sqlite3'),
+        TMDB_READ_TOKEN: '', JELLYFIN_URL: '', JELLYFIN_API_KEY: '', JELLYFIN_USER_ID: '',
+        TVBOX_API_URL: '', PANSOU_URL: '', PANSOU_TOKEN: '',
+      },
     },
     {
       command: 'npm run dev -- --mode e2e --port 18732 --strictPort',

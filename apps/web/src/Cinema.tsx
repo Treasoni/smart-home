@@ -5,7 +5,8 @@ import {
   Aperture, ArrowLeft, Bookmark, BookmarkCheck, Check, ChevronLeft, ChevronRight, Cloud,
   Film as FilmIcon, House, Library, ListFilter, MonitorPlay, RefreshCw, Search, Star, X,
 } from 'lucide-react'
-import { type Feed, type Film, loadTrending, offlinePreview, readWatchlist } from './catalog'
+import { type Feed, type Film, loadTrending, offlinePreview, readWatchlist, searchTitles } from './catalog'
+import { Playback } from './Playback'
 import '@radix-ui/themes/styles.css'
 import './cinema.css'
 
@@ -78,7 +79,7 @@ function FilmDialog({ film, actions, children }: {
           <div><MonitorPlay />在线影视<span>{demo.online ?? '暂无匹配'}</span></div>
           <div><Cloud />网盘资源<span>{demo.drive ?? '暂无匹配'}</span></div>
         </div>
-      </> : <p className="credits">影片资料来自 TMDB，暂未关联播放源。</p>}
+      </> : <Playback film={film} />}
     </Dialog.Content>
   </Dialog.Root>
 }
@@ -128,6 +129,29 @@ function RetryNotice({ seconds = 0, retry }: { seconds?: number; retry: () => vo
   </div>
 }
 
+function useTitleSearch(term: string, section: Section) {
+  const [result, setResult] = useState<{ term: string; section: Section; films: Film[] | null }>()
+  useEffect(() => {
+    if (!term || section === 'saved') return
+    const controller = new AbortController()
+    let active = true
+    const timeout = window.setTimeout(() => controller.abort(), 8000)
+    const debounce = window.setTimeout(() => {
+      searchTitles(term, section, controller.signal)
+        .then(films => { if (active) setResult({ term, section, films }) })
+        .catch(() => { if (active) setResult({ term, section, films: null }) })
+        .finally(() => clearTimeout(timeout))
+    }, 450)
+    return () => {
+      active = false
+      controller.abort()
+      clearTimeout(timeout)
+      clearTimeout(debounce)
+    }
+  }, [term, section])
+  return term && result?.term === term && result.section === section ? result.films : undefined
+}
+
 function Browse({ feed, retry }: { feed: Feed; retry: () => void }) {
   const demo = feed.source !== 'tmdb'
   const storageKey = demo ? 'cinema.demo.saved.v1' : 'cinema.tmdb.saved.v1'
@@ -147,14 +171,17 @@ function Browse({ feed, retry }: { feed: Feed; retry: () => void }) {
     return () => window.removeEventListener('storage', sync)
   }, [storageKey, section, genre])
   const term = query.trim().toLowerCase()
+  const searching = !demo && section !== 'saved' && !!term
+  const matches = useTitleSearch(searching ? query.trim() : '', section)
+  const waiting = searching && matches === undefined
   const featured = feed.items.filter(item => item.backdrop).slice(0, 3)
   const showHero = section === 'all' && !term && genre === 'all' && featured.length > 0
-  const pool = section === 'saved' ? saved : feed.items.filter(film => section === 'all' || section === film.kind)
+  const pool = section === 'saved' ? saved : matches ?? feed.items.filter(film => section === 'all' || section === film.kind)
   const genres = Array.from(new Set(pool.flatMap(film => film.genres)))
   const visible = pool.filter(film => {
     if (demo && showHero && film === featured[0]) return false
     return (genre === 'all' || film.genres.includes(genre)) &&
-      [film.title, film.original].some(value => value.toLowerCase().includes(term))
+      (matches != null || [film.title, film.original].some(value => value.toLowerCase().includes(term)))
   })
 
   function navigate(next: Section) {
@@ -189,12 +216,12 @@ function Browse({ feed, retry }: { feed: Feed; retry: () => void }) {
         </nav>
         <TextField.Root className="film-search" type="search" radius="full" size="3" variant="soft"
           aria-label="搜索片名" placeholder={section === 'saved' ? '在想看中搜索' : '搜索片名'}
-          value={query} onChange={e => setQuery(e.target.value)} onKeyDown={e => {
-            if (e.key === 'Escape') setQuery('')
+          maxLength={120} value={query} onChange={e => { setQuery(e.target.value); setGenre('all') }} onKeyDown={e => {
+            if (e.key === 'Escape') navigate(section)
           }}>
           <TextField.Slot><Search size={17} /></TextField.Slot>
           {query && <TextField.Slot side="right"><IconButton aria-label="清空搜索" size="1" variant="ghost"
-            onClick={() => setQuery('')}><X size={16} /></IconButton></TextField.Slot>}
+            onClick={() => navigate(section)}><X size={16} /></IconButton></TextField.Slot>}
         </TextField.Root>
         <a className="home" href="/" aria-label="返回中控"><House size={18} /><span>中控</span></a>
       </div>
@@ -206,7 +233,7 @@ function Browse({ feed, retry }: { feed: Feed; retry: () => void }) {
           <h2 id="shelf-title">{term ? '搜索结果' : section === 'saved' ? '我的想看'
             : '本周热门' + (section === 'all' ? '' : sections[section])}</h2>
           <span className="source-note">{demo ? '示例片目' : 'TMDB'}</span>
-          {genres.length > 0 && <Select.Root value={genre} onValueChange={setGenre} size="2">
+          {!waiting && genres.length > 0 && <Select.Root value={genre} onValueChange={setGenre} size="2">
             <Select.Trigger className="genre" aria-label="筛选类型" radius="full" variant="soft">
               <ListFilter size={16} />{genre === 'all' ? '全部类型' : genre}
             </Select.Trigger>
@@ -218,7 +245,9 @@ function Browse({ feed, retry }: { feed: Feed; retry: () => void }) {
         </div>
         {feed.source === 'unavailable' && <RetryNotice seconds={feed.retryAfter} retry={retry} />}
         {storageError && <p role="status">浏览器存储不可用，想看列表仅本次有效。</p>}
-        {visible.length ? <div className="films">
+        {matches === null && <p role="status" className="warning">暂时无法搜索 TMDB，正在显示热榜内的匹配。</p>}
+        {waiting ? <div className="loading" role="status"><Spinner />正在搜索 TMDB</div>
+          : visible.length ? <div className="films">
           {visible.map(film => {
             const actions = actionsFor(film)
             return <div className="film" key={film.id}>
@@ -250,7 +279,7 @@ function Browse({ feed, retry }: { feed: Feed; retry: () => void }) {
         <Dialog.Content maxWidth="440px">
           <Dialog.Title>关于家庭影院</Dialog.Title>
           <Dialog.Description>{demo ? '当前展示原创示例。配置服务端 TMDB_READ_TOKEN 后可浏览真实热榜。' :
-            '展示 TMDB 本周热门电影和剧集，搜索范围为当前列表。'}</Dialog.Description>
+            '搜索片名会查询 TMDB。打开详情时优先查找 Jellyfin，未入库或未启用片库时，自动向已配置的在线源和网盘搜索服务发送片名。'}</Dialog.Description>
           <a href="https://www.themoviedb.org/" target="_blank" rel="noreferrer"><img className="tmdb-logo" src="/tmdb.svg" width="110" alt="TMDB" /></a>
           <p className="credits" lang="en">This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
           <Dialog.Close><Button mt="4">关闭</Button></Dialog.Close>

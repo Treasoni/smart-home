@@ -7,9 +7,10 @@ from itertools import zip_longest
 from math import ceil
 from time import monotonic
 from typing import Literal
+from urllib.parse import urlencode
 
-from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel
+from fastapi import APIRouter, HTTPException, Request, Response
+from pydantic import BaseModel, ConfigDict, Field
 
 router = APIRouter(prefix="/api/cinema", tags=["cinema"])
 Kind = Literal["movie", "tv"]
@@ -90,12 +91,12 @@ def _films(rows: list, kind: Kind) -> list[Film]:
     return films
 
 
-def _fetch(kind: Kind, token: str) -> list[Film]:
+def _request(path: str, token: str) -> list:
     # A fixed HTTPS origin and no automatic redirects keep the bearer token on TMDB.
     connection = http.client.HTTPSConnection("api.themoviedb.org", timeout=4)
     try:
         connection.request(
-            "GET", f"/3/trending/{kind}/week?language=zh-CN",
+            "GET", path,
             headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
         )
         response = connection.getresponse()
@@ -109,7 +110,44 @@ def _fetch(kind: Kind, token: str) -> list[Film]:
     payload = json.loads(body)
     if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
         raise ValueError("Invalid TMDB response")
-    return _films(payload["results"], kind)
+    return payload["results"]
+
+
+def _fetch(kind: Kind, token: str) -> list[Film]:
+    return _films(_request(f"/3/trending/{kind}/week?language=zh-CN", token), kind)
+
+
+class TitleSearch(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    query: str = Field(min_length=1, max_length=120, pattern=r"^[^\x00-\x1f\x7f]+$")
+    kind: Literal["all", "movie", "tv"] = "all"
+
+
+@router.post("/search")
+async def search(body: TitleSearch, request: Request, response: Response) -> Trending:
+    """Search beyond the weekly lists. Never forward search terms to media providers here."""
+    response.headers["Cache-Control"] = "private, no-store"
+    token = request.app.state.trending.token
+    if not token:
+        return Trending(source="unconfigured", items=[])
+    endpoint = "multi" if body.kind == "all" else body.kind
+    query = urlencode({"query": body.query, "language": "zh-CN", "include_adult": "false"})
+    try:
+        async with asyncio.timeout(6):
+            rows = await asyncio.to_thread(_request, f"/3/search/{endpoint}?{query}", token)
+    except (OSError, http.client.HTTPException, ValueError, RecursionError):
+        raise HTTPException(503, "暂时无法搜索 TMDB") from None
+    # Keep TMDB's ranking across movies and shows, excluding people.
+    items = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        kind = row.get("media_type") if body.kind == "all" else body.kind
+        if kind in ("movie", "tv"):
+            for film in _films([row], kind):
+                items.setdefault(film.id, film)
+    return Trending(source="tmdb", items=list(items.values()))
 
 
 class TrendingCache:

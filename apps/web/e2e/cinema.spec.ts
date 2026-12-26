@@ -95,3 +95,30 @@ test('两个已打开的影视墙同步新增和移除想看', async ({ context,
   await other.getByRole('button', { name: '移出想看 回声航线' }).click()
   await expect(page.getByRole('button', { name: '加入想看 回声航线' })).toBeVisible()
 })
+
+test('搜索周榜外的 TMDB 影片，仅打开详情后解析片源，想看仍在本地过滤', async ({ page }) => {
+  const row = { id: 'movie-90', kind: 'movie', title: '雨天', original: 'Rain', overview: '',
+    year: '2025', genres: ['剧情'], rating: null, poster: null, backdrop: null }
+  const result = { ...row, id: 'movie-99', title: '飞往南方', original: 'Winter Flight' }
+  await page.route('**/api/cinema/trending', route => route.fulfill({ json: { source: 'tmdb', items: [row] } }))
+  const searches: unknown[] = []
+  await page.route('**/api/cinema/search', route => {
+    searches.push(route.request().postDataJSON())
+    return route.fulfill({ json: { source: 'tmdb', items: [result] } })
+  })
+  let requests = 0
+  page.on('request', request => { if (request.url().endsWith('/api/cinema/resolve')) requests++ })
+  await page.goto('/cinema')
+  await page.getByRole('button', { name: '电影', exact: true }).click()
+  const input = page.getByRole('searchbox')
+  await input.fill('候鸟')
+  await page.getByRole('button', { name: '加入想看 飞往南方' }).click()
+  expect(searches).toEqual([{ query: '候鸟', kind: 'movie' }])
+  expect(requests).toBe(0)
+  await page.getByRole('navigation').getByText('想看').click()
+  await input.fill('Flight')
+  await page.getByRole('button', { name: '查看飞往南方详情' }).click()
+  await expect(page.getByRole('dialog')).toContainText('暂未关联播放源')
+  expect(searches).toHaveLength(1)
+  expect(requests).toBe(1)
+})

@@ -8,6 +8,8 @@ T-02 · 已完成工程框架与房间管理。Web 通过同源 API 访问模块
 
 T-MEDIA-01 · 在独立工作树中接入 Radix Themes，新增家庭影院入口、影视墙、影片详情、筛选、当前列表搜索、浏览器想看列表和可选 TMDB 周榜。示例片源只展示布局。
 
+T-MEDIA-02 · 影视墙支持 TMDB 搜片，详情优先匹配 Jellyfin 并提供原文件播放和选集。缺片时并行检索已配置的 CMS 在线源和 PanSou 网盘分享。保留独立示例。
+
 ## 正在进行
 
 暂无。
@@ -22,14 +24,16 @@ T-02 于 2026-12-26 完成 P5 交接。`python3.12 .ai/agent.py verify --run dev
 
 T-MEDIA-01 于 2026-12-26 在 P5 交接。`python3.12 .ai/agent.py verify --run development T-MEDIA-01` 通过 25 项 API 测试、TypeScript 与 Vite 构建、6 项 Chrome 场景和 Compose 联调。测试使用模拟上游，覆盖周榜转换、缓存、异常回退、重试、示例隔离、想看保存与标签页同步、窄屏搜索、键盘操作和房间管理。`git diff --check` 与 `docker compose config --quiet` 通过。容器重建前后均验证入口与无配置响应。另用 Chrome 打开生产镜像的影视墙，在 320 至 1920 像素的五种宽度操作筛选，图片正常解码，未出现页面错误。
 
+T-MEDIA-02 于 2026-12-26 完成 P5 交接。`python3.12 .ai/agent.py verify --run development T-MEDIA-02` 通过 67 项 API 测试、TypeScript 与 Vite 构建、10 项 Chrome 用例和 Compose 重建。`git diff --check` 通过。使用隔离的 Jellyfin 12.4.0 服务、合成视频和测试元数据，分别在指定及省略用户 ID 时验证电影与两集电视剧、HEAD 与 GET 字节范围请求。另通过容器版 Web 实播电影和第 2 集并跳播。库内命中未调用搜索服务，缺片时模拟 CMS 和 PanSou 各收到一次请求，浏览器可播放合成 HLS，并显示 115 测试分享和提取码。已清理隔离实例与临时密钥。
+
 ## 当前问题
 
 没有阻塞。容器验收使用临时 Linux ARM64 环境，未覆盖 x86 主机、真实手机或生产部署。重新运行验收前需准备 Docker Compose、Chrome 和本地开发依赖。
 
-T-MEDIA-01 未使用真实 TMDB 令牌，未测试电视遥控器。仅在本机验证浏览与收藏。播放、投屏及网盘转存尚未接入。
+T-MEDIA-02 已验证隔离实例直放。尚未连接实际家庭服务，TMDB、CMS 和 PanSou 使用测试响应。浏览器解码能力和在线源跨域配置会影响播放。投屏、转码、进度同步及网盘转存尚未接入。
 
 ## 下一步
 
 下一阶段先设计本地登录和用户权限，再接入 Home Assistant 验证一盏灯。回退应用时保留数据库卷，使用兼容版本恢复服务。
 
-影视模块后续可在本地配置 TMDB 联调，再以媒体类型与 TMDB ID 匹配已有 Jellyfin 片库。
+影视模块下一步按 README 配置本机服务，核实家庭片库外部编号、授权在线源和网盘结果，再评估原文件不兼容时的转码需求。

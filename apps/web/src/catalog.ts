@@ -77,6 +77,17 @@ export async function loadTrending(signal: AbortSignal): Promise<Feed> {
 
 export const offlinePreview: Feed = { source: 'unavailable', items: examples }
 
+export async function searchTitles(query: string, kind: 'all' | 'movie' | 'tv', signal: AbortSignal) {
+  const response = await fetch('/api/cinema/search', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ query, kind }), signal,
+  })
+  if (!response.ok) throw new Error('Search unavailable')
+  const data: Feed = await response.json()
+  if (data.source !== 'tmdb' || !Array.isArray(data.items)) throw new Error('Invalid search response')
+  return data.items
+}
+
 // Keep a snapshot so saved titles remain visible when they drop out of the weekly list.
 export function readWatchlist(key: string): Film[] {
   try {

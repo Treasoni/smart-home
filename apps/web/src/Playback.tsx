@@ -1,0 +1,173 @@
+import { useEffect, useRef, useState } from 'react'
+import { Button, IconButton, Spinner } from '@radix-ui/themes'
+import { ArrowLeft, Cloud, ExternalLink, Library, MonitorPlay, Play, RefreshCw, Search, X } from 'lucide-react'
+import type Hls from 'hls.js'
+import type { Film } from './catalog'
+import './playback.css'
+
+type Channel = 'library' | 'online' | 'drives'
+type Choice = { label: string; url: string; provider: string; code: string }
+type Source = { status: 'found' | 'empty' | 'unconfigured' | 'error' | 'skipped'; items: Choice[] }
+type Resolution = Record<Channel, Source>
+
+const channels = {
+  library: { icon: Library, title: '家庭片库' },
+  online: { icon: MonitorPlay, title: '在线影视' },
+  drives: { icon: Cloud, title: '网盘资源' },
+}
+
+// Only the local relay is a library stream. Cloud shares always open outside the player.
+function destination(channel: Channel, url: string) {
+  try {
+    if (channel === 'library') {
+      const local = new URL(url, location.origin)
+      if (url.startsWith('/api/cinema/play/') && local.pathname.startsWith('/api/cinema/play/')) {
+        return { host: '', playable: true }
+      }
+    } else {
+      const target = new URL(url)
+      if (/^https?:$/.test(target.protocol) && !target.username && !target.password) {
+        return { host: target.host, playable: channel === 'online' && /\.(mp4|webm|m3u8)$/i.test(target.pathname) }
+      }
+    }
+  } catch { /* Ignore unusable links without exposing their contents. */ }
+}
+
+function Player({ choice, stop }: { choice: Choice; stop: () => void }) {
+  const ref = useRef<HTMLVideoElement>(null)
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    const video = ref.current!
+    let active = true
+    let hls: Hls | undefined
+    setFailed(false)
+    video.scrollIntoView({ block: 'nearest' })
+    const fail = () => { if (active) setFailed(true) }
+    const start = () => {
+      // Some mobile browsers require another tap on the native controls.
+      void video.play().catch(error => {
+        if (error.name !== 'NotAllowedError' && error.name !== 'AbortError') fail()
+      })
+    }
+    async function load() {
+      if (/\.m3u8$/i.test(new URL(choice.url, location.origin).pathname) && !video.canPlayType('application/vnd.apple.mpegurl')) {
+        const { default: Hls } = await import('hls.js')
+        if (!active) return
+        if (!Hls.isSupported()) return fail()
+        hls = new Hls()
+        hls.on(Hls.Events.ERROR, (_, data) => {
+          if (data.fatal) { hls?.destroy(); hls = undefined; fail() }
+        })
+        hls.once(Hls.Events.MANIFEST_PARSED, start)
+        hls.attachMedia(video)
+        hls.loadSource(choice.url)
+      } else {
+        video.src = choice.url
+        start()
+      }
+    }
+    video.addEventListener('error', fail)
+    void load().catch(fail)
+    return () => {
+      active = false
+      video.removeEventListener('error', fail)
+      hls?.destroy()
+      video.pause()
+      video.removeAttribute('src')
+      video.load()
+    }
+  }, [choice])
+  return <div className="watch-player">
+    <div><strong>{choice.label}</strong>
+      <IconButton size="1" radius="full" variant="soft" color="gray" aria-label="关闭播放器" onClick={stop}><X size={15} /></IconButton>
+    </div>
+    <video ref={ref} aria-label={choice.label} controls playsInline crossOrigin="anonymous" />
+    {failed && <p role="alert">播放失败，可能是格式不兼容或片源不可用。请重新选择或换一个来源。</p>}
+  </div>
+}
+
+function Options({ channel, source, play }: { channel: Channel; source: Source; play: (item: Choice) => void }) {
+  const { title, icon: Icon } = channels[channel]
+  if (source.status === 'skipped') return null
+  const links = source.items.map((item, i) => {
+    const target = destination(channel, item.url)
+    if (!target) return null
+    const detail = [item.provider, target.host].filter(Boolean).join(' · ')
+    const text = <span>{item.label}{detail && <small>{detail}</small>}</span>
+    return target.playable
+      ? <button key={i} type="button" className="watch-option" onClick={() => play({ ...item })}>
+          {text}<span className="watch-go"><Play size={14} fill="currentColor" />播放</span>
+        </button>
+      : <a key={i} className="watch-option" href={item.url} target="_blank" rel="noopener noreferrer">
+          {text}{item.code && <span className="watch-code">提取码 {item.code}</span>}<ExternalLink size={16} aria-label="在新窗口打开" />
+        </a>
+  }).filter(Boolean)
+  return <section className="watch-group" aria-label={title}>
+    <div className="watch-heading"><Icon size={16} />{title}
+      <span>{source.status === 'error' ? '暂时无法连接' : source.status === 'unconfigured' ? '未配置'
+        : source.status === 'empty' ? '暂无匹配' : links.length ? links.length + ' 项' : '暂无可用链接'}</span>
+    </div>
+    {source.status === 'found' && links.length > 0 && <div className="watch-choices">{links}</div>}
+  </section>
+}
+
+export function Playback({ film }: { film: Film }) {
+  const [request, setRequest] = useState({ external: false })
+  const [result, setResult] = useState<Resolution | 'failed' | null>(null)
+  const [playing, setPlaying] = useState<Choice | null>(null)
+  const { kind, id, title, original, year } = film
+
+  useEffect(() => {
+    const controller = new AbortController()
+    const timeout = window.setTimeout(() => controller.abort(), 18_000)
+    let active = true
+    async function resolve() {
+      const response = await fetch('/api/cinema/resolve', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kind, tmdb_id: Number(id.split('-')[1]), title, original, year,
+          external_only: request.external || undefined }),
+        signal: controller.signal, cache: 'no-store',
+      })
+      if (!response.ok) throw new Error('Unavailable')
+      const data: Resolution = await response.json()
+      if (![data.library, data.online, data.drives].every(s => Array.isArray(s?.items))) throw new Error('Invalid response')
+      if (active) setResult(data)
+    }
+    void resolve().catch(() => { if (active) setResult('failed') }).finally(() => clearTimeout(timeout))
+    return () => { active = false; controller.abort(); clearTimeout(timeout) }
+  }, [kind, id, title, original, year, request])
+
+  function search(external: boolean) {
+    setPlaying(null)
+    setResult(null)
+    setRequest({ external })
+  }
+
+  const data = result === 'failed' ? null : result
+  const libraryOnly = data && !request.external && ['found', 'error'].includes(data.library.status)
+  const unconfigured = data && Object.values(data).every(s => ['skipped', 'unconfigured'].includes(s.status))
+  const retry = result === 'failed' || (data && Object.values(data).some(s => s.status === 'error'))
+  return <section className="playback" aria-label="观看方式">
+    <div className="watch-toolbar">
+      <h3>观看方式</h3>
+      {retry && <Button size="1" variant="ghost" onClick={() => search(request.external)}><RefreshCw size={14} />重试</Button>}
+      {request.external && <Button size="1" variant="ghost" onClick={() => search(false)}><ArrowLeft size={14} />返回片库</Button>}
+    </div>
+    {result === null && <div className="watch-wait" role="status"><Spinner />正在查找片源…</div>}
+    {result === 'failed' && <p role="alert">暂时无法获取片源，请稍后重试。</p>}
+    {playing && <Player key={playing.url} choice={playing} stop={() => setPlaying(null)} />}
+    {unconfigured && <p role="status">暂未关联播放源。请按 README 配置 Jellyfin、TVBox 或 PanSou。</p>}
+    {data && !unconfigured && <>
+      {!request.external && <Options channel="library" source={data.library} play={setPlaying} />}
+      {libraryOnly ? <>
+        {data.library.status === 'error' && <p role="status">未能确认片库中是否有这部影片，尚未向其他来源发送片名。</p>}
+        <Button radius="full" variant="soft" className="watch-search" onClick={() => search(true)}>
+          <Search size={15} />搜索在线与网盘
+        </Button>
+      </> : <>
+        <Options channel="online" source={data.online} play={setPlaying} />
+        <Options channel="drives" source={data.drives} play={setPlaying} />
+      </>}
+    </>}
+  </section>
+}

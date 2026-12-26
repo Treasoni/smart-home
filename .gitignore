@@ -23,6 +23,13 @@
 !/apps/api/app/database.py
 !/apps/api/app/rooms.py
 !/apps/api/app/cinema.py
+!/apps/api/app/media_types.py
+!/apps/api/app/jellyfin.py
+!/apps/api/app/providers.py
+!/apps/api/app/resolver.py
+!/apps/api/tests/test_jellyfin.py
+!/apps/api/tests/test_providers.py
+!/apps/api/tests/test_resolver.py
 !/apps/api/tests/test_cinema.py
 !/apps/api/tests/test_rooms.py
 !/apps/web/.dockerignore
@@ -43,6 +50,9 @@
 !/apps/web/public/tmdb.svg
 !/apps/web/src/entry.ts
 !/apps/web/src/Cinema.tsx
+!/apps/web/src/Playback.tsx
+!/apps/web/src/playback.css
+!/apps/web/e2e/playback.spec.ts
 !/apps/web/src/catalog.ts
 !/apps/web/src/cinema.css
 !/apps/web/e2e/cinema.spec.ts
