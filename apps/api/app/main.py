@@ -1,0 +1,47 @@
+import os
+import sqlite3
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+
+from . import rooms
+from .database import connect, initialize
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    app.state.db_path = Path(os.getenv("SMART_HOME_DB", "data/smart-home.sqlite3"))
+    initialize(app.state.db_path)
+    yield
+
+
+app = FastAPI(title="Smart Home", lifespan=lifespan)
+app.include_router(rooms.router)
+
+
+@app.get("/api/health")
+def health(request: Request) -> dict[str, str]:
+    with connect(request.app.state.db_path) as db:
+        db.execute("SELECT 1 FROM rooms LIMIT 1").fetchone()
+    return {"status": "ok"}
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_input(request: Request, error: RequestValidationError):
+    field = error.errors()[0]["loc"][-1]
+    detail = {
+        "name": "房间名称需要 1 至 40 个字符",
+        "kind": "请选择有效的房间类型",
+        "area": "面积须大于 0 且不超过 9999 平方米，最多保留一位小数",
+    }.get(field, "请检查请求内容")
+    return JSONResponse({"detail": detail}, status_code=422)
+
+
+@app.exception_handler(sqlite3.Error)
+async def database_error(request: Request, error: sqlite3.Error):
+    if getattr(error, "sqlite_errorcode", None) == sqlite3.SQLITE_CONSTRAINT_UNIQUE:
+        return JSONResponse({"detail": "房间名称已存在"}, status_code=409)
+    return JSONResponse({"detail": "数据库暂时不可用，请稍后重试"}, status_code=503)

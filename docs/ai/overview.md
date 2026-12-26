@@ -2,8 +2,8 @@
 
 ## 用途
 
-smart-home 用于管理智能家居项目的代码与共享文档。当前仓库已建立开发环境，尚未接入实际设备。
+smart-home 是本地家庭中控的开发项目。第一阶段提供可独立运行的房间管理功能。后续按计划加入用户权限、Home Assistant 接入、2D 编辑、3D 预览和 PWA。
 
 ## 使用入口
 
-首次使用见[项目说明](../../README.md)。开发协作见[任务表](tasks.md)和[进度](progress.md)。
+从仓库根目录运行 `docker compose up -d --build --wait`，在本机打开 [Web 入口](http://127.0.0.1:8080)。开发模式和验证方式见[项目说明](../../README.md)。协作前先读[任务表](tasks.md)和[进度](progress.md)。

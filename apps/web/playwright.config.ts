@@ -1,0 +1,27 @@
+import { defineConfig } from '@playwright/test'
+import { randomUUID } from 'node:crypto'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+const api = 'http://127.0.0.1:18731'
+const baseURL = 'http://127.0.0.1:18732'
+const python = process.platform === 'win32' ? '.venv/Scripts/python.exe' : '.venv/bin/python'
+
+export default defineConfig({
+  testDir: './e2e',
+  workers: 1,
+  use: { baseURL, channel: process.env.BROWSER_CHANNEL || 'chrome' },
+  webServer: [
+    {
+      cwd: '../api',
+      command: python + ' -m uvicorn app.main:app --host 127.0.0.1 --port 18731',
+      url: api + '/api/health',
+      env: { SMART_HOME_DB: join(tmpdir(), 'smart-home-e2e-' + randomUUID() + '.sqlite3') },
+    },
+    {
+      command: 'npm run dev -- --port 18732 --strictPort',
+      url: baseURL,
+      env: { API_ORIGIN: api },
+    },
+  ],
+})

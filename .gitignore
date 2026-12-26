@@ -9,6 +9,37 @@
 !/rulesync.jsonc
 !/.agent-template-kits/install-state.json
 
+# 应用与部署文件。运行数据、测试截图和本机配置不在此清单内。
+!/compose.yaml
+!/deploy/compose.env.example
+!/tests/compose_smoke.py
+!/apps/api/.dockerignore
+!/apps/api/Dockerfile
+!/apps/api/requirements.txt
+!/apps/api/requirements-dev.txt
+!/apps/api/pytest.ini
+!/apps/api/app/__init__.py
+!/apps/api/app/main.py
+!/apps/api/app/database.py
+!/apps/api/app/rooms.py
+!/apps/api/tests/test_rooms.py
+!/apps/web/.dockerignore
+!/apps/web/Dockerfile
+!/apps/web/nginx.conf
+!/apps/web/package.json
+!/apps/web/package-lock.json
+!/apps/web/tsconfig.json
+!/apps/web/vite.config.ts
+!/apps/web/playwright.config.ts
+!/apps/web/index.html
+!/apps/web/public/favicon.svg
+!/apps/web/public/living-room.webp
+!/apps/web/src/main.tsx
+!/apps/web/src/Dialogs.tsx
+!/apps/web/src/rooms.ts
+!/apps/web/src/styles.css
+!/apps/web/e2e/rooms.spec.ts
+
 # 共享文档
 !/docs/ai/architecture.md
 !/docs/ai/changelog.md
@@ -94,6 +125,10 @@ private/
 .learnings/
 __pycache__/
 node_modules/
+dist/
+test-results/
+.pytest_cache/
+data/
 .venv/
 .DS_Store
 

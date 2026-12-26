@@ -1,3 +1,26 @@
 {
-  "checks": []
+  "checks": [
+    {
+      "name": "api",
+      "command": {
+        "default": ["apps/api/.venv/bin/python", "-m", "pytest", "-q", "apps/api/tests"],
+        "windows": ["apps/api/.venv/Scripts/python.exe", "-m", "pytest", "-q", "apps/api/tests"]
+      }
+    },
+    {
+      "name": "web",
+      "command": {
+        "default": ["npm", "--prefix", "apps/web", "run", "build"],
+        "windows": ["npm.cmd", "--prefix", "apps/web", "run", "build"]
+      }
+    },
+    {
+      "name": "browser",
+      "command": {
+        "default": ["npm", "--prefix", "apps/web", "run", "test:e2e"],
+        "windows": ["npm.cmd", "--prefix", "apps/web", "run", "test:e2e"]
+      }
+    },
+    {"name": "compose", "command": ["python", "tests/compose_smoke.py"]}
+  ]
 }

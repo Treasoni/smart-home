@@ -2,12 +2,28 @@
 
 ## 技术栈
 
-项目协作工具依赖 Python 3.10+ 和 Git。Rulesync 版本由 `.ai/rulesync.lock.json` 固定。
+smart-home 使用 Monorepo、模块化单体后端和 Docker Compose。Web 使用 React、TypeScript、Vite 和 Lucide 图标，API 使用 Python 3.12、FastAPI 和 SQLite。协作工具使用 Python 3.10+ 和 Git，Rulesync 版本由 `.ai/rulesync.lock.json` 固定。
 
 ## 目录与模块
 
-Rulesync 从 `.ai/` 读取共享规则和技能，根据 `rulesync.jsonc` 生成 Codex、Claude Code 入口和本机设置。任务和进度保存在 `docs/ai/`，个人学习记录与工作流运行记录保留在本地。
+- `apps/web` 包含页面、房间表单和同源 HTTP 客户端。开发使用 Vite 代理，容器使用 Nginx。只有本机回环地址发布 Web 端口。
+- `apps/api/app/main.py` 负责应用生命周期、错误处理和数据库健康检查。`database.py` 负责建表、事务和连接释放。`rooms.py` 管理房间输入、名称唯一性与 CRUD。
+- `compose.yaml` 编排 Web 和 API。`SMART_HOME_PORT` 选择宿主机端口。`SMART_HOME_DB` 指定数据库文件，容器挂载整个 `/data` 目录，以保留 SQLite 的事务文件。
+- `deploy` 只包含脱敏配置示例。两个镜像分别使用应用子目录和文件白名单构建。
+- `.ai/` 保存共享规则，`docs/ai/` 保存任务进度。本机学习记录和工作流运行状态不参与共享。
+
+用户操作从浏览器经 Web 入口到达 API，数据库提交成功后界面重新读取列表。房间 UUID 在改名和重启时保持稳定。列表按创建顺序返回。类型与面积是本地元数据，本阶段没有绑定真实设备。
+
+| 路径 | 方法 | 结果 |
+| --- | --- | --- |
+| `/api/health` | GET | 检查数据库可读，正常时返回 `status=ok` |
+| `/api/rooms` | GET、POST | 列出房间或创建并返回新房间 |
+| `/api/rooms/{id}` | GET、PUT、DELETE | 查询、替换房间属性或删除，删除成功返回 204 |
+
+写入使用 `name`、`kind`、`area`。错误响应以 `detail` 提示用户，区分不存在、名称冲突、参数无效及存储不可用。未接入认证前限本机访问。
 
 ## 扩展与验证
 
-运行 `python3.12 .ai/agent.py check` 检查配置和交接文档。公共配置维护见[同步指南](../../.ai/guides/sync.md)。
+后续接入 HA 时将实体映射与本地房间分开保存，新增模块无需逐个拆分成容器。当前不依赖 HA、消息队列或独立数据库服务。
+
+按 [README](../../README.md) 安装依赖。运行 `python3.12 .ai/agent.py check` 校验协作配置，运行 `python3.12 .ai/agent.py verify` 验证 API、Web 构建、浏览器交互和 Compose 重建。公共配置维护见[同步指南](../../.ai/guides/sync.md)。

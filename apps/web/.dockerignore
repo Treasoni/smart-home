@@ -1,0 +1,17 @@
+**
+!package.json
+!package-lock.json
+!vite.config.ts
+!tsconfig.json
+!index.html
+!nginx.conf
+!public/
+public/**
+!public/favicon.svg
+!public/living-room.webp
+!src/
+src/**
+!src/main.tsx
+!src/Dialogs.tsx
+!src/rooms.ts
+!src/styles.css

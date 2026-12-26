@@ -1,0 +1,8 @@
+**
+!requirements.txt
+!app/
+app/**
+!app/__init__.py
+!app/main.py
+!app/database.py
+!app/rooms.py
