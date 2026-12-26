@@ -97,7 +97,7 @@ function inputs(method: Method, drive: Drive, managed: boolean, verifyAdmin: boo
 
 function verificationPage(drive: Drive, qr: Connection, service?: DriveConnection) {
   if (drive === 'baidu') return 'https://openapi.baidu.com/device'
-  if (drive !== 'quark' || !qr.verification_uri || !service?.host) return
+  if (drive !== 'quark' || service?.local || !qr.verification_uri || !service?.host) return
   try {
     const url = new URL(qr.verification_uri)
     const expected = new URL('https://' + service.host)
@@ -110,6 +110,17 @@ function verificationPage(drive: Drive, qr: Connection, service?: DriveConnectio
 
 function AuthorizationGuide({ drive, service, resume }: { drive: Drive; service: DriveConnection; resume: boolean }) {
   const quark = drive === 'quark'
+  if (quark && service.local) return <div className="authorization-guide">
+    <p>{resume ? '直接选择要共享的文件夹。登录过期时，请重新扫码。'
+      : '用夸克 App 扫码确认登录，影院会自动连接网盘。然后选一个放影片的文件夹。'}</p>
+    <div className="authorization-host">
+      <ShieldCheck size={18} />
+      <div>
+        <strong>本机登录<bdi>{service.host}</bdi></strong>
+        <p>本机内置的 OpenList 会保存登录状态，可能访问整个网盘。家人在影院里只能看到你确认共享的目录。</p>
+      </div>
+    </div>
+  </div>
   return <div className="authorization-guide">
     <p>{resume ? '已连接' + names[drive] + '，可直接选择要共享的文件夹。'
       : drive === '115' ? '请用 115 App 扫码确认，再选择家人能看到的文件夹。'
@@ -144,6 +155,7 @@ function ConnectionEditor({ settings, drive, reload, busy, setBusy }: Props & {
   options.push('manual')
   const first: Method = service?.resumable ? 'resume' : service?.available ? 'unified' : options[0]
   const [method, select] = useState(first)
+  const [consent, setConsent] = useState(false)
   const [advanced, expand] = useState(false)
   const [verifyAdmin, askAdmin] = useState(false)
   const [fields, update] = useState<Values>({ username: settings.bundled ? 'admin' : '' })
@@ -159,6 +171,7 @@ function ConnectionEditor({ settings, drive, reload, busy, setBusy }: Props & {
   const params = { revision, drive }
   const canScan = method === 'qr' || method === 'unified'
   const automatic = method === 'unified' || method === 'resume'
+  const localLogin = drive === 'quark' && service?.local === true && method === 'unified'
   const entireDrive = automatic && page?.path === '/'
   const required = inputs(method, drive, managed, verifyAdmin)
   const verifyUrl = qr && verificationPage(drive, qr, service)
@@ -175,6 +188,7 @@ function ConnectionEditor({ settings, drive, reload, busy, setBusy }: Props & {
   function reset(next = method) {
     cancel()
     select(next)
+    setConsent(false)
     askAdmin(false)
     update({ username: next === 'manual' ? '' : 'admin' })
     show(undefined)
@@ -210,14 +224,24 @@ function ConnectionEditor({ settings, drive, reload, busy, setBusy }: Props & {
     if (mounted.current && item.current === id) { display(data); filter('') }
   }
   async function connect() {
+    if (localLogin && !consent) return
     cancel()
     const body = Object.fromEntries(required.map(({ key }) => [key, fields[key] || '']))
-    const result = await admin<Connection>('cloud/connect', { ...params, method, ...body })
+    const result = await admin<Connection>('cloud/connect', {
+      ...params, method, ...body, ...(localLogin ? { local_consent: true } : {}),
+    })
     item.current = result.id
     if (!mounted.current) { cancel(); return }
     if (verifyAdmin) update({})
     if (result.status === 'waiting') {
-      if (drive === 'quark' && !verificationPage(drive, result, service)) {
+      if (localLogin) {
+        setConsent(false)
+        if (service.host !== 'pan.quark.cn' || result.verification_uri || result.user_code ||
+            !result.image?.startsWith('data:image/png;base64,')) {
+          cancel()
+          throw new RequestError(422, '无法确认夸克本机登录二维码，请重新生成。')
+        }
+      } else if (drive === 'quark' && !verificationPage(drive, result, service)) {
         cancel()
         throw new RequestError(422, '夸克验证页与已配置的安全地址不符，请联系管理员核对授权服务。')
       }
@@ -337,7 +361,8 @@ function ConnectionEditor({ settings, drive, reload, busy, setBusy }: Props & {
     </> : qr ? <div className="scan-area">
       {qr.image?.startsWith('data:image/png;base64,') && <img alt={names[drive] + '授权二维码'} src={qr.image} />}
       <strong role="status">{message}</strong>
-      <p className="safety">{drive === '115' ? '请用 115 App 扫码。' :
+      <p className="safety">{localLogin ? '请用夸克 App 扫码，确认是你自己的设备后再登录。' :
+        drive === '115' ? '请用 115 App 扫码。' :
         drive === 'quark' ? '请扫码，在合作服务的验证页确认。' : '用另一台设备扫码，在百度官方页确认。'}
         请核对应用和权限，勿转发二维码{qr.user_code ? '或确认码' : ''}。</p>
       {verifyUrl && qr.user_code && <div className="same-phone">
@@ -354,6 +379,10 @@ function ConnectionEditor({ settings, drive, reload, busy, setBusy }: Props & {
       <fieldset disabled={busy || conflict}>
         {(!simple || !automatic) && connectionOptions}
         {automatic && service && <AuthorizationGuide drive={drive} service={service} resume={method === 'resume'} />}
+        {localLogin && <label className="login-consent">
+          <input type="checkbox" required checked={consent} onChange={e => setConsent(e.target.checked)} />
+          <span>我管理这台 NAS 或影院主机，已获准使用夸克本机登录，并同意在此保存登录状态。</span>
+        </label>}
         {verifyAdmin && <div className="original-admin" role="status">
           <strong>请验证原 OpenList 账号</strong>
           <p>内置 OpenList 已有管理员。请使用原来的账号和密码，现有配置会保留。</p>
@@ -373,7 +402,7 @@ function ConnectionEditor({ settings, drive, reload, busy, setBusy }: Props & {
         {required.map(field => <Input key={method + field.key} field={field} value={fields[field.key] ?? ''}
           change={value => update(old => ({ ...old, [field.key]: value }))} />)}
       </fieldset>
-      <Button className="commit" type="submit" disabled={busy || conflict} size="3" radius="full">
+      <Button className="commit" type="submit" disabled={busy || conflict || (localLogin && !consent)} size="3" radius="full">
         {busy ? <Spinner /> : canScan ? <QrCode size={18} /> : <FolderOpen size={18} />}
         {busy ? '正在连接…' : canScan ? '生成授权二维码' : method === 'resume' ? '选择共享文件夹' : '浏览文件夹'}<ArrowRight size={16} />
       </Button>

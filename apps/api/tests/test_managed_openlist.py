@@ -33,6 +33,10 @@ QUARK = {
     "refresh_token": "cinema_" + "b" * 43, "app_id": "test-application", "sign_key": "test-signing-key",
 }
 DRIVES = {"115": ("115 Open", OPEN_115), "quark": ("QuarkOpen", QUARK)}
+LOCAL_PATH = "/cinema-quark-local-0123abcdef"
+LOCAL_UID = "local-user%40x="
+LOCAL_COOKIE = f"__uid={LOCAL_UID}; __pus=test-login; __puus=original"
+NEW_COOKIE = LOCAL_COOKIE.replace("test-login", "next-login")
 
 
 def storage(**changes):
@@ -45,9 +49,10 @@ def storage(**changes):
 
 @pytest.fixture(autouse=True)
 def server(monkeypatch):
-    state = SimpleNamespace(admin=None, calls=[], setup=[], mounts=[], creates=[], before_setup=None,
+    state = SimpleNamespace(admin=None, calls=[], setup=[], mounts=[], creates=[], updates=[], before_setup=None,
                             fail=None, starting=0, users=[{"disabled": False, "role": 2, "base_path": "/"}])
     monkeypatch.setattr(service, "_DELAYS", (0, 0, 0))
+    monkeypatch.setattr(service, "_MOUNT", asyncio.Lock())
     original = httpx2.AsyncClient
 
     def reply(data=None, code=200):
@@ -96,12 +101,22 @@ def server(monkeypatch):
         if action == "admin/storage/create":
             state.creates.append(body)
             if state.fail != "create-unconfirmed":
-                state.mounts.append({**body, "status": "work", "disabled": False})
+                state.mounts.append({**body, "id": 17, "status": "work", "disabled": False})
             if state.fail in ("create-lost", "create-unconfirmed", "create-and-read-lost"):
                 raise httpx2.ReadTimeout("private-server-message")
             if state.fail == "create-error":
                 return reply(code=500)
             return reply({"id": 17})
+        if action == "admin/storage/update":
+            state.updates.append(body)
+            assert body["id"] == state.mounts[0]["id"] == 17
+            if state.fail != "update-unconfirmed":
+                addition = json.loads(body["addition"])
+                addition["cookie"] = addition["cookie"].replace("; ", ";").replace("original", "rotated")
+                state.mounts[0] = {**body, "disabled": False, "status": "work", "addition": json.dumps(addition)}
+            if state.fail in ("update-lost", "update-unconfirmed"):
+                raise httpx2.ReadTimeout("private-server-message")
+            return reply()
         pytest.fail("Unexpected OpenList operation")
 
     def client(**options):
@@ -129,7 +144,7 @@ def reject(task, status):
     assert error.value.status_code == status
     for field in (*EXTERNAL, ADMIN, GRANT["refresh_token"], GRANT["AccessToken"], "private-server-message",
                   MARKER, OPEN_115["refresh_token"], OPEN_115["access_token"], QUARK["sign_key"],
-                  QUARK["refresh_token"], QUARK["access_token"]):
+                  QUARK["refresh_token"], QUARK["access_token"], LOCAL_UID, "test-login", "next-login"):
         assert field not in error.value.detail
 
 
@@ -452,3 +467,138 @@ def test_creation_and_restart_require_a_safe_openlist(server, drive):
     reject(mount(drive, DRIVES[drive][1]), 422)
     reject(mount(drive), 422)
     assert server.calls == ["admin/user/list", "admin/user/list"]
+
+
+def local(cookie=LOCAL_COOKIE, *, allow_create=True, uid=LOCAL_UID):
+    return service.ensure_local_quark(ADMIN, LOCAL_PATH, MARKER, cookie,
+                                      allow_create=allow_create, expected_uid=uid)
+
+
+@pytest.mark.parametrize("value", [
+    "", "no-uid=1", "__uid=", "__uid=a", "__uid=a;__uid=a", "__uid=a; __UID=b", "__uid=a;__uid =b",
+    "__uid=a\r\nFoo:x", "__uid=a; key=value\n", "__uid=含空格", "__uid=" + "a" * 257,
+    "__uid=x; unsafe=one,two", "__uid=x; k=v; k=v2", "__uid=x; bad", "__uid=a; k=" + "b" * 16384,
+])
+def test_local_quark_rejects_ambiguous_headers_before_openlist(server, value):
+    reject(local(value), 422)
+    assert not server.calls
+
+
+@pytest.mark.parametrize(("path", "marker", "create"), [
+    ("/", MARKER, True), (drive_path("quark"), MARKER, True), (LOCAL_PATH + "/other", MARKER, True),
+    (LOCAL_PATH, "", True), (LOCAL_PATH, MARKER, 1),
+])
+def test_local_quark_mount_names_are_distinct(server, path, marker, create):
+    reject(service.ensure_local_quark(ADMIN, path, marker, LOCAL_COOKIE, allow_create=create), 422)
+    assert not server.calls
+
+
+def test_local_quark_reconciles_new_and_renewed_sessions_without_leaking_or_replaying(server):
+    assert service.quark_uid(LOCAL_COOKIE) == LOCAL_UID
+    server.fail = "create-and-read-lost"
+
+    async def run():
+        await asyncio.gather(local(), local())
+        server.mounts[0].update(enable_sign=True, order=9, status="previous login expired")
+        server.fail = "update-lost"
+        await asyncio.gather(local(NEW_COOKIE, allow_create=False), local(NEW_COOKIE))
+        await local(None, allow_create=False)
+
+    asyncio.run(run())
+    create, = server.creates
+    update, = server.updates
+    for row, cookie in ((create, LOCAL_COOKIE), (update, NEW_COOKIE)):
+        assert row["driver"] == "Quark" and row["mount_path"] == LOCAL_PATH and row["remark"] == MARKER
+        assert row["webdav_policy"] == "native_proxy" and row["web_proxy"] and row["disable_index"]
+        assert not row.get("down_proxy_url") and not row.get("disable_proxy_sign")
+        assert json.loads(row["addition"]) == {
+            "root_folder_id": "0", "order_by": "none", "order_direction": "asc", "cookie": cookie,
+            "use_transcoding_address": False, "only_list_video_file": False, "AdditionVersion": 2,
+        }
+    assert update["enable_sign"] is True and update["order"] == 9
+    assert len(server.mounts) == 1 and "rotated" in server.mounts[0]["addition"]
+    assert server.calls[-2:] == ["admin/user/list", "admin/storage/list"]
+
+
+def test_local_quark_cannot_recreate_a_removed_mount_or_accept_a_stale_login(server):
+    reject(local(None), 410)
+    reject(local(allow_create=False), 410)
+    assert not server.creates
+    asyncio.run(local())
+    server.fail = "update-unconfirmed"
+    reject(local(NEW_COOKIE), 503)
+    assert len(server.updates) == 1
+    assert json.loads(server.mounts[0]["addition"])["cookie"] == LOCAL_COOKIE
+
+
+def test_local_quark_can_renew_the_only_session_cookie(server):
+    cookie = f"__uid={LOCAL_UID}; __puus=old"
+    fresh = cookie.replace("old", "original")
+    asyncio.run(local(cookie))
+    server.fail = "update-unconfirmed"
+    reject(local(fresh), 503)
+    server.fail = "update-lost"
+    asyncio.run(local(fresh))
+    asyncio.run(local(None, allow_create=False))
+    assert len(server.updates) == 2 and "rotated" in server.mounts[0]["addition"]
+
+
+def test_local_quark_rejects_another_account_even_if_path_and_remark_match(server):
+    reject(local(uid="another"), 409)
+    assert not server.calls
+    asyncio.run(local())
+    reject(local(NEW_COOKIE.replace(LOCAL_UID, "another"), uid=None), 409)
+    reject(local(None, allow_create=False, uid="another"), 409)
+    assert len(server.creates) == 1 and not server.updates
+
+
+@pytest.mark.parametrize("change", [
+    {"driver": "QuarkOpen"}, {"remark": ""}, {"mount_path": "/other"}, {"web_proxy": False},
+    {"disabled": True}, {"disable_index": False}, {"down_proxy_url": "https://invalid.test"},
+    {"webdav_policy": "302_redirect"}, {"disable_proxy_sign": True}, {"addition": "[]"},
+])
+def test_local_quark_never_reuses_an_untrusted_mount(server, change):
+    asyncio.run(local())
+    server.mounts[0].update(change)
+    reject(local(NEW_COOKIE), 409)
+    reject(local(None), 409)
+    assert len(server.creates) == 1 and not server.updates
+
+
+@pytest.mark.parametrize("change", [
+    {"root_folder_id": "123"}, {"use_transcoding_address": True}, {"only_list_video_file": 0},
+    {"order_direction": "desc"}, {"cookie": "private"}, {"cookie": "__uid=1;__uid=2"},
+    {"AdditionVersion": 1}, {"api_url_address": "https://invalid.test"},
+])
+def test_local_quark_rejects_altered_settings_and_ambiguous_accounts(server, change):
+    asyncio.run(local())
+    row, = server.mounts
+    row["addition"] = json.dumps({**json.loads(row["addition"]), **change})
+    reject(local(NEW_COOKIE), 409)
+    reject(local(None), 409)
+    assert not server.updates
+
+
+@pytest.mark.parametrize("extra", ["/nested", ".balance2", ""])
+def test_local_quark_rejects_ambiguous_mount_and_update_targets(server, extra):
+    asyncio.run(local())
+    server.mounts.append(storage(mount_path=LOCAL_PATH + extra, id=18))
+    reject(local(NEW_COOKIE), 409)
+    server.mounts[1] = storage(id=17)
+    reject(local(NEW_COOKIE), 409)
+    server.mounts[0]["id"] = True
+    reject(local(NEW_COOKIE), 409)
+    assert not server.updates
+
+
+def test_local_quark_rechecks_permissions_before_create_resume_and_update(server):
+    guest = {"role": 1, "disabled": False, "base_path": "/"}
+    server.users.append(guest)
+    reject(local(), 422)
+    assert not server.creates
+    server.users.remove(guest)
+    asyncio.run(local())
+    server.users.append(guest)
+    reject(local(None), 422)
+    reject(local(NEW_COOKIE), 422)
+    assert not server.updates

@@ -4,7 +4,7 @@ import { CircleAlert, Eye, EyeOff } from 'lucide-react'
 export type Values = Record<string, string>
 export type Drive = '115' | 'quark' | 'baidu'
 export type DriveConnection = {
-  available: boolean; host: string; service_host?: string; resumable: boolean; managed: boolean
+  available: boolean; host: string; service_host?: string; resumable: boolean; managed: boolean; local?: boolean
 }
 export type Settings = {
   cloud?: Record<string, string>; revision: number; values: Values; secrets: string[]; bundled: boolean

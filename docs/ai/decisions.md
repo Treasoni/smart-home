@@ -2,6 +2,8 @@
 
 ## 已采纳
 
+2026-12-26 · T-MEDIA-11 参考 [qrypt](https://github.com/yinzhenyu-su/qrypt/blob/a6583dd506043ef9c6168f9c9a4e2d3f0868042e/pkg/drivers/quark/login.go) 的本机登录模式。管理员确认后家庭主机直接与夸克交互，普通 Quark 驱动保存会话，影院数据库不保存会话副本。账号分开挂载，重新授权和目录发布独立。播放使用本机代理，[上游驱动读取文件需携带账号凭据](https://github.com/OpenListTeam/OpenList/blob/v4.2.10/drivers/quark_uc/util.go#L113-L137)，禁止将其转交播放器。已有私有配置优先，配置无效时不自动切换登录机制。
+
 2026-12-26 · T-MEDIA-10 使用 [115 设备授权](https://github.com/OpenListTeam/115-sdk-go/blob/v0.2.6/auth.go)，家庭主机直接换取令牌。115 Open 是唯一续期方，避免重用轮换前的令牌。夸克未核实到面向公共安装包开放的设备授权，且 [QuarkOpen](https://github.com/OpenListTeam/OpenList/blob/v4.2.10/drivers/quark_open/meta.go) 需要本机签名密钥。只为获许可的受控部署提供 [RFC 8628](https://www.rfc-editor.org/rfc/rfc8628.html) 适配器，端点和密钥由部署者私下配置，未配置即不显示。禁止把其他产品的应用或第三方明文中转作为默认方案。
 
 2026-12-26 · T-MEDIA-09 百度统一授权由[独立服务](../../deploy/baidu-broker.md)持有发行方应用密钥。安装包只预置公开域名，扫码前显示服务方，用户仍可使用自己的应用和已有挂载。百度换取与续期通过该服务，文件由 NAS 访问。家庭主机按服务地址隔离并加密保存连接。OpenList 仅持访问令牌和随机本地引用，内部续期不向网页开放。新建的内置 OpenList 才能自动初始化。授权与共享分开确认，保留旧管理员、存储及已发布目录，避免重复扫码意外改变家人可见内容。

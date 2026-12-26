@@ -39,6 +39,25 @@ async function decoded(page: Page) {
   await expect(page.locator('video')).toHaveAttribute('src', cloud + '/play/media_01')
 }
 
+test('立即观看在切换手机尺寸时仍直达夸克目录，刷新和后退均保留正确层级', async ({ page }) => {
+  const { folders } = await browse(page)
+  await page.goto('/cinema?section=cloud&drive=quark', { waitUntil: 'commit' })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(button(page, '打开 ' + folder)).toBeVisible()
+  await page.reload()
+  await expect(button(page, '打开 ' + folder)).toBeVisible()
+  await button(page, '打开 ' + folder).click()
+  await button(page, '播放 ' + title).click()
+  await decoded(page)
+  await button(page, '关闭播放').click()
+  await button(page, '返回上一级').click()
+  await expect(button(page, '打开 ' + folder)).toBeVisible()
+  await button(page, '返回上一级').click()
+  await expect(button(page, '夸克网盘')).toBeVisible()
+  await expect(page).toHaveURL(/\/cinema\?section=cloud$/)
+  expect(folders[0]).toEqual({ drive: 'quark' })
+})
+
 test('直接访问网盘不依赖热榜。手机逐层筛选、播放和返回，URL 不含文件信息', async ({ page }) => {
   const external: string[] = []
   await page.route('**/api/cinema/{trending,search,resolve,library}', route => {

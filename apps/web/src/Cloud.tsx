@@ -113,15 +113,11 @@ export function CloudBrowser({ ref, canManage, query, clear, onPlay }: Props) {
         // A shortcut can only open a drive from this installation's published list.
         if (!path.length && requested.current !== null) {
           const match = result.items.find(item => item.id === requested.current)
-          requested.current = null
-          const url = new URL(location.href)
-          const root = new URL(url)
-          root.searchParams.delete('drive')
-          if (!history.state?.cloud || !match) {
-            history.replaceState(null, '', root)
-            if (match) history.pushState({ cloud: true }, '', url)
-          }
           if (match) { setPath([match]); return }
+          requested.current = null
+          const root = new URL(location.href)
+          root.searchParams.delete('drive')
+          history.replaceState(null, '', root)
         }
         setPage(result)
       })
@@ -138,6 +134,18 @@ export function CloudBrowser({ ref, canManage, query, clear, onPlay }: Props) {
   // Keep private directory names and short-lived playback identifiers out of browser history.
   useEffect(() => {
     if (onPlay) return
+    // Commit a "watch now" shortcut only after its drive has rendered. An
+    // intervening render with an empty path must not navigate back to the list.
+    if (current && requested.current !== null) {
+      requested.current = null
+      if (!history.state?.cloud) {
+        const url = new URL(location.href)
+        const root = new URL(url)
+        root.searchParams.delete('drive')
+        history.replaceState(null, '', root)
+        history.pushState({ cloud: true }, '', url)
+      }
+    }
     if (current && !history.state?.cloud) history.pushState({ cloud: true }, '')
     if (!current && requested.current === null && history.state?.cloud) history.back()
     function pop() {

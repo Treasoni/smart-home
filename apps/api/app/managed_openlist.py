@@ -29,7 +29,11 @@ _QUARK = {
     "root_folder_id": "0", "order_by": "none", "order_direction": "asc", "use_online_api": True,
     "api_url_address": "http://api:8000/internal/quark/refresh",
 }
-_DRIVERS = {"115": "115 Open", "quark": "QuarkOpen", "baidu": "BaiduNetdisk"}
+_QUARK_LOCAL = {
+    "root_folder_id": "0", "order_by": "none", "order_direction": "asc",
+    "use_transcoding_address": False, "only_list_video_file": False, "AdditionVersion": 2,
+}
+_DRIVERS = {"115": "115 Open", "quark": "QuarkOpen", "quark-local": "Quark", "baidu": "BaiduNetdisk"}
 
 
 def _record(database: Path) -> sqlite3.Row | None:
@@ -139,15 +143,63 @@ def _valid_drive(drive: str, remark: str, value: dict, *, stored: bool) -> bool:
                     for k in ("app_id", "sign_key")))
 
 
-def _existing(rows: list[dict], drive: str, path: str, remark: str, addition: dict | None) -> bool | None:
-    """Absent, present but still starting, or ready. An unrelated mount is never adopted."""
+def _quark_fields(cookie: str) -> dict[str, str]:
+    # Reject malformed or ambiguous identities before passing anything to another HTTP client.
+    invalid = "无法核对夸克登录账号，请使用本人账号重新扫码"
+    if not isinstance(cookie, str) or len(cookie) > 16384:
+        raise HTTPException(422, invalid)
+    fields = {}
+    for pair in cookie.split(";"):
+        name, equal, value = pair.lstrip(" ").partition("=")
+        if (not equal or not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", name)
+                or not re.fullmatch(r"[!-~]{0,8192}", value) or any(char in value for char in '"\\,')
+                or name in fields or (name.lower() == "__uid" and name != "__uid")):
+            raise HTTPException(422, invalid)
+        fields[name] = value
+    if not re.fullmatch(r"[A-Za-z0-9._~%+=/@-]{1,256}", fields.get("__uid", "")):
+        raise HTTPException(422, invalid)
+    return fields
+
+
+def quark_uid(cookie: str) -> str:
+    return _quark_fields(cookie)["__uid"]
+
+
+def _local_session_changed(settings: dict, addition: dict | None, expected_uid: str | None,
+                           confirming: bool) -> bool:
+    if (not isinstance(settings, dict) or settings.keys() != _QUARK_LOCAL.keys() | {"cookie"}
+            or any(type(settings[k]) is not type(v) or settings[k] != v for k, v in _QUARK_LOCAL.items())):
+        raise HTTPException(409, _CONFLICT)
+    try:
+        current = _quark_fields(settings["cookie"])
+    except HTTPException:
+        raise HTTPException(409, _CONFLICT) from None
+    if ((expected_uid is not None and current["__uid"] != expected_uid)
+            or not (current.get("__pus") or current.get("__puus"))):
+        raise HTTPException(409, _CONFLICT)
+    if addition is None:
+        return False
+    fresh = _quark_fields(addition["cookie"])
+    # OpenList can rotate __puus during initialization. Compare it before a new login
+    # when the account has no stable __pus, so a renewed session is still installed.
+    if confirming or fresh.get("__pus"):
+        current.pop("__puus", None)
+        fresh.pop("__puus", None)
+    return current != fresh
+
+
+def _existing(rows: list[dict], drive: str, path: str, remark: str, addition: dict | None,
+              expected_uid: str | None, *, confirming: bool = False) -> tuple[dict | None, bool]:
+    """Return the verified mount and whether it needs a new local login."""
     matches = [row for row in rows if row.get("mount_path") == path]
     if len(matches) > 1 or any(str(row.get("mount_path")).startswith(path + "/") for row in rows):
         raise HTTPException(409, _CONFLICT)
     if remark and any(row.get("remark") == remark and row.get("mount_path") != path for row in rows):
         raise HTTPException(409, _CONFLICT)
+    if drive == "quark-local" and any(str(r.get("mount_path")).startswith(path + ".balance") for r in rows):
+        raise HTTPException(409, _CONFLICT)
     if not matches:
-        return None
+        return None, False
     row = matches[0]
     try:
         settings = json.loads(row["addition"])
@@ -157,7 +209,12 @@ def _existing(rows: list[dict], drive: str, path: str, remark: str, addition: di
             or row.get("webdav_policy") != "native_proxy" or row.get("web_proxy") is not True
             or row.get("down_proxy_url")):
         raise HTTPException(409, _CONFLICT)
-    # 115 rotates both tokens locally. Baidu and Quark keep a stable local refresh handle.
+    if drive == "quark-local":
+        if (row.get("remark") != remark or row.get("disable_index") is not True
+                or row.get("disable_proxy_sign", False) is not False):
+            raise HTTPException(409, _CONFLICT)
+        return row, _local_session_changed(settings, addition, expected_uid, confirming)
+    # 115 rotates both tokens locally. Baidu and QuarkOpen keep a stable local refresh handle.
     if drive == "baidu":
         if (addition is None or not _valid_baidu(settings) or settings["refresh_token"] != addition["refresh_token"]
                 or settings.get("client_secret") or settings.get("client_id")):
@@ -169,7 +226,7 @@ def _existing(rows: list[dict], drive: str, path: str, remark: str, addition: di
         settings[k] != addition[k] for k in ("refresh_token", "app_id", "sign_key")
     ):
         raise HTTPException(409, _CONFLICT)
-    return row.get("status") == "work"
+    return row, False
 
 
 async def ensure_mount(token: str, path: str, addition: dict) -> None:
@@ -191,26 +248,58 @@ async def ensure_drive_mount(token: str, drive: str, path: str, remark: str, add
     await _ensure(token, drive, path, remark, addition.copy() if addition is not None else None, allow_create)
 
 
+async def ensure_local_quark(token: str, path: str, remark: str, cookie: str | None, *,
+                             allow_create: bool, expected_uid: str | None = None) -> None:
+    """Only an explicit new login can change credentials. Resume is always read-only."""
+    if (not isinstance(path, str) or not re.fullmatch(r"/cinema-quark-local-[0-9a-f]{10}", path)
+            or not _marker(remark) or type(allow_create) is not bool):
+        raise HTTPException(422, "夸克挂载信息不完整，请重新连接")
+    addition = None
+    if cookie is not None:
+        fields = _quark_fields(cookie)
+        if not (fields.get("__pus") or fields.get("__puus")):
+            raise HTTPException(422, "夸克登录信息不完整，请重新扫码")
+        uid = fields["__uid"]
+        if expected_uid is not None and expected_uid != uid:
+            raise HTTPException(409, _CONFLICT)
+        expected_uid = uid
+        addition = {**_QUARK_LOCAL, "cookie": cookie}
+    await _ensure(token, "quark-local", path, remark, addition, allow_create, expected_uid)
+
+
 async def _ensure(token: str, drive: str, path: str, remark: str, addition: dict | None,
-                  allow_create: bool = True) -> None:
+                  allow_create: bool = True, expected_uid: str | None = None) -> None:
     if not isinstance(token, str) or not re.fullmatch(r"[!-~]+", token):
         raise HTTPException(422, "请重新登录内置 OpenList")
     async with _MOUNT:
-        present = _existing(await oplist.check_access(token), drive, path, remark, addition)
-        if present:
+        rows = await oplist.check_access(token)
+        present, changed = _existing(rows, drive, path, remark, addition, expected_uid)
+        if present and not changed and present.get("status") == "work":
             return
-        if present is None:
-            if addition is None or not allow_create:
+        update = {}
+        if present is None or changed:
+            if addition is None or (present is None and not allow_create):
                 raise HTTPException(410, "未找到原挂载，请重新扫码连接网盘")
+            if present:
+                storage_id = present.get("id")
+                if (type(storage_id) is not int or storage_id <= 0
+                        or sum(r.get("id") == storage_id for r in rows) != 1):
+                    raise HTTPException(409, _CONFLICT)
+                # OpenList updates the full storage record by ID, not just the addition.
+                update = {key: present[key] for key in (
+                    "id", "order", "custom_cache_policies", "enable_sign", "seed_policy",
+                    "order_by", "order_direction", "extract_folder", "proxy_range",
+                ) if key in present}
             try:
-                await oplist._call("admin/storage/create", token, {
+                await oplist._call("admin/storage/update" if update else "admin/storage/create", token, {
+                    **update,
                     "mount_path": path, "driver": _DRIVERS[drive], "cache_expiration": 1,
                     "disable_index": True, "web_proxy": True, "webdav_policy": "native_proxy",
                     **({"remark": remark} if remark else {}),
                     "addition": json.dumps(addition),
                 }, failure=_PENDING)
             except HTTPException:
-                # Even an initialization error can follow a committed OpenList insert.
+                # Even an initialization error can follow a committed OpenList write.
                 # Reconcile only with reads. Never repeat the write in this attempt.
                 pass
         for delay in _DELAYS:
@@ -226,7 +315,13 @@ async def _ensure(token: str, drive: str, path: str, remark: str, addition: dict
                 if error.status_code == 502:
                     continue
                 raise
-            if _existing(rows, drive, path, remark, addition):
+            found, changed = _existing(rows, drive, path, remark, addition, expected_uid, confirming=True)
+            if found and update:
+                if found.get("id") != update["id"]:
+                    raise HTTPException(409, _CONFLICT)
+                if found["addition"] == present["addition"]:
+                    continue
+            if found and not changed and found.get("status") == "work":
                 return
         raise HTTPException(503, _PENDING)
 

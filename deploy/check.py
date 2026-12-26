@@ -33,6 +33,18 @@ class Deploy(unittest.TestCase):
         self.assertEqual(private["api"]["secrets"][0]["source"], "quark_partner")
         self.assertFalse(any(s.get("secrets") for key, s in private.items() if key != "api"))
 
+    def test_local_login_only_in_bundled_api(self):
+        for switch, expected in (("", "1"), ("0", "0")):
+            data = subprocess.check_output(
+                [*COMPOSE, "-f", "compose.yaml", "config", "--format", "json"], cwd=ROOT,
+                env={**os.environ, "CINEMA_QUARK_LOCAL": switch, "QUARK_COOKIE": "do-not-pass-through"})
+            services = json.loads(data)["services"]
+            self.assertEqual(services["api"]["environment"]["CINEMA_QUARK_LOCAL"], expected)
+            self.assertFalse(any("CINEMA_QUARK_LOCAL" in s.get("environment", {})
+                                 for key, s in services.items() if key != "api"))
+            self.assertNotIn(b"do-not-pass-through", data)
+            self.assertEqual(services["openlist"]["logging"]["driver"], "none")
+
     def test_broker_is_independent(self):
         result = subprocess.check_output(
             [*COMPOSE, "-f", "baidu-broker.yaml", "config", "--format", "json"], cwd=ROOT,

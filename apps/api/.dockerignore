@@ -11,6 +11,7 @@ app/**
 !app/baidu_connect.py
 !app/drive_connect.py
 !app/quark_oauth.py
+!app/quark_local.py
 !app/managed_openlist.py
 !app/setup_cloud.py
 !app/setup_openlist.py

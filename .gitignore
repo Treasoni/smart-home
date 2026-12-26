@@ -30,6 +30,7 @@
 !/apps/api/app/baidu_connect.py
 !/apps/api/app/drive_connect.py
 !/apps/api/app/quark_oauth.py
+!/apps/api/app/quark_local.py
 !/apps/api/app/managed_openlist.py
 !/apps/api/app/setup_cloud.py
 !/apps/api/app/setup_openlist.py
@@ -39,6 +40,7 @@
 !/apps/api/tests/test_baidu_connect.py
 !/apps/api/tests/test_drive_connect.py
 !/apps/api/tests/test_quark_oauth.py
+!/apps/api/tests/test_quark_local.py
 !/apps/api/tests/test_managed_openlist.py
 !/apps/api/tests/test_setup_cloud.py
 !/apps/api/tests/test_setup_openlist.py

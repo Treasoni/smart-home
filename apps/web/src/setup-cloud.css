@@ -30,6 +30,13 @@
 .authorization-host strong { display: flex; flex-wrap: wrap; column-gap: .6em; font-weight: 550 }
 .authorization-host strong bdi { min-width: 0 }
 .authorization-host > div { min-width: 0 }
+.cloud-setup .login-consent {
+  display: flex; gap: 10px; align-items: flex-start; cursor: pointer;
+  font-size: 14px; line-height: 1.65; color: #d6dde5;
+}
+.cloud-setup .login-consent input {
+  width: 18px; height: 18px; flex: none; margin: 2px 0 0; accent-color: var(--gold); cursor: pointer;
+}
 .cloud-setup .authorization-host p, .cloud-setup .original-admin p {
   color: #b3bcc7; margin-top: 6px; line-height: 1.7; font-size: 13px;
 }

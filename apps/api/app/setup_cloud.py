@@ -26,6 +26,7 @@ class Action(BaseModel):
 
 class Connect(Action):
     method: Literal["manual", "saved", "reuse", "builtin", "qr", "unified", "resume"]
+    local_consent: bool = False
     url: str = Field(default="", max_length=2048)
     username: str = Field(default="", max_length=128)
     password: str = Field(default="", max_length=512)
@@ -117,6 +118,10 @@ async def connect(body: Connect, request: Request):
     state = request.app.state
     store = state.setup
     _owner(request, body)
+    local_scan = (body.drive == "quark" and body.method == "unified"
+                  and state.drive_connect["quark"].local)
+    if local_scan != body.local_consent:
+        raise HTTPException(422, "请核对本机登录方式，并确认仅连接你自己的夸克账号")
     item = Draft(body.drive, body.revision, {})
     result = {"id": item.id, "status": "ready"}
     if body.method == "manual":

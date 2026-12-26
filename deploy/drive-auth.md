@@ -5,7 +5,8 @@
 | 网盘 | 部署方准备什么 | 续期由谁处理 |
 | --- | --- | --- |
 | 115 | 已获准使用设备码流程的公开数字 App ID | 内置 OpenList 的 115 Open 驱动 |
-| 夸克 | 书面许可、安全合规评估、受控 NAS、支持设备授权的合作服务和匹配的 QuarkOpen 应用 | 家庭 API 调用配置的 HTTPS 令牌端点 |
+| 夸克本机登录 | 获准的自管 NAS、内置 OpenList。无需自行申请 App ID 或提供 Cookie | 普通 Quark 驱动保留会话更新，失效后需要本人重新扫码 |
+| 夸克合作授权 | 书面许可、安全合规评估、受控 NAS、支持设备授权的合作服务和匹配的 QuarkOpen 应用 | 家庭 API 调用配置的 HTTPS 令牌端点 |
 | 百度 | 授权服务域名，密钥留在发行方服务器 | 独立的百度授权服务 |
 
 ## 115
@@ -19,6 +20,16 @@ sh deploy/package.sh linux/arm64 ./cinema-arm64
 
 3. 从源码部署时，可在 `deploy/.env` 中设置同名变量，再运行 `sh deploy/install.sh --build`。已有兼容镜像时，在安装目录更新 `.env` 后执行 `docker compose -f compose.yaml up -d --pull never --wait`。没有 ID 时仍提供自备应用及已有挂载。
 4. 在「影院设置 → 网盘直放」选 115，确认看到 115.com，扫码时核对应用名称。家庭主机通过 [115 的设备授权流程](https://github.com/OpenListTeam/115-sdk-go/blob/v0.2.6/auth.go)直接换取授权，无需公共中转。挂载成功后，影院从连接记录中移除令牌副本，交由 [115 Open 驱动](https://github.com/OpenListTeam/OpenList/blob/v4.2.10/drivers/115_open/driver.go#L43-L87)管理。频繁重新授权可能挤掉原授权，优先使用「选择共享文件夹」。
+
+## 夸克本机登录
+
+自托管安装模板默认允许管理员主动选择本机登录。参考 [qrypt](https://github.com/yinzhenyu-su/qrypt/blob/a6583dd506043ef9c6168f9c9a4e2d3f0868042e/docs/for-user/quark-login.md) 的交互与会话核验。二维码由家庭 API 生成，主机通过 HTTPS 直接联系夸克，确认能读取目录后才交给内置 OpenList 的 [Quark 驱动](https://github.com/OpenListTeam/OpenList/blob/v4.2.10/drivers/quark_uc/meta.go)。不安装 qrypt、FUSE 或第三方授权服务。使用网页登录协议的公开客户端标识，不提供独立应用权限或长期刷新令牌。
+
+请对照[夸克网盘服务协议第四部分第 4（1）项](https://terms.alicdn.com/legal-agreement/terms/c_platform_service_agreement/20260130142844546/20260130142844546.html)确认适用许可和必要评估。网页确认仅用于本人授权。未取得相应许可的部署请关闭该入口，使用已有的合规连接。公开发行及分发权限需另行确认。
+
+- 内置 OpenList 持有可访问账号的会话。影院只保存加密的账号标识、挂载位置、校验标记及发布后的专用只读连接。停止共享后若要彻底解绑，需撤销夸克端的登录设备，清理 OpenList 中对应的专用账号和挂载。
+- 只在确认新登录且账号匹配时更新原挂载。选择已有连接不会重写登录凭据。切换网盘账号使用独立的挂载，不能接管上一账号的读者。旧挂载被删除后，新扫码会使用新路径，需再次共享。
+- 将 `CINEMA_QUARK_LOCAL=0` 写入安装目录的 `.env`，用原 Compose 项目重建 API 即可关闭本机登录。已设置 `CINEMA_QUARK_CONFIG_FILE` 的部署只尝试合作授权。配置失效时不会改走本机登录。
 
 ## 夸克私有接入条件
 
@@ -59,5 +70,5 @@ docker compose -f deploy/compose.yaml -f deploy/quark-private.yaml up -d --pull 
 
 - 全新安装只自动初始化一次。已有管理员需原账号验证，原存储不变。使用授权前、确认共享前，家庭入口都不应显示新目录。
 - 模拟拒绝、过期、挂载延迟和重启。恢复时应核对原挂载、驱动和私有标识。手动删除已确认的挂载后需要重新授权。
-- 共享一个中文目录，在家庭入口确认同级目录不可见，测试视频播放、跳播和令牌自动轮换。已开始的播放不会因撤下共享立即断开。
+- 共享一个中文目录，在家庭入口确认同级目录不可见，测试视频播放、跳播和同账号重连。使用合作授权时还需验证令牌自动轮换。已开始的播放不会因撤下共享立即断开。
 - 撤销账号时，先停止共享，再在服务方撤销授权并清理不用的挂载及读者。影院和备份中仍可能保留旧的加密连接记录。
