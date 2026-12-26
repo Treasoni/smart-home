@@ -148,10 +148,17 @@ test('绘制户型、实时拖墙、保存灯具位置并重新读取，旧版�
     await expect(page.getByLabel('关联房间灯具')).toHaveValue(id)
     const toggle = page.getByRole('switch')
     await expect(toggle).toBeChecked()
+    await click(page, '夜间')
+    const lit = await preview.screenshot()
+    expect(await (await request.get(fixture + '/calls')).json()).toEqual([])
     await toggle.click()
     await expect(toggle).not.toBeChecked()
+    // Night simulates free-standing fixtures only. An explicit HA state
+    // must still extinguish this linked shade and its pool of light.
+    await expect.poll(async () => (await preview.screenshot()).equals(lit)).toBe(false)
     expect(await (await request.get(fixture + '/calls')).json()).toEqual([{ entity_id: 'light.floor_lamp', service: 'turn_off' }])
     await page.screenshot({ path: 'test-results/plan-light.png', fullPage: true })
+    await click(page, '日间')
     const changed = { ...stored, rooms: [{ ...stored.rooms[0], height: 310 }] }
     expect((await page.request.put('/api/floor-plan', { headers, data: changed })).ok()).toBe(true)
     await width.fill('5.25')

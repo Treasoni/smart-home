@@ -1,0 +1,64 @@
+.fp-preview-bar span { margin-left: auto }
+.fp .fp-preview-bar button {
+  min-height: 32px; margin: -6px 0; border-radius: 9px; padding: 0 10px; font-size: 13px;
+  color: var(--accent); background: var(--tint); font-weight: 560;
+}
+.fp .fp-preview-bar button[aria-expanded=true] { color: white; background: var(--action) }
+.fp-preview { position: absolute; inset: 0; overflow: hidden; container-type: inline-size }
+.fp-times {
+  position: absolute; left: 13px; top: 12px; display: flex; align-items: center; padding: 3px; border-radius: 18px;
+  background: var(--surface); box-shadow: 0 2px 8px #50372414; border: 1px solid var(--stroke);
+}
+.fp .fp-times button {
+  color: var(--muted); padding: 0 10px; border-radius: 16px; font-size: 12px; min-height: 28px; gap: 4px;
+}
+.fp .fp-times button[aria-pressed=true] { color: white; background: var(--action) }
+.fp .fp-preview.night .fp-grid-label { color: #d5dce7 }
+.fp-lighting, .fp-lighting-sliders { display: grid; gap: 16px; color: var(--muted); font-size: 13px }
+.fp-lighting-head, .fp-lighting-switches, .fp-lighting-sliders span {
+  display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+}
+.fp-lighting h2 { font-size: 15px; color: var(--text) }
+.fp-lighting .fp-light-reset { color: var(--accent); margin-left: auto; min-height: 32px }
+.fp-lighting-switches { gap: 20px }
+.fp .fp-lighting-switches button { color: var(--text); gap: 8px; min-height: 32px }
+.fp-lighting-switches i {
+  display: inline-block; width: 32px; height: 18px; background: var(--soft); border-radius: 14px; padding: 3px;
+}
+.fp-lighting-switches i::after {
+  content: ''; display: block; width: 12px; height: 12px; border-radius: 50%; background: white;
+}
+.fp-lighting-switches [aria-pressed=true] i { background: var(--action) }
+.fp-lighting-switches [aria-pressed=true] i::after { margin-left: auto }
+.fp-lighting-sliders { grid-template-columns: repeat(5, minmax(0,1fr)); gap: 24px }
+.fp-lighting-sliders label { display: grid; gap: 3px }
+.fp-lighting-sliders span { justify-content: space-between; gap: 2px }
+.fp-lighting-sliders b { color: var(--text); font-variant-numeric: tabular-nums; font-weight: 550 }
+.fp-lighting-sliders label:has(:disabled) { opacity: .55 }
+.fp-lighting-sliders input { accent-color: var(--action); width: 100%; min-width: 0; margin: 0; height: 26px; cursor: pointer }
+@media (min-width: 1000px) {
+  .fp-lighting { grid-template-columns: 1fr auto; gap: 12px 28px }
+  .fp-lighting-sliders { grid-column: 1 / -1 }
+  .fp-lighting-switches { justify-content: end }
+  .fp-lighting-switches > span { flex-basis: 100%; text-align: right }
+}
+@container (max-width: 416px) {
+  .fp .fp-times button { padding: 0 8px; min-height: 30px }
+  .fp-times button:not([aria-pressed=true]) span { display: none }
+}
+@container (max-width: 314px) {
+  .fp-times { left: 7px }
+  .fp-times button span { display: none }
+  .fp .fp-preview button[aria-label="显示天花板"] { right: 7px; padding-inline: 8px }
+}
+@media (max-width: 880px) {
+  .fp-lighting-sliders { grid-template-columns: repeat(3,minmax(0,1fr)) }
+  .fp-preview-bar span { display: none }
+}
+@media (max-width: 600px) {
+  .fp-lighting, .fp-lighting-head, .fp-lighting-switches { gap: 8px }
+  .fp-lighting-head > span { order: 1; width: 100%; font-size: 12px }
+  .fp-lighting-switches { justify-content: space-between }
+  .fp-lighting-sliders { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px 16px }
+  .fp-lighting-sliders label:last-child { grid-column: 1 / -1 }
+}

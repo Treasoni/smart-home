@@ -302,7 +302,9 @@ export function createFurnitureModels(webgl: boolean) {
         break
       case 'lamp':
         part(0x634e3d, 0, 2, 0, 33, 4, 33, rod)
-        part(brass, 0, 74, 0, 3, 146, 3, rod)
+        // The preview bulb sits on this axis. Its own pole would otherwise
+        // block the centre of the entire light cone, leaving a dark ring.
+        part(brass, 0, 74, 0, 3, 146, 3, rod).castShadow = !isOn
         part(body, 0, 147, 0, w, 36, d, shade)
         break
     }

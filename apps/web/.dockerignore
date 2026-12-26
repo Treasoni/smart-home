@@ -51,6 +51,9 @@ src/**
 !src/FloorPlan.tsx
 !src/PlanBoard.tsx
 !src/PlanPreview.tsx
+!src/LightingControls.tsx
+!src/previewLighting.ts
+!src/lighting.css
 !src/PlanLights.tsx
 !src/floor-plan.css
 !src/theme.css

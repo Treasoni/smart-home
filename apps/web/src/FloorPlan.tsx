@@ -15,6 +15,7 @@ import { contourError } from './geometry'
 import { openingHeight, openingWidth, sillHeight } from './swing'
 import PlanBoard from './PlanBoard'
 import PlanLights from './PlanLights'
+import { LightingControls, presetLighting } from './LightingControls'
 import { FinishFields, ModelLibrary } from './ModelLibrary'
 import { useCustomModels, usesModel, type CustomModel } from './customModels'
 import { preset } from './furniture'
@@ -178,6 +179,9 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
   const [library, setLibrary] = useState<'add' | 'replace'>()
   const [targetSurface, setTargetSurface] = useState<Target>()
   const [showCeiling, setShowCeiling] = useState(false)
+  const [lighting, setLighting] = useState(() => presetLighting('day'))
+  const [showLighting, setShowLighting] = useState(false)
+  const [webgl, setWebgl] = useState(false)
   const [snapping, setSnapping] = useState(true)
   const [chosenWall, chooseWall] = useState<Wall>('north')
   const [chosenOpening, chooseOpening] = useState(-1)
@@ -545,9 +549,11 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
           </div>
         </section>
         <section>
-          <div className="fp-bar"><h2><Box />3D 实时预览</h2>
+          <div className="fp-bar fp-preview-bar"><h2><Box />3D 实时预览</h2>
             <span>{draft && model === draft ? '草稿 · ' + area(draft.at(-1)!) + ' m²' :
               drawing && !model.length ? '等待绘制' : empty ? '示例 · 4 × 3 m' : !drawing && active?.items.length ? '点选家具可调外观' : '随平面图更新'}</span>
+            <button aria-expanded={showLighting} aria-controls="fp-lighting"
+              onClick={() => setShowLighting(!showLighting)}><SlidersHorizontal size={15} />光照设置</button>
           </div>
           <div className="fp-view">
             {drawing && !model.length ? <div className="fp-empty">
@@ -556,6 +562,7 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
             </div> : <PreviewBoundary>
               <Suspense fallback={<div className="fp-empty">正在加载 3D 预览…</div>}>
                 <Preview rooms={model.length ? model : sample} selected={drawing || active?.room_id || 'sample'} lit={lit}
+                  lighting={lighting} onLightingChange={setLighting} onRenderer={setWebgl}
                   customModels={collection.models}
                   textures={textures.images} showCeiling={showCeiling} onCeilingChange={setShowCeiling}
                   inspectingWall={targetSurface === 'wall' && !drawing ? wall : undefined}
@@ -567,6 +574,8 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
           </div>
         </section>
       </div>
+
+      {showLighting && <LightingControls value={lighting} change={setLighting} webgl={webgl} />}
 
       {active && !drawing && <section className="fp-panel" aria-label="房间布局">
         <div className="fp-measure">

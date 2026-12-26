@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import type { CustomModel } from '../src/customModels'
 import type { Plan } from '../src/plan'
+import { restoreWebGL } from './restoreWebGL'
 
 const headers = { 'X-Smart-Home': '1' }
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
@@ -120,6 +121,9 @@ test('真实 GLB、GLTF 和同选贴图入库，管理、布置、保存重开�
   await page.setViewportSize({ width: 1420, height: 1130 })
   const errors: string[] = []
   page.on('pageerror', e => errors.push(e.message))
+  page.on('console', message => {
+    if (/Shader Error|GL_INVALID|WebGL: INVALID/.test(message.text())) errors.push(message.text())
+  })
   await login(page)
   const room = await (await page.request.post('/api/rooms', { headers, data: { name: '暖阳客厅', kind: 'living' } })).json()
   const rows = async (): Promise<CustomModel[]> => (await page.request.get('/api/models')).json()
@@ -231,6 +235,8 @@ test('真实 GLB、GLTF 和同选贴图入库，管理、布置、保存重开�
     await expect(page.getByRole('group', { name: '家具属性' })).toContainText('焦糖休闲椅')
     await page.mouse.move(0, 0)
     await page.screenshot({ path: 'test-results/import-layout.png', fullPage: true })
+    // Removing a restored model must not free buffers from the lost context.
+    await restoreWebGL(page)
     await click(page, '移除家具')
     await click(page, '家具模型库')
     await click(page, '我的模型')

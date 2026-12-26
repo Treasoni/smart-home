@@ -5,7 +5,7 @@ export default defineConfig({
   plugins: [react()],
   // Avoid a dependency-optimizer page reload when opening the importer with an unsaved plan.
   optimizeDeps: { include: ['three/addons/loaders/GLTFLoader.js', 'three/addons/renderers/SVGRenderer.js',
-    'three/addons/controls/OrbitControls.js'] },
+    'three/addons/controls/OrbitControls.js', 'three/addons/environments/RoomEnvironment.js'] },
   build: { license: { fileName: 'licenses.md' } },
   // Keep the test server's dependencies and lock separate from the local preview.
   cacheDir: process.env.SMART_HOME_E2E === '1' ? 'node_modules/.vite-e2e' : undefined,

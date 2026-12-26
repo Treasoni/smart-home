@@ -1,0 +1,189 @@
+import * as THREE from 'three'
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
+import type { SVGRenderer } from 'three/addons/renderers/SVGRenderer.js'
+import type { Lighting } from './LightingControls'
+import type { Item } from './plan'
+
+const palette = {
+  morning: { sky: 0xfff6ea, bounce: 0xe6c4a7, sun: 0xffd7a3, background: '#f5e8db' },
+  day: { sky: 0xf7faff, bounce: 0xffdec2, sun: 0xfff3de, background: '#f4f0e8' },
+  evening: { sky: 0xffd9ce, bounce: 0xe0b29d, sun: 0xffad63, background: '#ebd3be' },
+  night: { sky: 0xadc8ff, bounce: 0x9085a4, sun: 0x8bafff, background: '#253047' },
+}
+
+export type Bulb = { x: number; y: number; height: number; priority: number }
+export const lightLimit = 3
+
+// One small falloff texture for the pool of occlusion directly under a
+// piece and the halo around a lit shade. Neither participates in picking.
+export function createLightAccents() {
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = 96
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return
+  const fade = ctx.createRadialGradient(48, 48, 0, 48, 48, 48)
+  fade.addColorStop(0, '#fff')
+  fade.addColorStop(.42, '#ffffffa0')
+  fade.addColorStop(1, '#ffffff00')
+  ctx.fillStyle = fade
+  ctx.fillRect(0, 0, 96, 96)
+  const map = new THREE.CanvasTexture(canvas)
+  const plane = new THREE.PlaneGeometry()
+  const contact = new THREE.MeshBasicMaterial({
+    map, color: 0x27190e, transparent: true, opacity: .32, depthWrite: false,
+  })
+  const glow = new THREE.SpriteMaterial({
+    map, color: 0xffb455, opacity: .36, blending: THREE.AdditiveBlending, depthWrite: false,
+  })
+  return {
+    add(parent: THREE.Group, item: Item, size: { width: number; depth: number; height: number }, on: boolean) {
+      const shade = new THREE.Mesh(plane, contact)
+      shade.position.set(item.x, .15, item.y)
+      shade.rotation.set(-Math.PI / 2, -item.rotation * Math.PI / 180, 0, 'YXZ')
+      shade.scale.set(size.width, size.depth, 1)
+      shade.raycast = () => {}
+      shade.renderOrder = -2
+      parent.add(shade)
+      if (on) {
+        const halo = new THREE.Sprite(glow)
+        halo.position.set(item.x, size.height * 147 / 165, item.y)
+        halo.scale.setScalar(Math.min(135, 2.8 * Math.max(size.width, size.depth)))
+        halo.raycast = () => {}
+        parent.add(halo)
+      }
+    },
+    contact,
+    dispose() {
+      plane.dispose()
+      contact.dispose()
+      glow.dispose()
+      map.dispose()
+    },
+  }
+}
+
+export function lampOn(item: Item, lit: string[], simulate: boolean) {
+  return item.kind === 'lamp' && (item.binding_id ? lit.includes(item.binding_id) : simulate)
+}
+
+// From plan north, clockwise. The model is centred on the origin and +Z is south.
+export function sunlight(azimuth: number, altitude: number) {
+  const a = THREE.MathUtils.degToRad(azimuth), h = THREE.MathUtils.degToRad(altitude)
+  return new THREE.Vector3(Math.sin(a) * Math.cos(h), Math.sin(h), -Math.cos(a) * Math.cos(h))
+}
+
+// Local, low-resolution reflections for metal and polished materials. The
+// diffuse sky and floor bounce also work without floating-point render targets.
+function reflectionMap(renderer: THREE.WebGLRenderer) {
+  if (!renderer.extensions.has('EXT_color_buffer_float')) return
+  const room = new RoomEnvironment()
+  const generator = new THREE.PMREMGenerator(renderer)
+  try {
+    return generator.fromScene(room, .04, .1, 100, { size: 128 })
+  } finally {
+    room.traverse(object => { if (object instanceof THREE.InstancedMesh) object.dispose() })
+    room.dispose()
+    generator.dispose()
+  }
+}
+
+export function createPreviewLighting(scene: THREE.Scene, renderer: THREE.WebGLRenderer | SVGRenderer) {
+  const webgl = renderer instanceof THREE.WebGLRenderer
+  const sun = new THREE.DirectionalLight()
+  const ambient = webgl ? new THREE.HemisphereLight() : new THREE.AmbientLight()
+  const lamps: (THREE.SpotLight | THREE.PointLight)[] = []
+  scene.add(ambient, sun)
+  sun.shadow.mapSize.setScalar(1024)
+  sun.shadow.autoUpdate = false
+  sun.shadow.bias = -.0002
+  const environment = webgl ? reflectionMap(renderer) : undefined
+  scene.environment = environment?.texture ?? null
+  let previous: Lighting | undefined
+
+  // A downward cone uses one shadow pass per lamp, unlike a point light's six.
+  // In SVG the same lamp is approximated by a softly attenuated point source.
+  function addLamp() {
+    const lamp = webgl ? new THREE.SpotLight(0xffc07a) : new THREE.PointLight(0xffc07a)
+    if (lamp instanceof THREE.SpotLight) {
+      lamp.angle = 1.22
+      lamp.penumbra = .92
+      lamp.decay = 1
+      lamp.shadow.mapSize.setScalar(512)
+      lamp.shadow.camera.near = 3
+      lamp.shadow.normalBias = .35
+      lamp.shadow.bias = -.00035
+      lamp.shadow.autoUpdate = false
+      scene.add(lamp.target)
+    }
+    lamps.push(lamp)
+    scene.add(lamp)
+    return lamp
+  }
+
+  function update(settings: Lighting, size: THREE.Vector3, offset: THREE.Vector3, bulbs: Bulb[], rebuilt: boolean) {
+    const { time, direct, azimuth, altitude, softness } = settings
+    const colors = palette[time]
+    const intensity = settings.ambient / 100
+    if (ambient instanceof THREE.HemisphereLight) {
+      ambient.color.set(colors.sky)
+      ambient.groundColor.set(colors.bounce)
+      ambient.intensity = 2.45 * intensity
+      scene.environmentIntensity = (time === 'night' ? .08 : .16) * intensity
+    } else {
+      // SVGRenderer reads the ambient colour directly, ignoring its intensity.
+      ambient.color.set(colors.sky).multiplyScalar(.78 * intensity)
+    }
+    const shadows = webgl && settings.shadows
+    if (webgl) {
+      renderer.domElement.parentElement!.style.background = colors.background
+      renderer.domElement.style.filter = shadows ? 'drop-shadow(0 10px 10px #62401a26)' : 'none'
+    } else renderer.setClearColor(new THREE.Color(colors.background), 1)
+    const changed = rebuilt || !previous || previous.shadows !== settings.shadows
+    sun.color.set(colors.sun)
+    sun.intensity = direct * (webgl ? .025 : .007)
+    sun.castShadow = shadows && direct > 0
+    sun.shadow.radius = 1 + softness * .045
+    sun.shadow.intensity = .91
+    if (changed || !previous || previous.azimuth !== azimuth || previous.altitude !== altitude ||
+        (!previous.direct && direct > 0)) {
+      const r = Math.max(100, size.length() * .52 + 12)
+      sun.position.copy(sunlight(azimuth, altitude)).multiplyScalar(2 * r)
+      const camera = sun.shadow.camera
+      Object.assign(camera, { left: -r, right: r, bottom: -r, top: r, near: r * .5, far: r * 3.5 })
+      camera.updateProjectionMatrix()
+      sun.shadow.normalBias = Math.min(2, r / 600)
+      sun.shadow.needsUpdate = true
+    }
+    // Keep the number of additional light/shadow passes independent of plan size.
+    // The shade of every lit fixture still glows, even outside this budget.
+    if (changed) {
+      lamps.forEach(lamp => { lamp.visible = false })
+      const sources = [...bulbs].sort((a, b) => b.priority - a.priority).slice(0, lightLimit)
+      sources.forEach(({ x, y, height }, index) => {
+        const lamp = lamps[index] ?? addLamp()
+        lamp.visible = true
+        lamp.castShadow = shadows
+        const h = height * .77 // Just below the lower edge of the shade.
+        lamp.position.set(x, h, y).add(offset)
+        lamp.distance = Math.min(360, h * 2.6)
+        if (lamp instanceof THREE.SpotLight) {
+          lamp.intensity = 3.6 * h
+          lamp.target.position.set(x, 0, y).add(offset)
+          lamp.shadow.needsUpdate = true
+        } else {
+          lamp.intensity = .85
+        }
+      })
+    }
+    for (const lamp of lamps) lamp.shadow.radius = 1 + softness * .035
+    previous = settings
+  }
+
+  function dispose() {
+    scene.environment = null
+    environment?.dispose()
+    sun.dispose()
+    for (const lamp of lamps) lamp.dispose()
+  }
+  return { update, dispose }
+}

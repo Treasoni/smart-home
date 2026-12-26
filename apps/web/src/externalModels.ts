@@ -7,6 +7,7 @@ export type ExternalModel = Readonly<Size & {
   triangles: number
   meshes: number
   instance(size: Size): THREE.Group
+  releaseGPU(): void
   dispose(): void
 }>
 
@@ -59,7 +60,9 @@ function localLoader(data: ArrayBuffer) {
   return { loader, imageFailed: () => failed }
 }
 
-function release(group: THREE.Group) {
+// Discard the renderer's buffers without clearing the decoded source meshes.
+// A restored WebGL context can upload the same model without a new request.
+function releaseGPU(group: THREE.Group) {
   const resources = new Set<THREE.Material | THREE.BufferGeometry | THREE.Texture>()
   group.traverse(node => {
     if (!(node instanceof THREE.Mesh)) return
@@ -71,7 +74,6 @@ function release(group: THREE.Group) {
     }
   })
   for (const resource of resources) resource.dispose()
-  group.clear()
 }
 
 // Fully metallic glTF surfaces reflect their environment instead of diffuse
@@ -179,10 +181,11 @@ export async function decodeModel(data: ArrayBuffer): Promise<ExternalModel> {
         group.scale.set(width / size.x, height / size.y, depth / size.z)
         return group
       },
-      dispose() { release(scene) },
+      releaseGPU() { releaseGPU(scene) },
+      dispose() { releaseGPU(scene); scene.clear() },
     }
   } catch (error) {
-    release(scene)
+    releaseGPU(scene)
     throw error
   }
 }

@@ -9,6 +9,8 @@ import { edges, itemSize, outline, type Edge, type Item, type Opening, type Plan
 import { openingHeight, openingWidth, sillHeight, sweepPoints, sweeps, type Sector } from './swing'
 import { defaultFinish, wallFinish } from './surfaces'
 import { createSurfaceMaterials } from './surfaceMaterials'
+import { LightingPresets, type Lighting } from './LightingControls'
+import { createLightAccents, createPreviewLighting, lampOn, lightLimit, type Bulb } from './previewLighting'
 
 type Props = {
   rooms: PlanRoom[]
@@ -21,6 +23,9 @@ type Props = {
   showCeiling: boolean
   onCeilingChange: (show: boolean) => void
   lit: string[]
+  lighting: Lighting
+  onLightingChange: (lighting: Lighting) => void
+  onRenderer: (webgl: boolean) => void
   onItem?: (roomId: string, index: number) => void
 }
 
@@ -116,6 +121,7 @@ function createModel(webgl: boolean, reportLimit?: (limited: boolean) => void) {
   const cube = new THREE.BoxGeometry()
   const models = createFurnitureModels(webgl)
   const finishes = createSurfaceMaterials(webgl)
+  const accents = webgl ? createLightAccents() : undefined
   const arc = new THREE.RingGeometry(.977, 1, 24, 1, 0, Math.PI / 2)
   const accent = 0xb36237
   const arcMaterial = new THREE.MeshBasicMaterial({ color: accent, side: THREE.DoubleSide })
@@ -132,6 +138,11 @@ function createModel(webgl: boolean, reportLimit?: (limited: boolean) => void) {
   const floor = new THREE.MeshLambertMaterial({ color: oak ? 0xffffff : 0xe7c09a, map: oak })
   const colors = new Map<number, THREE.MeshLambertMaterial>()
   const root = new THREE.Group()
+  const bulbs: Bulb[] = []
+  // Cutaways are a camera aid. Keep the physical wall in the shadow pass even
+  // when the viewer sees only its low edge. It never writes colour or depth.
+  const shadowOnly = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false })
+  const masked = new WeakMap<THREE.Mesh, THREE.Material | THREE.Material[]>()
   const bounds = new THREE.Box3()
   const sides: { wall: THREE.Group; cut?: THREE.Group; dx: number; dz: number }[] = []
   const svgStacks: { group: THREE.Group; center: THREE.Vector3 }[] = []
@@ -154,6 +165,7 @@ function createModel(webgl: boolean, reportLimit?: (limited: boolean) => void) {
     group.position.set(item.x, 0, item.y)
     group.rotation.y = -item.rotation * Math.PI / 180
     parent.add(group)
+    accents?.add(parent, item, itemSize(item), isOn)
     if (active) {
       const { width, depth } = itemSize(item)
       const line = new THREE.Line(footprint, copper)
@@ -307,6 +319,12 @@ function createModel(webgl: boolean, reportLimit?: (limited: boolean) => void) {
         }
         part(layer, plaster?.material ?? 0xf9f1e3, x, y, 0, w, h, 8, geometry)
       }
+      if (shared && webgl) {
+        const sill = gap ? Math.min(height, sillHeight(gap.opening)) : 0
+        const top = gap ? Math.min(height, sill + openingHeight(gap.opening)) : 0
+        if (sill) part(wall, shadowOnly, x, sill / 2, 0, w, sill, 8)
+        if (top < height) part(wall, shadowOnly, x, (height + top) / 2, 0, w, height - top, 8)
+      }
       if (!gap) {
         const geometry = panel(from, to)
         if (low) section(low, 10, 20, geometry)
@@ -320,7 +338,7 @@ function createModel(webgl: boolean, reportLimit?: (limited: boolean) => void) {
       const frame = gap.active ? accent : trim
       if (low) {
         if (door) part(low, frame, x, 1, 0, w, 2, 8)
-        else part(low, gap.active ? 0x4094aa : 0x8dbfca, x, 7, 0, w, 14, 8)
+        else part(low, gap.active ? 0x4094aa : 0x8dbfca, x, 7, 0, w, 14, 8).castShadow = false
       }
       if (shared) continue
       const sill = sillHeight(gap.opening), h = Math.min(openingHeight(gap.opening), height - sill)
@@ -341,7 +359,7 @@ function createModel(webgl: boolean, reportLimit?: (limited: boolean) => void) {
         // Full-height windows keep the frame inside the floor and ceiling.
         const bottom = Math.max(4, sill), pane = header - 4 - bottom, middle = bottom + pane / 2
         part(wall, frame, x, bottom - 2, 0, w + 12, 4, 18)
-        part(wall, 0xb9dce2, x, middle, 0, w, pane, 1)
+        part(wall, glazing, x, middle, 0, w, pane, 1).castShadow = false
         const panes = Math.ceil(w / 100)
         for (let i = 1; i < panes; i++) part(wall, 0xfffaf0, from + w * i / panes, middle, 0, 4, pane, 6)
       }
@@ -352,11 +370,12 @@ function createModel(webgl: boolean, reportLimit?: (limited: boolean) => void) {
     root.clear()
     for (const geometry of generated) geometry.dispose()
     generated.length = sides.length = svgStacks.length = 0
+    bulbs.length = 0
     pickable.clear()
   }
 
   function update({ rooms, selected, selectedOpening, selectedItem, inspectingWall, lit,
-    customModels, textures, showCeiling }: Props) {
+    customModels, textures, showCeiling, lighting }: Props) {
     clear()
     bounds.makeEmpty()
     // Keep the editor responsive even if a large asset is placed many times.
@@ -421,9 +440,19 @@ function createModel(webgl: boolean, reportLimit?: (limited: boolean) => void) {
             meshes -= source.meshes
           }
         }
-        const object = furnish(group, item, !!item.binding_id && lit.includes(item.binding_id), active, source)
+        const on = lampOn(item, lit, lighting.simulate)
+        if (on) bulbs.push({
+          x: x + item.x, y: y + item.y, height: itemSize(item).height,
+          priority: (item.binding_id ? 2 : 0) + (room_id === selected ? 1 : 0),
+        })
+        const object = furnish(group, item, on, active, source)
         pickable.set(object, { id: room_id, index })
       })
+    }
+    // Camera-dependent substitutes must never enter the cached shadow map.
+    // The full walls and door leaves already cast their physical shadows.
+    for (const { cut } of sides) {
+      if (cut) for (const child of cut.children) child.castShadow = false
     }
     models.prune()
     finishes.prune()
@@ -438,8 +467,19 @@ function createModel(webgl: boolean, reportLimit?: (limited: boolean) => void) {
     for (const { wall, cut, dx, dz } of sides) {
       const near = dx * eye.x + dz * eye.z > 0
       if (cut) cut.visible = near
-      wall.visible = !cut?.visible
-      if (!webgl) {
+      if (webgl && cut) {
+        for (const mesh of wall.children) {
+          if (!(mesh instanceof THREE.Mesh)) continue
+          if (near && mesh.material !== shadowOnly) {
+            masked.set(mesh, mesh.material)
+            mesh.material = shadowOnly
+          } else if (!near && masked.has(mesh)) {
+            mesh.material = masked.get(mesh)!
+            masked.delete(mesh)
+          }
+        }
+      } else if (!webgl) {
+        wall.visible = !cut?.visible
         for (const child of wall.children) child.renderOrder = near ? 2 : -1
         if (cut) for (const child of cut.children) child.renderOrder = 1
       }
@@ -450,14 +490,15 @@ function createModel(webgl: boolean, reportLimit?: (limited: boolean) => void) {
     clear()
     models.dispose()
     finishes.dispose()
+    accents?.dispose()
     for (const resource of new Set([
-      cube, arc, arcMaterial, footprint, copper, glazing, floor, ...colors.values(),
+      cube, arc, arcMaterial, footprint, copper, glazing, shadowOnly, floor, ...colors.values(),
     ])) {
       resource.dispose()
     }
     oak?.dispose()
   }
-  return { root, pickable, update, cutaway, dispose }
+  return { root, bulbs, shadowOnly, accents, pickable, update, cutaway, dispose }
 }
 
 function makeRenderer() {
@@ -468,7 +509,7 @@ function makeRenderer() {
       const renderer = new THREE.WebGLRenderer({ canvas, context, antialias: true, alpha: true })
       renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
       renderer.shadowMap.enabled = true
-      renderer.shadowMap.type = THREE.PCFSoftShadowMap
+      renderer.shadowMap.type = THREE.PCFShadowMap
       return renderer
     }
   } catch { /* A browser may prohibit GPU acceleration. Keep the same scene in SVG. */ }
@@ -478,24 +519,18 @@ function makeRenderer() {
   return renderer
 }
 
-function createView(host: HTMLDivElement, reportLimit: (limited: boolean) => void) {
+function createView(host: HTMLDivElement, reportLimit: (limited: boolean) => void,
+  reportLamps: (limited: boolean) => void) {
   const renderer = makeRenderer()
   const webgl = renderer instanceof THREE.WebGLRenderer
-  const model = createModel(webgl, reportLimit)
+  let model = createModel(webgl, reportLimit)
   const scene = new THREE.Scene()
   const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 100000)
-  const sun = new THREE.DirectionalLight(0xfff7e8, webgl ? 2.15 : .57)
-  const ambient = webgl ? new THREE.HemisphereLight(0xfffbf6, 0xf3d7bb, 1.96)
-    : new THREE.AmbientLight(0xbfbab7)
-  scene.add(model.root, ambient, sun)
-  sun.castShadow = true
-  sun.shadow.mapSize.set(1024, 1024)
-  sun.shadow.normalBias = .65
-  sun.shadow.bias = -.0003
+  let lights = createPreviewLighting(scene, renderer)
+  scene.add(model.root)
   const element = renderer.domElement
   host.appendChild(element)
   element.style.display = 'block'
-  if (webgl) element.style.filter = 'drop-shadow(0 10px 10px #62401a26)'
   camera.position.set(.6, 1, 1).setLength(35000)
   const controls = new OrbitControls(camera, host)
   controls.minPolarAngle = .04
@@ -508,21 +543,22 @@ function createView(host: HTMLDivElement, reportLimit: (limited: boolean) => voi
   let size = new THREE.Vector3()
   let frame = 0
   let width = host.clientWidth, height = host.clientHeight
-  let pending: Props | undefined
+  let suspended = false
+  let latest: Props | undefined
+  let rebuild = false
   let lastKey = ''
   let lastModels: Props['customModels']
   let lastTextures: Props['textures'] | undefined
   function render() {
     frame = 0
-    if (!width || !height) return
-    if (pending) {
-      size = model.update(pending)
-      pending = undefined
-      const r = Math.max(100, size.length() * .56)
-      sun.position.set(-.5, 1.8, .7).multiplyScalar(r)
-      Object.assign(sun.shadow.camera, { left: -r, right: r, bottom: -r, top: r, near: 1, far: r * 4 })
-      sun.shadow.camera.updateProjectionMatrix()
+    if (suspended || !width || !height || !latest) return
+    if (rebuild) {
+      size = model.update(latest)
+      reportLamps(model.bulbs.length > lightLimit)
     }
+    if (model.accents) model.accents.contact.visible = latest.lighting.shadows
+    lights.update(latest.lighting, size, model.root.position, model.bulbs, rebuild)
+    rebuild = false
     const eye = camera.position.clone().sub(controls.target)
     model.cutaway(eye)
     // Fit the projection of the full bounding box. Retain the user's optical zoom and pan.
@@ -551,14 +587,34 @@ function createView(host: HTMLDivElement, reportLimit: (limited: boolean) => voi
   observer.observe(host)
   resize()
   controls.addEventListener('change', invalidate)
-  element.addEventListener('webglcontextrestored', invalidate)
+  // Detach GPU resources while the old context is lost. Disposing them after
+  // restoration would try to delete old buffers in a different GL context.
+  function releaseScene() {
+    if (suspended) return
+    suspended = true
+    scene.clear()
+    model.dispose()
+    lights.dispose()
+    if (webgl) lastModels?.forEach(asset => asset.releaseGPU())
+  }
+  function restore() {
+    if (!suspended) return
+    model = createModel(webgl, reportLimit)
+    lights = createPreviewLighting(scene, renderer)
+    scene.add(model.root)
+    rebuild = true
+    suspended = false
+    invalidate()
+  }
+  element.addEventListener('webglcontextlost', releaseScene)
+  element.addEventListener('webglcontextrestored', restore)
 
   let start: THREE.Vector2 | undefined
-  let onItem: Props['onItem']
   function down(e: PointerEvent) {
     start = e.isPrimary && e.button === 0 ? new THREE.Vector2(e.clientX, e.clientY) : undefined
   }
   function up(e: PointerEvent) {
+    const onItem = latest?.onItem
     if (!e.isPrimary || !onItem || !start || start.distanceTo(new THREE.Vector2(e.clientX, e.clientY)) > 4) return
     const rect = host.getBoundingClientRect()
     const ray = new THREE.Raycaster()
@@ -567,6 +623,7 @@ function createView(host: HTMLDivElement, reportLimit: (limited: boolean) => voi
     // Imported meshes can be nested. Ignore hidden ancestors in the cutaway,
     // but never select through the first visible wall or piece of furniture.
     for (const hit of ray.intersectObject(model.root)) {
+      if (hit.object instanceof THREE.Mesh && hit.object.material === model.shadowOnly) continue
       let node: THREE.Object3D | null = hit.object
       let target
       while (node?.visible) {
@@ -582,15 +639,17 @@ function createView(host: HTMLDivElement, reportLimit: (limited: boolean) => voi
   host.addEventListener('pointerup', up)
 
   return {
+    webgl,
     update(props: Props) {
-      onItem = props.onItem
+      if (latest?.lighting !== props.lighting) invalidate()
+      latest = props
       const key = JSON.stringify([props.rooms, props.selected, props.selectedOpening, props.selectedItem,
-        props.lit, props.showCeiling, props.inspectingWall])
+        props.lit, props.showCeiling, props.inspectingWall, props.lighting.simulate])
       if (key === lastKey && lastModels === props.customModels && lastTextures === props.textures) return
       lastKey = key
       lastModels = props.customModels
       lastTextures = props.textures
-      pending = props
+      rebuild = true
       invalidate()
     },
     zoom(factor: number) {
@@ -606,11 +665,11 @@ function createView(host: HTMLDivElement, reportLimit: (limited: boolean) => voi
       host.removeEventListener('pointerdown', down)
       host.removeEventListener('pointerup', up)
       controls.removeEventListener('change', invalidate)
-      element.removeEventListener('webglcontextrestored', invalidate)
+      element.removeEventListener('webglcontextlost', releaseScene)
+      element.removeEventListener('webglcontextrestored', restore)
       controls.dispose()
       cancelAnimationFrame(frame)
-      model.dispose()
-      sun.dispose()
+      releaseScene()
       if (renderer instanceof THREE.WebGLRenderer) renderer.dispose()
       element.remove()
     },
@@ -619,18 +678,22 @@ function createView(host: HTMLDivElement, reportLimit: (limited: boolean) => voi
 
 export default function PlanPreview(props: Props) {
   const [limited, setLimited] = useState(false)
+  const [lampsLimited, setLampsLimited] = useState(false)
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<ReturnType<typeof createView> | null>(null)
   useEffect(() => {
-    view.current = createView(host.current!, setLimited)
+    view.current = createView(host.current!, setLimited, setLampsLimited)
+    props.onRenderer(view.current.webgl)
     return () => { view.current?.dispose(); view.current = null }
   }, [])
   useEffect(() => { view.current?.update(props) }, [props])
 
-  return <div style={{ position: 'absolute', inset: 0, overflow: 'hidden', background: '#f4f0e8' }}>
+  return <div className={'fp-preview ' + props.lighting.time}>
     <div ref={host} aria-label="3D 户型预览" role="img"
       style={{ width: '100%', height: '100%', cursor: 'grab' }} />
-    <span className="fp-grid-label">{limited ? '部分复杂模型以方块显示' : '拖动旋转 · 双指或滚轮缩放'}</span>
+    <LightingPresets value={props.lighting} change={props.onLightingChange} />
+    <span className="fp-grid-label">{limited ? '部分复杂模型以方块显示' :
+      lampsLimited ? '仅 ' + lightLimit + ' 盏灯照亮周围' : '拖动旋转 · 双指或滚轮缩放'}</span>
     <button type="button" aria-label="显示天花板" aria-pressed={props.showCeiling}
       title={props.showCeiling ? '隐藏天花板' : '显示天花板'} onClick={() => props.onCeilingChange(!props.showCeiling)}>
       <Layers3 size={15} />天花板 · {props.showCeiling ? '开' : '关'}
