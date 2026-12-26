@@ -98,6 +98,11 @@
 !/apps/web/src/alignment.ts
 !/apps/web/src/FloorPlan.tsx
 !/apps/web/src/HomeControl.tsx
+!/apps/web/src/HomeScene.tsx
+!/apps/web/src/ImmersiveHome.tsx
+!/apps/web/src/immersive.css
+!/apps/web/src/building.ts
+!/apps/web/e2e/building.spec.ts
 !/apps/web/src/home-control.css
 !/apps/web/e2e/spatial-home-control.spec.ts
 !/apps/web/src/LevelBar.tsx

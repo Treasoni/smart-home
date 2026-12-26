@@ -11,7 +11,7 @@ const palette = {
   night: { sky: 0xadc8ff, bounce: 0x9085a4, sun: 0x8bafff, background: '#253047' },
 }
 
-export type Bulb = { x: number; y: number; height: number; priority: number }
+export type Bulb = { x: number; y: number; height: number; priority: number; base?: number }
 export const lightLimit = 3
 
 // One small falloff texture for the pool of occlusion directly under a
@@ -87,7 +87,7 @@ function reflectionMap(renderer: THREE.WebGLRenderer) {
   }
 }
 
-export function createPreviewLighting(scene: THREE.Scene, renderer: THREE.WebGLRenderer | SVGRenderer) {
+export function createPreviewLighting(scene: THREE.Scene, renderer: THREE.WebGLRenderer | SVGRenderer, immersive = false) {
   const webgl = renderer instanceof THREE.WebGLRenderer
   const sun = new THREE.DirectionalLight()
   const ambient = webgl ? new THREE.HemisphereLight() : new THREE.AmbientLight()
@@ -122,7 +122,7 @@ export function createPreviewLighting(scene: THREE.Scene, renderer: THREE.WebGLR
 
   function update(settings: Lighting, size: THREE.Vector3, offset: THREE.Vector3, bulbs: Bulb[], rebuilt: boolean) {
     const { time, direct, azimuth, altitude, softness } = settings
-    const colors = palette[time]
+    const colors = immersive ? { sky: 0xe0eaff, bounce: 0xa7b3cd, sun: 0xf7f9ff, background: '#212834' } : palette[time]
     const intensity = settings.ambient / 100
     if (ambient instanceof THREE.HemisphereLight) {
       ambient.color.set(colors.sky)
@@ -135,8 +135,9 @@ export function createPreviewLighting(scene: THREE.Scene, renderer: THREE.WebGLR
     }
     const shadows = webgl && settings.shadows
     if (webgl) {
-      renderer.domElement.parentElement!.style.background = colors.background
-      renderer.domElement.style.filter = shadows ? 'drop-shadow(0 10px 10px #62401a26)' : 'none'
+      renderer.domElement.parentElement!.style.background = immersive ? 'transparent' : colors.background
+      renderer.domElement.style.filter = !shadows ? 'none' :
+        immersive ? 'drop-shadow(0 14px 14px #03081385)' : 'drop-shadow(0 10px 10px #62401a26)'
     } else renderer.setClearColor(new THREE.Color(colors.background), 1)
     const changed = rebuilt || !previous || previous.shadows !== settings.shadows
     sun.color.set(colors.sun)
@@ -159,16 +160,16 @@ export function createPreviewLighting(scene: THREE.Scene, renderer: THREE.WebGLR
     if (changed) {
       lamps.forEach(lamp => { lamp.visible = false })
       const sources = [...bulbs].sort((a, b) => b.priority - a.priority).slice(0, lightLimit)
-      sources.forEach(({ x, y, height }, index) => {
+      sources.forEach(({ x, y, height, base = 0 }, index) => {
         const lamp = lamps[index] ?? addLamp()
         lamp.visible = true
         lamp.castShadow = shadows
         const h = height * .77 // Just below the lower edge of the shade.
-        lamp.position.set(x, h, y).add(offset)
+        lamp.position.set(x, base + h, y).add(offset)
         lamp.distance = Math.min(360, h * 2.6)
         if (lamp instanceof THREE.SpotLight) {
-          lamp.intensity = 3.6 * h
-          lamp.target.position.set(x, 0, y).add(offset)
+          lamp.intensity = (immersive ? 6 : 3.6) * h
+          lamp.target.position.set(x, base, y).add(offset)
           lamp.shadow.needsUpdate = true
         } else {
           lamp.intensity = .85

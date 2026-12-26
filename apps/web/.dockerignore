@@ -50,6 +50,10 @@ src/**
 !src/alignment.ts
 !src/FloorPlan.tsx
 !src/HomeControl.tsx
+!src/HomeScene.tsx
+!src/ImmersiveHome.tsx
+!src/immersive.css
+!src/building.ts
 !src/home-control.css
 !src/LevelBar.tsx
 !src/levels.css

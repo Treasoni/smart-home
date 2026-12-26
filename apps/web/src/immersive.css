@@ -1,0 +1,120 @@
+.live-home .live-actions { flex-wrap: wrap }
+.live-actions .secondary.live-immerse { background: #252c38; border-color: #303946; color: #fff3d2 }
+.live-actions .secondary.live-immerse:hover { background: #384153; color: white }
+dialog.immersive-home {
+  --text: #f1f4f8; --muted: #aab5c5; --surface: #262d38; --stroke: #cddcff21;
+  --accent: #f9da8a; --action: #dfb75d; --focus: #f6d282; --bg: #151c2680;
+  color-scheme: dark; color: var(--text); margin: 0; padding: 0; width: 100%; height: 100dvh;
+  max-width: none; max-height: none; overflow: hidden; border: 0; border-radius: 0;
+  background: radial-gradient(ellipse 67% 78% at 41% 53%, #384454, #222933 58%, #151a22);
+}
+.immersive-home[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) }
+.im-bar, .im-heading, .im-metric, .im-lit { display: flex; align-items: center }
+.im-bar { gap: 15px; padding: max(20px, env(safe-area-inset-top)) 3.5vw 10px; color: #c8d1de }
+.im-bar > svg, .im-bar button[aria-pressed=true] { color: var(--accent) }
+.im-bar time { font-size: 20px; font-weight: 420; font-variant-numeric: tabular-nums }
+.im-divider { width: 1px; height: 16px; background: #ffffff36 }
+.im-title { flex: 1; font-size: 15px; white-space: nowrap; text-overflow: ellipsis; overflow: hidden }
+.im-bar button {
+  height: 40px; min-width: 40px; border-radius: 20px; border: 1px solid var(--stroke); background: #ffffff07;
+}
+.im-bar button[aria-pressed] { padding-inline: 15px; font-size: 13px }
+.im-stage {
+  display: grid; grid-template-columns: clamp(70px, 7vw, 118px) minmax(0, 1fr) clamp(260px, 22vw, 380px);
+  gap: 1.5vw; min-height: 0; padding: 0 4vw 4vh 2.5vw;
+}
+.im-stage:not(:has(.im-floors)) { grid-template-columns: 0 minmax(0, 1fr) clamp(260px, 22vw, 380px) }
+.im-stage .fp-view { height: 100%; min-height: 0; grid-column: 2; min-width: 0 }
+.im-stage .fp-empty { color: var(--muted); background: transparent }
+.im-floors { display: flex; flex-direction: column-reverse; align-self: center; max-height: 84%; overflow: auto; scrollbar-width: thin }
+.im-floors button {
+  position: relative; flex: none; min-height: 52px; color: var(--muted); font-size: 16px;
+  font-weight: 530; padding-inline: 8px; outline-offset: -3px;
+}
+.im-floors button span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+.im-floors button[aria-pressed=true] { color: var(--accent); background: linear-gradient(90deg,#ffd67813,transparent) }
+.im-floors [aria-pressed=true]::before {
+  content: ''; position: absolute; left: 0; top: 25%; width: 2px; height: 50%; background: var(--accent);
+  box-shadow: 0 0 10px #ffce5999;
+}
+.im-data {
+  align-self: center; max-height: 90%; min-height: 0; overflow: auto; scrollbar-width: thin; padding: 4px;
+  overflow-wrap: anywhere; color: var(--muted);
+}
+.im-metric { gap: 10px; color: var(--accent); margin: 0 4px 24px; flex-wrap: wrap }
+.im-metric svg { width: 30px; height: 30px; stroke-width: 1.5 }
+.im-metric strong { font-size: clamp(36px, 3.8vw, 64px); line-height: 1.15; letter-spacing: -2px; font-weight: 360 }
+.im-metric small { font-size: .48em; vertical-align: super; margin-left: 4px; letter-spacing: 0 }
+.im-metric span { color: var(--muted); font-size: 14px; padding: 6px 0 0 5px }
+.im-section {
+  background: linear-gradient(132deg,#ffffff0d,#ffffff05); border: 1px solid var(--stroke);
+  border-top: 2px solid #f9da8ab8; padding: 0 18px 5px; border-radius: 4px 4px 16px 16px;
+}
+.im-heading { justify-content: space-between; gap: 9px; padding: 17px 0 14px }
+.im-heading h2 { color: var(--text); font-size: 16px; font-weight: 580; min-width: 0 }
+.im-heading span { flex: none; font-size: 12px }
+.im-section p { font-size: 13px; margin: 5px 0 14px }
+.im-stage .im-row {
+  width: 100%; min-height: 56px; padding: 8px 0; text-align: left; gap: 9px; border-top: 1px solid var(--stroke);
+}
+.im-row i { width: 6px; height: 6px; border-radius: 50%; background: #8ab8cb; flex: none }
+.im-row[data-tone=on] i { background: var(--accent); box-shadow: 0 0 8px #ffcc5da3 }
+.im-row[data-tone=offline] i, .im-stage .fp-room-pin[data-tone=offline] i { background: #ff9a88 }
+.im-row span { flex: 1; color: var(--text) }
+.im-row small { font-size: 13px; max-width: 55% }
+.im-row[data-tone=on] small, .im-row:hover span { color: var(--accent) }
+.im-data .room-device { padding: 4px 0; background: transparent; color: var(--text); margin-top: 0; border-radius: 0; border-top: 1px solid var(--stroke) }
+.im-data .reading-icon { background: #fafaff0d }
+.im-data .reading-icon.lit { color: var(--accent); background: #ffcc551c }
+.im-data .room-device.live-linked { background: transparent; box-shadow: none }
+.im-data .live-linked .reading-name { color: var(--accent) }
+.im-data .light-switch[aria-checked=true] span { background: #332b1d }
+.im-lit { gap: 10px; margin: 18px 2px; font-size: 14px; color: var(--accent) }
+.im-hint { margin: 22px 2px 0; font-size: 13px; line-height: 1.6 }
+.im-back { color: var(--accent); font-size: 14px; min-height: 40px; margin-bottom: 12px }
+.immersive-home .im-stage .fp-view .fp-grid-label { color: #abb7c7 }
+.im-stage .fp-zoom, .im-stage .live-simplified { background: #191e28ad }
+.im-stage .fp-zoom button:hover { color: var(--accent); background: #ffffff14 }
+.immersive-home .fp-preview .fp-room-pin {
+  color: #f3f6fb; background: #121b29cb; border-radius: 3px 9px 9px 3px; border: 0;
+  border-left: 2px solid #99b1c8; box-shadow: 0 6px 18px #0002; backdrop-filter: blur(5px);
+}
+.im-stage .fp-room-pin[data-tone=on], .im-stage .fp-room-pin[aria-pressed=true] { border-left-color: var(--accent) }
+.im-stage .fp-room-pin small { color: var(--accent) }
+.im-stage .fp-room-pin[data-tone=offline] small, .im-row[data-tone=offline] small { color: #ffb298 }
+.im-stage .fp-room-pin strong { font-weight: 480 }
+.im-stage .fp-room-pin:not([data-size=dot]) i { display: none }
+.im-stage .fp-lamp-pin span { border-color: #fff6; background: #181d27cc }
+.im-stage .fp-lamp-pin[data-state=on] span { background: #ffe3a5; box-shadow: 0 0 25px #ffbf4e88 }
+@media (max-width: 800px) and (orientation: portrait), (max-width: 610px) {
+  .im-bar { gap: 10px; padding: max(8px,env(safe-area-inset-top)) 16px 6px }
+  .im-bar time { font-size: 16px }
+  .im-bar button span { display: none }
+  .im-bar button[aria-pressed] { padding: 0 }
+  .im-stage, .im-stage:not(:has(.im-floors)) {
+    grid-template-columns: minmax(0,1fr); grid-template-rows: auto minmax(0,1fr) auto;
+    padding: 0 10px max(12px,env(safe-area-inset-bottom)); gap: 4px;
+  }
+  .im-floors { flex-direction: row; max-height: none; margin: 0 5px }
+  .im-floors button { min-height: 40px; min-width: 58px; max-width: 146px; font-size: 14px }
+  .im-floors button[aria-pressed=true] { background: linear-gradient(0deg,#ffd67813,transparent) }
+  .im-floors button[aria-pressed=true]::before { top: auto; bottom: 0; left: 25%; width: 50%; height: 2px }
+  .im-stage .fp-view { grid-area: 2 / 1 }
+  .im-data { grid-area: 3 / 1; max-height: 34svh; overflow: auto; padding: 0 6px 4px }
+  .im-metric { margin: 0 0 11px; gap: 5px }
+  .im-metric strong { font-size: 28px }
+  .im-metric svg { width: 20px; height: 20px }
+  .im-metric span, .im-hint { font-size: 12px }
+  .im-hint { margin: 8px 0 0 }
+  .im-lit { display: none }
+  .im-stage .im-row { min-height: 44px }
+  .im-back { margin: 0 }
+  .im-heading { padding: 10px 0 }
+  .im-row, .im-data .room-reading { font-size: 13px }
+}
+@media (max-height: 540px) and (orientation: landscape) {
+  .im-stage { padding: 0 10px 6px; gap: 4px }
+  .im-bar { padding-block: 4px }
+  .im-data { max-height: 100% }
+  .im-metric { display: none }
+}

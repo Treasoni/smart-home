@@ -45,6 +45,57 @@
 .live-panel .live-back { margin: -6px 0 8px; font-size: 13px }
 .live-subhead { font-size: 14px; margin: 16px 0 8px; color: var(--accent) }
 .live-building .live-scene .fp-view { height: clamp(325px, 33svh, 430px) }
+.live-stack .live-scene .fp-view { height: clamp(460px, 60svh, 800px) }
+.stack-tools, .stack-levels, .stack-levels label, .stack-modes, .stack-gap {
+  display: flex; align-items: center; gap: 8px; font-size: 13px;
+}
+.stack-tools, .stack-levels { padding: 12px 16px }
+.stack-tools { flex-wrap: wrap; column-gap: 22px; border-bottom: 1px solid var(--stroke) }
+.stack-modes { padding: 3px; gap: 2px; background: var(--bg); border-radius: 12px }
+.stack-tools button { min-height: 34px; color: var(--muted); border-radius: 9px; padding: 0 12px; font-weight: 560 }
+.stack-modes [aria-pressed=true] { background: var(--surface); color: var(--accent); box-shadow: 0 1px 5px #5a301321 }
+.stack-tools .stack-markers { margin-left: auto }
+.stack-tools .stack-markers[aria-pressed=true] { background: var(--tint); color: var(--accent) }
+.stack-gap { color: var(--muted); min-width: 0; white-space: nowrap; flex: 1; max-width: 265px }
+.stack-gap span { min-width: 38px; font-variant-numeric: tabular-nums; color: var(--text) }
+.stack-gap input { accent-color: var(--action); min-width: 56px; flex: 1; width: 0; margin: 0; height: 28px; cursor: pointer }
+.stack-levels { overflow-x: auto; scrollbar-width: thin; border-top: 1px solid var(--stroke) }
+.stack-levels label {
+  position: relative; flex: none; white-space: nowrap; color: var(--muted); padding: 0 12px;
+  border-radius: 10px; min-height: 36px; border: 1px solid var(--stroke);
+}
+.stack-levels strong { font-weight: 600; max-width: 115px; overflow: hidden; text-overflow: ellipsis }
+.stack-levels span { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums }
+.stack-levels input { position: absolute; cursor: pointer; inset: 0; opacity: 0; margin: 0; width: 100%; height: 100% }
+.stack-levels input:disabled { cursor: default }
+.stack-levels label:has(:checked) { background: var(--live-muted); border-color: var(--tint); color: var(--accent) }
+.stack-levels label:has(:focus-visible) { outline: 3px solid var(--focus); outline-offset: 1px }
+.live-stack .live-active > button { color: var(--accent) }
+.live-stack .live-active { scroll-margin-block: 16px }
+.live-stack .live-footnote { padding-top: 0 }
+.fp-storey {
+  position: absolute; top: 0; left: 12px; visibility: hidden; line-height: 26px; color: #735941;
+  font-size: 12px; font-weight: 600; max-width: 54px; text-overflow: ellipsis; overflow: hidden;
+  white-space: nowrap; pointer-events: none; border-left: 2px solid #be9369; padding-inline: 7px; background: #fffdf6c9;
+}
+@media (max-width: 1050px) {
+  .stack-tools { column-gap: 9px }
+  .stack-gap { flex-basis: 100%; max-width: none; order: 1 }
+}
+@media (max-width: 810px) {
+  .stack-tools, .stack-levels { padding: 10px }
+  .stack-tools button { padding: 0 9px }
+  .live-stack .live-scene .fp-view { height: clamp(360px, 50svh, 580px) }
+  .fp-storey { left: 6px; font-size: 11px; padding-inline: 4px; max-width: 40px }
+}
+@media (max-width: 450px) {
+  .stack-tools .stack-markers span { display: none }
+  .stack-levels label { padding: 0 8px; gap: 5px }
+  .stack-levels { gap: 5px }
+}
+@media (max-width: 360px) {
+  .stack-modes svg { display: none }
+}
 @media (min-width: 811px) {
   .live-panel { max-height: max(455px, 72svh); overflow-y: auto; position: sticky; top: 16px; scrollbar-width: thin }
 }

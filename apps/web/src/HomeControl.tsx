@@ -1,35 +1,24 @@
-import { Component, lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowLeft, ArrowRight, Box, Check, Cpu, LampFloor, Layers3, Lightbulb, Link2, PanelsTopLeft, Plus, RotateCw, X } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { ArrowLeft, ArrowRight, Box, Check, Cpu, Eye, EyeOff, LampFloor, Layers3, Lightbulb, Link2, Maximize2,
+  MoveVertical, PanelsTopLeft, Plus, RotateCw, Tags, X } from 'lucide-react'
 import { ApiError, request } from './http'
 import { preset } from './furniture'
-import { allRooms, example, findSpace, ground, placeItem, planApi, replaceRoom, validate,
+import { allRooms, example, findSpace, ground, metres, placeItem, planApi, replaceRoom, validate,
   type Level, type LoadedPlan, type PlanRoom } from './plan'
 import type { Room } from './rooms'
-import { Reading, useFloorDevices } from './RoomDevices'
-import { litBindings, type RoomInventory } from './devices'
-import { useCustomModels } from './customModels'
-import { useTextures } from './textures'
-import { presetLighting } from './LightingControls'
+import { useFloorDevices } from './RoomDevices'
+import { litBindings } from './devices'
+import { DeviceCard, Scene, summary, type SceneProps, type Devices } from './HomeScene'
+import ImmersiveHome from './ImmersiveHome'
+import { buildingLayers, slabDepth } from './building'
 import './floor-plan.css'
 import './home-control.css'
 
-const Preview = lazy(() => import('./PlanPreview'))
-const daylight = presetLighting('day')
-const noop = () => {}
 type Props = {
   rooms: Room[]; admin: boolean; status: 'pending' | 'online' | 'offline'
   startRoom: string; create: () => void; design: (id?: string) => void; devices: () => void; refresh: () => void
 }
 type Focus = { id: string; item?: number; model?: string }
-
-class SceneBoundary extends Component<{ children: ReactNode }> {
-  state = { failed: false }
-  static getDerivedStateFromError() { return { failed: true } }
-  render() {
-    if (!this.state.failed) return this.props.children
-    return <div className="fp-empty" role="alert">3D 视图暂时无法加载，仍可使用房间设备列表。</div>
-  }
-}
 
 // The API rebases each authorized floor. Never fetch an administrator's plan for a member.
 async function visiblePlan(): Promise<LoadedPlan> {
@@ -43,7 +32,9 @@ export default function HomeControl(props: Props) {
   const [levelId, setLevelId] = useState('')
   const [attempt, setAttempt] = useState(0)
   const [result, setResult] = useState<{ scope: string; plan?: LoadedPlan }>()
-  const [building, setBuilding] = useState(false)
+  const [mode, setMode] = useState<'floor' | 'overview' | 'stack'>('floor')
+  const [immersive, setImmersive] = useState(false)
+  const [filter, setFilter] = useState<{ key: string; hidden: string[] }>()
   const scope = admin ? 'building' : rooms.map(r => r.id).sort().join(',')
   const plan = result?.scope === scope ? result?.plan : undefined
   const [saving, setSaving] = useState(false)
@@ -72,16 +63,22 @@ export default function HomeControl(props: Props) {
 
   const names = new Map(rooms.map(r => [r.id, r.name]))
   const levels = plan?.levels ?? []
-  const level = levels.find(l => l.id === levelId) ??
-    levels.find(l => l.rooms.some(r => r.room_id === focus.id)) ??
+  const level = levels.find(l => l.rooms.some(r => r.room_id === focus.id)) ??
+    levels.find(l => l.id === levelId) ??
     levels.find(l => l.id === ground.id && l.rooms.length) ?? levels.find(l => l.rooms.length) ?? levels[0]
   const placed = new Set(allRooms(levels).map(r => r.room_id))
   const available = rooms.filter(r => !placed.has(r.id))
-  const whole = building && levels.length > 1
-  const shown = whole ? [...levels].reverse() : level ? [level] : []
+  const occupied = levels.filter(l => l.rooms.length)
+  const whole = mode === 'overview' && levels.length > 1
+  const stacked = mode === 'stack' && occupied.length > 1
+  // Member floor aliases may be reassigned after revocation or moving a room.
+  const filterKey = JSON.stringify(occupied.map(l => [l.id, l.rooms.map(r => r.room_id)]))
+  const hidden = filter?.key === filterKey ? filter.hidden : []
+  const shown = stacked ? occupied.filter(l => !hidden.includes(l.id)).reverse() :
+    whole ? [...levels].reverse() : level ? [level] : []
   const byId = new Map(rooms.map(r => [r.id, r]))
   const drawn = allRooms(shown).flatMap(r => byId.get(r.room_id) ?? [])
-  const choices = [...drawn, ...available]
+  const choices = stacked ? drawn : [...drawn, ...available]
   const room = choices.find(r => r.id === focus.id) ?? (!drawn.length && !whole ? available[0] : undefined)
   const layout = level?.rooms.find(r => r.room_id === room?.id)
   const item = room?.id === focus.id && focus.item !== undefined &&
@@ -90,21 +87,28 @@ export default function HomeControl(props: Props) {
     if (props.startRoom) select(props.startRoom)
   }, [props.startRoom])
 
-  function select(id: string, item?: number) {
+  function select(id: string, item?: number, detail = false) {
     if (saving) return
     const owner = levels.find(l => l.rooms.some(r => r.room_id === id))
     if (owner) setLevelId(owner.id)
-    if (id) setBuilding(false)
+    if (id && (!stacked || !owner || detail)) setMode('floor')
     const picked = item === undefined ? undefined : owner?.rooms.find(r => r.room_id === id)?.items[item]
     setFocus({ id, item, model: admin ? undefined : JSON.stringify(picked) })
     setMessage('')
     if (!conflict) setWarning('')
   }
-  function visit(next?: Level) {
+  function visit(next?: Level, stack = false) {
     if (saving) return
-    setBuilding(!next)
+    setMode(next ? 'floor' : stack ? 'stack' : 'overview')
+    setFilter(undefined)
     if (next) setLevelId(next.id)
     select('')
+  }
+  function toggleFloor(id: string) {
+    const show = hidden.includes(id)
+    if (!show && shown.length === 1) return
+    if (room && level?.id === id) select('')
+    setFilter({ key: filterKey, hidden: show ? hidden.filter(key => key !== id) : [...hidden, id] })
   }
   function reload() {
     setConflict(false)
@@ -141,11 +145,16 @@ export default function HomeControl(props: Props) {
   const failed = status === 'offline' || (scope && !waiting && !plan)
   return <main className="container fp live-home">
     <div className="live-heading">
-      <div><h1>3D 家庭</h1><p>{drawn.length ? '点房间查看设备，点灯泡找到对应开关。' : '先布置房间，再从模型查看设备。'}</p></div>
-      {admin && <div className="live-actions">
-        <button className="secondary" onClick={() => props.design(room?.id)}><PanelsTopLeft />编辑户型</button>
-        <button className="secondary" onClick={props.devices}><Cpu />管理设备</button>
-      </div>}
+      <div><h1>3D 家庭</h1><p>{stacked ? '拖动旋转整栋住宅，点灯泡找到开关。楼层互相遮挡时，试试分层展开。' :
+        drawn.length ? '点房间查看设备，点灯泡找到对应开关。' : '先布置房间，再从模型查看设备。'}</p></div>
+      <div className="live-actions">
+        {!!occupied.length && <button className="secondary live-immerse" disabled={saving}
+          onClick={() => setImmersive(true)}><Maximize2 />沉浸预览</button>}
+        {admin && <>
+          <button className="secondary" onClick={() => props.design(room?.id)}><PanelsTopLeft />编辑户型</button>
+          <button className="secondary" onClick={props.devices}><Cpu />管理设备</button>
+        </>}
+      </div>
     </div>
     {waiting ? <p role="status">正在打开房间…</p> : failed ?
       <div className="fp-error" role="alert">暂时无法打开房间，请检查本地连接。
@@ -158,13 +167,15 @@ export default function HomeControl(props: Props) {
       </section> : <>
         <div className="live-toolbar">
           {levels.length > 1 && <div className="live-levels" role="group" aria-label="楼层视图">
+            {occupied.length > 1 && <button aria-pressed={stacked} onClick={() => visit(undefined, true)}>
+              <Box size={16} />立体分层</button>}
             <button aria-pressed={whole} onClick={() => visit()}><Layers3 size={16} />整栋总览</button>
-            {levels.map(l => <button key={l.id} aria-pressed={!whole && l.id === level.id}
+            {levels.map(l => <button key={l.id} aria-pressed={!stacked && !whole && l.id === level.id}
               aria-label={'查看楼层 ' + l.name} onClick={() => visit(l)}>{l.name}</button>)}
           </div>}
           {!!choices.length && <label>房间
             <select aria-label="选择房间" value={room?.id ?? ''} disabled={saving} onChange={e => select(e.target.value)}>
-              {!!drawn.length && <option value="">{whole ? '全部楼层' : '整层总览'}</option>}
+              {!!drawn.length && <option value="">{stacked ? '可见房间' : whole ? '全部楼层' : '整层总览'}</option>}
               {choices.map(r => <option key={r.id} value={r.id}>{r.name}{admin && !placed.has(r.id) ? ' · 未布置' : ''}</option>)}
             </select>
           </label>}
@@ -175,10 +186,13 @@ export default function HomeControl(props: Props) {
         {warning && <div className="fp-error" role="alert"><span>{warning}</span>
           <button className="secondary" onClick={reload}>重新加载</button></div>}
         {message && <p className="live-saved" role="status"><Check size={16} />{message}</p>}
-        <Overview key={scope + ':' + shown.map(l => l.id).join(',')} shown={shown} drawn={drawn} room={room}
+        {immersive && occupied.length ? <ImmersiveHome key={scope} levels={occupied} rooms={byId} names={names}
+          revision={plan.revision} admin={admin} close={() => setImmersive(false)} /> :
+        <Overview key={JSON.stringify([scope, stacked, (stacked ? occupied : shown).map(l => l.id)])}
+          shown={shown} drawn={drawn} room={room} stack={stacked ? { occupied, toggle: toggleFloor } : undefined}
           level={level} admin={admin} layout={layout} revision={plan.revision} names={names} item={item}
           select={select} save={save} disabled={saving || conflict} visit={visit}
-          design={props.design} devices={props.devices} create={create} />
+          design={props.design} devices={props.devices} create={create} />}
       </>}
   </main>
 }
@@ -186,50 +200,43 @@ export default function HomeControl(props: Props) {
 type FloorProps = Pick<Props, 'admin' | 'design' | 'devices' | 'create'> & {
   level: Level; revision: number; layout?: PlanRoom; room?: Room; names: Map<string, string>
   shown: Level[]; drawn: Room[]; visit: (level: Level) => void
-  item?: number; select: (id: string, item?: number) => void
+  stack?: { occupied: Level[]; toggle: (id: string) => void }
+  item?: number; select: (id: string, item?: number, detail?: boolean) => void
   save: (next: PlanRoom | undefined, index?: number) => void; disabled: boolean
 }
-type Devices = ReturnType<typeof useFloorDevices>
-type Summary = { text: string; tone: 'on' | 'neutral' | 'offline' }
-
-function summary(data: RoomInventory | undefined, unavailable: boolean): Summary {
-  if (!data) return unavailable ? { text: '暂不可用', tone: 'offline' } : { text: '读取中…', tone: 'neutral' }
-  if (!data.devices.length) return { text: '暂无设备', tone: 'neutral' }
-  if (data.stale) return { text: '状态过期', tone: 'offline' }
-  const entities = data.devices.flatMap(d => d.entities)
-  const lights = entities.filter(e => e.entity_id.startsWith('light.'))
-  const lit = lights.filter(e => e.state === 'on').length
-  const temp = entities.find(e => (e.unit === '°C' || e.unit === '°F') && Number.isFinite(Number(e.state)))
-  const other = entities.filter(e => !e.entity_id.startsWith('light.') && e.state === 'on').length
-  const lost = entities.some(e => e.state === 'unavailable' || e.state === 'unknown')
-  const text = [
-    lit ? '亮灯 ' + lit + ' 盏' : lights.length && lights.every(e => e.state === 'off') ? '灯已关' : '',
-    temp ? temp.state + temp.unit : '', other ? other + ' 开启' : '', lost ? '有离线' : '',
-  ].filter(Boolean).join(' · ')
-  return { text: text || data.devices.length + ' 台设备', tone: lit || other ? 'on' : lost ? 'offline' : 'neutral' }
-}
-
 function Overview(props: FloorProps) {
-  const { shown, room, layout, drawn, select, admin, create, devices } = props
-  const whole = shown.length > 1
-  const ids = drawn.map(r => r.id)
+  const { shown, room, layout, drawn, select, admin, create, devices, stack } = props
+  const whole = !!stack || shown.length > 1
+  // Visibility changes are local. Keep a single authorized inventory and any
+  // command in flight while the user isolates a floor.
+  const ids = stack ? allRooms(stack.occupied).map(r => r.room_id) : drawn.map(r => r.id)
   if (room && !layout && ids.length < 40) ids.push(room.id)
   const state = useFloorDevices(ids)
   const panel = useRef<HTMLElement>(null)
   const summaries = new Map(ids.map(id => [id, summary(state.data?.[id], state.unreachable)]))
   const devicesHere = drawn.flatMap(r => state.data?.[r.id]?.devices ?? [])
   const lit = drawn.flatMap(r => litBindings(state.data?.[r.id]))
+  const selected = props.item === undefined ? undefined : layout?.items[props.item]?.binding_id
+  function revealDevice() {
+    const card = panel.current?.querySelector('.live-linked') ?? panel.current?.querySelector('.live-active')
+    card?.scrollIntoView({ block: 'nearest' })
+  }
   function pick(id: string, index?: number) {
     select(id, index)
-    if (whole) {
+    if (stack) {
+      requestAnimationFrame(revealDevice)
+    } else if (whole) {
       requestAnimationFrame(() => document.querySelector('.live-grid')?.scrollIntoView({ block: 'start' }))
     } else if (window.matchMedia('(max-width: 810px)').matches) {
       requestAnimationFrame(() => panel.current?.scrollIntoView({ block: 'nearest' }))
     }
   }
-  return <div className={'live-grid' + (whole ? ' live-building' : '')}>
+  return <div className={'live-grid' + (stack ? ' live-stack' : whole ? ' live-building' : '')}>
     <div className="live-scenes">
-      {shown.map(l => <section key={l.id} className="live-scene" aria-label={whole ? l.name : '整层模型'}>
+      {stack ? <BuildingScene level={props.level} admin={admin} names={props.names} stack={stack} shown={shown}
+        selected={room?.id ?? ''} item={props.item} pick={pick} lit={lit} summaries={summaries}
+        revision={props.revision} lazyLoad={false} /> :
+        shown.map(l => <section key={l.id} className="live-scene" aria-label={whole ? l.name : '整层模型'}>
         {whole && <button className="live-floor-title" onClick={() => props.visit(l)}>
           <Layers3 size={17} />{l.name}<span>{l.rooms.length} 个房间</span><ArrowRight size={16} />
         </button>}
@@ -242,12 +249,12 @@ function Overview(props: FloorProps) {
       {room && !layout && !!drawn.length && <Start {...props} room={room} />}
     </div>
     <aside ref={panel} className="live-panel" aria-label="房间控制">
-      {room && !!drawn.length && <button className="live-link live-back" onClick={() => select('')}>
+      {!stack && room && !!drawn.length && <button className="live-link live-back" onClick={() => select('')}>
         <ArrowLeft size={16} />返回整层</button>}
       {room && !ids.includes(room.id) ? <p>户型已放满 40 个房间。请在“房间”页面查看未布置房间的设备。</p> :
-        room ? <ControlPanel key={room.id} {...props} room={room} state={state} /> : <>
+        room && !stack ? <ControlPanel key={room.id} {...props} room={room} state={state} /> : <>
         <div className="live-room">
-          <h2>{whole ? '整栋设备' : '整层设备'}</h2>
+          <h2>{stack && stack.occupied.length > shown.length ? '可见楼层设备' : whole ? '整栋设备' : '整层设备'}</h2>
           <span>{drawn.length} 个房间{state.data && ' · ' + devicesHere.length + ' 台设备'}</span>
         </div>
         {state.unreachable ? <p className="room-device-alert" role="alert">暂时无法读取设备
@@ -262,14 +269,21 @@ function Overview(props: FloorProps) {
                 const data = state.data?.[id]
                 if (!info || !data) return null
                 const canControl = (admin || info.access === 'control') && data.access === 'control'
-                return <section className="live-room-row" key={id}>
-                  <button onClick={() => select(id)}><strong>{info.name}</strong>
+                const active = stack && room?.id === id
+                return <section className={'live-room-row' + (active ? ' live-active' : '')} key={id}>
+                  <button onClick={() => select(active ? '' : id)} aria-pressed={stack ? !!active : undefined}><strong>{info.name}</strong>
                     <span>{data.stale ? '状态过期' : !canControl ? '仅查看' :
                       data.devices.length ? data.devices.length + ' 台设备' : '暂无设备'}</span>
                     <ArrowRight size={15} />
                   </button>
                   {data.devices.map(device => <DeviceCard key={device.binding_id} roomId={id} device={device}
-                    state={state} control={canControl} stale={data.stale} />)}
+                    state={state} control={canControl} stale={data.stale} linked={active && device.binding_id === selected} />)}
+                  {active && <>
+                    {props.item !== undefined && !selected && layout?.items[props.item]?.kind === 'lamp' &&
+                      <p className="live-tip">这盏灯还没有关联设备。</p>}
+                    <div><button className="live-link" onClick={() => select(id, props.item, true)}>
+                      进入所在层 <ArrowRight size={14} /></button></div>
+                  </>}
                 </section>
               })}
             </div>)}
@@ -299,48 +313,48 @@ function Start({ room, level, save, admin, design, disabled }: FloorProps & { ro
   </section>
 }
 
-type SceneProps = Pick<FloorProps, 'level' | 'names' | 'admin' | 'revision' | 'item'> & {
-  selected: string; pick: (id: string, index?: number) => void; lit: string[]
-  summaries: Map<string, Summary>; lazyLoad: boolean
-}
-
-// Only keep WebGL contexts and decoded assets for floors near the viewport.
-function Scene(props: SceneProps) {
-  const node = useRef<HTMLDivElement>(null)
-  const [ready, setReady] = useState(!props.lazyLoad)
-  useEffect(() => {
-    if (!props.lazyLoad) return
-    const observer = new IntersectionObserver(([entry]) => setReady(entry.isIntersecting), { rootMargin: '180px' })
-    observer.observe(node.current!)
-    return () => observer.disconnect()
-  }, [props.lazyLoad])
-  return <div className="fp-view" ref={node}>
-    {ready && <SceneBoundary><SceneModel {...props} /></SceneBoundary>}
-  </div>
-}
-
-function SceneModel({ level, names, admin, revision, selected, item, pick, lit, summaries }: SceneProps) {
-  const models = useCustomModels(admin ? level.rooms : [], admin ? revision : undefined, false)
-  const textures = useTextures(admin ? level.rooms : [])
-  return <Suspense fallback={<div className="fp-empty">正在加载模型…</div>}>
-    <Preview daily rooms={level.rooms} levelId={level.id} selected={selected} selectedItem={item}
-      roomNames={names} roomStatus={summaries} onRoom={id => pick(id)} onItem={pick} lighting={daylight} lit={lit}
-      customModels={models.models} textures={textures.images} onRenderer={noop} onLightingChange={noop}
-      showCeiling={false} onCeilingChange={noop} />
-    {(models.failed || textures.failed || (!admin && level.rooms.some(r => r.items.some(i => i.kind === 'custom')))) &&
-      <span className="live-simplified">部分模型使用简化外观</span>}
-  </Suspense>
-}
-
-function DeviceCard({ device, control, roomId, stale, state, linked }: {
-  device: RoomInventory['devices'][number]; control: boolean; roomId: string; stale: boolean; state: Devices; linked?: boolean
+function BuildingScene({ stack, shown, ...props }: SceneProps & {
+  stack: NonNullable<FloorProps['stack']>; shown: Level[]
 }) {
-  return <div className={'room-device' + (linked ? ' live-linked' : '')}>
-    {!linked && (device.entities.length > 1 || device.name !== device.entities[0]?.name) && <h4>{device.name}</h4>}
-    {device.entities.map(e => <Reading key={e.entity_id} item={e} stale={stale}
-      control={control} busy={!!state.pending} pending={state.pending === e.entity_id}
-      change={() => void state.change(roomId, device.binding_id, e)} />)}
-  </div>
+  const [expanded, setExpanded] = useState(false)
+  const [gap, setGap] = useState(400)
+  const [markers, setMarkers] = useState(true)
+  const layers = buildingLayers(shown, expanded ? gap : 0)
+  const close = layers.some((l, i) => i > 0 && l.base - layers[i - 1].base < layers[i - 1].height + slabDepth)
+  const single = shown.length === 1
+  return <section className="live-scene" aria-label="整栋立体模型">
+    <div className="stack-tools">
+      <div className="stack-modes" role="group" aria-label="楼层排列">
+        <button aria-pressed={!expanded} onClick={() => setExpanded(false)}>
+          <Layers3 size={16} />{props.admin ? '实际标高' : '楼层叠加'}</button>
+        <button aria-pressed={expanded} disabled={single} onClick={() => setExpanded(true)}>
+          <MoveVertical size={16} />分层展开</button>
+      </div>
+      {expanded && !single && <label className="stack-gap">间距
+        <input type="range" aria-label="额外展开间距" min={100} max={800} step={50} value={gap}
+          aria-valuetext={metres(gap) + ' 米'} onChange={e => setGap(e.target.valueAsNumber)} />
+        <span>{metres(gap)} m</span>
+      </label>}
+      <button className="stack-markers" aria-label="显示标记" aria-pressed={markers}
+        title={markers ? '隐藏标记' : '显示标记'} onClick={() => setMarkers(!markers)}>
+        <Tags size={17} /><span>标记</span></button>
+    </div>
+    <Scene {...props} layers={layers} hideMarkers={!markers} />
+    <div className="stack-levels" role="group" aria-label="可见楼层">
+      {stack.occupied.map(level => {
+        const checked = shown.includes(level)
+        return <label key={level.id} title={level.name}>
+          <input type="checkbox" aria-label={'显示楼层 ' + level.name} checked={checked}
+            disabled={single && checked} onChange={() => stack.toggle(level.id)} />
+          {checked ? <Eye size={15} /> : <EyeOff size={15} />}
+          <strong>{level.name}</strong>
+          {props.admin && <span>{level.elevation > 0 ? '+' : ''}{metres(level.elevation)} m</span>}
+        </label>
+      })}
+    </div>
+    {!props.admin ? <p className="live-footnote">仅展示已授权的房间，跨层位置和高度为示意。</p> :
+      close && <p className="live-footnote">部分楼层的高差小于房间高度与楼板厚度之和，展开后可分开查看。</p>}
+  </section>
 }
 
 function ControlPanel({ admin, room, layout, level, item, select, disabled, save, devices, state }:

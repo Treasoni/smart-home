@@ -424,3 +424,268 @@ test('没有布局时成员收到明确提示，管理员可一键布置并保�
     expect((await read(page)).levels).toEqual(before.levels)
   }
 })
+
+async function addLevels(page: Page, home: Home) {
+  const basement = await home.create('影音室', 'other')
+  const upper = await home.create('二层书房', 'study')
+  await page.request.put('/api/bindings', {
+    ...write, data: { kind: 'device', target_id: 'meter', previous_id: null, room_id: upper, config_version: home.version },
+  })
+  const plan = await read(page)
+  // Identical lamp coordinates on three floors with deliberately unequal elevation differences.
+  plan.levels.unshift({ id: 'basement', name: 'B1', elevation: -320, rooms: [example(basement)] })
+  plan.levels.push({ id: 'upstairs', name: '2F', elevation: 480, rooms: [example(upper)] })
+  await page.request.put(api, { ...write, data: plan })
+  return { saved: await read(page), upper, basement }
+}
+
+test('立体分层按实际标高投影，展开、旋转、复位和选择灯具保留整栋控制', async ({ page }) => {
+  await page.setViewportSize({ width: 1420, height: 1120 })
+  await withHome(page, true, async home => {
+    const { saved } = await addLevels(page, home)
+    await openControl(page)
+    await button(page, '立体分层').click()
+    await expect(view(page)).toHaveCount(1)
+    await expect(button(page, '实际标高')).toHaveAttribute('aria-pressed', 'true')
+    await expect(roomMarkers(page)).toHaveCount(4)
+    const lamps = [button(page, '选择二层书房的落地灯1'), marker(page), button(page, '选择影音室的落地灯1')]
+    for (const lamp of lamps) await expect(lamp).toBeVisible()
+    // Orthographic projection may fit the building at any scale. The height ratio must be preserved.
+    async function gapRatio() {
+      const [top, middle, bottom] = await Promise.all(lamps.map(lamp => lamp.evaluate(el => el.getBoundingClientRect().y)))
+      return (middle - top) / (bottom - middle)
+    }
+    await expect.poll(gapRatio).toBeCloseTo(480 / 320, 1)
+    const [top, middle, bottom] = await Promise.all(lamps.map(lamp => lamp.evaluate(el => el.getBoundingClientRect().toJSON())))
+    expect(top.y).toBeLessThan(middle.y)
+    expect(bottom.y).toBeGreaterThan(middle.y)
+    expect(top.x).toBeCloseTo(middle.x, 0)
+    expect(bottom.x).toBeCloseTo(middle.x, 0)
+    await expect(page.getByRole('switch')).toBeChecked()
+    await page.screenshot({ path: 'test-results/control-stacked.png', fullPage: true })
+    await button(page, '分层展开').click()
+    await expect(button(page, '分层展开')).toHaveAttribute('aria-pressed', 'true')
+    await expect.poll(gapRatio).toBeLessThan(1.45)
+    const box = (await view(page).boundingBox())!
+    const before = await view(page).screenshot()
+    await page.mouse.move(box.x + box.width * .1, box.y + box.height * .5)
+    await page.mouse.down()
+    await page.mouse.move(box.x + box.width * .45, box.y + box.height * .5, { steps: 8 })
+    await page.mouse.up()
+    await expect.poll(async () => (await view(page).screenshot()).equals(before)).toBe(false)
+    await expect(roomMarkers(page).and(page.locator('[aria-pressed=true]'))).toHaveCount(0)
+    await button(page, '重置 3D 视角').click()
+    await expect(marker(page)).toHaveAttribute('data-state', 'on')
+    await page.mouse.move(0, 0)
+    await page.screenshot({ path: 'test-results/control-expanded.png', fullPage: true })
+    await marker(page).click()
+    await expect(marker(page)).toHaveAttribute('aria-pressed', 'true')
+    await expect(button(page, '分层展开')).toHaveAttribute('aria-pressed', 'true')
+    await expect(page.getByText('书房温度', { exact: true })).toBeVisible()
+    expect(await home.calls()).toEqual([])
+    await page.getByRole('switch').click()
+    await expect(marker(page)).toHaveAttribute('data-state', 'linked')
+    await button(page, '实际标高').click()
+    await expect.poll(gapRatio).toBeCloseTo(480 / 320, 1)
+    await expect(page.getByRole('switch')).not.toBeChecked()
+    expect(await home.calls()).toEqual([command])
+    expect(await read(page)).toEqual(saved)
+  })
+})
+
+test('立体分层避免把下层灯泡投到上层房间，展开后恢复选灯且不改写图纸', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 980 })
+  await withHome(page, true, async home => {
+    const plan = await read(page)
+    const above = await home.create('整层展厅', 'other')
+    plan.levels.push({ id: 'upper', name: '2F', elevation: 315, rooms: [roomAt(above, 0, 0, 900, 820)] })
+    await page.request.put(api, { ...write, data: plan })
+    const saved = await read(page)
+    await openControl(page)
+    await button(page, '立体分层').click()
+    await expect(view(page).locator('canvas,svg')).toBeVisible()
+    const lamp = page.locator('.fp-lamp-pin')
+    await expect(lamp).toHaveCount(1)
+    await expect(lamp).toBeHidden()
+    await expect(page.getByRole('switch')).toBeChecked()
+    await button(page, '分层展开').click()
+    await expect(marker(page)).toBeVisible()
+    const gap = page.getByRole('slider', { name: '额外展开间距' })
+    await gap.press('End')
+    await expect(gap).toHaveAttribute('aria-valuetext', '8 米')
+    await button(page, '显示标记').click()
+    await expect(roomMarkers(page)).toHaveCount(0)
+    await button(page, '显示标记').click()
+    await marker(page).click()
+    await expect(page.locator('.live-linked').getByRole('switch')).toBeChecked()
+    await button(page, '进入所在层').click()
+    await expect(button(page, '查看楼层 1F')).toHaveAttribute('aria-pressed', 'true')
+    await expect(marker(page)).toHaveAttribute('aria-pressed', 'true')
+    expect(await home.calls()).toEqual([])
+    expect(await read(page)).toEqual(saved)
+  })
+})
+
+test('立体分层在窄屏 SVG 场景同步隐藏楼层和设备，至少保留一个可见楼层', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.addInitScript(() => { HTMLCanvasElement.prototype.getContext = () => null })
+  await withHome(page, true, async home => {
+    const { saved } = await addLevels(page, home)
+    const layer = (name: string) => page.getByRole('checkbox', { name: '显示楼层 ' + name, exact: true })
+    const temperature = page.getByText('书房温度', { exact: true })
+    await openControl(page)
+    await button(page, '立体分层').click()
+    await button(page, '分层展开').click()
+    await expect(view(page).locator('svg')).toBeVisible()
+    await expect(temperature).toBeVisible()
+    await layer('1F').uncheck()
+    await expect(marker(page)).toHaveCount(0)
+    await expect(page.getByRole('switch')).toHaveCount(0)
+    await expect(temperature).toBeVisible()
+    await layer('B1').uncheck()
+    await expect(layer('2F')).toBeDisabled()
+    await expect(roomMarkers(page)).toHaveCount(1)
+    await layer('1F').check()
+    await expect(page.getByRole('switch')).toBeChecked()
+    await layer('2F').uncheck()
+    await expect(temperature).toHaveCount(0)
+    await expect(marker(page)).toHaveAttribute('data-state', 'on')
+    await expect(roomMarkers(page)).toHaveCount(2)
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 844 })
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+    }
+    expect(await home.calls()).toEqual([])
+    expect(await read(page)).toEqual(saved)
+  })
+})
+
+test('成员立体分层仅显示有权访问的楼层，收回灯具所在楼层权限后安全回到单层', async ({ page, browser, baseURL }) => {
+  await withHome(page, true, async home => {
+    const { upper, basement } = await addLevels(page, home)
+    const account = { username: '家人' + randomUUID().slice(0, 6), password: randomUUID() }
+    const member = await page.request.post('/api/users', { ...write, data: { ...account, role: 'member' } })
+    const path = '/api/users/' + (await member.json()).id
+    const guest = await browser.newPage({ baseURL })
+    try {
+      await page.request.patch(path + '/room-permissions', {
+        ...write, data: { changes: [{ room_id: home.living, previous: 'none', access: 'control' },
+          { room_id: upper, previous: 'none', access: 'view' }] },
+      })
+      await guest.request.post('/api/auth/login', { ...write, data: account })
+      const requests: string[] = []
+      guest.on('request', req => requests.push(req.url()))
+      await openControl(guest)
+      await button(guest, '立体分层').click()
+      await button(guest, '分层展开').click()
+      await expect(guest.getByRole('checkbox', { name: /^显示楼层 / })).toHaveCount(2)
+      await expect(roomMarkers(guest)).toHaveCount(2)
+      await expect(guest.getByText(/影音室|私人书房/)).toHaveCount(0)
+      await marker(guest).click()
+      await expect(guest.getByRole('switch')).toBeChecked()
+      await page.request.patch(path + '/room-permissions', {
+        ...write, data: { changes: [{ room_id: home.living, previous: 'control', access: 'none' }] },
+      })
+      await expect(button(guest, '立体分层')).toHaveCount(0, { timeout: 9000 })
+      await expect(roomMarkers(guest)).toHaveCount(1)
+      await expect(guest.getByText('书房温度', { exact: true })).toBeVisible()
+      await expect(guest.getByRole('switch')).toHaveCount(0)
+      await expect(marker(guest)).toHaveCount(0)
+      expect(requests.filter(url => url.includes(basement) || url.includes(home.hidden) ||
+        (url.includes('/api/floor-plan') && !url.endsWith(visible)))).toEqual([])
+      expect(await home.calls()).toEqual([])
+    } finally {
+      await guest.close()
+      await page.request.patch(path, { ...write, data: { enabled: false } })
+    }
+  })
+})
+
+test('沉浸预览从全屋聚焦到楼层和灯具，点空白逐级返回，Esc 退出恢复原楼层', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 960 })
+  await withHome(page, true, async home => {
+    const { saved } = await addLevels(page, home)
+    await openControl(page)
+    const original = button(page, '查看楼层 2F')
+    await original.click()
+    await expect(page.getByText('书房温度', { exact: true })).toBeVisible()
+    await button(page, '沉浸预览').click()
+    const dialog = page.getByRole('dialog', { name: '沉浸预览' })
+    const all = button(page, '全屋')
+    const preview = dialog.getByRole('img', { name: '3D 户型预览' })
+    const toggle = dialog.getByRole('switch')
+    await expect(dialog).toBeVisible()
+    await expect(view(page)).toHaveCount(1)
+    await expect(preview.locator('canvas, svg')).toBeVisible()
+    await expect(all).toHaveAttribute('aria-pressed', 'true')
+    await expect(toggle).toHaveCount(0)
+    await page.mouse.move(0, 0)
+    await page.screenshot({ path: 'test-results/control-immersive.png' })
+
+    await button(page, '聚焦楼层 1F').click()
+    await expect(all).toHaveAttribute('aria-pressed', 'false')
+    await expect(marker(page)).toHaveAttribute('data-state', 'on')
+    await expect(roomButton(page, '私人书房')).toHaveCount(0)
+    await marker(page).click()
+    await expect(toggle).toBeChecked()
+    await expect(dialog.getByText('书房温度', { exact: true })).toHaveCount(0)
+    await page.screenshot({ path: 'test-results/control-immersive-lamp.png' })
+    expect(await home.calls()).toEqual([])
+    await toggle.click()
+    await expect(toggle).not.toBeChecked()
+    await expect(marker(page)).toHaveAttribute('data-state', 'linked')
+
+    // Upper left of the scene is clear of the controls and the fitted model.
+    async function clickBackground() {
+      const box = (await preview.boundingBox())!
+      await preview.click({ position: { x: box.width * .2, y: box.height * .17 } })
+    }
+    await clickBackground()
+    await expect(toggle).toHaveCount(0)
+    await expect(all).toHaveAttribute('aria-pressed', 'false')
+    await clickBackground()
+    await expect(all).toHaveAttribute('aria-pressed', 'true')
+    await page.keyboard.press('Escape')
+    await expect(dialog).toBeHidden()
+    await expect(original).toHaveAttribute('aria-pressed', 'true')
+    await expect(page.getByText('书房温度', { exact: true })).toBeVisible()
+    await expect(page.locator('html')).toHaveCSS('color-scheme', 'light')
+    expect(await home.calls()).toEqual([command])
+    expect(await read(page)).toEqual(saved)
+  })
+})
+
+test('沉浸预览在单层手机上隐藏楼层导航，触屏选灯和退出保留原深色模式', async ({ browser, baseURL }) => {
+  const phone = await browser.newPage({ baseURL, hasTouch: true, viewport: { width: 390, height: 844 } })
+  try {
+    await withHome(phone, true, async home => {
+      const saved = await read(phone)
+      await openControl(phone)
+      await button(phone, '切换到深色模式').tap()
+      await button(phone, '沉浸预览').tap()
+      const dialog = phone.getByRole('dialog', { name: '沉浸预览' })
+      await expect(dialog).toBeVisible()
+      await expect(button(phone, '全屋')).toHaveCount(0)
+      await expect(button(phone, '聚焦楼层 1F')).toHaveCount(0)
+      await expect(marker(phone)).toHaveAttribute('data-state', 'on')
+      await expect(roomButton(phone, '私人书房')).toHaveCount(0)
+      await marker(phone).tap()
+      await expect(dialog.getByRole('switch')).toBeChecked()
+      for (const width of [390, 320]) {
+        await phone.setViewportSize({ width, height: 844 })
+        await expect.poll(() => dialog.evaluate(el => el.scrollWidth)).toBeLessThanOrEqual(width)
+        await expect(dialog.getByRole('switch')).toBeInViewport()
+        await expect(button(phone, '退出沉浸预览')).toBeInViewport()
+        if (width === 390) await phone.screenshot({ path: 'test-results/control-immersive-phone.png' })
+      }
+      await button(phone, '退出沉浸预览').tap()
+      await expect(dialog).toBeHidden()
+      await expect(phone.locator('html')).toHaveCSS('color-scheme', 'dark')
+      await expect(roomButton(phone, '私人书房')).toBeVisible()
+      expect(await home.calls()).toEqual([])
+      expect(await read(phone)).toEqual(saved)
+    })
+  } finally {
+    await phone.close()
+  }
+})
