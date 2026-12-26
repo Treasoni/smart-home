@@ -1,0 +1,382 @@
+import { useEffect, useMemo, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import { Button, Dialog, IconButton, Select, Spinner, TextField, Theme } from '@radix-ui/themes'
+import {
+  Aperture, ArrowLeft, Bookmark, BookmarkCheck, Check, ChevronLeft, ChevronRight, CircleCheck,
+  CircleHelp, CircleMinus, Library, ListFilter, RefreshCw, Search, Settings, Star, X,
+} from 'lucide-react'
+import { type Feed, type Film, loadTrending, offlinePreview, readWatchlist } from './catalog'
+import { Art, useTitleSearch } from './shelf'
+import '@radix-ui/themes/styles.css'
+import './cinema.css'
+import './fnos-wall.css'
+
+const family = document.documentElement.hasAttribute('data-cinema-lan')
+const sections = { all: '发现', movie: '电影', tv: '剧集', saved: '想看' }
+const states = {
+  present: { label: '已入库', Icon: CircleCheck },
+  missing: { label: '未入库', Icon: CircleMinus },
+  unverified: { label: '片库待核实', Icon: CircleHelp },
+}
+type Section = keyof typeof sections
+type Episode = { season: number; episode: number }
+type Target = Pick<Film, 'id' | 'kind' | 'title' | 'year'> & Partial<Episode>
+type Result = {
+  status: keyof typeof states
+  reason: string
+  entry: 'detail' | 'home' | 'none'
+  episodes: Episode[]
+}
+const uncertain: Result = { status: 'unverified', reason: '暂时无法核对飞牛片库，请稍后重试。', entry: 'none', episodes: [] }
+
+function target({ id, kind, title, year }: Film, selection?: Episode): Target {
+  return { id, kind, title, year, season: selection?.season, episode: selection?.episode }
+}
+
+async function lookup(targets: Target[], signal: AbortSignal): Promise<Result[]> {
+  try {
+    const response = await fetch('/api/cinema/fnos/availability', {
+      method: 'POST', cache: 'no-store', redirect: 'error', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ targets }), signal,
+    })
+    if (!response.ok) throw new Error()
+    const data: { mode: string; configured: boolean; results: Result[] } = await response.json()
+    if (data.mode !== 'simulation' || !Array.isArray(data.results) || data.results.length !== targets.length) throw new Error()
+    if (data.configured !== true) return targets.map(() => ({ ...uncertain, reason: '管理员尚未选择共享片库。' }))
+    return data.results.map(item => {
+      if (!item || !Object.hasOwn(states, item.status) || typeof item.reason !== 'string' ||
+          !['detail', 'home', 'none'].includes(item.entry) || !Array.isArray(item.episodes) ||
+          item.episodes.some(ep => !Number.isInteger(ep.season) || ep.season < 0 || !Number.isInteger(ep.episode) || ep.episode < 1)) {
+        return uncertain
+      }
+      return item
+    })
+  } catch {
+    return targets.map(() => uncertain)
+  }
+}
+
+// Results are positional. A previous search or episode can never supply the current action.
+function useAvailability(targets: Target[]) {
+  const [snapshot, setSnapshot] = useState<{ targets: Target[]; results: Result[] }>()
+  useEffect(() => {
+    if (!targets.length) return
+    const controller = new AbortController()
+    const timeout = window.setTimeout(() => controller.abort(), 8500)
+    let active = true
+    const batches = []
+    for (let start = 0; start < targets.length; start += 40) {
+      batches.push(lookup(targets.slice(start, start + 40), controller.signal))
+    }
+    Promise.all(batches).then(rows => {
+      if (active) setSnapshot({ targets, results: rows.flat() })
+    }).finally(() => clearTimeout(timeout))
+    return () => { active = false; controller.abort(); clearTimeout(timeout) }
+  }, [targets])
+  return snapshot?.targets === targets ? snapshot.results : undefined
+}
+
+function Status({ value }: { value?: Result }) {
+  if (!value) return <span className="fn-state"><Spinner size="1" />查库中</span>
+  const { Icon, label } = states[value.status]
+  return <span className="fn-state" data-status={value.status}><Icon size={14} />{label}</span>
+}
+
+function Score({ film }: { film: Film }) {
+  return film.rating ? <span className="score"><Star size={13} fill="currentColor" />{film.rating.toFixed(1)}</span> : null
+}
+
+function Facts({ film }: { film: Film }) {
+  return <div className="facts">
+    <Score film={film} />
+    {film.year && <span>{film.year}</span>}<span>{sections[film.kind]}</span>
+    {film.genres.length > 0 && <span>{film.genres.slice(0, 3).join(' / ')}</span>}
+  </div>
+}
+
+function Preview({ name, home }: { name: string; home: boolean }) {
+  return <Dialog.Root>
+    <Dialog.Trigger>
+      <Button className="fn-open" radius="full">{home ? '打开模拟首页' : '查看模拟详情'}<ChevronRight size={16} /></Button>
+    </Dialog.Trigger>
+    <Dialog.Content maxWidth="430px" className="fn-preview">
+      <Dialog.Title>{home ? '飞牛影视 · 模拟首页' : '飞牛影视 · 模拟详情'}</Dialog.Title>
+      <Dialog.Description color="gray" size="2">
+        {home ? '详情链接失效，已回到模拟首页。可在飞牛影视中搜索以下片名。' : '已定位到模拟片库中的影片。本次仅预览，不会播放视频。'}
+      </Dialog.Description>
+      <p><Library size={20} />{name}</p>
+      <Dialog.Close><Button radius="full" variant="soft"><ArrowLeft size={16} />返回影片详情</Button></Dialog.Close>
+    </Dialog.Content>
+  </Dialog.Root>
+}
+
+// The fictional show has two known seasons, including the episode awaiting indexing.
+// For TMDB titles the only available episode numbers come from the shared library.
+const orbit = [1, 2].flatMap(season => Array.from({ length: 13 }, (_, index) => ({ season, episode: index + 1 })))
+
+function Connection({ film }: { film: Film }) {
+  const [selected, setSelected] = useState<Episode>()
+  const [retry, setRetry] = useState(0)
+  // The administrator may have changed which library is shared since this card loaded.
+  const whole = useMemo(() => [target(film)], [film, retry])
+  const title = useAvailability(whole)?.[0]
+  const episodes = film.kind === 'tv' && title?.status === 'present'
+    ? film.id === 'sample-orbit' ? orbit : title.episodes : []
+  const current = episodes.find(ep => ep.season === selected?.season && ep.episode === selected.episode) ?? episodes[0]
+  const targets = useMemo(() => current ? [target(film, current)] : [], [film, current, retry])
+  const episode = useAvailability(targets)?.[0]
+  const result = current ? episode : title
+  const name = film.title + (current ? ' 第' + current.season + '季第' + current.episode + '集' : ' ' + film.year)
+  const canOpen = result?.status === 'present' && result.entry !== 'none' && (film.kind === 'movie' || current)
+  return <section className="fn-connection" aria-label="飞牛影视">
+    <div className="fn-heading">
+      <h3>飞牛影视<small>模拟片库</small></h3>
+      <span role="status"><Status value={result} /></span>
+    </div>
+    {current && <div className="fn-episodes">
+      <select aria-label="季号" value={current.season} onChange={event =>
+        setSelected(episodes.find(ep => ep.season === Number(event.target.value)))}>
+        {Array.from(new Set(episodes.map(ep => ep.season))).map(season =>
+          <option key={season} value={season}>第 {season} 季</option>)}
+      </select>
+      <select aria-label="集号" value={current.episode} onChange={event =>
+        setSelected({ season: current.season, episode: Number(event.target.value) })}>
+        {episodes.filter(ep => ep.season === current.season).map(ep =>
+          <option key={ep.episode} value={ep.episode}>第 {ep.episode} 集</option>)}
+      </select>
+    </div>}
+    {result && <div className="fn-result">
+      <p>{result.reason}</p>
+      {canOpen && <Preview key={name} name={name} home={result.entry === 'home'} />}
+      {result.status === 'unverified' && <Button radius="full" variant="soft" onClick={() => setRetry(r => r + 1)}>
+        <RefreshCw size={15} />重新核对
+      </Button>}
+    </div>}
+  </section>
+}
+
+type Item = { film: Film; result?: Result; saved: boolean; toggle: () => void }
+function Save({ saved, toggle }: Item) {
+  return <Button className="save" radius="full" color="gray" variant="soft" aria-pressed={saved} onClick={toggle}>
+    {saved ? <BookmarkCheck size={18} /> : <Bookmark size={18} />}{saved ? '已加入' : '想看'}
+  </Button>
+}
+
+function Details({ item, children }: { item: Item; children: React.ReactElement }) {
+  const { film } = item
+  return <Dialog.Root>
+    <Dialog.Trigger>{children}</Dialog.Trigger>
+    <Dialog.Content className="film-detail fn-detail" maxWidth="640px">
+      <Dialog.Close>
+        <IconButton aria-label="关闭详情" radius="full" className="dismiss"><X size={18} /></IconButton>
+      </Dialog.Close>
+      <div className="detail-top">
+        <div className="poster"><Art film={film} /></div>
+        <div>
+          <Dialog.Title>{film.title}</Dialog.Title>
+          {film.original !== film.title && <p className="original">{film.original}</p>}
+          <Facts film={film} />
+          <Save {...item} />
+        </div>
+      </div>
+      <Dialog.Description className="story">{film.overview || '暂无中文简介'}</Dialog.Description>
+      <Connection film={film} />
+    </Dialog.Content>
+  </Dialog.Root>
+}
+
+function Spotlight({ items }: { items: Item[] }) {
+  const [index, setIndex] = useState(0)
+  const item = items[index]
+  const { film, result } = item
+  return <section className="spotlight" aria-label="本周精选">
+    <div className="backdrop" data-id={film.id}><Art key={film.id} film={film} wide /></div>
+    <div className="wrap feature-inner">
+      <div className="feature-copy" aria-live="polite">
+        <div className="eyebrow">本周精选<Status value={result} /></div>
+        <h1 className={film.title.length > 8 ? 'long-title' : ''}>{film.title}</h1>
+        <Facts film={film} />
+        <p>{film.overview || film.original}</p>
+      </div>
+      <div className="hero-controls">
+        <div className="feature-actions">
+          <Details item={item}>
+            <Button size="3" radius="full" className="primary-action">影片详情<ChevronRight size={18} /></Button>
+          </Details>
+          <Save {...item} />
+        </div>
+        {items.length > 1 && <div className="pager">
+          <span className="counter">{String(index + 1).padStart(2, '0')}<i />{String(items.length).padStart(2, '0')}</span>
+          <IconButton aria-label="上一部精选" radius="full" onClick={() => setIndex((index + items.length - 1) % items.length)}><ChevronLeft /></IconButton>
+          <IconButton aria-label="下一部精选" radius="full" onClick={() => setIndex((index + 1) % items.length)}><ChevronRight /></IconButton>
+        </div>}
+      </div>
+    </div>
+  </section>
+}
+
+function Browse({ feed, reload }: { feed: Feed; reload: () => void }) {
+  const demo = feed.source !== 'tmdb'
+  const [section, setSection] = useState<Section>('all')
+  const [query, setQuery] = useState('')
+  const [genre, setGenre] = useState('all')
+  const storageKey = demo ? 'cinema.demo.saved.v1' : 'cinema.tmdb.saved.v1'
+  const [saved, setSaved] = useState(() => readWatchlist(storageKey))
+  const [temporary, setTemporary] = useState(false)
+  const [revision, setRevision] = useState(0)
+  useEffect(() => {
+    function sync(event: StorageEvent) {
+      if (event.key !== null && event.key !== storageKey) return
+      setSaved(readWatchlist(storageKey))
+      setGenre('all')
+    }
+    window.addEventListener('storage', sync)
+    return () => window.removeEventListener('storage', sync)
+  }, [storageKey])
+  const term = query.trim().toLowerCase()
+  const searching = !demo && section !== 'saved' && !!term
+  const matches = useTitleSearch(searching ? query.trim() : '', section)
+  const waiting = searching && matches === undefined
+  const pool = matches ?? (section === 'saved' ? saved : feed.items)
+  const targets = useMemo(() => pool.map(film => target(film)), [pool, revision])
+  const results = useAvailability(targets)
+  const items: Item[] = pool.map((film, i) => {
+    const active = saved.some(other => other.id === film.id)
+    return { film, result: results?.[i], saved: active, toggle() {
+      const latest = temporary ? saved : readWatchlist(storageKey)
+      const rest = latest.filter(other => other.id !== film.id)
+      const next = active ? rest : [film, ...rest]
+      setSaved(next)
+      if (section === 'saved' && !next.some(row => row.genres.includes(genre))) setGenre('all')
+      try {
+        localStorage.setItem(storageKey, JSON.stringify(next))
+        setTemporary(false)
+      } catch { setTemporary(true) }
+    } }
+  })
+  const featured = items.filter(({ film }) => film.backdrop).slice(0, 3)
+  const hero = section === 'all' && !term && genre === 'all' && featured.length > 0
+  const candidates = items.filter(({ film }) =>
+    (section === 'all' || section === 'saved' || section === film.kind) &&
+    (matches != null || [film.title, film.original].some(title => title.toLowerCase().includes(term))))
+  const genres = Array.from(new Set(candidates.flatMap(({ film }) => film.genres)))
+  const visible = candidates.filter(item =>
+    (!demo || !hero || item !== featured[0]) && (genre === 'all' || item.film.genres.includes(genre)))
+  function navigate(next: Section) {
+    setSection(next)
+    setQuery('')
+    setGenre('all')
+  }
+
+  return <>
+    <header className={hero ? 'floating' : ''}>
+      <div className="wrap bar">
+        <button className="brand" aria-label="飞牛影视墙" onClick={() => navigate('all')}>
+          <Aperture /><span>影视墙</span>
+        </button>
+        <nav aria-label="影视分类">
+          {(Object.keys(sections) as Section[]).map(key =>
+            <button key={key} aria-current={section === key ? 'page' : undefined}
+              onClick={() => navigate(key)}>{sections[key]}</button>)}
+        </nav>
+        <TextField.Root className="film-search" type="search" radius="full" size="3" variant="soft"
+          aria-label="搜索片名" placeholder={section === 'saved' ? '在想看中搜索' : demo ? '搜索示例片名' : '搜索片名'}
+          maxLength={120} value={query} onChange={event => { setQuery(event.target.value); setGenre('all') }}
+          onKeyDown={event => { if (event.key === 'Escape') navigate(section) }}>
+          <TextField.Slot><Search size={17} /></TextField.Slot>
+          {query && <TextField.Slot side="right"><IconButton aria-label="清空搜索" size="1" variant="ghost"
+            onClick={() => navigate(section)}><X size={16} /></IconButton></TextField.Slot>}
+        </TextField.Root>
+        <span className="fn-simulation"><Library size={15} />飞牛模拟片库</span>
+        {!family && <a className="home" href="/setup" aria-label="影院设置" title="影院设置"><Settings size={18} /></a>}
+      </div>
+    </header>
+    <main>
+      {hero && <Spotlight items={featured} />}
+      <section className="wrap shelf" aria-labelledby="shelf-title">
+        <div className="shelf-header">
+          <h2 id="shelf-title">{term ? '搜索结果' : section === 'saved' ? '我的想看'
+            : '本周热门' + (section === 'all' ? '' : sections[section])}</h2>
+          <span className="source-note">{demo ? '示例片目' : 'TMDB'}</span>
+          <IconButton aria-label="刷新片库" title="刷新片库" ml="auto" radius="full" color="gray" variant="soft"
+            disabled={waiting || !pool.length || !results} onClick={() => setRevision(r => r + 1)}><RefreshCw size={16} /></IconButton>
+          {!waiting && genres.length > 0 && <Select.Root value={genre} onValueChange={setGenre} size="2">
+            <Select.Trigger className="genre" aria-label="筛选类型" radius="full" variant="soft">
+              <ListFilter size={16} />{genre === 'all' ? '全部类型' : genre}
+            </Select.Trigger>
+            <Select.Content>
+              <Select.Item value="all">全部类型</Select.Item>
+              {genres.map(g => <Select.Item key={g} value={g}>{g}</Select.Item>)}
+            </Select.Content>
+          </Select.Root>}
+        </div>
+        {feed.source === 'unavailable' && <div role="status" className="warning">
+          TMDB 热榜暂不可用，当前显示示例片目。
+          <Button variant="ghost" onClick={reload}><RefreshCw size={14} />重新加载</Button>
+        </div>}
+        {temporary && <p role="status" className="warning">浏览器存储不可用，想看列表仅本次有效。</p>}
+        {matches === null && <p role="status" className="warning">暂时无法搜索 TMDB，当前仅显示热榜内的匹配。</p>}
+        {waiting ? <div className="loading" role="status"><Spinner />正在搜索 TMDB</div>
+          : visible.length ? <div className="films">
+            {visible.map(item => {
+              const { film } = item
+              return <div className="film" key={film.id}>
+                <Details item={item}>
+                  <button className="open-film" aria-label={'查看' + film.title + '详情'}>
+                    <span className="poster"><Art film={film} /><Status value={item.result} /></span>
+                    <span className="caption"><strong>{film.title}</strong><Score film={film} /></span>
+                    <span className="meta">{[film.year, sections[film.kind], film.genres[0]].filter(Boolean).join('  ·  ')}</span>
+                  </button>
+                </Details>
+                <IconButton className="pin" radius="full" aria-label={(item.saved ? '移出想看 ' : '加入想看 ') + film.title}
+                  aria-pressed={item.saved} onClick={item.toggle}>
+                  {item.saved ? <Check size={18} /> : <Bookmark size={17} />}
+                </IconButton>
+              </div>
+            })}
+          </div> : <div className="empty" role="status">
+            <p>{section === 'saved' && !saved.length ? '还没有想看的影片' : '当前列表里没有匹配的影片'}</p>
+            <Button variant="soft" radius="full" onClick={() => navigate(section === 'saved' && !saved.length ? 'all' : section)}>
+              <ArrowLeft size={15} />{section === 'saved' && !saved.length ? '去发现' : '清除筛选'}
+            </Button>
+          </div>}
+      </section>
+    </main>
+    <footer className="wrap">
+      <span>{demo ? '示例影片与评分均为虚构' : '影视资料与图片来自 TMDB'}　/　飞牛片库为模拟数据　/　想看仅保存在此浏览器</span>
+      <Dialog.Root>
+        <Dialog.Trigger><button>关于与数据来源</button></Dialog.Trigger>
+        <Dialog.Content maxWidth="440px">
+          <Dialog.Title>关于影视墙</Dialog.Title>
+          <Dialog.Description>{demo ? '当前使用原创示例影片。' : '热榜与片名搜索由 TMDB 提供。'}
+            收录状态和详情来自飞牛模拟片库。加入想看仅收藏影片，不会自动下载或转存。</Dialog.Description>
+          <a href="https://www.themoviedb.org/" target="_blank" rel="noreferrer"><img className="tmdb-logo" src="/tmdb.svg" width="110" alt="TMDB" /></a>
+          <p className="credits" lang="en">This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
+          <Dialog.Close><Button mt="4">关闭</Button></Dialog.Close>
+        </Dialog.Content>
+      </Dialog.Root>
+    </footer>
+  </>
+}
+
+function FnosWall() {
+  const [feed, setFeed] = useState<Feed>()
+  useEffect(() => {
+    if (feed) return
+    let active = true
+    const controller = new AbortController()
+    const timer = window.setTimeout(() => controller.abort(), 8500)
+    loadTrending(controller.signal).then(data => {
+      if (active) setFeed(data)
+    }).catch(() => {
+      if (active) setFeed(offlinePreview)
+    }).finally(() => clearTimeout(timer))
+    return () => { active = false; controller.abort(); clearTimeout(timer) }
+  }, [feed])
+  return <Theme accentColor="amber" grayColor="sand" radius="large" appearance="dark" className="cinema fn-wall">
+    {feed ? <Browse feed={feed} reload={() => setFeed(undefined)} />
+      : <div className="loading" role="status"><Spinner />正在载入影视墙</div>}
+  </Theme>
+}
+
+createRoot(document.getElementById('root')!).render(<FnosWall />)

@@ -1,0 +1,198 @@
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { Button, Spinner } from '@radix-ui/themes'
+import {
+  ArrowLeft, ArrowRight, Check, ChevronDown, CircleCheck, Clapperboard, Earth, ExternalLink,
+  LibraryBig, LockKeyhole, MonitorPlay, SlidersHorizontal, Users, type LucideIcon,
+} from 'lucide-react'
+import { admin, Alert, Input, RequestError } from './setup-client'
+import './fnos-wizard.css'
+
+const scenarios = {
+  normal: '正常连接', offline: '片库离线', forbidden: '无访问权限', incompatible: '版本不兼容',
+  incomplete: '同步未完成', ambiguous: '同名目录待核对', no_deeplink: '详情链接失效',
+}
+type Scenario = keyof typeof scenarios
+export type FnosConfig = {
+  revision: number; configured: boolean; mode: 'simulation'
+  libraries: { id: string; name: string; description: string }[]
+  library_id: string; scenario: Scenario; imported: boolean
+  tmdb_enabled: boolean; family_enabled: boolean; family_port: string
+}
+type WizardProps = { config: FnosConfig; saved: (data: FnosConfig) => void; reload: () => void }
+const steps = [
+  { name: '共享片库', title: '选择共享片库', hint: '影视墙只在选中的片库查找影片。其他片库对家人不可见。' },
+  { name: '影视资料', title: '选择影视资料', hint: '先用示例体验选片，也可以接入 TMDB 看热门电影和剧集。' },
+  { name: '家人入口', title: '设置家人入口', hint: '家人只能浏览影视墙、查询入库状态和查看模拟详情。管理设置仅对你开放。' },
+]
+
+function Choice({ title, description, icon: Icon, selected, choose }: {
+  title: string; description: string; icon: LucideIcon; selected: boolean; choose: () => void
+}) {
+  return <label className="fn-choice" data-selected={selected}>
+    <Icon size={22} />
+    <span><strong>{title}</strong><small>{description}</small></span>
+    <input type="radio" name="choice" aria-label={title} checked={selected} onChange={choose} />
+  </label>
+}
+
+function Ready({ config, edit }: { config: FnosConfig; edit: () => void }) {
+  const url = 'https://' + location.hostname + ':' + config.family_port + '/cinema'
+  const example = config.library_id === 'animation'
+    ? (config.tmdb_enabled ? '千与千寻' : '夏日慢车')
+    : (config.tmdb_enabled ? '盗梦空间' : '潮汐邮局')
+  return <section className="fn-wizard-body">
+    <p className="fn-ready"><CircleCheck size={18} /> 设置已保存</p>
+    <h1>影视墙已就绪</h1>
+    <p className="intro">试着搜索《{example}》，打开详情查看模拟片库的收录状态。</p>
+    <dl className="fn-summary">
+      <div><dt>共享片库</dt><dd>{config.libraries.find(item => item.id === config.library_id)?.name}</dd></div>
+      <div><dt>影视资料</dt><dd>{config.tmdb_enabled ? 'TMDB' : '示例影片'}</dd></div>
+      <div><dt>模拟场景</dt><dd>{scenarios[config.scenario]}{config.imported && ' · 已模拟补集'}</dd></div>
+      <div><dt>家人入口</dt><dd>{config.family_enabled ? '已开放' : '仅管理员使用'}</dd></div>
+    </dl>
+    {config.family_enabled && <div className="lan-address">
+      <strong>家人访问地址</strong>
+      <a href={url} target="_blank" rel="noreferrer">{url}<ExternalLink size={14} /></a>
+      使用账号 <strong>cinema</strong> 和观看密码登录。请勿分享管理员密码。
+      {['localhost', '127.0.0.1', '[::1]'].includes(location.hostname) &&
+        <p>家人使用其他设备时，请将地址中的 {location.hostname} 换为这台设备的局域网地址。</p>}
+    </div>}
+    <div className="fn-actions">
+      <Button radius="full" variant="soft" color="gray" onClick={edit}>修改设置</Button>
+      <Button radius="full" className="commit" asChild>
+        <a href="/cinema">打开影视墙<ArrowRight size={17} /></a>
+      </Button>
+    </div>
+  </section>
+}
+
+function WizardForm({ config, saved, reload, cancel }: WizardProps & { cancel: () => void }) {
+  const [step, setStep] = useState(0)
+  const [library, setLibrary] = useState(config.library_id || config.libraries[0]?.id)
+  const [scenario, setScenario] = useState(config.scenario)
+  const [imported, setImported] = useState(config.imported)
+  const [tmdb, setTmdb] = useState(config.tmdb_enabled)
+  const [token, setToken] = useState('')
+  const [family, setFamily] = useState(config.family_enabled)
+  const [password, setPassword] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [conflict, setConflict] = useState(false)
+  const heading = useRef<HTMLHeadingElement>(null)
+  const live = useRef(true)
+  useEffect(() => () => { live.current = false }, [])
+  useEffect(() => {
+    heading.current?.focus({ preventScroll: true })
+    window.scrollTo(0, 0)
+  }, [step])
+
+  async function submit(event: FormEvent) {
+    event.preventDefault()
+    if (busy || conflict) return
+    setError('')
+    if (step === 1 && tmdb && !token.trim() && !config.tmdb_enabled) {
+      setError('请填写 TMDB 读取令牌，或先选择示例影片。')
+      return
+    }
+    if (step < 2) { setStep(step + 1); return }
+    if (family && (password || !config.family_enabled) &&
+        (!/^[ -~]{12,128}$/.test(password) || !password.trim())) {
+      setError('观看密码需要 12–128 位，请使用英文字母、数字或英文符号。')
+      return
+    }
+    setBusy(true)
+    try {
+      const result = await admin<FnosConfig>('fnos/config', {
+        revision: config.revision, library_id: library, scenario, imported,
+        tmdb_enabled: tmdb, tmdb_token: tmdb ? token.trim() : '',
+        family_enabled: family, family_password: family ? password : '',
+      })
+      if (live.current) saved(result)
+    } catch (cause) {
+      if (!live.current) return
+      if (cause instanceof RequestError && cause.status === 401) { reload(); return }
+      if (cause instanceof RequestError && cause.message.includes('TMDB')) setStep(1)
+      setConflict(cause instanceof RequestError && cause.status === 409)
+      setError((cause as Error).message)
+    } finally { if (live.current) setBusy(false) }
+  }
+
+  return <form className="fn-wizard-body" onSubmit={submit}>
+    <ol className="fn-progress" aria-label="设置进度">
+      {steps.map(({ name }, index) => <li key={name} aria-current={index === step ? 'step' : undefined}
+        data-visited={index <= step}>
+        <span>{index < step ? <Check size={14} /> : index + 1}</span>{name}
+      </li>)}
+    </ol>
+    <h1 ref={heading} tabIndex={-1}>{steps[step].title}</h1>
+    <p className="intro">{steps[step].hint}</p>
+    <fieldset key={step} disabled={busy || conflict} aria-label={steps[step].name}>
+      {step === 0 && <>
+        {config.libraries.map(item => <Choice key={item.id} title={item.name}
+          description={item.description} icon={LibraryBig} selected={item.id === library}
+          choose={() => setLibrary(item.id)} />)}
+        <details className="fn-advanced" open={config.scenario !== 'normal' || config.imported}>
+          <summary><SlidersHorizontal size={16} />高级模拟设置<ChevronDown size={15} /></summary>
+          <label htmlFor="fn-scenario">模拟场景</label>
+          <select id="fn-scenario" value={scenario} onChange={e => setScenario(e.target.value as Scenario)}>
+            {Object.entries(scenarios).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+          </select>
+          <label><input type="checkbox" checked={imported} onChange={e => setImported(e.target.checked)} />
+            模拟第 2 季第 13 集已入库</label>
+          <p>补集仅影响家庭片库中的示例剧集《回声航线》。模拟设置会改变家人看到的查库结果。</p>
+        </details>
+      </>}
+      {step === 1 && <>
+        <Choice icon={Clapperboard} title="示例影片" description="使用内置片单，无需注册或联网。"
+          selected={!tmdb} choose={() => { setTmdb(false); setToken('') }} />
+        <Choice icon={Earth} title="TMDB" description="联网获取中文周榜、海报和搜索结果。"
+          selected={tmdb} choose={() => setTmdb(true)} />
+        {tmdb ? <div className="fn-wizard-input">
+          <Input field={{ key: 'tmdb-token', label: 'TMDB 读取令牌', secret: true,
+            hint: '复制 API Read Access Token，不要添加 Bearer 前缀。' }}
+            saved={config.tmdb_enabled} value={token} change={setToken} />
+          <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noreferrer">
+            前往 TMDB 获取令牌<ExternalLink size={14} />
+          </a>
+        </div> : config.tmdb_enabled && <p className="safety">保存后会清除已存的 TMDB 令牌。</p>}
+      </>}
+      {step === 2 && <>
+        <Choice icon={LockKeyhole} title="仅管理员使用" description="从管理页进入影视墙，暂不分享。"
+          selected={!family} choose={() => { setFamily(false); setPassword('') }} />
+        <Choice icon={Users} title="开放给家人" description="家人使用账号 cinema 和独立的观看密码登录。"
+          selected={family} choose={() => setFamily(true)} />
+        {family ? <div className="fn-wizard-input">
+          <Input field={{ key: 'family-password', label: '观看密码', secret: true, min: 12, max: 128,
+            hint: '请使用 12–128 位英文字母、数字或英文符号，避免与管理员密码相同。' }}
+            saved={config.family_enabled} value={password} change={setPassword} />
+        </div> : config.family_enabled && <p className="safety">保存后会关闭家人入口并清除观看密码。</p>}
+      </>}
+    </fieldset>
+    {error && <Alert message={error} />}
+    <div className="fn-actions">
+      {conflict ? <Button type="button" radius="full" className="commit" onClick={reload}>重新加载</Button> : <>
+        {(step > 0 || config.configured) && <Button type="button" radius="full" color="gray" variant="soft"
+          disabled={busy} onClick={() => { setError(''); if (step > 0) setStep(step - 1); else cancel() }}>
+          <ArrowLeft size={16} />{step > 0 ? '上一步' : '取消修改'}
+        </Button>}
+        <Button type="submit" className="commit" radius="full" disabled={busy || !library}>
+          {busy ? <><Spinner />检查中</> : step < 2 ? <>下一步<ArrowRight size={17} /></> : <><Check size={17} />检查并保存</>}
+        </Button>
+      </>}
+    </div>
+  </form>
+}
+
+export function FnosWizard({ config, saved, reload }: WizardProps) {
+  const [editing, setEditing] = useState(!config.configured)
+  function finish() { setEditing(false); window.scrollTo(0, 0) }
+  return <main className="setup-width fn-wizard">
+    <aside>
+      <div className="kicker"><MonitorPlay size={18} />飞牛影视 · 模拟片库</div>
+      <h2>从影视墙到片库</h2>
+      <p>选中影片后，影视墙会核对片名和季集。当前只预览模拟详情，无需连接 NAS，也不会播放真实视频。</p>
+    </aside>
+    {editing ? <WizardForm config={config} saved={data => { saved(data); finish() }} reload={reload} cancel={finish} />
+      : <Ready config={config} edit={() => setEditing(true)} />}
+  </main>
+}

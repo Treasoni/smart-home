@@ -1,0 +1,56 @@
+.fn-simulation, .fn-state, .fn-heading, .fn-result, .fn-episodes, .fn-preview p:last-of-type {
+  display: flex; align-items: center; gap: 8px;
+}
+.fn-simulation { color: #f4e4c7; white-space: nowrap; font-size: 13px; font-weight: 500 }
+.fn-simulation svg { color: var(--gold) }
+.fn-wall .genre { margin-left: 0 }
+.fn-wall .open-film { -webkit-tap-highlight-color: transparent }
+.fn-wall .open-film:active .poster { opacity: .85 }
+.fn-wall .shelf-header { flex-wrap: wrap }
+.fn-state {
+  display: inline-flex; padding: 5px 9px; gap: 5px; font-size: 12px; line-height: 1.2;
+  letter-spacing: 0; font-weight: 550; white-space: nowrap; border-radius: 8px;
+  background: #12171ee0; color: #e0e4eb; backdrop-filter: blur(12px);
+}
+.fn-state[data-status="present"] { color: #b1efd0; background: #10352ce8 }
+.fn-state[data-status="unverified"] { color: #f9db9d; background: #34270fe8 }
+.fn-wall .eyebrow .fn-state { margin-left: 4px; border-radius: 20px; padding-inline: 10px }
+.fn-wall .poster .fn-state { position: absolute; bottom: 10px; left: 10px }
+.fn-connection { border-top: 1px solid #ffffff1e; padding-top: 20px }
+.fn-heading, .fn-result { justify-content: space-between; flex-wrap: wrap }
+.fn-heading .fn-state { vertical-align: middle }
+.fn-result { margin-top: 14px; gap: 12px }
+.fn-result p { color: #c5c9ce; font-size: 14px; flex: 1 0 min(180px, 100%); overflow-wrap: anywhere }
+.fn-result .rt-Button { min-height: 42px; padding-inline: 18px }
+.fn-result .fn-open { color: #231d12; background: var(--gold); font-weight: 600 }
+.fn-result .fn-open:hover { background: #ffe5ac }
+.fn-episodes { margin-top: 14px }
+.fn-episodes select {
+  min-width: 0; flex: 1; font-size: 16px; color-scheme: dark; padding: 9px 12px; min-height: 44px;
+  color: white; background: #24272b; border: 1px solid #ffffff38; border-radius: 12px;
+}
+.fn-episodes select:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px }
+.fn-preview p:last-of-type {
+  padding: 18px; margin-block: 20px; gap: 12px; font-size: 18px; font-weight: 600;
+  background: #ffffff0c; border-radius: 12px; overflow-wrap: anywhere;
+}
+.fn-preview p svg { color: var(--gold); flex-shrink: 0 }
+@media (max-width: 760px) {
+  .fn-wall .bar { display: grid; grid-template-columns: auto minmax(0, 1fr) 32px; gap: 0 12px; padding-block: 9px 0 }
+  [data-cinema-lan] .fn-wall .bar { grid-template-columns: auto minmax(0, 1fr) }
+  .fn-wall .bar nav { grid-row: 2; grid-column: 1 / -1; justify-self: start; gap: clamp(12px, 5vw, 32px) }
+  .fn-wall .bar .film-search { width: min(100%, 280px) }
+  .fn-simulation { grid-row: 2; grid-column: 2 / -1; justify-self: end; gap: 5px; font-size: 12px }
+  .fn-wall .bar .home { justify-content: center }
+  .fn-wall .poster .fn-state { bottom: 7px; left: 7px; padding: 4px 7px; font-size: 11px }
+}
+@media (max-width: 395px) {
+  .fn-wall .bar nav { gap: 13px }
+  .fn-wall .shelf-header { gap: 7px }
+  .fn-wall .shelf-header h2 { font-size: 18px }
+  .fn-wall .source-note { padding-left: 7px }
+  .fn-wall .genre { font-size: 12px; padding-inline: 8px }
+  .fn-wall .bar { column-gap: 7px }
+  .fn-wall .bar .brand { font-size: 15px }
+  .fn-result .rt-Button { width: 100% }
+}

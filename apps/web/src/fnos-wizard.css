@@ -1,0 +1,112 @@
+[data-fnos] .setup header .cinema-brand {
+  font-size: clamp(17px, 2vw, 20px); color: #f8f8f7; font-weight: 650;
+}
+.setup .fn-wizard {
+  display: grid; grid-template-columns: 42% minmax(0, 1fr); margin-block: 4vh 56px;
+  background: #191c20; border: 1px solid var(--line); border-radius: 24px; overflow: hidden;
+}
+.fn-wizard aside {
+  display: flex; flex-direction: column; justify-content: flex-end;
+  padding: clamp(28px, 3vw, 46px); min-height: 520px;
+  background: linear-gradient(180deg, transparent 30%, #0b141964 52%, #08121af7 91%),
+    url('/orbit.webp') 86% 50% / cover;
+}
+.fn-wizard aside h2 { font-size: clamp(24px, 2.3vw, 33px); margin: 12px 0 9px }
+.fn-wizard aside p { font-size: 14px; line-height: 1.8; color: #cdd6db; max-width: 26em }
+.fn-wizard-body {
+  min-width: 0; display: flex; flex-direction: column; justify-content: center;
+  padding: clamp(28px, 4.2vw, 60px);
+}
+.fn-wizard-body h1 { font-size: clamp(26px, 2.4vw, 34px); outline: none }
+.fn-progress {
+  display: flex; padding: 0; margin: 0 0 32px; list-style: none; gap: 12px;
+  color: var(--muted); font-size: 14px; line-height: 1.4;
+}
+.fn-progress li, .fn-ready, .fn-actions, .fn-advanced summary,
+.fn-advanced label, .fn-wizard-body a:not(.rt-Button) {
+  display: flex; align-items: center; gap: 8px;
+}
+.fn-progress li:not(:last-child) { flex: 1 }
+.fn-progress li:not(:last-child)::after { content: ''; flex: 1; border-top: 1px solid var(--line); margin-left: 4px }
+.fn-progress li span {
+  display: grid; place-items: center; width: 23px; height: 23px;
+  background: #ffffff13; color: #bbbfc3; border-radius: 50%; font-size: 12px; font-weight: 600;
+}
+.fn-progress li[data-visited=true] { color: var(--gold) }
+.fn-progress li[data-visited=true] span { background: var(--gold); color: #221c10 }
+.setup .fn-wizard fieldset { margin-top: 25px; gap: 12px }
+.fn-choice {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 16px; align-items: center;
+  padding: 16px 18px; cursor: pointer; color: var(--muted);
+  border-radius: 15px; border: 1px solid #ffffff25; background: #ffffff01;
+}
+.fn-choice strong { color: #f8f8f7; font-weight: 570; font-size: 16px }
+.fn-choice small { display: block; color: var(--muted); line-height: 1.6; margin-top: 3px; font-size: 13px }
+.fn-choice:hover { border-color: #ffffff65 }
+.fn-choice[data-selected=true] { color: var(--gold); background: #f3d3930b; border-color: #f3d393a0 }
+.fn-wizard :is(input[type=radio], input[type=checkbox]) {
+  flex: none; cursor: pointer; accent-color: var(--gold); width: 18px; height: 18px; margin: 0;
+}
+.fn-wizard :is(input[type=radio],input[type=checkbox],select):focus-visible {
+  outline: 2px solid var(--gold); outline-offset: 3px;
+}
+.fn-wizard-input { margin-top: 7px }
+.fn-wizard-body a:not(.rt-Button) {
+  color: var(--gold); font-size: 14px; margin-top: 8px; width: fit-content; min-height: 36px; max-width: 100%;
+}
+.fn-wizard-body a:not(.rt-Button):hover { text-decoration: underline; text-underline-offset: 4px }
+.fn-wizard-body .lan-address a { display: inline-block; overflow-wrap: anywhere; margin: 0; min-height: auto }
+.fn-wizard-body .lan-address a svg { margin-left: 5px; vertical-align: text-bottom }
+.fn-advanced { font-size: 14px; color: var(--muted); padding-top: 3px }
+.fn-advanced summary { cursor: pointer; width: fit-content; min-height: 36px }
+.fn-advanced summary::-webkit-details-marker { display: none }
+.fn-advanced[open] summary svg:last-child { transform: rotate(180deg) }
+.fn-advanced label { margin-top: 12px; color: #e6e7e8 }
+.fn-advanced select {
+  display: block; width: 100%; padding: 10px; border: 1px solid #ffffff30;
+  background: #111518; color: #fff; font: inherit; border-radius: 10px; margin-top: 8px;
+}
+.fn-advanced p { font-size: 13px; line-height: 1.65; margin-top: 9px }
+.fn-actions { margin-top: 30px; gap: 12px; flex-wrap: wrap }
+.fn-actions .rt-Button { min-height: 44px; font-size: 15px; padding-inline: 20px }
+.fn-actions .rt-Button.commit { margin-left: auto; flex: 1; max-width: 65% }
+.fn-actions .rt-Button.commit:only-child { max-width: 100% }
+.fn-ready { font-size: 14px; color: #a7e5c3; margin-bottom: 16px }
+.fn-summary { margin: 18px 0 0; color: var(--muted); font-size: 14px }
+.fn-summary div { display: flex; justify-content: space-between; gap: 14px; padding-block: 11px }
+.fn-summary div + div { border-top: 1px solid var(--line) }
+.fn-summary dt { flex: none }
+.fn-summary dd { margin: 0; color: #fff; text-align: right }
+.fn-wizard-body .lan-address { margin-top: 14px; display: grid; gap: 3px }
+@media (max-width: 950px) {
+  .setup .fn-wizard { grid-template-columns: 36% minmax(0, 1fr) }
+  .fn-wizard-body { padding: 30px }
+}
+@media (max-width: 760px) {
+  .setup .fn-wizard { grid-template-columns: minmax(0,1fr); margin-block: 8px 30px; border-radius: 18px }
+  .fn-wizard aside {
+    min-height: 0; padding: 23px;
+    background: linear-gradient(90deg, #081218f7, #07121bd9 52%, #0b14194d), url('/orbit.webp') center 48% / cover;
+  }
+  .fn-wizard aside h2 { display: none }
+  .fn-wizard aside p { font-size: 13px; line-height: 1.65; margin-top: 9px; max-width: min(24em,82%); text-shadow: 0 1px 4px #000 }
+  .fn-wizard-body { padding: 25px 20px }
+  .fn-progress { font-size: 13px; gap: 7px; margin-bottom: 22px }
+  .fn-progress li { gap: 5px }
+  .fn-progress li span { width: 20px; height: 20px }
+  .fn-wizard-body h1 { font-size: 24px }
+  .setup .fn-wizard fieldset { gap: 10px; margin-top: 18px }
+  .fn-choice { padding: 13px; gap: 12px; border-radius: 12px }
+  .fn-choice strong { font-size: 15px }
+  .fn-actions { margin-top: 22px }
+  .fn-actions .rt-Button { padding-inline: 14px; font-size: 14px }
+  .fn-advanced select { font-size: 16px }
+}
+@media (max-width: 385px) {
+  .fn-wizard aside, .fn-wizard-body { padding: 20px 14px }
+  .fn-progress { font-size: 12px; gap: 5px }
+  .fn-progress li { gap: 4px }
+  .fn-progress li:not(:last-child)::after { margin: 0 }
+  .fn-choice { gap: 9px; padding: 12px 10px }
+  .fn-actions .rt-Button { padding-inline: 10px }
+}

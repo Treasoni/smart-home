@@ -6,6 +6,8 @@ app/**
 !app/main.py
 !app/setup_jellyfin.py
 !app/fnos.py
+!app/fnos_main.py
+!app/fnos_catalog.py
 !app/setup_fnos.py
 !app/cloud.py
 !app/cloud_oauth.py

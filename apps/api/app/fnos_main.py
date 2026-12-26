@@ -1,0 +1,177 @@
+"""Dedicated fnOS deployment. Only admin pairing, settings and the read-only wall are mounted."""
+import os
+import sqlite3
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from . import cinema, fnos_catalog, lan, setup, setup_checks, setup_fnos
+from .database import connect
+from .settings import using
+from .setup_store import SetupStore
+
+
+def _selection(store: SetupStore) -> fnos_catalog.Selection | None:
+    try:
+        return fnos_catalog.Selection.model_validate_json(store.values.get("FNOS_LIBRARY", ""))
+    except ValidationError:
+        return None
+
+
+def _trending(token: str):
+    # Never inherit independent-mode credentials from a copied database or the host.
+    with using({"TMDB_READ_TOKEN": token}):
+        return cinema.TrendingCache()
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    database = Path(os.getenv("SMART_HOME_DB", "data/fnos.sqlite3"))
+    database.parent.mkdir(parents=True, exist_ok=True)
+    store = SetupStore(database)
+    if not store.enabled:
+        raise RuntimeError("飞牛专属部署需要启用网页向导")
+    app.state.setup = store
+    app.state.setup_cookie = "fnos_setup_session"
+    app.state.active_media = 0
+    app.state.trending = _trending(store.values.get("FNOS_TOKEN", "") if _selection(store) else "")
+    yield
+    store.sessions.clear()
+
+
+app = FastAPI(title="飞牛影视墙", lifespan=lifespan, openapi_url=None)
+app.add_middleware(setup.SettingsContext)
+app.include_router(setup.internal)
+admin = APIRouter(prefix="/api/admin", dependencies=[Depends(setup._guard)])
+admin.include_router(setup.auth)
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_input(request: Request, error: RequestValidationError):
+    # The default validation response may include submitted passwords or tokens.
+    return JSONResponse({"detail": "请检查片库、影片编号和设置内容"}, status_code=422)
+
+
+@app.exception_handler(sqlite3.Error)
+async def unavailable(request: Request, error: sqlite3.Error):
+    return JSONResponse({"detail": "无法读写配置，请检查数据卷"}, status_code=503)
+
+
+@app.get("/api/health")
+async def health(request: Request):
+    with connect(request.app.state.setup.database) as db:
+        db.execute("SELECT 1 FROM cinema_admin LIMIT 1")
+    return {"status": "ok"}
+
+
+class Edit(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    revision: int = Field(ge=0)
+    library_id: str = Field(max_length=32)
+    scenario: setup_fnos.Scenario
+    imported: bool
+    tmdb_enabled: bool
+    tmdb_token: str = Field(default="", max_length=4096)
+    family_enabled: bool
+    family_password: str = Field(default="", max_length=128)
+
+
+def _public(store: SetupStore):
+    selected = _selection(store)
+    return {
+        "mode": "simulation", "configured": selected is not None, "revision": store.revision,
+        "libraries": fnos_catalog.LIBRARIES, "library_id": selected.library_id if selected else "family",
+        "scenario": selected.scenario if selected else "normal", "imported": bool(selected and selected.imported),
+        "family_port": os.getenv("CINEMA_LAN_PORT", "18622"),
+        "tmdb_enabled": bool(selected and store.values.get("FNOS_TOKEN")),
+        "family_enabled": bool(selected and store.values.get("FNOS_PASSWORD")),
+    }
+
+
+@admin.get("/fnos/config")
+async def settings(request: Request):
+    return _public(request.app.state.setup)
+
+
+def _current(request: Request, edit: Edit):
+    if not setup._signed_in(request):
+        raise HTTPException(401, "请重新登录")
+    if request.app.state.setup.revision != edit.revision:
+        raise HTTPException(409, "其他页面已修改设置，请刷新后再试")
+
+
+async def _validate(request: Request, edit: Edit, *, retest: bool):
+    _current(request, edit)
+    try:
+        selection = fnos_catalog.Selection(library_id=edit.library_id, scenario=edit.scenario, imported=edit.imported)
+    except ValidationError:
+        raise HTTPException(422, "请选择可用的模拟片库和模拟场景") from None
+    store = request.app.state.setup
+    saved = store.values if _selection(store) else {}
+    password = token = ""
+    if edit.family_enabled:
+        password = edit.family_password or saved.get("FNOS_PASSWORD", "")
+        await setup_checks.verify("lan", {"CINEMA_LAN_PASSWORD": password, "CINEMA_LAN_IP": ""})
+    if edit.tmdb_enabled:
+        token = edit.tmdb_token.strip() or saved.get("FNOS_TOKEN", "")
+        if not token or not token.isascii() or not token.isprintable() or " " in token:
+            raise HTTPException(422, "请填写 TMDB 的 API Read Access Token")
+        # A TMDB outage must not prevent disabling the family listener or changing scope.
+        if retest or token != saved.get("FNOS_TOKEN"):
+            await setup_checks.verify("tmdb", {"TMDB_READ_TOKEN": token})
+    return {"FNOS_LIBRARY": selection.model_dump_json(), "FNOS_TOKEN": token, "FNOS_PASSWORD": password}
+
+
+@admin.post("/fnos/check")
+async def check(request: Request, edit: Edit):
+    await _validate(request, edit, retest=True)
+    _current(request, edit)
+    return {"message": "已获取 TMDB 周榜，模拟设置有效" if edit.tmdb_enabled else "模拟设置有效，未连接真实飞牛"}
+
+
+@admin.post("/fnos/config")
+async def apply(request: Request, edit: Edit):
+    store = request.app.state.setup
+    changes = await _validate(request, edit, retest=False)
+    async with store.lock:
+        _current(request, edit)
+        store.save(changes)
+        request.app.state.trending = _trending(changes["FNOS_TOKEN"])
+        return _public(store)
+
+
+app.include_router(admin)
+
+
+@app.get("/internal/cinema-access")
+async def family_access(request: Request):
+    store = request.app.state.setup
+    password = store.values.get("FNOS_PASSWORD", "") if _selection(store) else ""
+    with using({"CINEMA_LAN_PASSWORD": password}):
+        return await lan.cinema_access(request)
+
+
+async def _audience(request: Request):
+    if setup._signed_in(request):
+        return
+    access = await family_access(request)
+    if access.status_code != 204:
+        raise HTTPException(access.status_code, "请使用已开启的家庭入口或登录管理员账号",
+                            headers={"WWW-Authenticate": access.headers["www-authenticate"]}
+                            if "www-authenticate" in access.headers else None)
+
+
+wall = APIRouter(dependencies=[Depends(_audience)])
+wall.include_router(cinema.router)
+
+
+@wall.post("/api/cinema/fnos/availability")
+async def availability(request: Request, body: fnos_catalog.Batch):
+    return fnos_catalog.availability(_selection(request.app.state.setup), body)
+
+
+app.include_router(wall)

@@ -20,6 +20,10 @@ src/**
 !src/entry.ts
 !src/Setup.tsx
 !src/FnosProbe.tsx
+!src/FnosWizard.tsx
+!src/fnos-wizard.css
+!src/FnosWall.tsx
+!src/fnos-wall.css
 !src/fnos-probe.css
 !src/setup-client.tsx
 !src/SetupCloud.tsx

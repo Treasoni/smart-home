@@ -6,6 +6,9 @@ smart-home 使用 Monorepo、模块化单体后端和 Docker Compose。Web 使�
 
 ## 目录与模块
 
+- T-FNOS-03 的 `deploy/compose.fnos.yaml` 仅部署初始化、API 和 Web。网关为管理与家庭入口分别加载 `data-fnos` 和 `data-fnos data-cinema-lan`，后者过滤管理 Cookie，限用影视墙及三个资料和查询接口。`app.fnos_main:app` 复用管理员配对、加密设置与 TMDB 查询，独立注册允许的路由，没有挂载、播放或转存进程。
+- `FnosWizard.tsx` 保存共享范围、资料源和家人访问权限。`FnosWall.tsx` 把当前卡片或单集提交给 `POST /api/cinema/fnos/availability`。`fnos_catalog.py` 根据服务端已选片库生成快照，区分本地样片与 TMDB 编号，按输入顺序返回状态和确认过的季集，不发送内部标识或 URL。
+
 - T-FNOS-02 的 `fnos.py` 在单一片库快照中按媒体类型、TMDB 编号、年份与季集核对条目。`setup_fnos.py` 复用管理鉴权，只生成内存示例。`FnosProbe.tsx` 展示状态和本地弹窗，不访问返回的示例路径。演示 Compose 仅启动 Web 和 API。
 
 - `SetupCloud.tsx` 负责网盘连接和选目录。`setup_cloud.py` 把授权草稿绑定管理会话、网盘和配置版本。`cloud_oauth.py` 本地生成设备授权二维码，`setup_openlist.py` 仅管理固定内网地址的随附 OpenList。影院加密保存独立观看配置。已有 WebDAV 账号与转存目录可分开配置。

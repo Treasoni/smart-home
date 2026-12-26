@@ -12,7 +12,10 @@ export function checkSetup(show: (enabled: boolean) => void) {
   return () => controller.abort()
 }
 
-if (path === '/setup' && !lan) {
+if (document.documentElement.hasAttribute('data-fnos') && (path !== '/setup' || lan)) {
+  document.title = '影视墙 · 飞牛影视'
+  void import('./FnosWall')
+} else if (path === '/setup' && !lan) {
   document.title = '影院设置 · 家庭影院'
   void import('./Setup')
 } else if (path === '/cinema/tv') {

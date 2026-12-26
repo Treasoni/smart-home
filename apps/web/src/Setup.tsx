@@ -11,6 +11,7 @@ import { admin, Alert, Input, RequestError, type Drive, type Field, type Notice,
 import { SetupCloud, quickDriveLabels } from './SetupCloud'
 import { FnosProbe } from './FnosProbe'
 import './setup.css'
+import { FnosWizard, type FnosConfig } from './FnosWizard'
 
 type Session = { enabled: boolean; claimed: boolean; authenticated: boolean; bundled: boolean }
 type Service = 'builtin' | 'jellyfin' | 'tmdb' | 'tvbox' | 'pansou' | 'webdav' | 'lan' | 'pan115' | 'quark' | 'baidu'
@@ -23,6 +24,8 @@ type Guide = {
 const builtinUrl = 'http://jellyfin:8096'
 const libraryUrl = '/cinema?section=library'
 const secureEntry = location.protocol === 'https:' || ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
+const fnos = document.documentElement.hasAttribute('data-fnos') && !document.documentElement.hasAttribute('data-cinema-lan')
+const setupFolder = fnos ? 'fnos-setup' : 'setup-data'
 const drives: Service[] = ['pan115', 'quark', 'baidu']
 
 function drive(prefix: string, name: string, hint: string): Guide {
@@ -144,13 +147,13 @@ function SignIn({ claim, bundled, done }: { claim: boolean; bundled: boolean; do
       <div className="kicker">{claim ? <KeyRound size={16} /> : <LockKeyhole size={16} />}
         {claim ? '首次设置' : '影院设置'}
       </div>
-      <h1>{claim ? '欢迎使用家庭影院' : '管理员登录'}</h1>
+      <h1>{claim ? fnos ? '设置飞牛影视墙' : '欢迎使用家庭影院' : '管理员登录'}</h1>
       <p className="intro">{claim ? '先验证安装者身份，再为这台影院创建管理员密码。' : '输入管理员密码，继续管理片库和观看设置。'}</p>
-      {claim && bundled && location.protocol === 'https:' &&
-        <p className="safety">使用默认证书时，请先核对浏览器中的 SHA-256 证书指纹与安装目录中的 setup-data/tls.sha256 一致，再输入配对码。</p>}
+      {claim && (bundled || fnos) && location.protocol === 'https:' &&
+        <p className="safety">使用默认证书时，请先核对浏览器中的 SHA-256 证书指纹与安装目录中的 {setupFolder}/tls.sha256 一致，再输入配对码。</p>}
       <fieldset disabled={busy}>
         {claim && <Input field={{ key: 'pairing', label: '一次性配对码', max: 256, secret: true,
-          hint: '打开安装目录里的 setup-data 文件夹，复制 pairing.txt 里的配对码。过期后请重新打开文件。' }}
+          hint: '打开安装目录里的 ' + setupFolder + '/pairing.txt，复制配对码。过期后请刷新页面并重新打开文件。' }}
           value={code} change={setCode} />}
         <Input field={{ key: claim ? 'new-password' : 'admin-password', label: '管理员密码',
           secret: true, min: claim ? 10 : 1, max: 128, example: claim ? '设置 10–128 个字符的密码' : '输入管理员密码' }}
@@ -457,6 +460,7 @@ function Editor({ service, settings, back, edit, reload }: {
 function Setup() {
   const [session, setSession] = useState<Session>()
   const [settings, setSettings] = useState<Settings>()
+  const [fnosConfig, setFnosConfig] = useState<FnosConfig>()
   const [selected, setSelected] = useState<Panel>()
   const [initialDrive, setInitialDrive] = useState<Drive>()
   const [notice, setNotice] = useState<Notice>()
@@ -474,6 +478,7 @@ function Setup() {
   function reload(note?: Notice, reopen?: Drive) {
     edit(reopen ? 'cloud' : undefined, reopen)
     setSettings(undefined)
+    setFnosConfig(undefined)
     setSession(undefined)
     setNotice(note)
     setError('')
@@ -485,8 +490,16 @@ function Setup() {
     async function start() {
       try {
         const next = await admin<Session>('session')
-        const saved = secureEntry && next.authenticated ? await admin<Settings>('settings') : undefined
-        if (live) { setSession(next); setSettings(saved) }
+        if (secureEntry && next.authenticated) {
+          if (fnos) {
+            const config = await admin<FnosConfig>('fnos/config')
+            if (live) setFnosConfig(config)
+          } else {
+            const saved = await admin<Settings>('settings')
+            if (live) setSettings(saved)
+          }
+        }
+        if (live) setSession(next)
       } catch (cause) {
         if (live) setError((cause as Error).message)
       }
@@ -509,13 +522,13 @@ function Setup() {
       else setNotice({ success: false, message: (cause as Error).message })
     } finally { setLeaving(false) }
   }
-  const welcome = session?.enabled && !settings
-  const canEnter = !!session && (!session.bundled || !!settings)
+  const welcome = session?.enabled && !settings && !fnosConfig
+  const canEnter = fnos ? fnosConfig?.configured : !!session && (!session.bundled || !!settings)
   return <Theme appearance="dark" accentColor="amber" grayColor="sand" radius="large"
     className={'setup' + (welcome ? ' sign-in' : '')}>
     <header className="setup-width">
-      <a className="cinema-brand" href={canEnter ? '/cinema' : undefined}><Aperture size={28} />家庭影院</a>
-      {settings && !selected ? <button disabled={leaving} onClick={logout}>
+      <a className="cinema-brand" href={canEnter ? '/cinema' : undefined}><Aperture size={28} />{fnos ? '飞牛影视墙' : '家庭影院'}</a>
+      {(settings || fnosConfig) && !selected ? <button disabled={leaving} onClick={logout}>
         <LogOut size={16} />退出登录
       </button> : canEnter && <a href="/cinema">进入影院<ArrowRight size={16} /></a>}
     </header>
@@ -526,7 +539,10 @@ function Setup() {
         <ShieldCheck size={32} /><h1>网页设置尚未启用</h1><p>请使用支持网页向导的家庭影院安装包，或联系安装管理员。</p>
       </main> : !secureEntry ? <main className="setup-status">
         <ShieldCheck size={32} /><h1>请使用安全管理入口</h1><p>从其他设备管理影院时，请打开安装时提供的 HTTPS 地址。</p>
-      </main> : !settings ? <SignIn claim={!session.claimed} bundled={session.bundled} done={() => reload()} /> :
+      </main> : fnosConfig ? <>
+        {notice && <div className="setup-width"><Alert message={notice.message} /></div>}
+        <FnosWizard config={fnosConfig} saved={setFnosConfig} reload={() => reload()} />
+      </> : !settings ? <SignIn claim={!session.claimed} bundled={session.bundled} done={() => reload()} /> :
       selected === 'fnos' ? <FnosProbe back={() => edit()} /> :
       selected === 'cloud' ? <SetupCloud settings={settings} initialDrive={initialDrive} back={() => edit()} reload={reload} /> :
       selected ? <Editor key={selected} service={selected} settings={settings} back={() => edit()} edit={edit} reload={reload} /> :

@@ -15,6 +15,65 @@ COMPOSE = [os.environ["COMPOSE_BIN"]] if "COMPOSE_BIN" in os.environ else ["dock
 
 
 class Deploy(unittest.TestCase):
+    def test_fnos_wall_compose(self):
+        config = subprocess.check_output(
+            [*COMPOSE, "-f", "compose.fnos.yaml", "config", "--format", "json"], cwd=ROOT,
+            env={**os.environ, "FNOS_BIND_IP": "127.0.0.1", "FNOS_TLS_HOST": "cinema.home",
+                 "FNOS_ADMIN_PORT": "28621", "FNOS_FAMILY_PORT": "28622", "FNOS_SETUP_DIR": "./fnos-test",
+                 "CINEMA_LAN_PASSWORD": "do-not-inherit", "TMDB_READ_TOKEN": "do-not-inherit",
+                 "JELLYFIN_API_KEY": "do-not-inherit", "QUARK_COOKIE": "do-not-inherit"},
+        )
+        self.assertNotIn(b"do-not-inherit", config)
+        self.assertNotIn(b"docker.sock", config)
+        project = json.loads(config)
+        self.assertEqual(set(project["volumes"]), {"fnos_tls", "fnos_data"})
+        services = project["services"]
+        self.assertEqual(set(services), {"init", "api", "web"})
+        init, api, web = services["init"], services["api"], services["web"]
+        self.assertFalse(init.get("ports") or api.get("ports"))
+        self.assertEqual(init["network_mode"], "none")
+        self.assertEqual(init["environment"]["FNOS_TLS_HOST"], "cinema.home")
+        self.assertEqual(api["depends_on"]["init"]["condition"], "service_completed_successfully")
+        self.assertIn("app.fnos_main:app", api["command"])
+        self.assertIn("--no-access-log", api["command"])
+        self.assertEqual(api["environment"], {
+            "CINEMA_SETUP": "1", "CINEMA_SETUP_DIR": "/setup-data",
+            "SMART_HOME_DB": "/data/fnos.sqlite3", "CINEMA_LAN_PORT": "28622",
+        })
+        self.assertEqual({(p["host_ip"], str(p["published"]), p["target"]) for p in web["ports"]},
+                         {("127.0.0.1", "28621", 8443), ("127.0.0.1", "28622", 8444)})
+        mounts = {name: {v["target"]: v for v in service["volumes"]} for name, service in services.items()}
+        self.assertEqual(set(mounts["api"]), {"/data", "/setup-data"})
+        self.assertEqual(mounts["api"]["/data"]["source"], "fnos_data")
+        for name in ("init", "api"):
+            self.assertEqual(mounts[name]["/setup-data"]["source"], str(ROOT / "fnos-test"))
+        self.assertEqual(set(mounts["web"]), {"/tls", "/etc/nginx/conf.d/default.conf"})
+        self.assertTrue(all(v["read_only"] for v in mounts["web"].values()))
+        self.assertEqual(mounts["web"]["/tls"]["source"], mounts["init"]["/tls"]["source"])
+        self.assertEqual(mounts["web"]["/etc/nginx/conf.d/default.conf"]["source"], str(ROOT / "nginx.fnos.conf"))
+
+    def test_fnos_wall_gateway(self):
+        nginx = (ROOT / "nginx.fnos.conf").read_text()
+        shared, admin, family = nginx.split("server {")
+        self.assertIn("ssl_certificate_key /tls/server.key;", shared)
+        for listener in (admin, family):
+            self.assertIn("location ~ ^/api/cinema/(?:trending|search|fnos/availability)$", listener)
+            self.assertIn("location / { return 404; }", listener)
+            self.assertIn("internal;", listener)
+            self.assertIn("access_log off;", listener)
+        self.assertIn("listen 8443 ssl;", admin)
+        self.assertIn("auth_request /internal/setup-access;", admin)
+        self.assertIn("proxy_set_header Cookie $http_cookie;", admin)
+        self.assertIn('proxy_set_header Authorization "";', admin)
+        self.assertIn("listen 8444 ssl;", family)
+        self.assertIn("<html data-fnos data-cinema-lan", family)
+        self.assertIn("auth_request /internal/cinema-access;", family)
+        self.assertIn("proxy_set_header Authorization $http_authorization;", family)
+        self.assertIn('proxy_set_header Cookie "";', family)
+        self.assertIn("proxy_hide_header Set-Cookie;", family)
+        for forbidden in ("/setup", "/api/admin", "$http_cookie", "/api/cinema/receiver"):
+            self.assertNotIn(forbidden, family)
+
     def test_fnos_demo_is_local_and_has_no_real_library(self):
         config = subprocess.check_output(
             [*COMPOSE, "-f", "compose.fnos-demo.yaml", "config", "--format", "json"], cwd=ROOT,

@@ -32,6 +32,17 @@
 !/apps/web/e2e/fnos-probe.spec.ts
 !/deploy/fnos.md
 !/deploy/compose.fnos-demo.yaml
+!/deploy/compose.fnos.yaml
+!/deploy/nginx.fnos.conf
+!/deploy/init_fnos.py
+!/apps/api/app/fnos_main.py
+!/apps/api/app/fnos_catalog.py
+!/apps/api/tests/test_fnos_main.py
+!/apps/web/src/FnosWizard.tsx
+!/apps/web/src/fnos-wizard.css
+!/apps/web/src/FnosWall.tsx
+!/apps/web/src/fnos-wall.css
+!/apps/web/e2e/fnos-wall.spec.ts
 !/apps/api/app/cloud.py
 !/apps/api/app/cloud_oauth.py
 !/apps/api/app/baidu_broker.py

@@ -25,11 +25,19 @@ class Record(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid", str_strip_whitespace=True, frozen=True)
 
 
-class Target(Record):
+class Identity(Record):
     kind: Kind
     tmdb_id: MediaId
     title: Title
     year: Year
+
+
+class Series(Identity):
+    """A wall card represents a series, not an arbitrary first episode."""
+    kind: Literal["tv"]
+
+
+class Target(Identity):
     season: Season | None = None
     episode: EpisodeNumber | None = None
 
@@ -92,7 +100,7 @@ def _title(text: str) -> str:
     return re.sub(r"[\W_]+", "", unicodedata.normalize("NFKC", text).casefold())
 
 
-def _match(item: Item, target: Target) -> Episode | Item | Availability:
+def _match(item: Item, target: Target | Series) -> Episode | Item | Availability:
     if not item.readable:
         return unknown("条目暂不可读，请检查媒体权限")
     if item.year is not None and item.year != target.year:
@@ -101,6 +109,12 @@ def _match(item: Item, target: Target) -> Episode | Item | Availability:
         return item
     if not item.episodes_complete:
         return unknown("季集列表未读取完整，暂不判断缺集")
+    if isinstance(target, Series):
+        if not item.episodes or not all(row.readable for row in item.episodes):
+            return unknown("没有可核对的完整季集列表")
+        if len({(row.season, row.episode) for row in item.episodes}) != len(item.episodes):
+            return unknown("存在重复季集，待核对")
+        return item
     matches = [row for row in item.episodes
                if (row.season, row.episode) == (target.season, target.episode)]
     if not matches:
@@ -110,7 +124,7 @@ def _match(item: Item, target: Target) -> Episode | Item | Availability:
     return matches[0]
 
 
-def lookup(snapshot: Snapshot, target: Target) -> Availability:
+def lookup(snapshot: Snapshot, target: Target | Series) -> Availability:
     if not snapshot.visible:
         return unknown("当前账号没有此片库的查看权限")
     if not snapshot.complete:
@@ -130,11 +144,15 @@ def lookup(snapshot: Snapshot, target: Target) -> Availability:
             return unknown("存在无法确认身份的同名条目")
         return match
     # A detail address must identify just one title or episode in the selected library.
+    identifiers = [match.guid]
+    if isinstance(target, Series) and isinstance(match, Item):
+        identifiers.extend(row.guid for row in match.episodes)
     linked = (row for item in snapshot.items for row in (item, *item.episodes))
-    if sum(row.guid == match.guid for row in linked) != 1:
+    required = set(identifiers)
+    if len(required) != len(identifiers) or sum(row.guid in required for row in linked) != len(required):
         return unknown("片库条目标识重复，无法确定详情入口")
     if not snapshot.detail_supported:
         return Availability(status="present", reason="已核对入库，详情入口不可用，请从首页进入", entry="home")
-    segment = "tv/episode" if target.kind == "tv" else "movie"
+    segment = "tv" if isinstance(target, Series) else "tv/episode" if target.kind == "tv" else "movie"
     return Availability(status="present", reason="影片编号和季集已核对" if target.kind == "tv" else "影片编号已核对",
                         entry="detail", detail_path=f"/v/{segment}/{match.guid}")

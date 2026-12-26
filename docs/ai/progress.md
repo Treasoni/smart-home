@@ -32,11 +32,17 @@ T-MEDIA-11 · T-MEDIA-10 已以 `3b7ab8e` 提交推送。新版本在家庭主�
 
 T-FNOS-02 · 第一阶段的[模拟片库验证](../../deploy/fnos.md)已完成，进入 P5 交接。管理员可检查同名电影、跨季重号、指定集收录及详情失效时的首页回退。查库失败、权限不足或条目冲突时保留待核实。独立模式停留在原分支。
 
+T-FNOS-03 · 第一阶段已提交并推送 `469d176`。第二阶段在飞牛研究分支完成[专属部署和网页向导](../../deploy/fnos.md)，支持示例、TMDB 周榜与搜索、模拟片库范围、逐集查询、详情与故障回退。模拟范围已验收，P5 交接。
+
 ## 正在进行
 
 暂无。公开分发和真实账号验收由 T-MEDIA-08Q 跟踪。
 
 ## 验证记录
+
+T-FNOS-03 · `CINEMA_TEST_PORT=29561 python3.12 -B .ai/agent.py verify --run development T-FNOS-03` 四项通过，含 986 项 API 测试、Web 生产构建、68 项浏览器测试和 Compose 冒烟。原 HLS 包仍有体积提示。`apps/api/.venv/bin/python -B deploy/check.py` 十项通过。`git diff --check` 和 `python3.12 -B .ai/agent.py check` 通过。
+
+使用 `docker compose -f deploy/compose.fnos.yaml up -d --build --wait` 在隔离引擎上完成全新部署和保留配置重建，数据库与密钥副本恢复另由 API 测试覆盖。Chrome 实测双端 HTTPS 指纹、配对、管理隔离、切库、家人访问撤销、模拟补集、失效回退。另在本机以生产前端和真实 API 配合 TMDB 上游测试数据验证错误令牌纠正、周榜、搜索及逐集详情。测试容器、专用卷和临时密钥已清理。
 
 T-FNOS-02 · `CINEMA_TEST_PORT=29561 python3.12 -B .ai/agent.py verify --run development T-FNOS-02` 四项通过，含 981 项 API 测试、Web 生产构建、65 项浏览器测试与 Compose 冒烟。原 HLS 包仍有体积提示。`apps/api/.venv/bin/python -B deploy/check.py` 八项通过。`python3.12 -B .ai/agent.py check`、`git diff --check` 通过。
 
@@ -92,6 +98,8 @@ T-MEDIA-10 于 2026-12-26 进入 P5。`CINEMA_TEST_PORT=28531 python3.12 -B .ai/
 
 ## 当前问题
 
+T-FNOS-03 · 未使用真实 TMDB 凭据，未接入真实飞牛影视。NAS 文件管理器、电视客户端、实机查库、实际播放及自动入库尚未验证。请勿把固定模拟命中视为真实收藏。
+
 T-FNOS-02 · 暂按模拟环境验收。没有连接真实飞牛、TMDB 或网盘，未验证真实账号可见性、客户端跳转、播放、实际收录耗时或自动写入。大屏使用浏览器模拟。
 
 T-MEDIA-11 未接触真实夸克账号、真实扫码设备、会员限速与大文件，也未确认公开分发许可。网页接口和会话可能变化，本机代理占用 NAS 网络带宽。只读共享限制家庭入口，保存会话的 OpenList 可能访问整个账号。
@@ -112,7 +120,7 @@ T-MEDIA-07 实体 NAS、amd64、真实手机和新手试用尚未验证。自动
 
 ## 下一步
 
-T-FNOS-02 后续按设备版本复测授权账号与受限账号，记录自有影片从保存到可查询的时间及多端入口。T-FNOS-03 将接入网页向导、指定片库和影视墙。未能核实逐集查询时继续关闭依赖精确匹配的自动写入。演示可用 `docker compose -f deploy/compose.fnos-demo.yaml down` 停止，不影响独立模式。
+T-FNOS-03 后续接入实机时按版本复测授权范围、逐集查库、收录耗时和多端入口。停用专属部署时使用 `docker compose -f deploy/compose.fnos.yaml down` 并保留设置目录及卷。T-FNOS-04 计划在服务端保存点片意愿并持续寻找来源，沿用模拟回执，浏览器想看不自动转换为任务。
 
 T-MEDIA-11 在获准的环境中用本人账号和自有影片核验登录、过期重连、大文件与电视播放。关闭本机扫码可设置 `CINEMA_QUARK_LOCAL=0` 后按原项目重建 API，保留数据卷。撤销旧登录及停止共享需分别操作。
 

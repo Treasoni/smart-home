@@ -73,11 +73,25 @@ async def _guard(request: Request):
         raise HTTPException(401, "请先登录家庭影院管理页")
 
 
+def _cookie(request: Request) -> str:
+    # Different HTTPS ports on the same NAS share a browser cookie jar.
+    return getattr(request.app.state, "setup_cookie", COOKIE)
+
+
 def _signed_in(request: Request) -> bool:
-    return request.app.state.setup.valid(request.cookies.get(COOKIE, ""))
+    return request.app.state.setup.valid(request.cookies.get(_cookie(request), ""))
+
+
+def _forget_session(request: Request):
+    token = request.cookies.get(_cookie(request), "")
+    drafts = getattr(request.app.state, "cloud_drafts", None)
+    if drafts is not None:
+        drafts.discard(token)
+    request.app.state.setup.sessions.pop(token, None)
 
 
 router = APIRouter(prefix="/api/admin", dependencies=[Depends(_guard)], include_in_schema=False)
+auth = APIRouter()
 internal = APIRouter(include_in_schema=False)
 
 
@@ -86,7 +100,7 @@ async def access(request: Request):
     return Response(status_code=204 if _signed_in(request) else 401)
 
 
-@router.get("/session")
+@auth.get("/session")
 async def session(request: Request):
     store: SetupStore = request.app.state.setup
     store.refresh_code()
@@ -106,29 +120,30 @@ class Claim(Login):
 async def _identify(body: Login, request: Request, response: Response):
     store = request.app.state.setup
     token = await store.identify(body.password, body.code if isinstance(body, Claim) else None)
-    request.app.state.cloud_drafts.discard(request.cookies.get(COOKIE, ""))
-    store.sessions.pop(request.cookies.get(COOKIE, ""), None)
-    response.set_cookie(COOKIE, token, httponly=True, secure=_https(request),
+    _forget_session(request)
+    response.set_cookie(_cookie(request), token, httponly=True, secure=_https(request),
                         samesite="strict", max_age=SESSION_SECONDS)
     return {"enabled": True, "claimed": True, "authenticated": True, "bundled": store.bundled}
 
 
-@router.post("/claim")
+@auth.post("/claim")
 async def claim(body: Claim, request: Request, response: Response):
     return await _identify(body, request, response)
 
 
-@router.post("/login")
+@auth.post("/login")
 async def login(body: Login, request: Request, response: Response):
     return await _identify(body, request, response)
 
 
-@router.post("/logout")
+@auth.post("/logout")
 async def logout(request: Request, response: Response):
-    request.app.state.cloud_drafts.discard(request.cookies.get(COOKIE, ""))
-    request.app.state.setup.sessions.pop(request.cookies.get(COOKIE, ""), None)
-    response.delete_cookie(COOKIE, secure=_https(request), httponly=True, samesite="strict")
+    _forget_session(request)
+    response.delete_cookie(_cookie(request), secure=_https(request), httponly=True, samesite="strict")
     return await session(request)
+
+
+router.include_router(auth)
 
 
 @router.get("/settings")

@@ -1,0 +1,33 @@
+"""First start of the separate fnOS wall. No media or cloud volumes."""
+import os
+from pathlib import Path
+
+from init import prepare_tls
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    setup = Path("/setup-data")
+    tls = Path("/tls")
+    try:
+        # Do not take ownership of a different directory accidentally mounted here.
+        allowed = {"settings.key", "pairing.txt", "tls.sha256", ".DS_Store", "Thumbs.db"}
+        if any(p.name not in allowed or p.is_symlink() or not p.is_file() for p in setup.iterdir()):
+            raise SystemExit("请使用单独的 fnos-setup 目录，不要挂载其他应用或片库目录。")
+        os.chown(setup, 10001, 10001)
+        os.chmod(setup, 0o700)
+        # Copies made by a NAS file manager can retain the owner's UID instead of the API UID.
+        key = setup / "settings.key"
+        if key.exists():
+            with os.fdopen(os.open(key, os.O_RDONLY | os.O_NOFOLLOW), "rb") as saved:
+                if os.fstat(saved.fileno()).st_nlink != 1:
+                    raise SystemExit("请使用独立的 settings.key 副本。")
+                os.fchown(saved.fileno(), 10001, 10001)
+                os.fchmod(saved.fileno(), 0o600)
+        os.chmod(tls, 0o700)
+        prepare_tls(tls, Path("/certs"), setup, os.getenv("FNOS_TLS_HOST", "").strip())
+        os.chown(setup / "tls.sha256", 10001, 10001)
+    except OSError:
+        raise SystemExit("检查 fnos-setup 和证书卷的写入权限，以及 fnos-certs 中的证书与私钥是否齐全。") from None
+    except Exception:
+        raise SystemExit("检查证书主机名、有效期、配套私钥和 PEM 格式。") from None
