@@ -2,6 +2,8 @@
 
 ## 已采纳
 
+2026-12-26 · T-MEDIA-09 百度统一授权由[独立服务](../../deploy/baidu-broker.md)持有发行方应用密钥。安装包只预置公开域名，扫码前显示服务方，用户仍可使用自己的应用和已有挂载。百度换取与续期通过该服务，文件由 NAS 访问。家庭主机按服务地址隔离并加密保存连接。OpenList 仅持访问令牌和随机本地引用，内部续期不向网页开放。新建的内置 OpenList 才能自动初始化。授权与共享分开确认，保留旧管理员、存储及已发布目录，避免重复扫码意外改变家人可见内容。
+
 2026-12-26 · T-MEDIA-08 把网盘账号授权、家庭目录共享和分享转存分开。随附 OpenList 为 115、百度接收自有应用授权并保存令牌，影院仅留选定目录的读取连接。夸克沿用已有授权。[QuarkTV 的中转配置](https://github.com/OpenListTeam/OpenList/blob/v4.2.10/drivers/quark_uc_tv/meta.go#L43) 与[换取令牌逻辑](https://github.com/OpenListTeam/OpenList/blob/v4.2.10/drivers/quark_uc_tv/util.go#L141-L182) 涉及外部明文 HTTP 接口，向导不发起此授权。
 
 2026-12-26 · T-MEDIA-07 为新装提供独立 Compose 项目，沿用原有本机部署。首次配对凭据只写入安装者目录，管理和 OpenList 使用同主机不同 HTTPS 端口，家庭入口不允许访问管理或转存接口。不挂载 Docker 套接字。页面保存的服务配置按版本加密写入 SQLite，停用时覆盖旧环境变量。随附片库的初始化只允许固定内部地址，外部片库连接检查只读。

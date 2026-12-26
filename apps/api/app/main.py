@@ -8,7 +8,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from . import cast, cinema, cloud, ingest, jellyfin, lan, library, native, resolver, rooms, setup, setup_cloud, transfers
+from . import baidu_connect, cast, cinema, cloud, ingest, jellyfin, lan, library, native, resolver, rooms, setup, setup_cloud, transfers
 from .database import connect, initialize
 from .settings import using
 from .setup_store import SetupStore
@@ -17,7 +17,7 @@ from .setup_store import SetupStore
 def _public_request(record: logging.LogRecord) -> bool:
     path = record.getMessage()
     return not any(secret in path for secret in (
-        "/internal/cinema/", "/cinema/receiver/", "/cinema/play/", "/cinema/cloud/play/",
+        "/internal/cinema/", "/internal/baidu/", "/cinema/receiver/", "/cinema/play/", "/cinema/cloud/play/",
     ))
 
 
@@ -26,6 +26,7 @@ async def lifespan(app: FastAPI):
     app.state.db_path = Path(os.getenv("SMART_HOME_DB", "data/smart-home.sqlite3"))
     initialize(app.state.db_path)
     app.state.setup = SetupStore(app.state.db_path)
+    app.state.baidu = baidu_connect.BaiduConnect(app.state.setup)
     app.state.cloud = cloud.Cloud()
     app.state.cloud_drafts = setup_cloud.Drafts()
     app.state.active_media = 0
@@ -55,6 +56,7 @@ app = FastAPI(title="Smart Home", lifespan=lifespan)
 app.add_middleware(setup.SettingsContext)
 app.include_router(setup.router)
 app.include_router(setup_cloud.router)
+app.include_router(baidu_connect.router)
 app.include_router(cloud.router)
 app.include_router(setup.internal)
 app.include_router(rooms.router)

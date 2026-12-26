@@ -139,7 +139,7 @@ async def settings(request: Request):
         key = "CLOUD_" + drive.upper()
         if store.values.get(key + "_PATH"):
             shared[drive] = store.values.get(key + "_LABEL") or store.values[key + "_PATH"]
-    return {**store.public(), "cloud": shared}
+    return {**store.public(), "cloud": shared, "baidu_connect": request.app.state.baidu.status()}
 
 
 class Edit(BaseModel):

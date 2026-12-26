@@ -2,6 +2,16 @@
 # Run on a builder with Docker Compose v2. Only whitelisted files leave the tree.
 set -eu
 deploy=$(CDPATH= cd "$(dirname "$0")" && pwd)
+origin=${CINEMA_BAIDU_PUBLIC_ORIGIN:-}
+if [ -n "$origin" ]; then
+    # Only a plain HTTPS DNS origin may be substituted into the distribution YAML.
+    label='[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?'
+    if [ "${#origin}" -gt 261 ] || [ "$(printf '%s' "$origin" | LC_ALL=C tr -cd 'A-Za-z0-9:/.-')" != "$origin" ] ||
+       ! printf '%s\n' "$origin" | LC_ALL=C grep -Eq "^https://$label(\\.$label)+$"; then
+        echo "统一授权需要独立 HTTPS 域名，请去掉端口、路径、参数和末尾斜线。" >&2
+        exit 2
+    fi
+fi
 case "$#:${1:-}" in
     1:--build)
         platform=$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}')
@@ -43,6 +53,10 @@ cd "$out"
 for file in compose.yaml nginx.setup.conf init.py install.sh README.md; do
     cp "$deploy/$file" .
 done
+if [ -n "$origin" ]; then
+    sed "s|CINEMA_BAIDU_BROKER:-}|CINEMA_BAIDU_BROKER:-$origin}|" "$deploy/compose.yaml" > compose.yaml
+    grep -Fq "CINEMA_BAIDU_BROKER:-$origin}" compose.yaml
+fi
 printf '%s\n' "$platform" > platform
 for name in api web jellyfin openlist; do
     case "$name" in

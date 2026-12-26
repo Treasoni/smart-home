@@ -10,7 +10,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import cloud_oauth, setup, setup_checks, setup_openlist, webdav
+from . import baidu_connect, cloud_oauth, managed_openlist, setup, setup_checks, setup_openlist, webdav
 from .settings import using
 from .transfer_types import Drive, name_key
 
@@ -25,7 +25,7 @@ class Action(BaseModel):
 
 
 class Connect(Action):
-    method: Literal["manual", "saved", "reuse", "builtin", "qr"]
+    method: Literal["manual", "saved", "reuse", "builtin", "qr", "unified", "resume"]
     url: str = Field(default="", max_length=2048)
     username: str = Field(default="", max_length=128)
     password: str = Field(default="", max_length=512)
@@ -50,7 +50,8 @@ class Draft:
     expires: float = field(default_factory=lambda: monotonic() + LIFETIME)
     admin: str = ""
     mounts: tuple[str, ...] = ()
-    challenge: cloud_oauth.Challenge | None = None
+    root: str = ""
+    challenge: cloud_oauth.Challenge | baidu_connect.Session | None = None
     next_poll: float = 0
     busy: bool = False
     selected: str | None = None
@@ -131,11 +132,26 @@ async def connect(body: Connect, request: Request):
             raise HTTPException(422, "此部署没有内置 OpenList，请使用已有的 WebDAV")
         if body.method == "qr" and body.drive == "quark":
             raise HTTPException(422, "夸克请连接已授权的 OpenList 或 WebDAV")
-        item.admin = await setup_openlist.login(body.username, body.password, initialize=body.method == "qr")
-        item.credentials = _dav(setup_openlist.DAV, body.username, body.password)
-        if body.method == "qr":
+        unified = body.method in ("unified", "resume")
+        if unified:
+            if body.drive != "baidu" or body.client_id or body.client_secret or body.url:
+                raise HTTPException(422, "统一授权仅支持百度网盘，请勿填写应用或服务地址")
+            state.baidu.require()
+            if body.method == "resume" and not state.baidu.status()["resumable"]:
+                raise HTTPException(410, "没有可继续的百度授权，请先扫码")
+        if unified or managed_openlist.managed(store):
+            item.admin, user, password = await managed_openlist.login(store, body.username, body.password)
+        else:
+            user, password = body.username, body.password
+            item.admin = await setup_openlist.login(user, password, initialize=body.method == "qr")
+        item.credentials = _dav(setup_openlist.DAV, user, password)
+        _owner(request, body)
+        if body.method == "resume":
+            item.root = await state.baidu.provision(item.admin)
+        elif body.method in ("qr", "unified"):
             await setup_openlist.check_access(item.admin)
-            challenge = await cloud_oauth.start(body.drive, body.client_id, body.client_secret)
+            challenge = (await state.baidu.start() if unified else
+                         await cloud_oauth.start(body.drive, body.client_id, body.client_secret))
             item.challenge = challenge
             ttl = min(LIFETIME, challenge.expires_in)
             item.expires = monotonic() + ttl
@@ -159,12 +175,17 @@ async def poll(body: Step, request: Request):
         return {"status": "waiting"}
     item.busy = True
     try:
-        answer = await cloud_oauth.poll(challenge)
+        baidu = request.app.state.baidu
+        unified = isinstance(challenge, baidu_connect.Session)
+        answer = await baidu.poll(challenge) if unified else await cloud_oauth.poll(challenge)
         _get(request, body)
         if isinstance(answer, str):
             return {"status": answer, "interval": challenge.interval}
         # A provider grant can be exchanged only once. Never retry a storage creation blindly.
-        item.mounts = (await setup_openlist.mount(item.admin, item.drive, answer),)
+        if unified:
+            item.root = await baidu.provision(item.admin, challenge, answer)
+        else:
+            item.mounts = (await setup_openlist.mount(item.admin, item.drive, answer),)
         item.challenge = None
         item.expires = monotonic() + LIFETIME
         request.app.state.cloud_drafts.put(_owner(request, body), _get(request, body))
@@ -181,8 +202,10 @@ async def poll(body: Step, request: Request):
 
 @router.post("/cancel")
 async def cancel(body: Step, request: Request):
-    _get(request, body)
+    item = _get(request, body)
     request.app.state.cloud_drafts.discard(_owner(request, body))
+    if isinstance(item.challenge, baidu_connect.Session):
+        await request.app.state.baidu.cancel(item.challenge)
     return {"status": "cancelled"}
 
 
@@ -206,6 +229,8 @@ async def _browse(item: Draft, path: str):
         raise HTTPException(422, "请选择有效文件夹") from None
     if path != "/" + "/".join(parts):
         raise HTTPException(422, "请选择有效文件夹")
+    if item.root:
+        return await _read(item.drive, item.credentials, item.root + path.rstrip("/")), True
     if item.admin and not any(path == m or path.startswith(m + "/") for m in item.mounts):
         # Show one virtual level of matching mounts only, never list the administrator's root.
         prefix = path.rstrip("/") + "/"
@@ -242,7 +267,8 @@ async def publish(body: Directory, request: Request):
         if item.admin:
             # The saved reader has no admin privileges and is jailed to the chosen subtree.
             if path not in item.readers:
-                user, password = await setup_openlist.reader(item.admin, path)
+                actual = item.root + path.rstrip("/") if item.root else path
+                user, password = await setup_openlist.reader(item.admin, actual)
                 item.readers[path] = _dav(setup_openlist.DAV, user, password)
             credentials = item.readers[path]
             path = "/"

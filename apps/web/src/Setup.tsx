@@ -249,7 +249,11 @@ function Overview({ settings, notice, edit }: {
   return <main className="setup-width overview">
     <h1>影院设置</h1>
     {notice && (notice.success ? <div role="status" className="setup-alert positive">
-      <CircleCheck size={18} />{notice.message}
+      <CircleCheck size={18} /><span>{notice.message}</span>
+      {notice.drive && settings.cloud?.[notice.drive] &&
+        <Button className="watch-now" radius="full" asChild>
+          <a href={'/cinema?section=cloud&drive=' + notice.drive}>立即观看<ArrowRight size={16} /></a>
+        </Button>}
     </div> : <Alert message={notice.message} />)}
     <section className="library-banner">
       <div className="kicker"><Library size={17} />家庭片库</div>
@@ -285,7 +289,8 @@ function Overview({ settings, notice, edit }: {
         {row('lan')}<FamilyAddress settings={settings} />
         <button className="service-row" onClick={() => edit('cloud')} aria-label="网盘直放">
           <Cloud size={21} />
-          <span><strong>网盘直放</strong><small>连接 115、夸克或百度，挑选已有影片</small></span>
+          <span><strong>网盘直放</strong><small>{settings.baidu_connect?.available
+            ? '百度扫码连接，也支持 115 和夸克' : '连接 115、夸克或百度，挑选已有影片'}</small></span>
           <span>{Object.keys(settings.cloud ?? {}).length} / 3</span><ChevronRight size={16} />
         </button>
         {!!Object.keys(settings.cloud ?? {}).length && <a className="cloud-watch" href="/cinema?section=cloud">
@@ -456,8 +461,8 @@ function Setup() {
     window.scrollTo(0, 0)
   }
 
-  function reload(note?: Notice) {
-    edit()
+  function reload(note?: Notice, reopen?: 'cloud') {
+    edit(reopen)
     setSettings(undefined)
     setSession(undefined)
     setNotice(note)

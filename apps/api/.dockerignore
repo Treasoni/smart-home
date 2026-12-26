@@ -7,6 +7,9 @@ app/**
 !app/setup_jellyfin.py
 !app/cloud.py
 !app/cloud_oauth.py
+!app/baidu_broker.py
+!app/baidu_connect.py
+!app/managed_openlist.py
 !app/setup_cloud.py
 !app/setup_openlist.py
 !app/setup.py

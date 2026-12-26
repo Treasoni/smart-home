@@ -13,6 +13,8 @@
 !/compose.yaml
 !/deploy/compose.env.example
 !/deploy/compose.yaml
+!/deploy/baidu-broker.yaml
+!/deploy/baidu-broker.md
 !/deploy/package.sh
 !/deploy/install.sh
 !/deploy/README.md
@@ -22,10 +24,16 @@
 !/apps/api/app/setup_jellyfin.py
 !/apps/api/app/cloud.py
 !/apps/api/app/cloud_oauth.py
+!/apps/api/app/baidu_broker.py
+!/apps/api/app/baidu_connect.py
+!/apps/api/app/managed_openlist.py
 !/apps/api/app/setup_cloud.py
 !/apps/api/app/setup_openlist.py
 !/apps/api/tests/test_cloud.py
 !/apps/api/tests/test_cloud_oauth.py
+!/apps/api/tests/test_baidu_broker.py
+!/apps/api/tests/test_baidu_connect.py
+!/apps/api/tests/test_managed_openlist.py
 !/apps/api/tests/test_setup_cloud.py
 !/apps/api/tests/test_setup_openlist.py
 !/apps/web/src/Cloud.tsx
@@ -35,6 +43,7 @@
 !/apps/web/src/setup-client.tsx
 !/apps/web/e2e/cloud.spec.ts
 !/apps/web/e2e/setup-cloud.spec.ts
+!/apps/web/e2e/baidu.spec.ts
 !/apps/api/app/setup.py
 !/apps/api/app/setup_store.py
 !/apps/api/app/setup_checks.py

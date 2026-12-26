@@ -192,6 +192,7 @@ function Browse({ feed, retry, hasSetup, section, setSection }: {
   function navigate(next: Section) {
     if (next !== section && (inCloud || next === 'cloud' || entrySection() === 'library')) {
       const url = new URL(location.href)
+      url.searchParams.delete('drive')
       if (next === 'cloud' || next === 'library') url.searchParams.set('section', next)
       else url.searchParams.delete('section')
       history.replaceState(null, '', url)

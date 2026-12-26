@@ -70,6 +70,7 @@ export function CloudBrowser({ ref, canManage, query, clear, onPlay }: Props) {
   const [playing, setPlaying] = useState<Item>()
   const container = useRef<HTMLElement>(null)
   const restore = useRef('')
+  const requested = useRef(onPlay ? null : new URLSearchParams(location.search).get('drive'))
   const source = useRef<HTMLButtonElement | null>(null)
   const current = path.at(-1)
   const term = query.trim().toLowerCase()
@@ -107,7 +108,23 @@ export function CloudBrowser({ ref, canManage, query, clear, onPlay }: Props) {
     const timer = window.setTimeout(() => controller.abort(), 20000)
     let active = true
     list(path, controller.signal)
-      .then(result => { if (active) setPage(result) })
+      .then(result => {
+        if (!active) return
+        // A shortcut can only open a drive from this installation's published list.
+        if (!path.length && requested.current !== null) {
+          const match = result.items.find(item => item.id === requested.current)
+          requested.current = null
+          const url = new URL(location.href)
+          const root = new URL(url)
+          root.searchParams.delete('drive')
+          if (!history.state?.cloud || !match) {
+            history.replaceState(null, '', root)
+            if (match) history.pushState({ cloud: true }, '', url)
+          }
+          if (match) { setPath([match]); return }
+        }
+        setPage(result)
+      })
       .catch(() => { if (active) setPage({ items: [], error: '暂时无法读取目录，请重试或联系管理员检查网盘授权。' }) })
       .finally(() => clearTimeout(timer))
     return () => { active = false; clearTimeout(timer); controller.abort() }
@@ -122,7 +139,7 @@ export function CloudBrowser({ ref, canManage, query, clear, onPlay }: Props) {
   useEffect(() => {
     if (onPlay) return
     if (current && !history.state?.cloud) history.pushState({ cloud: true }, '')
-    if (!current && history.state?.cloud) history.back()
+    if (!current && requested.current === null && history.state?.cloud) history.back()
     function pop() {
       if (!current || history.state?.cloud) return
       history.pushState({ cloud: true }, '')

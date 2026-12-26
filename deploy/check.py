@@ -15,6 +15,26 @@ COMPOSE = [os.environ["COMPOSE_BIN"]] if "COMPOSE_BIN" in os.environ else ["dock
 
 
 class Deploy(unittest.TestCase):
+    def test_broker_is_independent(self):
+        result = subprocess.check_output(
+            [*COMPOSE, "-f", "baidu-broker.yaml", "config", "--format", "json"], cwd=ROOT,
+            env={**os.environ, "BAIDU_BROKER_PORT": "18480"},
+        )
+        services = json.loads(result)["services"]
+        self.assertEqual(set(services), {"baidu-broker"})
+        broker = services["baidu-broker"]
+        self.assertIn("app.baidu_broker:app", broker["command"])
+        self.assertIn("--no-access-log", broker["command"])
+        self.assertTrue(broker["read_only"])
+        self.assertEqual(len(broker["ports"]), 1)
+        self.assertEqual(broker["ports"][0]["host_ip"], "127.0.0.1")
+        self.assertEqual(str(broker["ports"][0]["published"]), "18480")
+        self.assertEqual(set(broker["environment"]), {
+            "BAIDU_CLIENT_ID_FILE", "BAIDU_CLIENT_SECRET_FILE", "BAIDU_GRANT_KEY_FILE",
+        })
+        self.assertEqual(len(broker["secrets"]), 3)
+        self.assertFalse(broker.get("volumes"))
+
     def test_compose(self):
         result = subprocess.check_output(
             [*COMPOSE, "-f", "compose.yaml", "config", "--format", "json"], cwd=ROOT,
@@ -124,13 +144,23 @@ esac
                 command.write_text('#!/bin/sh\nPATH="$ORIGINAL_PATH" exec docker compose "$@"\n')
                 command.chmod(0o700)
             env = {**os.environ, "PATH": folder + os.pathsep + os.environ["PATH"],
-                   "ORIGINAL_PATH": os.environ["PATH"], "COMPOSE_TEST_BIN": str(command)}
+                   "ORIGINAL_PATH": os.environ["PATH"], "COMPOSE_TEST_BIN": str(command),
+                   "CINEMA_BAIDU_PUBLIC_ORIGIN": "https://auth.example.test",
+                   "BAIDU_CLIENT_SECRET": "do-not-distribute-this"}
             subprocess.run(["sh", ROOT / "package.sh", "linux/arm64", out], check=True, env=env)
             self.assertEqual({x.name for x in out.iterdir()}, {
                 "compose.yaml", "nginx.setup.conf", "init.py", "install.sh", "README.md",
                 "api.tar", "web.tar", "openlist.tar", "jellyfin.tar", "platform", "SHA256SUMS",
             })
+            self.assertIn("CINEMA_BAIDU_BROKER:-https://auth.example.test}", (out / "compose.yaml").read_text())
+            self.assertFalse(any(b"do-not-distribute-this" in x.read_bytes() for x in out.iterdir()))
             subprocess.run(["sh", out / "install.sh"], check=True, env=env)
+            for value in ["http://unsafe.test", "https://id:pw@auth.test", "https://host.test/path",
+                          "https://x.test\ninjected", "https://x.test?secret", "https://x.test|extra"]:
+                invalid = subprocess.run(["sh", ROOT / "package.sh", "linux/arm64", Path(folder) / "bad"],
+                                         env={**env, "CINEMA_BAIDU_PUBLIC_ORIGIN": value}, capture_output=True)
+                self.assertEqual(invalid.returncode, 2)
+                self.assertFalse((Path(folder) / "bad").exists())
             (out / "api.tar").write_text("changed")
             failed = subprocess.run(["sh", out / "install.sh"], env=env, capture_output=True)
             self.assertNotEqual(failed.returncode, 0)

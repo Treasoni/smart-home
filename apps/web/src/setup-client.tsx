@@ -5,12 +5,13 @@ export type Values = Record<string, string>
 export type Settings = {
   cloud?: Record<string, string>; revision: number; values: Values; secrets: string[]; bundled: boolean
   lan_port?: string; openlist_port?: string; inherited?: string[]
+  baidu_connect?: { available: boolean; host: string; resumable: boolean; managed: boolean }
 }
 export type Field = {
   key: string; label: string; hint?: string; example?: string; secret?: boolean; optional?: boolean
   min?: number; max?: number
 }
-export type Notice = { success: boolean; message: string }
+export type Notice = { success: boolean; message: string; drive?: '115' | 'quark' | 'baidu' }
 
 export class RequestError extends Error {
   constructor(readonly status: number, message: string) { super(message) }

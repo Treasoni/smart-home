@@ -42,20 +42,33 @@ async def _call(path: str, token="", body=None, *, failure=_FAILED):
         raise HTTPException(502, _FAILED) from None
 
 
+async def initialized() -> bool:
+    status = await _call("public/init_status")
+    if not isinstance(status, dict) or type(status.get("initialized")) is not bool:
+        raise HTTPException(502, _FAILED)
+    return status["initialized"]
+
+
 async def login(username: str, password: str, *, initialize: bool) -> str:
     if (not username.strip() or not password.strip() or ":" in username
             or not (username + password).isprintable()):
         raise HTTPException(422, _LOGIN)
-    login_data = {"username": username, "password": password}
-    status = await _call("public/init_status")
-    if not isinstance(status, dict) or type(status.get("initialized")) is not bool:
-        raise HTTPException(502, _FAILED)
-    if not status["initialized"]:
+    if not await initialized():
         if not initialize:
             raise HTTPException(422, "请先打开内置 OpenList，创建管理员并添加网盘")
-        if not 12 <= len(password) <= 128:
-            raise HTTPException(422, "首次使用，请为 OpenList 设置 12 至 128 位独立密码")
-        await _call("public/init/setup", body=login_data, failure="初始化失败，若已设置请使用原管理员密码")
+        await initialize_admin(username, password)
+    return await authenticate(username, password)
+
+
+async def initialize_admin(username: str, password: str):
+    if not 12 <= len(password) <= 128:
+        raise HTTPException(422, "首次使用，请为 OpenList 设置 12 至 128 位独立密码")
+    await _call("public/init/setup", body={"username": username, "password": password},
+                failure="初始化失败，若已设置请使用原管理员密码")
+
+
+async def authenticate(username: str, password: str) -> str:
+    login_data = {"username": username, "password": password}
     data = await _call("auth/login", body=login_data, failure=_LOGIN)
     token = data.get("token") if isinstance(data, dict) else None
     if not isinstance(token, str) or not token or not token.isascii() or not token.isprintable():
@@ -81,7 +94,7 @@ def _bounded(path):
         return False
 
 
-async def check_access(token: str):
+async def check_access(token: str) -> list[dict]:
     users = await _list(token, "user")
     # Do not expose a new mount to guests or any existing general reader rooted at /.
     if not users or not all(
@@ -90,8 +103,10 @@ async def check_access(token: str):
         for row in users
     ):
         raise HTTPException(422, "请先在 OpenList 禁用访客，并把普通账号的根目录限定到各自的文件夹")
-    if any(not _bounded(row.get("mount_path")) for row in await _list(token, "storage")):
+    storages = await _list(token, "storage")
+    if any(not _bounded(row.get("mount_path")) for row in storages):
         raise HTTPException(422, "已有存储占用 OpenList 根目录，请使用已有的 WebDAV 只读账号")
+    return storages
 
 
 async def mounts(token: str, drive: Drive) -> tuple[str, ...]:
