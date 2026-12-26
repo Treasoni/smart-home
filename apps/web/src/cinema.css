@@ -124,6 +124,8 @@ body { margin: 0; background: #101214 }
   .open-film:hover .art { transform: scale(1.045) }
 }
 @media (max-width: 1120px) {
+  .bar { gap: 1.8vw }
+  .bar nav { gap: 2vw }
   .films { grid-template-columns: repeat(3,minmax(0,1fr)) }
   .counter { display: none }
   .feature-copy { width: 54% }
@@ -143,7 +145,7 @@ body { margin: 0; background: #101214 }
   .bar { display: grid; grid-template-columns: auto minmax(0,1fr) 36px 30px; gap: 0 7px; padding-top: 7px }
   .bar.with-setup { grid-template-columns: auto minmax(0,1fr) 36px 30px 30px }
   [data-cinema-lan] .bar { grid-template-columns: auto minmax(0,1fr) 36px }
-  .bar nav { grid-row: 2; grid-column: 1/-1; gap: clamp(15px, 6vw, 30px); justify-content: space-between; max-width: 385px }
+  .bar nav { grid-row: 2; grid-column: 1/-1; gap: clamp(10px, 3vw, 20px); justify-content: space-between; max-width: 420px }
   .bar nav button { min-height: 44px }
   .bar .home { justify-content: center }
   .cinema .bar .brand { font-size: 17px }

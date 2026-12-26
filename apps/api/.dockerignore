@@ -5,6 +5,10 @@ app/**
 !app/__init__.py
 !app/main.py
 !app/setup_jellyfin.py
+!app/cloud.py
+!app/cloud_oauth.py
+!app/setup_cloud.py
+!app/setup_openlist.py
 !app/setup.py
 !app/setup_store.py
 !app/setup_checks.py

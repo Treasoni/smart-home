@@ -119,6 +119,11 @@
 .tv-controls { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: space-between; pointer-events: none }
 .tv-controls > div { background: linear-gradient(#000c,transparent); padding: 3vh var(--gutter); gap: 1em; pointer-events: auto }
 .tv-controls span { color: #d6dee4; margin-right: auto }
+.tv-controls strong { max-width: 60%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+.tv .cloud-browser { padding: 3vh 0 6vh }
+.tv .cloud-heading h2 { font-size: 1.85em }
+.tv .cloud-browser .cloud-item:focus { background-color: #ffffff17 }
+.tv .cloud-browser .cloud-item:focus .cloud-caption strong { color: var(--gold) }
 .tv-controls > div:last-child { font-variant-numeric: tabular-nums; background: linear-gradient(transparent,#000c) }
 .tv-controls input { flex: 1; min-width: 0; accent-color: var(--gold); cursor: pointer }
 @media (max-width: 1000px) {

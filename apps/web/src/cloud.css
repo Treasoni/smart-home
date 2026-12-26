@@ -1,0 +1,74 @@
+.cloud-browser { padding: clamp(30px,4vw,66px) 0 54px }
+.cloud-browser .cloud-heading { display: flex; gap: 1em; align-items: center; margin-bottom: 2em }
+.cloud-heading > div { flex: 1; min-width: 0 }
+.cloud-heading h2 { font-size: clamp(25px,2.4vw,40px); font-weight: 630; line-height: 1.35; overflow-wrap: anywhere }
+.cloud-browser .cloud-heading p { color: var(--quiet); margin-top: .42em; font-size: .95em; overflow-wrap: anywhere }
+.cloud-browser .cloud-heading > button:is(.cloud-back,.cloud-refresh) {
+  display: grid; place-items: center; width: 2.75em; height: 2.75em; flex: none;
+  color: #e2e5e7; border-radius: 50%; background: #ffffff0e; border: 1px solid #ffffff21;
+}
+.cloud-heading > button svg { width: 1.2em; height: 1.2em }
+.cloud-browser .cloud-heading > button:hover { color: var(--gold) }
+.cloud-grid { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 1em }
+.cloud-browser .cloud-grid .cloud-item {
+  display: flex; gap: 1em; align-items: center; justify-content: flex-start; text-align: left;
+  border: 1px solid #ffffff16; background: #191c20; border-radius: 1em; padding: 1.15em;
+}
+.cloud-item > svg { margin-left: auto; width: 1.15em; height: 1.15em; flex: none; color: #909ba2 }
+.cloud-symbol {
+  display: grid; place-items: center; width: 3.15em; height: 3.15em; flex: none;
+  border-radius: .85em; background: #f3d39313; color: var(--gold);
+}
+.cloud-item[data-kind=video] .cloud-symbol { background: #91bdd514; color: #abcde1 }
+.cloud-item .cloud-symbol svg { width: 1.55em; height: 1.55em; stroke-width: 1.75 }
+.cloud-item[data-kind=video] .cloud-symbol svg { width: 1.25em; height: 1.25em }
+.cloud-caption { min-width: 0; display: grid; gap: .23em }
+.cloud-caption strong {
+  font-weight: 560; line-height: 1.42; overflow-wrap: anywhere; white-space: normal;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.cloud-caption small { color: #a8afb6; line-height: 1.55 }
+.cloud-grid[data-drives=true] { gap: 1.3em }
+.cloud-grid [data-drive="115"] { --tint: #9ccaf6; --wash: #1d364b }
+.cloud-grid [data-drive=quark] { --tint: #b8b7fc; --wash: #2c2844 }
+.cloud-grid [data-drive=baidu] { --tint: #8bd8dc; --wash: #153d45 }
+.cloud-browser .cloud-grid [data-kind=drive] {
+  padding: 1.8em; min-height: 10em; border-radius: 1.35em;
+  background: radial-gradient(ellipse 90% 170% at left top,var(--wash),transparent), #191c20;
+}
+.cloud-item[data-kind=drive] .cloud-symbol { width: 3.7em; height: 3.7em; background: #ffffff0d; color: var(--tint); border-radius: 50% }
+.cloud-item[data-kind=drive] .cloud-symbol svg { width: 2em; height: 2em }
+.cloud-item[data-kind=drive] strong { font-size: 1.25em }
+.cloud-browser .cloud-grid .cloud-item:hover { border-color: #ffffff45; background-color: #22262b }
+.cloud-browser .cloud-grid .cloud-item:hover > svg { color: var(--gold) }
+.cloud-status { min-height: 40vh; display: flex; align-items: center; justify-content: center;
+  flex-direction: column; text-align: center; color: #bbc2c8; gap: 1em }
+.cloud-browser .cloud-status > svg { width: 2.8em; height: 2.8em; stroke-width: 1.4; color: var(--quiet) }
+.cloud-browser .cloud-status[role=status] :is(button,a) {
+  display: inline-flex; align-items: center; gap: .55em; border-radius: 99px;
+  padding: .62em 1.35em; background: #f3d39315; color: var(--gold);
+}
+.cloud-status :is(button,a) svg { width: 1.1em; height: 1.1em }
+.cloud-player > div { display: flex; align-items: center; gap: 1em; justify-content: space-between }
+.cloud-player h1 { margin: 0; overflow-wrap: anywhere }
+.cloud-player p { font-size: 14px; color: var(--quiet); margin: 5px 0 16px }
+.cloud-player video { display: block; width: 100%; max-height: 71vh; aspect-ratio: 16/9; background: black; border-radius: 10px }
+.cloud-player [role=alert] { flex-wrap: wrap; margin-top: 14px; color: #f3b5a3; font-size: 14px }
+@media (max-width: 1050px) {
+  .cloud-grid:not([data-drives=true]) { grid-template-columns: repeat(2, minmax(0,1fr)) }
+  .cloud-browser .cloud-grid [data-kind=drive] { padding: 1.2em; gap: .7em; min-height: 7.6em }
+  .cloud-item[data-kind=drive] strong { font-size: 1.05em }
+}
+@media (max-width: 820px) {
+  .cloud-grid[data-drives=true] { grid-template-columns: 1fr; gap: .9em }
+}
+@media (max-width: 640px) {
+  .cloud-browser .cloud-heading { margin-bottom: 1.4em; gap: .8em }
+  .cloud-browser .cloud-heading p { font-size: .85em }
+  .cloud-browser .cloud-grid { grid-template-columns: 1fr; gap: .75em }
+  .cloud-browser .cloud-grid .cloud-item { padding: .94em; gap: .85em; border-radius: .9em }
+  .cloud-browser .cloud-grid [data-kind=drive] { min-height: 6.6em }
+  .cloud-item[data-kind=drive] strong { font-size: 1.15em }
+  .cloud-caption small { font-size: .8em }
+  .cloud-player h1 { font-size: 18px }
+}

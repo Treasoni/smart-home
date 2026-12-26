@@ -57,11 +57,11 @@ export function useReceiver() {
     pending.current = 0
   }
 
-  function load({ title, label, url }: Title, position: number) {
+  function load({ title, label, url }: Title, position: number, localCloud = false) {
     release.current()
     report({ ...idle, title, label, phase: 'loading' })
     const el = video.current!
-    if (!destination('library', url)?.playable && !destination('online', url)?.playable) {
+    if (!localCloud && !destination('library', url)?.playable && !destination('online', url)?.playable) {
       report({ phase: 'error' })
       return
     }
@@ -96,6 +96,12 @@ export function useReceiver() {
       dispose()
       release.current = () => {}
     }
+  }
+
+  // A cloud file is selected on this screen. Never accept cloud URLs from a remote load command.
+  function loadCloud(title: string, label: string, id: string) {
+    if (!/^[A-Za-z0-9_-]+$/.test(id)) return
+    load({ title: title.slice(0, 500), label, url: '/api/cinema/cloud/play/' + id }, 0, true)
   }
 
   function apply(action: Action) {
@@ -194,6 +200,6 @@ export function useReceiver() {
     return () => { active = false; clearTimeout(timer) }
   }, [session])
 
-  return { video, screen, apply, dialog, pair, paired, notice, code: session?.code, left, disconnect,
+  return { video, screen, apply, loadCloud, dialog, pair, paired, notice, code: session?.code, left, disconnect,
     dismiss: () => paired ? setDialog(false) : disconnect() }
 }

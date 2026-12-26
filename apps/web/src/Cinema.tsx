@@ -10,11 +10,17 @@ import { type Feed, type Film, loadTrending, offlinePreview, readWatchlist } fro
 import { CastButton, CastProvider } from './Cast'
 import { Art, useLibrary, useTitleSearch } from './shelf'
 import { Playback } from './Playback'
+import { CloudBrowser } from './Cloud'
 import '@radix-ui/themes/styles.css'
 import './cinema.css'
 
-const sections = { all: '发现', movie: '电影', tv: '剧集', library: '片库', saved: '想看' }
+const sections = { all: '发现', movie: '电影', tv: '剧集', library: '片库', cloud: '网盘', saved: '想看' }
 type Section = keyof typeof sections
+
+function entrySection(): Section {
+  const key = new URLSearchParams(location.search).get('section')
+  return key === 'cloud' || key === 'library' ? key : 'all'
+}
 
 function Score({ rating }: Pick<Film, 'rating'>) {
   return rating ? <span className="score"><Star size={13} fill="currentColor" />{rating.toFixed(1)}</span> : null
@@ -134,13 +140,13 @@ function LibraryActions({ library, searching, clear }: {
   </> : <>片库里暂无可播放的影片</>
 }
 
-function Browse({ feed, retry, hasSetup }: { feed: Feed; retry: () => void; hasSetup: boolean }) {
+function Browse({ feed, retry, hasSetup, section, setSection }: {
+  feed: Feed; retry: () => void; hasSetup: boolean; section: Section; setSection: (section: Section) => void
+}) {
   const demo = feed.source !== 'tmdb'
   const storageKey = demo ? 'cinema.demo.saved.v1' : 'cinema.tmdb.saved.v1'
   const [saved, setSaved] = useState(() => readWatchlist(storageKey))
   const [storageError, setStorageError] = useState(false)
-  const [section, setSection] = useState<Section>(() =>
-    new URLSearchParams(location.search).get('section') === 'library' ? 'library' : 'all')
   const [query, setQuery] = useState('')
   const [genre, setGenre] = useState('all')
   useEffect(() => {
@@ -155,9 +161,22 @@ function Browse({ feed, retry, hasSetup }: { feed: Feed; retry: () => void; hasS
   }, [storageKey, section, genre])
   const term = query.trim().toLowerCase()
   const inLibrary = section === 'library'
+  const inCloud = section === 'cloud'
+  useEffect(() => {
+    function syncSection() {
+      const next = entrySection()
+      if ((inCloud || next === 'cloud') && section !== next) {
+        setSection(next)
+        setQuery('')
+        setGenre('all')
+      }
+    }
+    window.addEventListener('popstate', syncSection)
+    return () => window.removeEventListener('popstate', syncSection)
+  }, [section, inCloud, setSection])
   const library = useLibrary(inLibrary, query)
-  const searching = !inLibrary && !demo && section !== 'saved' && !!term
-  const matches = useTitleSearch(searching ? query.trim() : '', section)
+  const searching = !inLibrary && !inCloud && !demo && section !== 'saved' && !!term
+  const matches = useTitleSearch(searching ? query.trim() : '', inCloud ? 'all' : section)
   const waiting = searching && matches === undefined
   const featured = feed.items.filter(item => item.backdrop).slice(0, 3)
   const showHero = section === 'all' && !term && genre === 'all' && featured.length > 0
@@ -171,6 +190,12 @@ function Browse({ feed, retry, hasSetup }: { feed: Feed; retry: () => void; hasS
   })
 
   function navigate(next: Section) {
+    if (next !== section && (inCloud || next === 'cloud' || entrySection() === 'library')) {
+      const url = new URL(location.href)
+      if (next === 'cloud' || next === 'library') url.searchParams.set('section', next)
+      else url.searchParams.delete('section')
+      history.replaceState(null, '', url)
+    }
     setSection(next)
     setQuery('')
     setGenre('all')
@@ -203,7 +228,8 @@ function Browse({ feed, retry, hasSetup }: { feed: Feed; retry: () => void; hasS
               onClick={() => navigate(key)}>{sections[key]}</button>)}
         </nav>
         <TextField.Root className="film-search" type="search" radius="full" size="3" variant="soft"
-          aria-label="搜索片名" placeholder={inLibrary ? '在片库中搜索' : section === 'saved' ? '在想看中搜索' : '搜索片名'}
+          aria-label={inCloud ? '搜索当前目录' : '搜索片名'}
+          placeholder={inCloud ? '搜索当前目录' : inLibrary ? '在片库中搜索' : section === 'saved' ? '在想看中搜索' : '搜索片名'}
           maxLength={120} value={query} onChange={e => { setQuery(e.target.value); setGenre('all') }} onKeyDown={e => {
             if (e.key === 'Escape') navigate(section)
           }}>
@@ -217,6 +243,9 @@ function Browse({ feed, retry, hasSetup }: { feed: Feed; retry: () => void; hasS
           <a className="home" href="/" aria-label="返回中控"><House size={18} /><span>中控</span></a>}
       </div>
     </header>
+    {inCloud ? <main>
+      <CloudBrowser canManage={hasSetup} query={query} clear={() => setQuery('')} />
+    </main> : <>
     <main>
       {showHero && <Spotlight films={featured} actionsFor={actionsFor} />}
       <section className="wrap shelf" aria-labelledby="shelf-title">
@@ -289,15 +318,19 @@ function Browse({ feed, retry, hasSetup }: { feed: Feed; retry: () => void; hasS
         </Dialog.Content>
       </Dialog.Root>
     </footer>
+    </>}
   </>
 }
 
 function Cinema() {
+  const [section, setSection] = useState<Section>(entrySection)
+  const cloud = section === 'cloud'
   const [hasSetup, setHasSetup] = useState(false)
   useEffect(() => checkSetup(setHasSetup), [])
   const [feed, setFeed] = useState<Feed | null>(null)
   const [revision, setRevision] = useState(0)
   useEffect(() => {
+    if (cloud || feed) return
     const controller = new AbortController()
     const timeout = window.setTimeout(() => controller.abort(), 8500)
     let active = true
@@ -307,10 +340,11 @@ function Cinema() {
       if (active) setFeed(offlinePreview)
     }).finally(() => clearTimeout(timeout))
     return () => { active = false; controller.abort(); clearTimeout(timeout) }
-  }, [revision])
+  }, [revision, cloud, feed])
   return <Theme accentColor="amber" grayColor="sand" radius="large" appearance="dark" className="cinema">
     <CastProvider>
-      {feed ? <Browse feed={feed} hasSetup={hasSetup} key={feed.source} retry={() => { setFeed(null); setRevision(r => r + 1) }} /> :
+      {feed || cloud ? <Browse feed={feed ?? offlinePreview} hasSetup={hasSetup} key={feed?.source}
+        section={section} setSection={setSection} retry={() => { setFeed(null); setRevision(r => r + 1) }} /> :
         <div className="loading" role="status"><Spinner />正在载入影视墙</div>}
     </CastProvider>
   </Theme>

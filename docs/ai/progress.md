@@ -22,6 +22,8 @@ T-MEDIA-07P · 完成[新手配置实施计划](tasks.md#t-media-07p-家庭影�
 
 T-MEDIA-07 · 在影视工作树完成独立安装模板、离线制包与网页设置首期。支持一次性认领、管理员登录、加密配置、检测和停用、家庭入口、Jellyfin 初始化与已有片库接入。内置 OpenList 授权页复用管理会话。旧部署和原环境变量路径保留。
 
+T-MEDIA-08 · 网盘直放首期。支持 115、百度自有应用的扫码授权和三家已授权的 OpenList 或 WebDAV。管理员逐层选择、检查并确认共享一个观看目录，家人直接播放网盘原文件。旧转存目录保持原权限。
+
 ## 正在进行
 
 暂无。
@@ -58,7 +60,13 @@ T-MEDIA-07 于 2026-12-26 在 P5 交接。首次浏览器验证遇到其他工�
 
 使用 `sh deploy/package.sh linux/arm64 workspace/cinema-linux-arm64` 制包，核对文件校验和和 ZIP 完整性。用隔离环境实际执行 `sh install.sh`，通过 HTTPS 核对证书、首次配对、内置 Jellyfin 建库、Chrome 播放合成影片、Range 206、家庭页面隔离和重建后重新登录。更新为最终包后复测通过。已验证随附 OpenList 首次设置页、临时本地存储的 WebDAV 测试与保存、退出后管理入口拒绝访问。已停止临时服务并清理测试卷与临时密码。
 
+T-MEDIA-08 于 2026-12-26 进入 P5。运行 `CINEMA_TEST_PORT=28531 python3.12 -B .ai/agent.py verify --run development T-MEDIA-08`，671 项 API 测试、前端构建、46 项浏览器测试和 Compose 冒烟检查通过。构建仍提示 hls 分包体积。默认命令路径缺少 Docker，切换至隔离 Docker 环境后 `apps/api/.venv/bin/python -B deploy/check.py` 4 项通过。`git diff --check` 通过。
+
+另用 `sh deploy/package.sh --build` 和 `docker compose up -d --wait --pull never` 检查 Linux ARM64 隔离部署。OpenList 4.2.10 使用本地合成视频和只读账号，验证三家入口映射、HEAD 和 Range 206。Chrome 通过 HTTPS 登录和选择中文目录，确认家庭入口看不到同级目录，手机电脑共用页面与电视页均能播放。重建 API 和网页容器后复测通过。另用 `sh deploy/package.sh linux/arm64` 加独立输出目录制包，SHA256SUMS 和 ZIP 完整性校验通过。已清理隔离测试服务、卷与临时账号。未将测试包提交到 Git。
+
 ## 当前问题
+
+T-MEDIA-08 三家真实网盘、应用申请、真实设备扫码与续期、家庭网络速度、实体电视和 NAS 尚未验证。夸克直接扫码另记 T-MEDIA-08Q。播放按浏览器支持的原编码进行，未新增转码或跨设备投送。
 
 没有阻塞。容器验收使用临时 Linux ARM64 环境，未覆盖 x86 主机、真实手机或生产部署。重新运行验收前需准备 Docker Compose、Chrome 和本地开发依赖。
 
@@ -69,6 +77,8 @@ T-MEDIA-03、T-MEDIA-04 未接入真实网盘账号。自动挂载仅对配置�
 T-MEDIA-07 实体 NAS、amd64、真实手机和新手试用尚未验证。自动转存仍依赖已授权会话，网页只做格式检查。首次设置需能读取安装目录内的证书指纹和配对码。未接入真实第三方账号。
 
 ## 下一步
+
+T-MEDIA-08 优先用自有应用和专用测试目录逐盘检查扫码、过期、重授权与大文件跳播。T-MEDIA-08Q 核实夸克可用的授权途径。回退时在设置中逐盘停止共享，保留原数据卷，按需在 OpenList 和网盘端撤销授权。
 
 下一阶段先设计本地登录和用户权限，再接入 Home Assistant 验证一盏灯。回退应用时保留数据库卷，使用兼容版本恢复服务。
 

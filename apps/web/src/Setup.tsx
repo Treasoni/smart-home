@@ -2,24 +2,17 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import { AlertDialog, Button, Spinner, Theme } from '@radix-ui/themes'
 import {
-  Aperture, ArrowLeft, ArrowRight, Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck,
-  Cloud, CloudDownload, ExternalLink, Eye, EyeOff, FolderOpen, HardDrive, KeyRound, Library,
+  Aperture, ArrowLeft, ArrowRight, Check, ChevronDown, ChevronRight, CircleCheck,
+  Cloud, CloudDownload, ExternalLink, FolderOpen, HardDrive, KeyRound, Library,
   LockKeyhole, LogOut, MonitorPlay, Popcorn, Power, RefreshCw, ShieldCheck, Tv, type LucideIcon,
 } from 'lucide-react'
 import '@radix-ui/themes/styles.css'
+import { admin, Alert, Input, RequestError, type Field, type Notice, type Settings, type Values } from './setup-client'
+import { SetupCloud } from './SetupCloud'
 import './setup.css'
 
 type Session = { enabled: boolean; claimed: boolean; authenticated: boolean; bundled: boolean }
-type Values = Record<string, string>
-type Settings = {
-  revision: number; values: Values; secrets: string[]; bundled: boolean
-  lan_port?: string; openlist_port?: string; inherited?: string[]
-}
 type Service = 'builtin' | 'jellyfin' | 'tmdb' | 'tvbox' | 'pansou' | 'webdav' | 'lan' | 'pan115' | 'quark' | 'baidu'
-type Field = {
-  key: string; label: string; hint?: string; example?: string; secret?: boolean; optional?: boolean
-  min?: number; max?: number
-}
 type Guide = {
   name: string; icon: LucideIcon; description: string; help: string; fields: Field[]
   instructions?: string[]; formatOnly?: boolean
@@ -123,59 +116,6 @@ const guides: Record<Service, Guide> = {
   baidu: drive('BAIDU', '百度网盘', '填写以 / 开头的完整路径，例如 /家庭影院。'),
 }
 
-class RequestError extends Error {
-  constructor(readonly status: number, message: string) { super(message) }
-}
-
-async function admin<T>(path: string, body?: object): Promise<T> {
-  const controller = new AbortController()
-  const timer = window.setTimeout(() => controller.abort(), 75000)
-  try {
-    const response = await fetch('/api/admin/' + path, {
-      signal: controller.signal, credentials: 'same-origin', redirect: 'error', cache: 'no-store',
-      ...(body ? { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Smart-Home': '1' },
-        body: JSON.stringify(body) } : {}),
-    })
-    const data = await response.json()
-    if (!response.ok) {
-      throw new RequestError(response.status, typeof data?.detail === 'string' ? data.detail : '请求未完成，请稍后重试。')
-    }
-    return data
-  } catch (error) {
-    if (error instanceof RequestError) throw error
-    throw new RequestError(0, '暂时无法确认结果，请检查网络后刷新设置。')
-  } finally { clearTimeout(timer) }
-}
-
-function Input({ field, saved = false, value, change }: {
-  field: Field; saved?: boolean; value: string; change: (next: string) => void
-}) {
-  const [visible, setVisible] = useState(false)
-  const hint = field.key + '-hint'
-  return <div className="input-group">
-    <label htmlFor={field.key}>{field.label}
-      {saved ? <small>已设置，留空保留</small> : field.optional && <small>可选</small>}
-    </label>
-    <div className="input-shell">
-      <input id={field.key} aria-label={field.label} aria-describedby={field.hint ? hint : undefined}
-        placeholder={saved ? '如需更新，请输入新值' : field.example} value={value}
-        type={field.secret && !visible ? 'password' : 'text'} autoCapitalize="none" spellCheck={false}
-        autoComplete={field.key === 'admin-password' ? 'current-password' : 'off'}
-        required={!saved && !field.optional} minLength={field.min} maxLength={field.max}
-        onChange={e => change(e.target.value)} />
-      {field.secret && <button type="button" onClick={() => setVisible(!visible)}
-        aria-label={(visible ? '隐藏' : '显示') + field.label}>
-        {visible ? <EyeOff size={18} /> : <Eye size={18} />}
-      </button>}
-    </div>
-    {field.hint && <p id={hint}>{field.hint}</p>}
-  </div>
-}
-
-function Alert({ message }: { message: string }) {
-  return <div className="setup-alert" role="alert"><CircleAlert size={17} />{message}</div>
-}
-
 function SignIn({ claim, bundled, done }: { claim: boolean; bundled: boolean; done: () => void }) {
   const [code, setCode] = useState('')
   const [password, setPassword] = useState('')
@@ -244,8 +184,6 @@ function FamilyAddress({ settings }: { settings: Settings }) {
   </div>
 }
 
-type Notice = { success: boolean; message: string }
-
 function LibraryCheck({ builtin }: { builtin: boolean }) {
   const [message, setMessage] = useState('正在检查片库中的影片…')
   const [retry, setRetry] = useState(false)
@@ -294,7 +232,7 @@ function LibraryCheck({ builtin }: { builtin: boolean }) {
 }
 
 function Overview({ settings, notice, edit }: {
-  settings: Settings; notice?: Notice; edit: (service: Service) => void
+  settings: Settings; notice?: Notice; edit: (service: Service | 'cloud') => void
 }) {
   const connected = configured(settings, 'jellyfin')
   const builtin = settings.bundled && settings.values.JELLYFIN_URL === builtinUrl
@@ -345,6 +283,14 @@ function Overview({ settings, notice, edit }: {
       <section>
         <h2>家人与网盘</h2>
         {row('lan')}<FamilyAddress settings={settings} />
+        <button className="service-row" onClick={() => edit('cloud')} aria-label="网盘直放">
+          <Cloud size={21} />
+          <span><strong>网盘直放</strong><small>连接 115、夸克或百度，挑选已有影片</small></span>
+          <span>{Object.keys(settings.cloud ?? {}).length} / 3</span><ChevronRight size={16} />
+        </button>
+        {!!Object.keys(settings.cloud ?? {}).length && <a className="cloud-watch" href="/cinema?section=cloud">
+          打开网盘看影片 <ArrowRight size={15} />
+        </a>}
         {row('webdav')}
         <details>
           <summary className="service-row">
@@ -498,13 +444,13 @@ function Editor({ service, settings, back, edit, reload }: {
 function Setup() {
   const [session, setSession] = useState<Session>()
   const [settings, setSettings] = useState<Settings>()
-  const [selected, setSelected] = useState<Service>()
+  const [selected, setSelected] = useState<Service | 'cloud'>()
   const [notice, setNotice] = useState<Notice>()
   const [revision, setRevision] = useState(0)
   const [error, setError] = useState('')
   const [leaving, setLeaving] = useState(false)
 
-  function edit(service?: Service) {
+  function edit(service?: Service | 'cloud') {
     setSelected(service)
     setNotice(undefined)
     window.scrollTo(0, 0)
@@ -566,6 +512,7 @@ function Setup() {
       </main> : !secureEntry ? <main className="setup-status">
         <ShieldCheck size={32} /><h1>请使用安全管理入口</h1><p>从其他设备管理影院时，请打开安装时提供的 HTTPS 地址。</p>
       </main> : !settings ? <SignIn claim={!session.claimed} bundled={session.bundled} done={() => reload()} /> :
+      selected === 'cloud' ? <SetupCloud settings={settings} back={() => edit()} reload={reload} /> :
       selected ? <Editor key={selected} service={selected} settings={settings} back={() => edit()} edit={edit} reload={reload} /> :
       <Overview settings={settings} notice={notice} edit={edit} />}
   </Theme>

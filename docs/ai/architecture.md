@@ -6,6 +6,8 @@ smart-home 使用 Monorepo、模块化单体后端和 Docker Compose。Web 使�
 
 ## 目录与模块
 
+- `SetupCloud.tsx` 负责网盘连接和选目录。`setup_cloud.py` 把授权草稿绑定管理会话、网盘和配置版本。`cloud_oauth.py` 本地生成设备授权二维码，`setup_openlist.py` 仅管理固定内网地址的随附 OpenList。网盘授权由 OpenList 保管，影院加密保存独立观看配置。已有 WebDAV 账号与转存目录可分开配置。
+- `Cloud.tsx` 供电脑、手机和电视共用。`cloud.py` 只开放显式共享的目录，按层返回子目录和视频的临时标识。文件按需从 WebDAV 取流，支持 HEAD 和单段 Range。停止共享或变更目录按盘撤销标识，后续请求不能继续使用，已开始传输的响应可完成。
 - `apps/web` 包含页面、房间表单和同源 HTTP 客户端。开发使用 Vite 代理，容器使用 Nginx。根 Compose 的中控只绑定本机。可选 `cinema-lan` 服务复用前端镜像，另设影院专用端口，由 `lan.py` 验证 Nginx 内部认证请求。未设置有效密码则拒绝访问。
 - `Setup.tsx` 负责配对、登录、逐项检查、应用和停用。`setup.py` 校验管理会话、同源请求和配置版本。`setup_store.py` 保存管理员口令验证值及加密后的服务配置。会话在单个 API 进程内，重启后需登录。加密密钥与数据库分开保管。
 - `settings.py` 为请求及其后台任务提供配置快照。网页未接管的字段沿用环境变量，停用写入显式空值。`setup_checks.py` 只检测草稿，应用时重新检查。更新片库、挂载和转存客户端前检查活动任务。`setup_jellyfin.py` 仅对随附 Jellyfin 执行初始化和本地建库。

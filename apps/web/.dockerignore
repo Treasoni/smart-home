@@ -19,6 +19,11 @@ src/**
 !src/main.tsx
 !src/entry.ts
 !src/Setup.tsx
+!src/setup-client.tsx
+!src/SetupCloud.tsx
+!src/setup-cloud.css
+!src/Cloud.tsx
+!src/cloud.css
 !src/setup.css
 !src/Cinema.tsx
 !src/shelf.tsx

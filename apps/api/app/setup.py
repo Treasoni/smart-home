@@ -106,6 +106,7 @@ class Claim(Login):
 async def _identify(body: Login, request: Request, response: Response):
     store = request.app.state.setup
     token = await store.identify(body.password, body.code if isinstance(body, Claim) else None)
+    request.app.state.cloud_drafts.discard(request.cookies.get(COOKIE, ""))
     store.sessions.pop(request.cookies.get(COOKIE, ""), None)
     response.set_cookie(COOKIE, token, httponly=True, secure=_https(request),
                         samesite="strict", max_age=SESSION_SECONDS)
@@ -124,6 +125,7 @@ async def login(body: Login, request: Request, response: Response):
 
 @router.post("/logout")
 async def logout(request: Request, response: Response):
+    request.app.state.cloud_drafts.discard(request.cookies.get(COOKIE, ""))
     request.app.state.setup.sessions.pop(request.cookies.get(COOKIE, ""), None)
     response.delete_cookie(COOKIE, secure=_https(request), httponly=True, samesite="strict")
     return await session(request)
@@ -131,7 +133,13 @@ async def logout(request: Request, response: Response):
 
 @router.get("/settings")
 async def settings(request: Request):
-    return request.app.state.setup.public()
+    store = request.app.state.setup
+    shared = {}
+    for drive in ("115", "quark", "baidu"):
+        key = "CLOUD_" + drive.upper()
+        if store.values.get(key + "_PATH"):
+            shared[drive] = store.values.get(key + "_LABEL") or store.values[key + "_PATH"]
+    return {**store.public(), "cloud": shared}
 
 
 class Edit(BaseModel):

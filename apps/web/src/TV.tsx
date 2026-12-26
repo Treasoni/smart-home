@@ -8,12 +8,13 @@ import {
 import { type Feed, type Film, loadTrending, offlinePreview } from './catalog'
 import { Art, useLibrary, useTitleSearch } from './shelf'
 import { Sources } from './Playback'
+import { CloudBrowser, type CloudControl } from './Cloud'
 import { useReceiver } from './receiver'
 import '@radix-ui/themes/styles.css'
 import './cinema.css'
 import './tv.css'
 
-const tabs = { all: '发现', movie: '电影', tv: '剧集', library: '家庭片库' }
+const tabs = { all: '发现', movie: '电影', tv: '剧集', library: '家庭片库', cloud: '网盘' }
 type Tab = keyof typeof tabs
 type Receiver = ReturnType<typeof useReceiver>
 
@@ -170,7 +171,7 @@ function Synopsis({ film }: { film: Film }) {
 }
 
 function Television() {
-  const [tab, setTab] = useState<Tab>('all')
+  const [tab, setTab] = useState<Tab>(() => new URLSearchParams(location.search).get('section') === 'cloud' ? 'cloud' : 'all')
   const [feed, setFeed] = useState<Feed>()
   const [search, setSearch] = useState(false)
   const [term, setTerm] = useState('')
@@ -179,10 +180,12 @@ function Television() {
   const remote = useReceiver()
   const watching = remote.screen.phase !== 'idle'
   const local = tab === 'library'
+  const cloud = tab === 'cloud'
+  const folders = useRef<CloudControl>(null)
   const library = useLibrary(local, term.trim())
   const demo = feed?.source !== 'tmdb'
-  const online = !local && !demo && !!term.trim()
-  const matches = useTitleSearch(online ? term.trim() : '', tab)
+  const online = !local && !cloud && !demo && !!term.trim()
+  const matches = useTitleSearch(online ? term.trim() : '', cloud ? 'all' : tab)
   const waiting = local ? library.status === 'loading' : !feed || (online && matches === undefined)
   const films = local ? library.items : waiting ? [] : matches ?? feed?.items.filter(f =>
     (tab === 'all' || tab === f.kind) &&
@@ -194,11 +197,14 @@ function Television() {
   const detail = useRef<HTMLElement>(null)
 
   useEffect(() => {
+    if (cloud || feed) return
+    let active = true
     const ctrl = new AbortController()
     const timer = window.setTimeout(() => ctrl.abort(), 8500)
-    loadTrending(ctrl.signal).then(setFeed).catch(() => setFeed(offlinePreview)).finally(() => clearTimeout(timer))
-    return () => { clearTimeout(timer); ctrl.abort() }
-  }, [])
+    loadTrending(ctrl.signal).catch(() => offlinePreview)
+      .then(result => { if (active) setFeed(result) }).finally(() => clearTimeout(timer))
+    return () => { active = false; clearTimeout(timer); ctrl.abort() }
+  }, [cloud, feed])
   const browseFocus = useRef<HTMLElement | null>(null)
   const detailFocus = useRef<HTMLElement | null>(null)
   const overlay = watching ? 'player' : remote.dialog ? 'pair' : film ? 'detail' : ''
@@ -209,6 +215,7 @@ function Television() {
     else if (overlay === 'detail') {
       focus(detailFocus.current?.isConnected ? detailFocus.current : detail.current?.querySelector('button'))
     } else if (browseFocus.current?.isConnected) focus(browseFocus.current)
+    else if (cloud) folders.current?.focus()
     else if (initial.current) focus(initial.current)
   }, [overlay])
   useLayoutEffect(() => {
@@ -242,7 +249,8 @@ function Television() {
     else if (search) {
       navigate(tab)
       focus(document.querySelector('.tv-search-button'))
-    } else if (tab !== 'all') {
+    } else if (folders.current?.back()) return true
+    else if (tab !== 'all') {
       navigate('all')
       focus(document.querySelector('.tv-header nav button'))
     } else return false
@@ -301,12 +309,17 @@ function Television() {
         </button>
         <Fullscreen />
       </header>
-      {search && <form onSubmit={e => { e.preventDefault(); focus(initial.current) }} className="tv-search">
-        <Search /><input type="search" ref={input} aria-label="搜索片名" maxLength={120}
-          placeholder={local ? '搜索家庭片库' : '搜索片名'}
+      {search && <form onSubmit={e => {
+        e.preventDefault()
+        if (cloud) folders.current?.focus()
+        else focus(initial.current)
+      }} className="tv-search">
+        <Search /><input type="search" ref={input} aria-label={cloud ? '搜索当前目录' : '搜索片名'} maxLength={120}
+          placeholder={cloud ? '搜索当前目录' : local ? '搜索家庭片库' : '搜索片名'}
           value={term} onChange={e => { setTerm(e.target.value); setHighlight('') }} />
       </form>}
-      {active ? <>
+      {cloud ? <CloudBrowser ref={folders} query={term} clear={() => navigate('cloud')} onPlay={remote.loadCloud} />
+        : active ? <>
         <section className="tv-hero">
           <div className="tv-kicker">{local ? 'JELLYFIN' : demo ? '示例片目' : 'TMDB　/　本周精选'}</div>
           <Synopsis film={active} />
@@ -333,7 +346,7 @@ function Television() {
           : local && library.status === 'error' ? '家庭片库暂时不可用' : '没有找到影片'}</h2>
         {local && library.status === 'unconfigured' && <p>配置 Jellyfin 服务地址和 API 密钥后，即可在电视上直接浏览。</p>}
       </section>}
-      {(matches === null || (!local && feed?.source === 'unavailable')) && <p role="status">TMDB 暂时不可用，当前仅展示已载入的片目。</p>}
+      {!cloud && (matches === null || (!local && feed?.source === 'unavailable')) && <p role="status">TMDB 暂时不可用，当前仅展示已载入的片目。</p>}
       {local && !waiting && <div className="tv-more">
         {library.next !== null && <button className="tv-pill" onClick={library.more}>加载更多</button>}
         <button className="tv-pill" onClick={library.retry}><RefreshCw />刷新片库</button>

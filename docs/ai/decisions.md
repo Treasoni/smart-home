@@ -2,6 +2,8 @@
 
 ## 已采纳
 
+2026-12-26 · T-MEDIA-08 把网盘账号授权、家庭目录共享和分享转存分开。随附 OpenList 为 115、百度接收自有应用授权并保存令牌，影院仅留选定目录的读取连接。夸克沿用已有授权。[QuarkTV 的中转配置](https://github.com/OpenListTeam/OpenList/blob/v4.2.10/drivers/quark_uc_tv/meta.go#L43) 与[换取令牌逻辑](https://github.com/OpenListTeam/OpenList/blob/v4.2.10/drivers/quark_uc_tv/util.go#L141-L182) 涉及外部明文 HTTP 接口，向导不发起此授权。
+
 2026-12-26 · T-MEDIA-07 为新装提供独立 Compose 项目，沿用原有本机部署。首次配对凭据只写入安装者目录，管理和 OpenList 使用同主机不同 HTTPS 端口，家庭入口不允许访问管理或转存接口。不挂载 Docker 套接字。页面保存的服务配置按版本加密写入 SQLite，停用时覆盖旧环境变量。随附片库的初始化只允许固定内部地址，外部片库连接检查只读。
 
 2026-12-26 · T-MEDIA-07P 确定家庭影院的交付顺序。优先提供 NAS 和通用 Docker 一键部署，后续补齐 Windows 和 macOS 图形安装入口。所有平台共用网页向导。安装完成后的影院配置和维护都应在网页中完成，第三方授权由本人确认后回到原步骤。本项为规划决策，尚未实施。

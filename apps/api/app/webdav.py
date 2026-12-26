@@ -1,4 +1,4 @@
-"""Read only the selected transfer's files from a configured WebDAV mount."""
+"""Read-only access within each drive's configured WebDAV directory."""
 import asyncio
 import hashlib
 import re
@@ -19,6 +19,14 @@ MAX_DIRECTORIES = 64
 MAX_DEPTH = 6
 PROPFIND = b'<propfind xmlns="DAV:"><prop><resourcetype/></prop></propfind>'
 DAV = "{DAV:}"
+
+
+class AccessDenied(ValueError):
+    """The selected account or path is no longer authorized."""
+
+
+class InvalidRange(ValueError):
+    """Only one byte range may be read at a time."""
 
 
 def _parts(path: str, *, absolute: bool) -> tuple[str, ...]:
@@ -114,20 +122,35 @@ def _listing(body: bytearray, origin: httpx2.URL, parent: tuple[str, ...]) -> di
     return entries
 
 
+def _connection() -> tuple[httpx2.URL, tuple[str, ...], str, str]:
+    user = setting("CINEMA_DAV_USER")
+    password = setting("CINEMA_DAV_PASSWORD")
+    if not user.strip() or ":" in user or not password.strip() or not (user + password).isprintable():
+        raise ValueError("Invalid WebDAV credentials")
+    origin, prefix = _reference(setting("CINEMA_DAV_URL"))
+    if origin is None:
+        raise ValueError("Missing WebDAV origin")
+    return origin, prefix, user, password
+
+
+def configured(drive: Drive) -> bool:
+    """Check settings without creating a client or contacting the drive."""
+    try:
+        _connection()
+        _parts(setting(PATHS[drive]), absolute=True)
+        return True
+    except ValueError:
+        return False
+
+
 class WebDAV:
     def __init__(self, *, transport: httpx2.AsyncBaseTransport | None = None):
         self.paths: dict[Drive, str] = {}
         self._ids: dict[Drive, str] = {}
         self._client: httpx2.AsyncClient | None = None
-        user = setting("CINEMA_DAV_USER")
-        password = setting("CINEMA_DAV_PASSWORD")
-        if not user.strip() or ":" in user or not password.strip() or not (user + password).isprintable():
-            return
         try:
-            origin, self._prefix = _reference(setting("CINEMA_DAV_URL"))
+            origin, self._prefix, user, password = _connection()
         except ValueError:
-            return
-        if origin is None:
             return
         self._origin = origin
         for drive, key in PATHS.items():
@@ -169,6 +192,8 @@ class WebDAV:
         async with self._client.stream(
             "PROPFIND", self._url(parts, directory=True), headers=headers, content=PROPFIND,
         ) as response:
+            if response.status_code in (401, 403):
+                raise AccessDenied("WebDAV access denied")
             if response.status_code == 404:
                 raise FileNotFoundError("Missing WebDAV directory")
             if response.status_code != 207 or response.headers.get("Content-Encoding", "identity") != "identity":
@@ -180,12 +205,17 @@ class WebDAV:
                 body.extend(chunk)
         return _listing(body, self._origin, parts)
 
-    async def top_names(self, drive: Drive) -> set[str]:
+    async def entries(self, drive: Drive, folder: str = "") -> dict[str, bool]:
+        """Exactly one level below a relative folder, with True for directories."""
+        parts = self._base(drive) + (_parts(folder, absolute=False) if folder else ())
         async with asyncio.timeout(12):
-            entries = await self._list(self._base(drive))
+            entries = await self._list(parts)
         if len(entries) > MAX_ITEMS:
             raise ValueError("WebDAV item limit exceeded")
-        return set(entries)
+        return entries
+
+    async def top_names(self, drive: Drive) -> set[str]:
+        return set(await self.entries(drive))
 
     async def discover(self, drive: Drive, roots: tuple[str, ...]) -> list[str]:
         base = self._base(drive)
@@ -224,7 +254,7 @@ class WebDAV:
         headers = {}
         if byte_range is not None:
             if not re.fullmatch(r"bytes=(?:[0-9]{1,20}-[0-9]{0,20}|-[0-9]{1,20})", byte_range):
-                raise ValueError("Invalid WebDAV byte range")
+                raise InvalidRange("Invalid WebDAV byte range")
             headers["Range"] = byte_range
         assert self._client is not None
         request = self._client.build_request(
