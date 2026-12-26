@@ -1,0 +1,177 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { ArrowRight, CircleAlert, Eye, EyeOff, RotateCw, ShieldCheck } from 'lucide-react'
+import { accounts, type Session, type User } from './accounts'
+import { applyTheme, Brand } from './Design'
+import { ApiError } from './http'
+
+export function Username() {
+  return <label className="field">用户名
+    <input name="username" required maxLength={32} autoComplete="username" placeholder="请输入用户名"
+      autoCapitalize="none" spellCheck={false} />
+  </label>
+}
+
+export function Password({ label, name, current = false }: { label: string; name: string; current?: boolean }) {
+  const [visible, setVisible] = useState(false)
+  return <div className="field">
+    <label htmlFor={name}>{label}</label>
+    <div className="password-input">
+      <input type={visible ? 'text' : 'password'} required name={name} id={name}
+        minLength={current ? 1 : 10} maxLength={128} placeholder={current ? '请输入密码' : '至少 10 个字符'}
+        autoComplete={current ? 'current-password' : 'new-password'} />
+      <button className="icon-button" type="button" onClick={() => setVisible(!visible)}
+        aria-label={(visible ? '隐藏' : '显示') + label} aria-pressed={visible}>
+        {visible ? <EyeOff /> : <Eye />}
+      </button>
+    </div>
+  </div>
+}
+
+export function Alert({ message }: { message: string }) {
+  return message && <p className="error-text" role="alert"><CircleAlert size={16} />{message}</p>
+}
+
+function Login({ setup, message, onLogin, refresh }: {
+  setup: boolean; message: string; onLogin: (user: User) => void; refresh: () => void
+}) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  async function submit(data: FormData) {
+    if (busy) return
+    const username = String(data.get('username')).trim()
+    const password = String(data.get('password'))
+    if (!username) return setError('请输入用户名')
+    if (setup && password !== data.get('confirm')) return setError('两次输入的密码不一致')
+    setBusy(true)
+    setError('')
+    try {
+      onLogin(await accounts.signIn(setup, username, password))
+    } catch (err) {
+      setBusy(false)
+      if (setup && err instanceof ApiError && err.status === 409) return refresh()
+      setError(err instanceof ApiError ? err.message : '无法登录，请稍后重试')
+    }
+  }
+
+  return <form className="login-form" onSubmit={event => {
+    event.preventDefault()
+    void submit(new FormData(event.currentTarget))
+  }}>
+    <h1>{setup ? '创建管理员' : '欢迎回家'}</h1>
+    <p className="subtitle">{setup ? '首次使用，先为这个家设置一个本地账号。' : message || '使用本地账号登录家庭中控。'}</p>
+    <fieldset className="credentials" disabled={busy}>
+      <Username />
+      <Password label="密码" name="password" current={!setup} />
+      {setup && <Password name="confirm" label="确认密码" />}
+    </fieldset>
+    <Alert message={error} />
+    <button type="submit" className="primary" disabled={busy}>
+      {busy ? '正在验证…' : setup ? '创建并进入' : '登录'}<ArrowRight />
+    </button>
+    <p className="local-note"><ShieldCheck size={16} />账号和房间数据保存在本机</p>
+  </form>
+}
+
+export function Auth({ children }: {
+  children: (user: User, signOut: (message?: string) => void) => ReactNode
+}) {
+  const [session, setSession] = useState<Session>()
+  const [message, setMessage] = useState('')
+  const [offline, setOffline] = useState(false)
+  const [locked, setLocked] = useState(document.hidden)
+  const generation = useRef(0)
+  const channel = useRef<BroadcastChannel | null>(null)
+
+  async function refresh(checkExpired = false) {
+    if (document.hidden) return
+    const id = ++generation.current
+    setOffline(false)
+    try {
+      const state = await accounts.session()
+      if (id !== generation.current) return
+      if (checkExpired && !state.user) setMessage('登录已失效，请重新登录。')
+      setSession(state)
+      setLocked(false)
+    } catch {
+      if (id !== generation.current) return
+      setOffline(true)
+      if (checkExpired) setSession(undefined)
+    }
+  }
+
+  function signOut(reason = '') {
+    ++generation.current
+    setSession({ setup_required: false, user: null })
+    setMessage(reason)
+    channel.current?.postMessage('changed')
+  }
+
+  useEffect(() => {
+    try {
+      applyTheme(localStorage.getItem('theme') === 'dark')
+    } catch { /* Theme storage is optional. */ }
+    void refresh()
+    // A 401 may belong to an older request from before a change of account.
+    const expired = () => void refresh(true)
+    const resume = () => void refresh()
+    // Keep unsaved forms while hidden, but never reveal them until the session is rechecked.
+    const suspend = () => {
+      ++generation.current
+      setLocked(true)
+    }
+    const visibility = () => {
+      if (document.hidden) suspend()
+      else resume()
+    }
+    const sync = () => {
+      setSession(undefined)
+      void refresh()
+    }
+    if ('BroadcastChannel' in window) {
+      channel.current = new BroadcastChannel('smart-home-session')
+      channel.current.onmessage = sync
+    }
+    document.addEventListener('visibilitychange', visibility)
+    window.addEventListener('pagehide', suspend)
+    window.addEventListener('session-expired', expired)
+    window.addEventListener('pageshow', resume)
+    window.addEventListener('focus', resume)
+    return () => {
+      channel.current?.close()
+      document.removeEventListener('visibilitychange', visibility)
+      window.removeEventListener('pagehide', suspend)
+      window.removeEventListener('session-expired', expired)
+      window.removeEventListener('pageshow', resume)
+      window.removeEventListener('focus', resume)
+    }
+  }, [])
+
+  const title = session?.user ? '房间管理' : session?.setup_required ? '创建管理员' : '本地登录'
+  useEffect(() => { document.title = title + ' · Smart Home' }, [title])
+
+  if (session?.user && !(locked && offline)) return <div hidden={locked} inert={locked}>
+    {children(session.user, signOut)}
+  </div>
+  return <main className="welcome">
+    <section className="welcome-panel">
+      <div className="welcome-art">
+        <Brand />
+        <img className="welcome-room" src="/interior.webp" fetchPriority="high" alt="" />
+      </div>
+      <div className="welcome-body">
+        {session && !session.user ? <Login key={title} setup={session.setup_required} message={message} refresh={refresh} onLogin={user => {
+          ++generation.current
+          setMessage('')
+          setSession({ user, setup_required: false })
+          setLocked(document.hidden)
+          channel.current?.postMessage('changed')
+        }} /> : offline ? <div>
+          <h2 role="alert">无法连接本地服务</h2>
+          <p className="subtitle">请检查中控是否正在运行。</p>
+          <button className="secondary" onClick={() => void refresh()}><RotateCw />重新连接</button>
+        </div> : <p role="status">正在连接本地服务…</p>}
+      </div>
+    </section>
+  </main>
+}

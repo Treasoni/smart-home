@@ -1,3 +1,4 @@
+import asyncio
 import os
 import sqlite3
 from contextlib import asynccontextmanager
@@ -7,19 +8,36 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from . import rooms
+from . import auth, devices, ha, ha_events, permissions, rooms, users
 from .database import connect, initialize
+from .security import local_requests
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     app.state.db_path = Path(os.getenv("SMART_HOME_DB", "data/smart-home.sqlite3"))
     initialize(app.state.db_path)
-    yield
+    app.state.active_lights = set()
+    tasks = [
+        asyncio.create_task(ha.refresh_loop(app.state.db_path)),
+        asyncio.create_task(ha_events.listen(app.state.db_path)),
+    ]
+    try:
+        yield
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
-app = FastAPI(title="Smart Home", lifespan=lifespan)
+app = FastAPI(title="Smart Home", lifespan=lifespan, docs_url=None, redoc_url=None)
+app.middleware("http")(local_requests)
+app.include_router(auth.router)
+app.include_router(users.router)
+app.include_router(permissions.router)
 app.include_router(rooms.router)
+app.include_router(ha.router)
+app.include_router(devices.router)
 
 
 @app.get("/api/health")
@@ -36,6 +54,23 @@ async def invalid_input(request: Request, error: RequestValidationError):
         "name": "房间名称需要 1 至 40 个字符",
         "kind": "请选择有效的房间类型",
         "area": "面积须大于 0 且不超过 9999 平方米，最多保留一位小数",
+        "username": "用户名需要 1 至 32 个字符",
+        "password": "密码需要 10 至 128 个字符",
+        "new_password": "新密码需要 10 至 128 个字符",
+        "current_password": "请填写当前密码",
+        "role": "请选择有效的角色",
+        "enabled": "请选择有效的启用状态",
+        "changes": "请至少选择一个房间，每个房间只能提交一次",
+        "room_id": "请指定有效的房间",
+        "previous": "请提供原有的房间权限",
+        "access": "请选择有效的房间权限",
+        "url": "请填写 Home Assistant 地址",
+        "token": "请填写有效的 Home Assistant 长期访问令牌",
+        "entity_id": "请选择合法的灯光实体",
+        "state": "请选择开启或关闭",
+        "target_id": "请选择要绑定的设备或实体",
+        "previous_id": "请重新加载绑定信息",
+        "config_version": "请重新加载连接信息",
     }.get(field, "请检查请求内容")
     return JSONResponse({"detail": detail}, status_code=422)
 

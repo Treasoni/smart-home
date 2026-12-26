@@ -1,6 +1,8 @@
+import { RoomDevices } from './RoomDevices'
+import { ApiError } from './http'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Check, CircleAlert, Pencil, Trash2, X } from 'lucide-react'
-import { allKinds, api, ApiError, kinds, type Kind, type Room } from './rooms'
+import { accessLabels, allKinds, api, kinds, type Kind, type Room } from './rooms'
 
 export function KindIcon({ kind }: { kind: Kind }) {
   const Icon = kinds[kind].icon
@@ -30,7 +32,9 @@ export function Modal({ title, close, children, busy }: {
 
 export type RoomSelection = { room: Room } | { preset?: Kind }
 
-export function RoomDialog({ selection, close, onSuccess, onError }: {
+export function RoomDialog({ selection, close, onSuccess, onError, canEdit, manage }: {
+  canEdit: boolean
+  manage: () => void
   selection: RoomSelection
   close: () => void
   onSuccess: (message: string) => void
@@ -95,19 +99,22 @@ export function RoomDialog({ selection, close, onSuccess, onError }: {
 
   return <Modal title={title} close={close} busy={busy}>
     {mode === 'detail' && room ? <>
-      <div className="room-title"><KindIcon kind={kind} /><strong>{room.name}</strong></div>
+      <div className="room-title"><KindIcon kind={room.kind} /><strong>{room.name}</strong></div>
       <dl>
-        <div><dt>房间类型</dt><dd>{kinds[kind].label}</dd></div>
+        {!canEdit && room.access && <div><dt>我的权限</dt><dd className="access-tag">{accessLabels[room.access]}</dd></div>}
+        <div><dt>房间类型</dt><dd>{kinds[room.kind].label}</dd></div>
         <div><dt>面积</dt><dd>{room.area === null ? '未填写' : room.area + ' m²'}</dd></div>
         <div><dt>房间编号</dt><dd className="identifier">{room.id}</dd></div>
       </dl>
-      <div className="actions">
+      <RoomDevices key={room.id + ':' + room.access} roomId={room.id} control={canEdit || room.access === 'control'}
+        manage={canEdit ? manage : undefined} />
+      {canEdit && <div className="actions">
         <button className="delete-link" onClick={() => setMode('delete')}><Trash2 />删除房间</button>
         <button className="primary" onClick={() => setMode('form')}><Pencil />编辑房间</button>
-      </div>
+      </div>}
     </> : <form onSubmit={e => { e.preventDefault(); void submit() }}>
       {mode === 'delete'
-        ? <p className="delete-prompt">确定删除「{room?.name}」吗？删除后无法恢复。</p>
+        ? <p className="delete-prompt">确定删除「{room?.name}」吗？删除后将解除房间内的设备绑定并清除成员授权，Home Assistant 中的设备会保留。</p>
         : <>
           <label className="field">房间名称
             <input ref={input} placeholder="例如：主卧" value={name} maxLength={40}
@@ -146,13 +153,36 @@ export function RoomDialog({ selection, close, onSuccess, onError }: {
   </Modal>
 }
 
-export function Help({ close }: { close: () => void }) {
+export function Help({ close, canEdit, devices }: { close: () => void; canEdit: boolean; devices: boolean }) {
+  if (canEdit && devices) return <Modal title="设备中心帮助" close={close}>
+    <div className="guide">
+      <h3>在哪里生成令牌？</h3>
+      <p>打开 Home Assistant 的个人资料，在“安全”中创建长期访问令牌。建议使用独立账号。请勿把令牌发给他人。</p>
+      <h3>为什么连接失败？</h3>
+      <p>地址应能从中控后端访问。若使用 Docker，127.0.0.1 指向容器自身，.local 域名也可能无法解析。可填写 Home Assistant 的局域网 IP。检查端口、证书和令牌后再试。</p>
+      <h3>设备和实体有什么区别？</h3>
+      <p>一个设备可能提供多个实体，例如温度和湿度。部分实体不属于任何设备，也会出现在“实体”列表中。无归属且已在 HA 注册的实体可以单独绑定。</p>
+      <h3>如何分配设备？</h3>
+      <p>点击“绑定房间”并选择房间。设备的实体共用所在房间的权限，移动后立即使用新房间的授权。点击房间名称即可查看状态和开关灯。</p>
+      <h3>如何移除连接？</h3>
+      <p>进入“连接设置”并断开连接，再到 Home Assistant 中撤销不再使用的令牌。</p>
+    </div>
+  </Modal>
   return <Modal title="房间管理帮助" close={close}>
     <div className="guide">
-      <h3>如何添加房间？</h3>
-      <p>选择“添加房间”，输入名称并选择类型。面积可以稍后填写，已填写的面积会计入首页汇总。</p>
-      <h3>如何修改或删除？</h3>
-      <p>点开房间查看详情，再选择编辑或删除。修改名称和类型会保留原来的房间编号。</p>
+      {canEdit ? <>
+        <h3>如何添加房间？</h3>
+        <p>选择“添加房间”，输入名称并选择类型。面积可以稍后填写，已填写的面积会计入首页汇总。</p>
+        <h3>如何设置成员的房间权限？</h3>
+        <p>点头像进入“成员管理”，选择成员旁的“房间权限”。新成员和新房间默认无权限。保存后，成员无需重新登录。</p>
+        <h3>如何修改或删除？</h3>
+        <p>点开房间查看详情，再选择编辑或删除。修改名称和类型会保留原来的房间编号。</p>
+      </> : <>
+        <h3>如何查看房间？</h3>
+        <p>首页只显示管理员授权的房间。点开房间可查看你的权限。允许控制仅用于设备，添加、编辑和删除房间仍由管理员负责。</p>
+      </>}
+      <h3>如何控制灯光？</h3>
+      <p>打开房间详情查看设备。管理员和获准控制该房间的成员可以开关单盏灯。其他实体、组灯和离线设备仅显示状态。</p>
       <h3>数据保存在哪里？</h3>
       <p>房间保存在当前中控的本地数据库。切换浏览器仍可看到同一份数据。连接中断时请先恢复服务，再检查保存结果。</p>
     </div>

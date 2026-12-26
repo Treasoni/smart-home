@@ -1,52 +1,114 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { Provider as TooltipProvider } from '@radix-ui/react-tooltip'
+import { applyTheme, Brand, Hint, RoomView } from './Design'
 import { createRoot } from 'react-dom/client'
 import {
-  Check, ChevronRight, CircleHelp, DoorOpen, LayoutGrid, List, Moon,
+  CalendarDays, Check, ChevronRight, CircleHelp, Cpu, DoorOpen, House, Moon,
   Plus, RotateCw, Scan, Search, Sun, WifiOff, X,
 } from 'lucide-react'
-import { api, ApiError, allKinds, kinds, type Kind, type Room } from './rooms'
+import { api, allKinds, kinds, type Kind, type Room } from './rooms'
 import { Help, KindIcon, RoomDialog, type RoomSelection } from './Dialogs'
+import { ApiError } from './http'
+import { Auth } from './Auth'
+import { DeviceCenter } from './DeviceCenter'
+import { AccountDialog } from './AccountDialog'
+import { type User } from './accounts'
+import './theme.css'
 import './styles.css'
+import './accounts.css'
+import './permissions.css'
+import './device-center.css'
 
-function App() {
+function Home({ user, signOut }: { user: User; signOut: (message?: string) => void }) {
+  const canEdit = user.role === 'admin'
+  const [devices, setDevices] = useState(false)
+  useEffect(() => {
+    document.title = (devices ? '设备中心' : '房间管理') + ' · Smart Home'
+  }, [devices])
   const [rooms, setRooms] = useState<Room[]>([])
   const [status, setStatus] = useState<'pending' | 'online' | 'offline'>('pending')
-  const [dialog, setDialog] = useState<RoomSelection | 'help' | null>(null)
-  const [dark, setDark] = useState(() => localStorage.getItem('theme') === 'dark')
+  const [dialog, display] = useState<RoomSelection | 'help' | 'account' | null>(null)
+  const detailRequest = useRef(0)
+  const pendingRoom = useRef<string | null>(null)
+  function setDialog(next: typeof dialog) {
+    pendingRoom.current = null
+    ++detailRequest.current
+    display(next)
+  }
+  const [dark, setDark] = useState(() => document.documentElement.dataset.theme === 'dark')
   const [list, setList] = useState(false)
   const [query, setQuery] = useState('')
   const [notice, setNotice] = useState('')
   const requestNumber = useRef(0)
 
+  // Keep the member dialog in the same authorized snapshot as the list and totals.
+  const publish = useCallback((data: Room[]) => {
+    setRooms(data)
+    if (canEdit) return
+    const opening = pendingRoom.current
+    pendingRoom.current = null
+    if (!data.length) setQuery('')
+    display(previous => {
+      const current = previous && typeof previous !== 'string' && 'room' in previous ? previous.room.id : null
+      const id = opening ?? current
+      if (!id) return previous
+      const room = data.find(item => item.id === id)
+      return room ? { room } : null
+    })
+  }, [canEdit])
+
   const refresh = useCallback(async () => {
+    if (document.hidden) return
     const number = ++requestNumber.current
     try {
       const data = await api.list()
-      if (number !== requestNumber.current) return
-      setRooms(data)
+      if (number !== requestNumber.current || document.hidden) return
+      const visible = canEdit ? data : data.filter(room => room.access === 'view' || room.access === 'control')
+      publish(visible)
       setStatus('online')
     } catch {
-      if (number === requestNumber.current) setStatus('offline')
+      if (number !== requestNumber.current || document.hidden) return
+      if (!canEdit) publish([])
+      setStatus('offline')
     }
-  }, [])
+  }, [canEdit, publish])
 
   useEffect(() => {
-    void refresh()
-    const timer = window.setInterval(() => {
-      if (!document.hidden) void refresh()
-    }, 20000)
+    let timer: number
+    let running = true
+    async function poll() {
+      if (!document.hidden) await refresh()
+      if (running) timer = window.setTimeout(poll, canEdit ? 20000 : 2000)
+    }
+    function suspend() {
+      ++requestNumber.current
+      if (canEdit) return
+      ++detailRequest.current
+      publish([])
+      setStatus('pending')
+    }
+    function visibility() {
+      if (document.hidden) suspend()
+      else void refresh()
+    }
+    void poll()
+    document.addEventListener('visibilitychange', visibility)
+    window.addEventListener('pagehide', suspend)
     window.addEventListener('focus', refresh)
     window.addEventListener('online', refresh)
     return () => {
-      window.clearInterval(timer)
+      running = false
+      window.clearTimeout(timer)
+      document.removeEventListener('visibilitychange', visibility)
+      window.removeEventListener('pagehide', suspend)
       window.removeEventListener('focus', refresh)
       window.removeEventListener('online', refresh)
     }
-  }, [refresh])
+  }, [refresh, canEdit, publish])
 
   useEffect(() => {
-    document.documentElement.dataset.theme = dark ? 'dark' : 'light'
-    localStorage.setItem('theme', dark ? 'dark' : 'light')
+    applyTheme(dark)
+    try { localStorage.setItem('theme', dark ? 'dark' : 'light') } catch { /* Use the in-memory theme. */ }
   }, [dark])
 
   useEffect(() => {
@@ -64,10 +126,17 @@ function App() {
   }
 
   async function openDetails(id: string) {
+    if (!canEdit) {
+      // A newer poll may finish first. Let the newest authorized snapshot fulfill this click.
+      pendingRoom.current = id
+      return refresh()
+    }
+    const number = ++detailRequest.current
     try {
       const room = await api.get(id)
-      setDialog({ room })
+      if (number === detailRequest.current) setDialog({ room })
     } catch (error) {
+      if (number !== detailRequest.current) return
       handleError(error)
       setNotice('无法打开房间，请刷新后重试')
     }
@@ -80,83 +149,111 @@ function App() {
   const visible = rooms.filter(room =>
     room.name.toLowerCase().includes(term) || kinds[room.kind].label.includes(term))
   const create = (preset?: Kind) => setDialog({ preset })
+  const today = new Date()
   const themeLabel = dark ? '切换到浅色模式' : '切换到深色模式'
 
   return <>
     <header>
       <div className="container topbar">
-        <div className="brand"><img width="36" height="36" src="/favicon.svg" alt="" />Smart Home</div>
+        <Brand />
+        {canEdit && <nav className="home-nav" aria-label="家庭管理">
+          <button aria-current={!devices ? 'page' : undefined} onClick={() => setDevices(false)}><House />房间</button>
+          <button aria-current={devices ? 'page' : undefined} onClick={() => {
+            setDialog(null)
+            setDevices(true)
+          }}><Cpu />设备中心</button>
+        </nav>}
         <div className="tools">
           <span className={'status ' + status} role="status"><i />
             {online ? '本地服务在线' : status === 'offline' ? '连接中断' : '正在连接'}
           </span>
           <span className="divider" />
-          <button className="icon-button" aria-label={themeLabel} title={themeLabel} onClick={() => setDark(!dark)}>
-            {dark ? <Sun /> : <Moon />}
-          </button>
-          <button className="icon-button" aria-label="使用帮助" title="使用帮助" onClick={() => setDialog('help')}>
-            <CircleHelp />
+          <Hint label={themeLabel}>
+            <button className="icon-button" aria-label={themeLabel} onClick={() => setDark(!dark)}>
+              {dark ? <Sun /> : <Moon />}
+            </button>
+          </Hint>
+          <Hint label="使用帮助">
+            <button className="icon-button" aria-label="使用帮助" onClick={() => setDialog('help')}>
+              <CircleHelp />
+            </button>
+          </Hint>
+          <button className="account-button" aria-label="我的账号" title={user.username}
+            onClick={() => setDialog('account')}>
+            <span className="avatar">{Array.from(user.username)[0]}</span>
+            <span>{user.username}</span>
           </button>
         </div>
       </div>
     </header>
-    <main className="container">
+    {canEdit && devices ? <DeviceCenter onOpenRoom={id => void openDetails(id)} /> : <main className="container">
       <section className="hero" aria-labelledby="home-title">
         <div className="summary">
+          <div className="today">
+            <CalendarDays size={16} />
+            {today.toLocaleDateString('zh-CN', { month: 'long', day: 'numeric' })}
+            {' · '}{today.toLocaleDateString('zh-CN', { weekday: 'long' })}
+          </div>
           <h1 id="home-title">我的家</h1>
           <div className="metrics">
             <span><DoorOpen />{online ? rooms.length : '—'} 个房间</span>
             <span><Scan />{online ? Number(total.toFixed(1)) : '—'} m²</span>
           </div>
-          <button className="primary add" disabled={!online} onClick={() => create()}>
+          {canEdit && <button className="primary add" disabled={!online} onClick={() => create()}>
             <Plus />添加房间
-          </button>
+          </button>}
         </div>
-        <img className="illustration" width="990" height="660" src="/living-room.webp" alt="" />
+        <img className="interior" src="/interior.webp" alt="" fetchPriority="high" />
       </section>
       {status === 'offline' && <div className="offline" role="alert">
         <WifiOff size={22} /><div>无法连接本地服务<small>请检查服务是否运行，重新连接以获取最新数据。</small></div>
         <button className="secondary" onClick={() => void refresh()}><RotateCw />重试</button>
       </div>}
-      {online && (empty ? <section className="rooms">
+      {online && empty && !canEdit && <section className="member-empty">
+        <DoorOpen size={30} /><h2>暂无可访问的房间</h2>
+        <p>请联系管理员为你分配房间权限。</p>
+      </section>}
+      {online && (!empty || canEdit) && (empty ? <section className="rooms">
         <div className="section-title"><h2>快速添加</h2></div>
         <div className="presets">{allKinds.map(key =>
           <button key={key} className="tile" onClick={() => create(key)}>
-            <KindIcon kind={key} />{kinds[key].label}<Plus className="trailing" size={19} />
+            <img className="space-photo" src={'/spaces/' + key + '.webp'} alt="" />
+            <span className="tile-caption">
+              <KindIcon kind={key} />{kinds[key].label}<Plus className="trailing" size={20} />
+            </span>
           </button>
         )}</div>
       </section> : <section className="rooms">
         <div className="section-title">
-          <h2>全部房间</h2>
+          <h2>{canEdit ? '全部房间' : '我的房间'}</h2>
           <div className="toolbar">
             <div className="search">
               <Search size={17} />
               <input aria-label="搜索房间" placeholder="搜索房间" value={query} onChange={e => setQuery(e.target.value)} />
               {query && <button className="icon-button" aria-label="清空搜索" onClick={() => setQuery('')}><X /></button>}
             </div>
-            <div className="view-toggle">
-              <button className="icon-button" aria-pressed={!list} aria-label="网格视图" onClick={() => setList(false)}>
-                <LayoutGrid />
-              </button>
-              <button className="icon-button" aria-pressed={list} aria-label="列表视图" onClick={() => setList(true)}>
-                <List />
-              </button>
-            </div>
+            <RoomView list={list} setList={setList} />
           </div>
         </div>
         {visible.length === 0 ? <div className="no-results">未找到匹配的房间</div> :
           <div className={'cards' + (list ? ' list' : '')}>{visible.map(room =>
             <button key={room.id} className="tile room" onClick={() => void openDetails(room.id)}>
-              <KindIcon kind={room.kind} />
-              <span className="room-name">{room.name}</span>
-              <span className="meta">{kinds[room.kind].label} · {room.area == null ? '面积未填' : room.area + ' m²'}</span>
-              <ChevronRight className="trailing" size={18} />
+              <img className="space-photo" src={'/spaces/' + room.kind + '.webp'} alt="" loading="lazy" />
+              <span className="tile-caption">
+                <KindIcon kind={room.kind} />
+                <span className="room-name">{room.name}</span>
+                <span className="meta">{kinds[room.kind].label} · {room.area == null ? '面积未填' : room.area + ' m²'}</span>
+                <ChevronRight className="trailing" size={18} />
+              </span>
             </button>
           )}</div>}
       </section>)}
-    </main>
-    {dialog === 'help' ? <Help close={() => setDialog(null)} /> : dialog &&
-      <RoomDialog selection={dialog} close={() => setDialog(null)} onError={handleError}
+    </main>}
+    {dialog === 'account' ? <AccountDialog user={user} signOut={signOut} close={() => setDialog(null)} /> :
+      dialog === 'help' ? <Help devices={devices} canEdit={canEdit} close={() => setDialog(null)} /> : dialog &&
+      <RoomDialog key={'room' in dialog ? dialog.room.id : 'create'} canEdit={canEdit}
+        selection={dialog} close={() => setDialog(null)} onError={handleError}
+        manage={() => { setDialog(null); setDevices(true) }}
         onSuccess={message => {
           setDialog(null)
           setQuery('')
@@ -167,4 +264,8 @@ function App() {
   </>
 }
 
-createRoot(document.getElementById('root')!).render(<App />)
+createRoot(document.getElementById('root')!).render(
+  <TooltipProvider delayDuration={450}>
+    <Auth>{(user, signOut) => <Home key={user.id + ':' + user.role} user={user} signOut={signOut} />}</Auth>
+  </TooltipProvider>,
+)

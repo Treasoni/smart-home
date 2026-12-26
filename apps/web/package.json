@@ -9,6 +9,9 @@
     "test:e2e": "playwright test"
   },
   "dependencies": {
+    "@radix-ui/colors": "3.0.0",
+    "@radix-ui/react-toggle-group": "1.2.7",
+    "@radix-ui/react-tooltip": "1.5.2",
     "lucide-react": "1.96.0",
     "react": "19.3.1",
     "react-dom": "19.3.1"

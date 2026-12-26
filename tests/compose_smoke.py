@@ -1,18 +1,48 @@
 """用独立的 Compose 项目验证 Web、API 和 SQLite。"""
 
 import argparse
-from contextlib import closing
-from http.client import HTTPConnection
 import json
 import os
 from pathlib import Path
+import secrets
 import subprocess
 import time
+from urllib.error import HTTPError
+from urllib.request import HTTPCookieProcessor, ProxyHandler, Request, build_opener
 from uuid import uuid4
 
 
 ROOT = Path(__file__).resolve().parents[1]
 ROOMS = "/api/rooms"
+SESSION = "/api/auth/session"
+BINDINGS = "/api/bindings"
+HA = "/api/ha"
+HA_URL = "http://127.0.0.1:18733"
+
+# Keep the fixture on the disposable API container's loopback. Recreating
+# that container stops it while the database and key survive in the volume.
+START_HA = """
+import json, os, subprocess, sys, time
+from urllib.request import ProxyHandler, build_opener
+
+config = json.load(sys.stdin)
+server = subprocess.Popen(
+    [sys.executable, "-c", config["script"]],
+    env={**os.environ, "SMART_HOME_E2E_HA_TOKEN": config["token"]},
+    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    start_new_session=True,
+)
+client = build_opener(ProxyHandler({}))
+deadline = time.monotonic() + 10
+while server.poll() is None and time.monotonic() < deadline:
+    try:
+        with client.open(config["url"] + "/health", timeout=1) as response:
+            if response.status == 200:
+                sys.exit(0)
+    except OSError:
+        time.sleep(0.1)
+sys.exit("HA fixture failed to start")
+"""
 
 
 def check(condition, message):
@@ -21,17 +51,26 @@ def check(condition, message):
 
 
 def web_client(address):
-    host, port = address.rsplit(":", 1)
+    host, _ = address.rsplit(":", 1)
     check(host == "127.0.0.1", "Web 必须只监听本机")
+    client = build_opener(ProxyHandler({}), HTTPCookieProcessor())
 
     def request(method, path, body=None, status=200):
-        data = json.dumps(body) if body is not None else None
-        headers = {"Content-Type": "application/json"} if data else {}
-        with closing(HTTPConnection(host, int(port), timeout=5)) as conn:
-            conn.request(method, path, data, headers)
-            response = conn.getresponse()
+        data = json.dumps(body).encode() if body is not None else None
+        headers = {"X-Smart-Home": "1", "Origin": f"http://{address}"} if method != "GET" else {}
+        if data:
+            headers["Content-Type"] = "application/json"
+        req = Request(f"http://{address}{path}", data, headers, method=method)
+        try:
+            response = client.open(req, timeout=5)
+        except HTTPError as exc:
+            response = exc
+        with response:
             payload = response.read()
             check(response.status == status, f"{method} {path} 预期 {status}，实际 {response.status}")
+            if path.endswith(".webp"):
+                check(payload[:4] == b"RIFF" and payload[8:12] == b"WEBP", f"空间配图缺失 {path}")
+                return
             if path == "/":
                 return payload.decode()
             return json.loads(payload) if payload else None
@@ -51,28 +90,54 @@ def web_client(address):
     return request
 
 
+def credentials():
+    return {"username": f"test{secrets.token_hex(5)}", "password": secrets.token_urlsafe(24)}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--no-build", action="store_true", help="使用已构建的镜像")
     args = parser.parse_args()
     project = f"smart-home-test-{uuid4().hex}"
 
-    def compose(*command, capture=False):
+    def compose(*command, capture=False, stdin=None):
         result = subprocess.run(
             ["docker", "compose", "-f", "compose.yaml", "-p", project, *command],
             cwd=ROOT, env={**os.environ, "SMART_HOME_PORT": "0"},
-            stdout=subprocess.PIPE if capture else None, text=True, check=True,
+            input=stdin, stdout=subprocess.PIPE if capture else None, text=True, check=True,
         )
         if capture:
             return result.stdout.strip()
 
     def start(option):
         compose("up", "-d", "--wait", "--wait-timeout", "90", option)
-        # Recreating the Web container may change its random host port.
-        return web_client(compose("port", "web", "8080", capture=True))
+        # Re-check the random port and give each user an independent cookie jar.
+        address = compose("port", "web", "8080", capture=True)
+        return web_client(address), web_client(address)
+
+    def start_ha(connection):
+        script = Path(__file__).with_name("ha_fixture.py").read_text(encoding="utf-8")
+        compose("exec", "-T", "api", "python", "-c", START_HA,
+                stdin=json.dumps({**connection, "script": script}))
+
+    def lamp_calls():
+        # Read the fixture's call log directly without exposing its port on the host.
+        script = (
+            "from urllib.request import ProxyHandler, build_opener; "
+            f"print(build_opener(ProxyHandler({{}})).open('{HA_URL}/calls', timeout=3).read().decode())"
+        )
+        return json.loads(compose("exec", "-T", "api", "python", "-c", script, capture=True))
 
     try:
-        request = start("--no-build" if args.no_build else "--build")
+        request, as_member = start("--no-build" if args.no_build else "--build")
+        check(request("GET", SESSION) == {"setup_required": True, "user": None}, "应先设置管理员")
+        request("GET", ROOMS, status=401)
+        request("GET", HA, status=401)
+        owner, reader = credentials(), credentials()
+        admin = request("POST", "/api/auth/setup", owner, 201)
+        check(admin["role"] == "admin" and admin["enabled"], "首个账户应为可用的管理员")
+        check(request("GET", SESSION) == {"setup_required": False, "user": admin}, "管理员会话异常")
+        member = request("POST", "/api/users", {**reader, "role": "member"}, 201)
         check(request("GET", ROOMS) == [], "测试数据库应为空")
         room = {"name": "客厅", "kind": "living", "area": 24.5}
         created = request("POST", ROOMS, room, 201)
@@ -83,13 +148,157 @@ def main():
         expected = {**edited, "id": created["id"]}
         check(request("PUT", detail, edited) == expected, "重命名失败或房间标识改变")
         study = request("POST", ROOMS, {"name": "书房", "kind": "study"}, 201)
-        request("DELETE", f"{ROOMS}/{study['id']}", status=204)
+        study_detail = f"{ROOMS}/{study['id']}"
+
+        check(as_member("POST", "/api/auth/login", reader) == member, "成员登录失败")
+        check(as_member("GET", SESSION)["user"]["role"] == "member", "成员角色异常")
+        check(as_member("GET", ROOMS) == [], "默认不应看到未授权房间")
+        missing = as_member("GET", f"{ROOMS}/{uuid4()}", status=404)
+        check(as_member("GET", detail, status=404) == missing, "未授权房间应与不存在的房间返回相同错误")
+
+        permissions = f"/api/users/{member['id']}/room-permissions"
+        room_id = created["id"]
+        grant = {"room_id": room_id, "name": edited["name"], "kind": edited["kind"]}
+        hidden = {"room_id": study["id"], "name": study["name"], "kind": study["kind"], "access": "none"}
+
+        def change(previous, access):
+            return {"changes": [{"room_id": room_id, "previous": previous, "access": access}]}
+
+        def check_member_cannot_manage_rooms():
+            as_member("POST", ROOMS, {"name": "卧室"}, 403)
+            as_member("PUT", detail, room, 403)
+            as_member("DELETE", detail, status=403)
+
+        initial = request("GET", permissions)
+        check(len(initial) == 2 and {**grant, "access": "none"} in initial and hidden in initial,
+              "初始权限清单不正确")
+        as_member("GET", permissions, status=403)
+        as_member("PATCH", permissions, change("none", "control"), 403)
+        updated = request("PATCH", permissions, change("none", "view"))
+        check(len(updated) == 2 and {**grant, "access": "view"} in updated and hidden in updated,
+              "授权应只影响指定房间")
+        visible = {**expected, "access": "view"}
+        check(as_member("GET", ROOMS) == [visible], "原会话应立即看到获授权的房间")
+        check(as_member("GET", detail) == visible, "查看权限下房间详情不一致")
+        check(as_member("GET", study_detail, status=404) == missing, "书房应保持隐藏")
+        check_member_cannot_manage_rooms()
+
+        request("DELETE", study_detail, status=204)
         check(request("GET", ROOMS) == [expected], "删除后房间列表不一致")
-        request = start("--force-recreate")
+        controlled = [{**grant, "access": "control"}]
+        check(request("PATCH", permissions, change("view", "control")) == controlled, "控制权限未保存")
+        check(as_member("GET", detail) == {**expected, "access": "control"}, "控制权限未即时生效")
+        check_member_cannot_manage_rooms()
+
+        connection = {"url": HA_URL, "token": secrets.token_urlsafe(32)}
+        start_ha(connection)
+        request("GET", "/interior.webp")
+        for image in ("living", "bedroom", "kitchen", "dining", "study", "bath", "balcony", "other", "hub"):
+            request("GET", f"/spaces/{image}.webp")
+        initial_ha = request("GET", HA)
+        check(initial_ha["status"] == "unconfigured", "新项目不应预置 HA 连接")
+        probe = request("POST", f"{HA}/test", connection)
+        check(probe["device_count"] == 3 and probe["entity_count"] == 5, "HA 试连清单不完整")
+        check(request("GET", HA) == initial_ha, "试连不应保存配置")
+        saved = request("PUT", HA, connection)
+        check(saved["status"] == "connected" and saved["last_sync"], "HA 首次同步失败")
+        check(any(e["entity_id"] == "light.floor_lamp" for e in saved["entities"]), "缺少灯光实体")
+        check(connection["token"] not in json.dumps(saved), "HA 令牌不应出现在响应中")
+        as_member("GET", HA, status=403)
+        as_member("POST", f"{HA}/sync", status=403)
+        as_member("DELETE", HA, status=403)
+
+        version = saved["config_version"]
+        binding_path = f"{BINDINGS}?config_version={version}"
+        devices = f"{detail}/devices"
+        lamp = "light.floor_lamp"
+        target = {
+            "kind": "device", "target_id": "floor", "room_id": room_id,
+            "config_version": version, "previous_id": None,
+        }
+        check(as_member("GET", devices)["devices"] == [], "未绑定的设备不应对成员可见")
+        as_member("GET", binding_path, status=403)
+        as_member("PUT", BINDINGS, target, status=403)
+        bindings = request("PUT", BINDINGS, target)
+        check(len(bindings) == 1 and bindings[0]["room_id"] == room_id
+              and bindings[0]["target_id"] == "floor", "客厅灯具绑定失败")
+        binding_id = bindings[0]["id"]
+        control = f"{devices}/{binding_id}/control"
+        turn_off = {"entity_id": lamp, "state": "off"}
+        turn_on = {"entity_id": lamp, "state": "on"}
+        as_member("PUT", BINDINGS, {**target, "previous_id": binding_id, "room_id": None}, 403)
+
+        def check_lamp(state, access="control", stale=False):
+            inventory = as_member("GET", devices)
+            check(inventory["access"] == access and inventory["stale"] == stale, "设备权限或缓存状态错误")
+            items = inventory["devices"]
+            check(len(items) == 1 and items[0]["binding_id"] == binding_id, "房间内仅应包含已绑定的灯")
+            entities = items[0]["entities"]
+            check(len(entities) == 1 and entities[0]["entity_id"] == lamp
+                  and entities[0]["state"] == state, "成员看到的灯光状态不正确")
+            check(entities[0]["can_control"] == (access == "control" and not stale), "控制能力与权限不符")
+
+        def switch_off():
+            check_lamp("on")
+            check(as_member("POST", control, turn_off)["confirmed"], "HA 未确认关灯")
+            check_lamp("off")
+            check(lamp_calls() == [{"entity_id": lamp, "service": "turn_off"}], "应只向绑定的灯发一次关灯命令")
+
+        switch_off()
+        before_restart = request("GET", HA)
+        request("POST", "/api/auth/logout", status=204)
+        request("GET", ROOMS, status=401)
+        request, as_member = start("--force-recreate")
+        check(request("GET", SESSION) == {"setup_required": False, "user": None}, "重建后账户状态异常")
+        check(request("POST", "/api/auth/login", owner) == admin, "重建后原管理员无法登录")
         check(request("GET", ROOMS) == [expected], "容器重建后房间数据不一致")
+        check(request("GET", permissions) == controlled, "容器重建后授权不一致")
+        check(as_member("POST", "/api/auth/login", reader) == member, "重建后原成员无法登录")
+        check(as_member("GET", ROOMS) == [{**expected, "access": "control"}], "成员权限未持久化")
+        check(request("GET", binding_path) == bindings, "重建后房间绑定发生变化")
+
+        # Wait for the startup refresh before requesting a manual sync.
+        deadline = time.monotonic() + 15
+        cached = request("GET", HA)
+        while cached["status"] == "connected" and time.monotonic() < deadline:
+            time.sleep(0.2)
+            cached = request("GET", HA)
+        check(cached["status"] == "offline" and cached["error"], "重建后未检测到 HA 离线")
+        for key in ("url", "config_version", "devices", "entities"):
+            check(cached[key] == before_restart[key], f"离线时应保留 HA 的 {key}")
+        # A state event can finish refreshing the same snapshot during shutdown.
+        check(before_restart["last_sync"] <= cached["last_sync"] <= cached["last_attempt"],
+              "离线时应保留最后一次成功同步的时间")
+        check_lamp("off", stale=True)
+        as_member("POST", control, turn_on, 409)
+
+        start_ha(connection)
+        recovered = request("POST", f"{HA}/sync")
+        check(recovered["status"] == "connected" and not recovered["error"]
+              and recovered["last_sync"] > cached["last_sync"], "容器重建后无法使用已保存的 HA 凭据")
+        check(lamp_calls() == [], "恢复时不应重放离线期间的命令")
+        switch_off()
+        request("PATCH", permissions, change("control", "view"))
+        check_lamp("off", access="view")
+        as_member("POST", control, turn_on, 403)
+        revoked = request("PATCH", permissions, change("view", "none"))
+        check(revoked == [{**grant, "access": "none"}], "权限撤销失败")
+        check(as_member("GET", ROOMS) == [], "撤销后原会话仍能列出房间")
+        check(as_member("GET", detail, status=404) == missing, "撤销后房间详情未隐藏")
+        check(request("GET", detail) == expected, "撤销权限不应删除房间")
+
+        check(as_member("GET", devices, status=404) == missing, "撤权后设备清单应隐藏")
+        as_member("POST", control, turn_on, 404)
+        check(lamp_calls() == [{"entity_id": lamp, "service": "turn_off"}], "越权操作不应送达 HA")
+
+        request("DELETE", f"{HA}?config_version={version}", status=204)
+        check(request("GET", f"{BINDINGS}?config_version=0") == [], "断开后仍有绑定")
+        check(request("GET", devices)["devices"] == [], "断开后房间中仍有设备")
+        check(request("GET", HA) == initial_ha, "断开 HA 后仍保留连接或设备")
+        request("POST", f"{HA}/sync", status=409)
     finally:
         compose("down", "--volumes")
-    print("Web、API、房间增删改查及容器重建后的持久化验证通过。")
+    print("Web、API、登录、房间授权与撤销、HA 绑定与灯控、断线恢复和容器重建后的持久化验证通过。")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,101 @@
+import secrets
+import sqlite3
+import time
+from typing import Annotated
+
+from fastapi import APIRouter, HTTPException, Request, Response
+from pydantic import BaseModel, ConfigDict, Field
+
+from .database import connect
+from .security import (
+    COOKIE, Credentials, Password, User, authorized, cookie_digest, create_user,
+    current_user, hash_password, issue_session,
+)
+
+router = APIRouter(prefix="/api/auth", tags=["auth"])
+
+
+class Session(BaseModel):
+    setup_required: bool
+    user: User | None
+
+
+class ChangePassword(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    current_password: Annotated[str, Field(min_length=1, max_length=128)]
+    new_password: Password
+
+
+def needs_setup(db: sqlite3.Connection) -> bool:
+    return db.execute("SELECT 1 FROM users LIMIT 1").fetchone() is None
+
+
+def verify_credentials(
+    db: sqlite3.Connection, username: str, password: str, *, changing_password: bool = False
+) -> User:
+    # The caller holds a write transaction, so concurrent requests share one limit.
+    key = username.casefold()
+    now = int(time.time())
+    db.execute("DELETE FROM login_failures WHERE failed_at <= ?", (now - 60,))
+    total, personal = db.execute(
+        "SELECT COUNT(*), COUNT(*) FILTER (WHERE username_key = ?) FROM login_failures", (key,)
+    ).fetchone()
+    if total >= 30 or personal >= 5:
+        raise HTTPException(429, "尝试次数过多，请一分钟后重试", headers={"Retry-After": "60"})
+
+    row = db.execute("SELECT * FROM users WHERE username_key = ?", (key,)).fetchone()
+    # Spend the same scrypt work on unknown and disabled accounts.
+    stored = row["password_hash"] if row else ""
+    salt = bytes.fromhex(stored.split("$")[1]) if row else None
+    verified = secrets.compare_digest(hash_password(password, salt), stored)
+    if not verified or not row or not row["enabled"]:
+        db.execute("INSERT INTO login_failures VALUES (?, ?)", (key, now))
+        db.commit()  # Keep the failure even when HTTPException unwinds the transaction.
+        if changing_password:
+            raise HTTPException(400, "当前密码不正确")
+        raise HTTPException(401, "用户名或密码不正确")
+
+    db.execute("DELETE FROM login_failures WHERE username_key = ?", (key,))
+    return User(**row)
+
+
+@router.get("/session")
+def session(request: Request) -> Session:
+    with connect(request.app.state.db_path) as db:
+        return Session(setup_required=needs_setup(db), user=current_user(db, request))
+
+
+@router.post("/setup", status_code=201)
+def setup(data: Credentials, request: Request, response: Response) -> User:
+    with connect(request.app.state.db_path) as db:
+        db.execute("BEGIN IMMEDIATE")
+        if not needs_setup(db):
+            raise HTTPException(409, "管理员已创建，请登录")
+        user = create_user(db, data, "admin")
+        issue_session(db, request, response, user.id)
+        return user
+
+
+@router.post("/login")
+def login(data: Credentials, request: Request, response: Response) -> User:
+    with connect(request.app.state.db_path) as db:
+        db.execute("BEGIN IMMEDIATE")
+        user = verify_credentials(db, data.username, data.password)
+        issue_session(db, request, response, user.id)
+        return user
+
+
+@router.post("/logout", status_code=204)
+def logout(request: Request, response: Response) -> None:
+    with authorized(request) as (db, _):
+        db.execute("DELETE FROM sessions WHERE digest = ?", (cookie_digest(request),))
+    response.delete_cookie(COOKIE, path="/api")
+
+
+@router.post("/password", status_code=204)
+def change_password(data: ChangePassword, request: Request, response: Response) -> None:
+    with authorized(request) as (db, user):
+        verify_credentials(db, user.username, data.current_password, changing_password=True)
+        db.execute("UPDATE users SET password_hash = ? WHERE id = ?", (hash_password(data.new_password), user.id))
+        db.execute("DELETE FROM sessions WHERE user_id = ?", (user.id,))
+    response.delete_cookie(COOKIE, path="/api")

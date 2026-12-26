@@ -1,0 +1,68 @@
+.member-row, .permission-link, .permissions-user, .access-row, .access-name,
+.access-options label, .member-empty { display: flex; align-items: center }
+.member-row { gap: 10px; border-bottom: 1px solid var(--stroke) }
+.member-row:last-child, .member-row .member { border-bottom: 0 }
+.member-row .member { min-width: 0; flex: 1; border-radius: 9px }
+.permission-link {
+  border-radius: 9px; min-height: 36px; gap: 5px; padding: 0 11px; color: var(--accent);
+  background: var(--tint); font-size: 13px; font-weight: 550; white-space: nowrap;
+}
+.credentials .account-link + .account-link { margin-top: -18px; border-top: none }
+
+dialog:has(.permissions) { width: min(576px, calc(100% - 26px)) }
+.permissions-user { gap: 10px; font-size: 15px }
+.permissions-user strong, .access-name strong { font-weight: 600; overflow-wrap: anywhere }
+.permissions-user span:last-child { margin-left: auto; white-space: nowrap; font-size: 13px; color: var(--muted) }
+.permission-hint { font-size: 13px; color: var(--muted); line-height: 1.65; margin: 14px 0 18px }
+.permissions .search { width: 100%; margin-bottom: 15px }
+.access-list { max-height: 45vh; max-height: 45dvh; overflow-y: auto; overscroll-behavior: contain }
+.access-row { padding: 15px 0; gap: 16px; border-top: 1px solid var(--stroke); justify-content: space-between }
+.access-name { min-width: 0; gap: 11px; font-size: 15px }
+.access-name .kind-icon { height: 38px; width: 38px; border-radius: 12px }
+.access-name .kind-icon svg { width: 21px }
+.access-options {
+  flex-shrink: 0; display: grid; grid-template-columns: 1fr 1fr 1.18fr;
+  background: var(--bg); padding: 4px; gap: 2px; border-radius: 11px; width: 286px;
+}
+.access-options label {
+  position: relative; gap: 4px; justify-content: center; min-height: 35px;
+  font-size: 13px; border-radius: 8px; color: var(--muted); white-space: nowrap;
+}
+.access-options input {
+  position: absolute; cursor: pointer; inset: 0; margin: 0; width: 100%; height: 100%; opacity: 0;
+}
+.access-options label:has(:checked) {
+  font-weight: 600; color: var(--text); background: var(--surface); box-shadow: 0 1px 5px #512e1719;
+}
+.access-options .access-view:has(:checked) { color: var(--accent); background: var(--tint) }
+.access-options .access-control:has(:checked) { color: white; background: var(--action) }
+.access-options label:has(:focus-visible) { outline: 3px solid var(--focus); outline-offset: 1px }
+.access-options label:has(:disabled) { opacity: .65 }
+.access-options input:disabled { cursor: default }
+.access-options svg { stroke-width: 2.3 }
+.permissions .actions { padding-top: 19px; margin-top: 4px; border-top: 1px solid var(--stroke) }
+.permissions .error-text { margin-bottom: 14px }
+.permission-empty, .member-empty { padding: 38px 0; font-size: 14px; color: var(--muted); text-align: center }
+.permission-empty svg { color: var(--accent); margin-bottom: 10px }
+.member-empty { flex-direction: column; gap: 9px }
+.member-empty h2 { font-size: 18px; color: var(--text) }
+.member-empty svg { margin-bottom: 7px; color: var(--accent) }
+.access-tag { color: var(--accent); font-size: 13px; font-weight: 550 }
+@media (hover: hover) {
+  .access-options label:hover { color: var(--text) }
+  .permission-link:hover { background: var(--action); color: white }
+}
+@media (max-width: 540px) {
+  .permission-link { min-height: 40px; padding: 0 9px }
+  .access-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding-block: 12px }
+  .access-name .kind-icon { width: 30px; height: 30px; border-radius: 9px }
+  .access-name .kind-icon svg { width: 18px }
+  .access-options { width: 100% }
+  .access-options label { min-height: 38px }
+  .access-options svg { width: 13px }
+  .permissions .actions { padding-top: 15px }
+  .credentials .account-link + .account-link { margin-top: -15px }
+}
+@media (max-width: 360px) {
+  .permission-link svg, .access-options svg { display: none }
+}

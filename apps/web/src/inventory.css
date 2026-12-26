@@ -1,0 +1,114 @@
+.inventory {
+  --lamp: #a35b08;
+  --sensor: #326978;
+  --available: #3d715c;
+  margin-top: 30px;
+}
+[data-theme=dark] .inventory { --lamp: #ffc475; --sensor: #9dccda; --available: #9dd2b4 }
+
+.inventory-toolbar, .inventory-tabs, .inventory-tabs button, .device-identity,
+.device-readings, .device-footer, .device-availability, .entity-row {
+  display: flex; align-items: center;
+}
+.inventory-toolbar { justify-content: space-between; flex-wrap: wrap; gap: 16px; margin-bottom: 18px }
+.inventory-tabs {
+  gap: 3px; border: 1px solid var(--stroke); padding: 3px; background: var(--surface); border-radius: 14px;
+}
+.inventory-tabs button {
+  padding: 0 14px; gap: 7px; min-height: 36px; border-radius: 10px; color: var(--muted);
+  font-size: 14px; font-weight: 550; justify-content: center;
+}
+.inventory-tabs button[data-state=on] { background: var(--tint); color: var(--accent) }
+.inventory-tabs svg { width: 17px; height: 17px }
+.inventory-tabs span { font-size: 13px; font-variant-numeric: tabular-nums }
+.inventory-toolbar select {
+  font: inherit; font-size: 14px; color: var(--text); height: 42px; padding: 0 8px 0 12px;
+  background: var(--surface); border-radius: 12px; border: 1px solid var(--stroke); cursor: pointer;
+}
+.inventory .search { height: 42px }
+.inventory-icon {
+  --ink: var(--accent);
+  display: grid; place-items: center; flex-shrink: 0; border-radius: 16px; width: 48px; height: 48px;
+  color: var(--ink); background: color-mix(in srgb, var(--ink) 12%, var(--surface));
+}
+.inventory-icon:is([data-domain=light], [data-domain=sun]) { --ink: var(--lamp); background: color-mix(in srgb, #f6b63e 20%, var(--surface)) }
+.inventory-icon:is([data-domain=sensor], [data-domain=climate]) { --ink: var(--sensor) }
+.inventory-icon:is([data-domain=switch], [data-domain=fan]) { --ink: var(--available) }
+.inventory-label { display: grid; gap: 5px; min-width: 0; flex: 1; overflow-wrap: anywhere; line-height: 1.4 }
+.inventory-label strong { font-weight: 610 }
+.inventory-label small, .device-reading small, .device-details p { color: var(--muted); font-size: 13px }
+.inventory .dim { color: var(--muted) }
+
+.device-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; align-items: start }
+.device-card, .entity-list, .device-grid .no-results {
+  border: 1px solid var(--stroke); box-shadow: var(--shadow); border-radius: 20px; background: var(--surface);
+}
+.device-card { overflow: hidden; --inset: clamp(18px, 1.8vw, 24px); transition: border-color .16s, box-shadow .16s }
+.device-card summary { display: block; cursor: pointer; list-style: none; padding: var(--inset) var(--inset) 0; border-radius: inherit }
+.device-card summary::-webkit-details-marker { display: none }
+.device-card summary:focus-visible, .inventory-toolbar select:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }
+.device-identity { gap: 13px; font-size: 17px }
+.device-readings { padding: 23px 0; gap: 14px; min-height: 101px; font-variant-numeric: tabular-nums }
+.device-reading { display: grid; flex: 1; gap: 5px; min-width: 0 }
+.device-reading + .device-reading { padding-left: 18px; border-left: 1px solid var(--stroke) }
+.device-reading strong, .device-reading small { white-space: nowrap; text-overflow: ellipsis; overflow: hidden }
+.device-reading strong { font-size: 26px; line-height: 1.25; font-weight: 600; letter-spacing: -.6px }
+.device-reading strong span { margin-left: 4px; font-size: 16px; font-weight: 500; letter-spacing: 0 }
+.empty-reading { color: var(--muted); font-size: 15px }
+.device-footer {
+  gap: 6px; border-top: 1px solid var(--stroke); min-height: 50px;
+  color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums;
+}
+.device-availability { margin-right: auto; gap: 7px }
+.device-availability::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: currentColor }
+.device-availability[data-active=true] { color: var(--available) }
+.device-card:has(details[open]) { border-color: color-mix(in srgb, var(--accent) 38%, var(--stroke)) }
+.device-card:has(details[open]) .device-footer svg { transform: rotate(180deg) }
+.device-details {
+  padding: 0 var(--inset) 5px; border-top: 1px solid var(--stroke); border-radius: 0;
+  background: color-mix(in srgb, var(--bg) 68%, var(--surface)); overflow-wrap: anywhere;
+}
+.device-details p { padding: 13px 0; font-size: 12px; line-height: 1.5 }
+.device-details .entity-row { padding: 14px 0; font-size: 14px; gap: 8px }
+.device-details .inventory-label small { font-size: 12px }
+.entity-list > * + *, .device-details .entity-row { border-top: 1px solid var(--stroke) }
+.entity-row { padding: 17px 23px; font-size: 15px; gap: 14px }
+.entity-row .inventory-icon { width: 42px; height: 42px; border-radius: 14px }
+.entity-state {
+  padding: 5px 10px; border-radius: 9px; max-width: 38%; text-align: center;
+  overflow-wrap: anywhere; font-size: 14px; font-variant-numeric: tabular-nums; font-weight: 560;
+  background: color-mix(in srgb, var(--available) 10%, var(--surface)); color: var(--available);
+}
+.entity-state.dim { background: var(--bg) }
+.inventory .no-results, .inventory .load-more { grid-column: 1 / -1; font-size: 14px }
+.inventory .no-results p { margin-top: 10px }
+.inventory .load-more { width: 100%; border-radius: 14px; padding: 15px; color: var(--accent) }
+@media (hover: hover) {
+  .inventory-tabs button[data-state=off]:hover, .inventory .load-more:hover { background: var(--tint); color: var(--accent) }
+  .device-card:has(summary:hover) {
+    border-color: color-mix(in srgb, var(--accent) 40%, var(--stroke)); box-shadow: 0 6px 20px #5b36150d;
+  }
+  .device-card summary:hover .device-footer svg { color: var(--accent) }
+}
+@media (max-width: 960px) {
+  .device-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px }
+}
+@media (max-width: 680px) {
+  .inventory { margin-top: 22px }
+  .inventory-toolbar { gap: 12px; margin-bottom: 14px }
+  .inventory-toolbar .toolbar { width: 100%; min-width: 0; gap: 8px }
+  .inventory-toolbar .search { flex: 1; width: auto; min-width: 0 }
+  .inventory-toolbar select { padding-inline: 7px; font-size: 13px }
+  .entity-row { padding: 15px 13px; gap: 10px; font-size: 14px }
+  .entity-row .inventory-icon { width: 36px; height: 36px; border-radius: 12px }
+  .entity-row .inventory-icon svg { width: 18px; height: 18px }
+  .entity-state { padding: 5px 7px; font-size: 13px; max-width: 34% }
+  .inventory-label small { font-size: 12px }
+  .device-identity { gap: 11px; font-size: 16px }
+  .device-readings { min-height: 88px; padding: 17px 0 }
+  .device-reading strong { font-size: 23px }
+  .device-footer { min-height: 44px }
+}
+@media (max-width: 610px) {
+  .device-grid { grid-template-columns: minmax(0, 1fr) }
+}

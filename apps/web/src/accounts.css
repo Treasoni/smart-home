@@ -1,0 +1,92 @@
+.welcome {
+  min-height: 100vh; min-height: 100svh; display: grid; place-items: center; padding: 36px;
+  background: radial-gradient(ellipse at 18% 15%, var(--orange-2), transparent 64%), var(--bg);
+}
+.welcome-panel {
+  display: grid; grid-template-columns: 1.07fr 1fr; width: min(100%, 1040px);
+  min-height: 594px; border: 1px solid var(--stroke); border-radius: 30px; overflow: hidden;
+  background: var(--surface); box-shadow: 0 24px 76px #51351812, 0 3px 12px #52332004;
+}
+.welcome-art { position: relative; isolation: isolate; background: #634934 }
+.welcome-room { position: absolute; z-index: -2; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 48% 50% }
+.welcome-art::before {
+  content: ''; position: absolute; inset: 0; z-index: -1;
+  background: linear-gradient(145deg, #170c0280, #29110000 57%);
+}
+.welcome-art .brand { position: absolute; top: 34px; left: 36px; color: white }
+.welcome-art .brand img { box-shadow: 0 2px 12px #351f1030; border-radius: 12px }
+.welcome-body { display: grid; align-items: center; padding: 52px clamp(34px, 5vw, 68px) }
+.login-form h1 { font-size: 32px }
+.subtitle, .local-note, .account-note { color: var(--muted); font-size: 14px; line-height: 1.6 }
+.subtitle { margin: 10px 0 30px }
+.credentials { display: grid; gap: 18px; margin: 0; min-inline-size: 0 }
+.password-input { position: relative }
+.password-input input { padding-right: 46px }
+.password-input .icon-button { position: absolute; top: 50%; right: 4px; transform: translateY(-50%) }
+.password-input svg { width: 18px; height: 18px }
+.login-form input { height: 48px; font-size: 16px }
+.login-form .primary { width: 100%; margin-top: 25px; font-size: 16px; min-height: 48px; gap: 10px }
+.local-note, .account-note { font-size: 13px; display: flex; gap: 6px; align-items: center }
+.local-note { justify-content: center; margin-top: 22px }
+.account-button, .user-card, .member, .account-link, .enable-account { display: flex; align-items: center }
+.account-button { gap: 9px; margin-left: 10px; font-size: 14px; border-radius: 24px }
+.account-button span:last-child { max-width: 108px; text-overflow: ellipsis; white-space: nowrap; overflow: hidden }
+.avatar {
+  display: grid; place-items: center; flex-shrink: 0; width: 35px; height: 35px;
+  border-radius: 50%; background: var(--tint); color: var(--accent); font-size: 16px; font-weight: 600;
+}
+.user-card { gap: 13px; padding: 17px; background: var(--tint); border-radius: 15px }
+.user-card .avatar { background: var(--surface); width: 43px; height: 43px; font-size: 19px }
+.identity { display: grid; gap: 3px; text-align: left; font-size: 15px; overflow-wrap: anywhere }
+.identity small, .role-field small { color: var(--muted); font-size: 13px; font-weight: normal }
+.member-list { max-height: 49vh; overflow-y: auto; margin-top: 5px }
+.member, .account-link { gap: 12px; width: 100%; padding: 15px 6px; border-bottom: 1px solid var(--stroke) }
+.account-link { font-size: 15px; min-height: 55px }
+.account-link svg { width: 19px; height: 19px }
+.account-link svg:last-child, .member svg { margin-left: auto; color: var(--soft) }
+.member:last-child, .account-link:last-of-type { border-bottom: none }
+.logout { color: var(--red) }
+.enable-account { gap: 8px; font-size: 14px }
+.role-field { padding: 0; margin: 0; min-width: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 9px }
+.role-field label {
+  border: 1px solid var(--stroke); border-radius: 12px; padding: 13px 10px; display: flex;
+  gap: 7px; cursor: pointer; font-size: 14px; font-weight: 550; align-items: flex-start;
+}
+.role-field label:has(:checked) { background: var(--tint); border-color: var(--accent) }
+.role-field small { display: block; font-size: 12px; margin-top: 4px }
+.role-field input, .enable-account input { accent-color: var(--action); width: 15px; height: 15px; margin: 2px 0 0 }
+.credentials .account-link { border-block: 1px solid var(--stroke) }
+@media (hover: hover) {
+  .member:is(button):hover, .account-link:hover { background: var(--bg) }
+  .account-button:hover .avatar { box-shadow: 0 0 0 2px var(--accent) }
+}
+@media (max-width: 790px) {
+  .welcome { padding: 24px }
+  .welcome-panel { grid-template-columns: .9fr 1fr }
+  .welcome-art .brand { top: 24px; left: 24px }
+  .welcome-body { padding: 38px 28px }
+  .account-button span:last-child { display: none }
+}
+@media (max-width: 680px) {
+  .welcome { padding: 0; background: var(--surface); align-items: start }
+  .welcome-panel { display: block; box-shadow: none; border: none; border-radius: 0; min-height: auto }
+  .welcome-art { height: clamp(154px, 29svh, 260px); border-radius: 0 0 28px 28px }
+  .welcome-room { object-position: 39% 54% }
+  .welcome-art .brand { top: 20px; left: 20px; font-size: 17px }
+  .welcome-body { padding: 29px 25px; max-width: 460px; margin-inline: auto }
+  .login-form h1 { font-size: 27px }
+  .subtitle { margin: 8px 0 21px }
+  .credentials { gap: 15px }
+  .login-form .primary { margin-top: 21px }
+  .local-note { margin-top: 16px }
+  .account-button { margin-left: 5px }
+  .avatar { width: 31px; height: 31px; font-size: 14px }
+}
+@media (max-width: 390px) {
+  .tools .divider { display: none }
+  .tools .status { margin-right: 6px }
+  .role-field label { padding: 10px 6px; gap: 5px }
+}
+@media (max-width: 355px) {
+  .tools .status { font-size: 0; margin-right: 0; gap: 1px }
+}

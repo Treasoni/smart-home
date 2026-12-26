@@ -1,3 +1,4 @@
+import { request } from './http'
 import { Bath, BedDouble, BookOpen, CookingPot, Flower2, Shapes, Sofa, Utensils } from 'lucide-react'
 
 export const kinds = {
@@ -13,34 +14,9 @@ export const kinds = {
 export type Kind = keyof typeof kinds
 export const allKinds = Object.keys(kinds) as Kind[]
 export type Draft = { name: string; kind: Kind; area: number | null }
-export type Room = Draft & { id: string }
-
-export class ApiError extends Error {
-  constructor(readonly status: number, message: string) {
-    super(message)
-  }
-}
-
-async function request<T>(path: string, method = 'GET', data?: Draft): Promise<T> {
-  let response: Response
-  try {
-    response = await fetch('/api/' + path, {
-      method,
-      signal: AbortSignal.timeout(8000),
-      cache: 'no-store',
-      headers: data ? { 'Content-Type': 'application/json' } : {},
-      body: data && JSON.stringify(data),
-    })
-  } catch {
-    throw new ApiError(0, '无法连接本地服务，请检查连接后重试')
-  }
-  if (response.status === 204) return undefined as T
-  const result = await response.json().catch(() => null)
-  if (!response.ok || !result) {
-    throw new ApiError(response.ok ? 0 : response.status, result?.detail || '本地服务暂时不可用，请稍后重试')
-  }
-  return result
-}
+export const accessLabels = { none: '无权限', view: '仅查看', control: '允许控制' } as const
+export type Access = keyof typeof accessLabels
+export type Room = Draft & { id: string; access?: Exclude<Access, 'none'> }
 
 export const api = {
   list: () => request<Room[]>('rooms'),

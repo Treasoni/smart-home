@@ -6,3 +6,12 @@ app/**
 !app/main.py
 !app/database.py
 !app/rooms.py
+!app/auth.py
+!app/security.py
+!app/users.py
+!app/permissions.py
+!app/ha.py
+!app/devices.py
+!app/ha_events.py
+!app/ha_client.py
+!app/ha_store.py

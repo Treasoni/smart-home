@@ -7,11 +7,21 @@ const api = 'http://127.0.0.1:18731'
 const baseURL = 'http://127.0.0.1:18732'
 const python = process.platform === 'win32' ? '.venv/Scripts/python.exe' : '.venv/bin/python'
 
+// Share a different test-only credential with the workers of each run.
+process.env.SMART_HOME_E2E_PASSWORD ??= randomUUID()
+process.env.SMART_HOME_E2E_HA_TOKEN ??= randomUUID()
+
 export default defineConfig({
   testDir: './e2e',
   workers: 1,
   use: { baseURL, channel: process.env.BROWSER_CHANNEL || 'chrome' },
   webServer: [
+    {
+      cwd: '../api',
+      command: python + ' ../../tests/ha_fixture.py',
+      url: 'http://127.0.0.1:18733/health',
+      env: { SMART_HOME_E2E_HA_TOKEN: process.env.SMART_HOME_E2E_HA_TOKEN },
+    },
     {
       cwd: '../api',
       command: python + ' -m uvicorn app.main:app --host 127.0.0.1 --port 18731',
@@ -21,7 +31,7 @@ export default defineConfig({
     {
       command: 'npm run dev -- --port 18732 --strictPort',
       url: baseURL,
-      env: { API_ORIGIN: api },
+      env: { API_ORIGIN: api, SMART_HOME_E2E: '1' },
     },
   ],
 })

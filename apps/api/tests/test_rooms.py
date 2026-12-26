@@ -1,30 +1,15 @@
 from uuid import UUID
 
 import pytest
-from fastapi.testclient import TestClient
-
-from app.main import app
 
 ROOMS = "/api/rooms"
 LIVING = {"name": "客厅", "kind": "living", "area": 28.5}
 
 
-@pytest.fixture
-def database(tmp_path, monkeypatch):
-    path = tmp_path / "data" / "test.sqlite3"
-    monkeypatch.setenv("SMART_HOME_DB", str(path))
-    return path
-
-
-@pytest.fixture
-def client(database):
-    with TestClient(app) as connection:
-        yield connection
-
-
-def test_crud_and_persistence(database):
-    with TestClient(app) as client:
+def test_crud_and_persistence(browser, owner):
+    with browser() as client:
         assert client.get("/api/health").json() == {"status": "ok"}
+        assert client.post("/api/auth/setup", json=owner).status_code == 201
         assert client.get(ROOMS).json() == []
         response = client.post(ROOMS, json={**LIVING, "name": "  客厅  "})
         assert response.status_code == 201
@@ -46,7 +31,8 @@ def test_crud_and_persistence(database):
         assert deleted.status_code == 204
         assert deleted.content == b""
 
-    with TestClient(app) as restarted:
+    with browser() as restarted:
+        assert restarted.post("/api/auth/login", json=owner).status_code == 200
         assert restarted.get(ROOMS).json() == [saved]
         assert restarted.get(f"{ROOMS}/{study['id']}").status_code == 404
 
