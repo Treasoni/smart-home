@@ -36,7 +36,7 @@ def _item_id(row: dict) -> str:
 
 def _available(row: dict) -> bool:
     return (
-        row.get("LocationType") != "Virtual" and row.get("PlayAccess") != "None"
+        row.get("LocationType") != "Virtual" and row.get("PlayAccess", "Full") == "Full"
         and not any(row.get(flag) for flag in ("IsMissing", "IsMissingEpisode", "IsPlaceHolder", "IsVirtualItem"))
     )
 
@@ -71,6 +71,11 @@ class Jellyfin:
             )
         except (httpx2.InvalidURL, ValueError):
             return
+
+    def can_cast(self, url: str) -> bool:
+        prefix = "/api/cinema/play/"
+        entry = self._tickets.get(url[len(prefix):]) if url.startswith(prefix) else None
+        return self.client is not None and entry is not None and entry[0] > monotonic()
 
     async def close(self):
         if self.client:

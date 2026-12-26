@@ -6,11 +6,13 @@ smart-home 使用 Monorepo、模块化单体后端和 Docker Compose。Web 使�
 
 ## 目录与模块
 
-- `apps/web` 包含页面、房间表单和同源 HTTP 客户端。开发使用 Vite 代理，容器使用 Nginx。只有本机回环地址发布 Web 端口。
+- `apps/web` 包含页面、房间表单和同源 HTTP 客户端。开发使用 Vite 代理，容器使用 Nginx。中控始终只绑定本机。可选 `cinema-lan` 服务复用前端镜像，另设影院专用端口，由 `lan.py` 验证 Nginx 内部认证请求。未设置有效密码则拒绝访问。
 - `apps/web/src/entry.ts` 按路径分别加载房间与影院模块。`/cinema` 使用 Radix Themes，示例和真实想看列表分开写入当前浏览器的 localStorage。收藏保存片目快照，以便下榜后仍能查看。
 - `apps/api/app/cinema.py` 在服务端读取可选配置 `TMDB_READ_TOKEN`。配置后并行请求 TMDB 电影和剧集周榜，交错返回简中资料。成功缓存 15 分钟，失败在 20 秒内返回带 Retry-After 的 503。浏览器直接从 TMDB 图片域名加载海报和背景。
 - `resolver.py` 处理详情选片，`jellyfin.py` 用媒体类型和 TMDB ID 建立 60 秒内存索引并发放临时播放地址。片库命中或出错均不自动外搜。缺片、未配置片库或主动查找其他来源时，`providers.py` 并发查询已配置的 CMS 与 PanSou，逐组报告状态。
 - `apps/web/src/Playback.tsx` 在用户选定来源后才加载媒体。家庭视频由 API 中转，外部视频由浏览器请求，按需加载 hls.js。网盘分享在新窗口打开。
+- `shelf.tsx` 共享片库与搜索逻辑。`library.py` 通过 Jellyfin 查询电影和剧集，每页最多 24 个条目，凭半小时有效的随机票据加载海报或选择影片，选片时重新检查条目。片库搜索不调用 TMDB。
+- `TV.tsx` 提供方向键导航，`receiver.ts` 持有电视播放器，`Cast.tsx` 提供手机遥控。`cast.py` 在单个 API 进程内管理一次性配对码、控制令牌、待确认指令和播放状态。电视轮询时上报状态并确认序号。服务重启需重新配对。
 - `DriveTransfer.tsx` 在支持的分享下显示目标目录和转存进度。`transfers.py` 为已配置网盘的分享签发 15 分钟有效的操作票据，点击后调用 `transfer_115.py`、`transfer_quark.py` 或 `transfer_baidu.py`。API 单进程运行，每家网盘同时只执行一个任务。SQLite 的 `cinema_transfers` 只保存去重摘要、状态、原因和更新时间，不保存分享或会话。
 - `ingest.py` 管理入库任务。转存回执和待挂载记录一同提交。服务重启时仅恢复挂载和扫描。启用挂载后，`cinema_mounts`、`cinema_media` 另存片目信息、顶层名称、相对路径、账号与挂载位置摘要、任务状态和文件标识。
 - `webdav.py` 只读列举本次转存的文件和子目录，按需转发 GET、HEAD 和 Range。`catalog.py` 将可识别的正片或剧集生成为共享目录中的 STRM 和 NFO。Jellyfin 刷新后，按媒体类型、TMDB ID 和具体文件路径检查入库结果，再试读首个视频。浏览器仅接收短期同源播放地址。
@@ -28,6 +30,10 @@ smart-home 使用 Monorepo、模块化单体后端和 Docker Compose。Web 使�
 | `/api/cinema/search` | POST | 按片名查询 TMDB 首页，保留电影和剧集，排除人物与成人标记条目 |
 | `/api/cinema/resolve` | POST | 返回家庭片库、在线和网盘三组状态与可选结果。主动切换来源时使用 external_only |
 | `/api/cinema/play/{ticket}` | GET、HEAD | 凭进程内有效票据中转匹配条目的原视频，支持单段 Range |
+| `/api/cinema/library`、`/api/cinema/library/select` | POST | 按关键字分页浏览 Jellyfin，选片后返回正片或分集播放项 |
+| `/api/cinema/library/art/{ticket}/{kind}` | GET | 按票据中转海报或背景图 |
+| `/api/cinema/cast/{action}` | POST | 电视使用 open、sync，手机使用 join、command、state，两端都可以 close |
+| `/internal/cinema-access` | GET | 仅内部认证子请求，拒绝 Web 端直接访问 |
 | `/api/cinema/transfers/start` | POST | 凭票据提交整份分享或返回已有状态，只有明确失败后才允许主动重试 |
 | `/api/cinema/transfers/status` | POST | 查询转存及入库状态，确认入库后返回当前可播放条目 |
 | `/api/cinema/transfers/rescan` | POST | 只重试挂载与刷新，不重新提交网盘转存 |

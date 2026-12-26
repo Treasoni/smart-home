@@ -5,6 +5,7 @@ services:
     pull_policy: never
     environment:
       SMART_HOME_DB: /data/smart-home.sqlite3
+      CINEMA_LAN_PASSWORD: "${CINEMA_LAN_PASSWORD:-}"
       TMDB_READ_TOKEN: "${TMDB_READ_TOKEN:-}"
       JELLYFIN_URL: "${JELLYFIN_URL:-}"
       JELLYFIN_API_KEY: "${JELLYFIN_API_KEY:-}"
@@ -56,6 +57,16 @@ services:
       timeout: 4s
       retries: 8
       start_period: 5s
+
+  cinema-lan:
+    profiles: ["cinema-lan"]
+    image: smart-home-web:local
+    pull_policy: never
+    ports:
+      - "${CINEMA_LAN_IP:-127.0.0.1}:${CINEMA_LAN_PORT:-8090}:8081"
+    depends_on:
+      web:
+        condition: service_healthy
 
   openlist-init:
     profiles: ["openlist"]

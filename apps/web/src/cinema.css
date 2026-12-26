@@ -30,7 +30,7 @@ body { margin: 0; background: #101214 }
 .bar nav button[aria-current]::after { position: absolute; content: ""; height: 2px; left: 15%; right: 15%; bottom: 4px; background: var(--gold) }
 .cinema .bar nav button:hover, .cinema .home:hover { color: white }
 .cinema .bar .home { gap: 7px; font-size: 14px; min-height: 44px; flex-shrink: 0; color: #f5f6f7e8 }
-.cinema .film-search { width: clamp(180px, 18vw, 300px); margin-left: auto; height: 37px; color: #f4f5f6;
+.cinema .film-search { width: clamp(180px, 18vw, 300px); min-width: 0; margin-left: auto; height: 37px; color: #f4f5f6;
   background: #10131773; border: 1px solid #ffffff38; backdrop-filter: blur(14px); font-size: 14px }
 .film-search input::placeholder { color: #e0e3e5bc }
 .film-search input::-webkit-search-cancel-button { display: none }
@@ -52,7 +52,7 @@ body { margin: 0; background: #101214 }
   letter-spacing: .09em; margin: 16px 0 18px; text-wrap: balance; overflow-wrap: anywhere }
 .cinema h1.long-title { font-size: clamp(34px,3vw,56px); letter-spacing: .035em; line-height: 1.26;
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden }
-.facts { gap: 12px; color: #edeff0; font-size: 14px; flex-wrap: wrap }
+.facts { gap: 12px; color: #edeff0; font-size: 14px; flex-wrap: wrap; overflow-wrap: anywhere }
 .facts span + span::before { content: "·"; color: #ffffff8c; margin-right: 12px }
 .score { gap: 5px; line-height: 1; color: var(--gold); font-size: 14px; font-variant-numeric: tabular-nums; font-weight: 600 }
 .facts .score { font-size: 16px }
@@ -90,7 +90,10 @@ body { margin: 0; background: #101214 }
 .cinema .film .pin { position: absolute; top: 9px; right: 9px; width: 35px; height: 35px }
 .caption { justify-content: space-between; gap: 7px; font-size: 16px; margin-top: 12px }
 .caption strong { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
-.meta { display: block; font-size: 13px; margin-top: 4px; color: var(--quiet) }
+.meta { display: block; font-size: 13px; margin-top: 4px; color: var(--quiet); white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.library-actions:not(:empty) { display: flex; gap: 14px; align-items: center; justify-content: center;
+  flex-wrap: wrap; text-align: center; color: var(--quiet); margin-block: 45px 15px }
+.library-actions .rt-Button { min-height: 42px; padding-inline: 20px }
 .cinema footer { gap: 12px; flex-wrap: wrap; font-size: 12px; line-height: 1.8; color: var(--quiet); border-top: 1px solid #ffffff1c; padding-block: 21px 32px }
 .cinema footer button:hover { color: var(--gold) }
 .rt-DialogContent.film-detail { position: relative; border-radius: 20px; background: #191c20; padding: clamp(20px,3vw,34px) }
@@ -125,18 +128,21 @@ body { margin: 0; background: #101214 }
   .counter { display: none }
   .feature-copy { width: 54% }
 }
+@media (max-width: 1000px) {
+  .bar { gap: clamp(10px, 1.7vw, 16px) }
+}
 @media (max-width: 850px) {
   .cinema .bar .brand { font-size: 18px; gap: 6px }
   .brand svg { width: 25px; height: 25px }
-  .bar { gap: 21px }
   .bar nav { gap: 18px }
   .bar .home span { display: none }
   .feature-copy { width: 57% }
   .cinema h1 { font-size: 48px }
 }
 @media (max-width: 680px) {
-  .bar { display: grid; grid-template-columns: auto minmax(0,1fr) 30px; gap: 0 13px; padding-top: 7px }
-  .bar nav { grid-row: 2; grid-column: 1/-1; gap: 25px }
+  .bar { display: grid; grid-template-columns: auto minmax(0,1fr) 36px 30px; gap: 0 7px; padding-top: 7px }
+  [data-cinema-lan] .bar { grid-template-columns: auto minmax(0,1fr) 36px }
+  .bar nav { grid-row: 2; grid-column: 1/-1; gap: clamp(15px, 6vw, 30px); justify-content: space-between; max-width: 385px }
   .bar nav button { min-height: 44px }
   .bar .home { justify-content: center }
   .cinema .bar .brand { font-size: 17px }
@@ -176,6 +182,10 @@ body { margin: 0; background: #101214 }
   .detail-top .poster { width: 32% }
   .detail-top .original { font-size: 12px }
   .film-detail .story { font-size: 14px; margin: 15px 0 }
+}
+@media (max-width: 395px) {
+  .bar { column-gap: 4px }
+  .cinema .film-search .rt-TextFieldSlot:first-child { display: none }
 }
 @media (max-width: 510px) {
   .films { grid-template-columns: repeat(2,minmax(0,1fr)) }

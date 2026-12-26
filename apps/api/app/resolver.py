@@ -35,4 +35,5 @@ async def resolve(film: Selection, request: Request, response: Response) -> Reso
         _lookup(providers.search_drives, film, 8),
     )
     request.app.state.transfers.attach(drives, film)
+    request.app.state.casting.allow_online(online.items)
     return Resolution(library=library, online=online, drives=drives)

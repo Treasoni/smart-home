@@ -8,7 +8,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from . import cinema, ingest, jellyfin, resolver, rooms, transfers
+from . import cast, cinema, ingest, jellyfin, lan, library, resolver, rooms, transfers
 from .database import connect, initialize
 
 
@@ -23,6 +23,8 @@ async def lifespan(app: FastAPI):
     initialize(app.state.db_path)
     app.state.trending = cinema.TrendingCache()
     app.state.jellyfin = jellyfin.Jellyfin()
+    app.state.casting = cast.Casting()
+    app.state.library = library.Library(app.state.jellyfin)
     app.state.mounts = ingest.Mounts(app.state.db_path, app.state.jellyfin)
     app.state.transfers = transfers.Transfers(app.state.db_path, app.state.mounts)
     access = logging.getLogger("uvicorn.access")
@@ -40,6 +42,9 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="Smart Home", lifespan=lifespan)
 app.include_router(rooms.router)
 app.include_router(cinema.router)
+app.include_router(cast.router)
+app.include_router(library.router)
+app.include_router(lan.router)
 app.include_router(resolver.router)
 app.include_router(jellyfin.router)
 app.include_router(transfers.router)

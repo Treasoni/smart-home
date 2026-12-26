@@ -23,6 +23,12 @@
 !/apps/api/app/database.py
 !/apps/api/app/rooms.py
 !/apps/api/app/cinema.py
+!/apps/api/app/cast.py
+!/apps/api/app/lan.py
+!/apps/api/app/library.py
+!/apps/api/tests/test_cast.py
+!/apps/api/tests/test_lan.py
+!/apps/api/tests/test_library.py
 !/apps/api/app/media_types.py
 !/apps/api/app/jellyfin.py
 !/apps/api/app/providers.py
@@ -65,6 +71,13 @@
 !/apps/web/public/tmdb.svg
 !/apps/web/src/entry.ts
 !/apps/web/src/Cinema.tsx
+!/apps/web/src/shelf.tsx
+!/apps/web/src/Cast.tsx
+!/apps/web/src/cast.css
+!/apps/web/src/TV.tsx
+!/apps/web/src/receiver.ts
+!/apps/web/src/tv.css
+!/apps/web/e2e/tv.spec.ts
 !/apps/web/src/Playback.tsx
 !/apps/web/src/DriveTransfer.tsx
 !/apps/web/e2e/transfers.spec.ts

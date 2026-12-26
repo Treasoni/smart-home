@@ -8,4 +8,6 @@ smart-home 是本地家庭中控的开发项目。提供房间管理和家庭影
 
 ## 使用入口
 
+手机和桌面使用 `/cinema`，电视浏览器使用 `/cinema/tv`。两端可直接浏览 Jellyfin，电视支持遥控器独立选片或接收手机投送。跨设备使用时按 [README](../../README.md#手机和电视一起看) 启用带密码的独立影院入口。
+
 从仓库根目录运行 `docker compose up -d --build --wait`，在本机打开 [Web 入口](http://127.0.0.1:8080)。开发模式和验证方式见[项目说明](../../README.md)。协作前先读[任务表](tasks.md)和[进度](progress.md)。

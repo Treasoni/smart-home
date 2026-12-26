@@ -19,6 +19,12 @@ src/**
 !src/main.tsx
 !src/entry.ts
 !src/Cinema.tsx
+!src/shelf.tsx
+!src/Cast.tsx
+!src/cast.css
+!src/TV.tsx
+!src/receiver.ts
+!src/tv.css
 !src/Playback.tsx
 !src/DriveTransfer.tsx
 !src/playback.css

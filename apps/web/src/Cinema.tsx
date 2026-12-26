@@ -3,30 +3,17 @@ import { createRoot } from 'react-dom/client'
 import { Button, Dialog, IconButton, Select, Spinner, TextField, Theme } from '@radix-ui/themes'
 import {
   Aperture, ArrowLeft, Bookmark, BookmarkCheck, Check, ChevronLeft, ChevronRight, Cloud,
-  Film as FilmIcon, House, Library, ListFilter, MonitorPlay, RefreshCw, Search, Star, X,
+  House, Library, ListFilter, MonitorPlay, RefreshCw, Search, Star, X,
 } from 'lucide-react'
-import { type Feed, type Film, loadTrending, offlinePreview, readWatchlist, searchTitles } from './catalog'
+import { type Feed, type Film, loadTrending, offlinePreview, readWatchlist } from './catalog'
+import { CastButton, CastProvider } from './Cast'
+import { Art, useLibrary, useTitleSearch } from './shelf'
 import { Playback } from './Playback'
 import '@radix-ui/themes/styles.css'
 import './cinema.css'
 
-const sections = { all: '发现', movie: '电影', tv: '剧集', saved: '想看' }
+const sections = { all: '发现', movie: '电影', tv: '剧集', library: '片库', saved: '想看' }
 type Section = keyof typeof sections
-
-function Art({ film, wide = false }: { film: Film; wide?: boolean }) {
-  const [failed, setFailed] = useState(false)
-  const src = wide ? film.backdrop : film.poster
-  if (src && !failed) {
-    return <img alt="" src={src} className="art" referrerPolicy="no-referrer"
-      onError={() => setFailed(true)} loading={wide ? 'eager' : 'lazy'} />
-  }
-  if (film.artwork !== undefined) {
-    const index = film.artwork
-    return <span className="art print" style={{ backgroundPosition:
-      (index % 3 * 50) + '% ' + (index < 3 ? '0%' : '100%') }} />
-  }
-  return <span className="art missing"><FilmIcon size={32} /></span>
-}
 
 function Score({ rating }: Pick<Film, 'rating'>) {
   return rating ? <span className="score"><Star size={13} fill="currentColor" />{rating.toFixed(1)}</span> : null
@@ -53,7 +40,7 @@ function SaveButton({ saved, toggle }: FilmActions) {
 }
 
 function FilmDialog({ film, actions, children }: {
-  film: Film; actions: FilmActions; children: React.ReactElement
+  film: Film; actions?: FilmActions; children: React.ReactElement
 }) {
   const demo = film.example
   return <Dialog.Root>
@@ -68,7 +55,7 @@ function FilmDialog({ film, actions, children }: {
           <Dialog.Title>{film.title}</Dialog.Title>
           {film.original !== film.title && <p className="original">{film.original}</p>}
           <Facts film={film} />
-          <SaveButton {...actions} />
+          {actions && <SaveButton {...actions} />}
         </div>
       </div>
       <Dialog.Description className="story">{film.overview || '暂无中文简介'}</Dialog.Description>
@@ -129,27 +116,21 @@ function RetryNotice({ seconds = 0, retry }: { seconds?: number; retry: () => vo
   </div>
 }
 
-function useTitleSearch(term: string, section: Section) {
-  const [result, setResult] = useState<{ term: string; section: Section; films: Film[] | null }>()
-  useEffect(() => {
-    if (!term || section === 'saved') return
-    const controller = new AbortController()
-    let active = true
-    const timeout = window.setTimeout(() => controller.abort(), 8000)
-    const debounce = window.setTimeout(() => {
-      searchTitles(term, section, controller.signal)
-        .then(films => { if (active) setResult({ term, section, films }) })
-        .catch(() => { if (active) setResult({ term, section, films: null }) })
-        .finally(() => clearTimeout(timeout))
-    }, 450)
-    return () => {
-      active = false
-      controller.abort()
-      clearTimeout(timeout)
-      clearTimeout(debounce)
-    }
-  }, [term, section])
-  return term && result?.term === term && result.section === section ? result.films : undefined
+function LibraryActions({ library, searching, clear }: {
+  library: ReturnType<typeof useLibrary>; searching: boolean; clear: () => void
+}) {
+  if (library.status === 'loading') return <><Spinner />正在加载片库</>
+  if (library.status === 'unconfigured') return <>尚未连接家庭片库，请先配置 Jellyfin。</>
+  if (library.status === 'error') return <>
+    暂时无法加载片库
+    <Button variant="soft" radius="full" onClick={library.retry}><RefreshCw size={15} />重试</Button>
+  </>
+  if (library.next !== null) return <Button variant="soft" radius="full" onClick={library.more}>加载更多</Button>
+  if (library.items.length) return null
+  return searching ? <>
+    片库里没有匹配的影片
+    <Button variant="soft" radius="full" onClick={clear}>查看全部</Button>
+  </> : <>片库里暂无可播放的影片</>
 }
 
 function Browse({ feed, retry }: { feed: Feed; retry: () => void }) {
@@ -171,14 +152,17 @@ function Browse({ feed, retry }: { feed: Feed; retry: () => void }) {
     return () => window.removeEventListener('storage', sync)
   }, [storageKey, section, genre])
   const term = query.trim().toLowerCase()
-  const searching = !demo && section !== 'saved' && !!term
+  const inLibrary = section === 'library'
+  const library = useLibrary(inLibrary, query)
+  const searching = !inLibrary && !demo && section !== 'saved' && !!term
   const matches = useTitleSearch(searching ? query.trim() : '', section)
   const waiting = searching && matches === undefined
   const featured = feed.items.filter(item => item.backdrop).slice(0, 3)
   const showHero = section === 'all' && !term && genre === 'all' && featured.length > 0
-  const pool = section === 'saved' ? saved : matches ?? feed.items.filter(film => section === 'all' || section === film.kind)
-  const genres = Array.from(new Set(pool.flatMap(film => film.genres)))
-  const visible = pool.filter(film => {
+  const pool = inLibrary ? library.items : section === 'saved' ? saved :
+    matches ?? feed.items.filter(film => section === 'all' || section === film.kind)
+  const genres = inLibrary ? [] : Array.from(new Set(pool.flatMap(film => film.genres)))
+  const visible = inLibrary ? pool : pool.filter(film => {
     if (demo && showHero && film === featured[0]) return false
     return (genre === 'all' || film.genres.includes(genre)) &&
       (matches != null || [film.title, film.original].some(value => value.toLowerCase().includes(term)))
@@ -215,7 +199,7 @@ function Browse({ feed, retry }: { feed: Feed; retry: () => void }) {
               onClick={() => navigate(key)}>{sections[key]}</button>)}
         </nav>
         <TextField.Root className="film-search" type="search" radius="full" size="3" variant="soft"
-          aria-label="搜索片名" placeholder={section === 'saved' ? '在想看中搜索' : '搜索片名'}
+          aria-label="搜索片名" placeholder={inLibrary ? '在片库中搜索' : section === 'saved' ? '在想看中搜索' : '搜索片名'}
           maxLength={120} value={query} onChange={e => { setQuery(e.target.value); setGenre('all') }} onKeyDown={e => {
             if (e.key === 'Escape') navigate(section)
           }}>
@@ -223,16 +207,22 @@ function Browse({ feed, retry }: { feed: Feed; retry: () => void }) {
           {query && <TextField.Slot side="right"><IconButton aria-label="清空搜索" size="1" variant="ghost"
             onClick={() => navigate(section)}><X size={16} /></IconButton></TextField.Slot>}
         </TextField.Root>
-        <a className="home" href="/" aria-label="返回中控"><House size={18} /><span>中控</span></a>
+        <CastButton />
+        {!document.documentElement.hasAttribute('data-cinema-lan') &&
+          <a className="home" href="/" aria-label="返回中控"><House size={18} /><span>中控</span></a>}
       </div>
     </header>
     <main>
       {showHero && <Spotlight films={featured} actionsFor={actionsFor} />}
       <section className="wrap shelf" aria-labelledby="shelf-title">
         <div className="shelf-header">
-          <h2 id="shelf-title">{term ? '搜索结果' : section === 'saved' ? '我的想看'
+          <h2 id="shelf-title">{inLibrary ? (term ? '片库搜索结果' : '家庭片库')
+            : term ? '搜索结果' : section === 'saved' ? '我的想看'
             : '本周热门' + (section === 'all' ? '' : sections[section])}</h2>
-          <span className="source-note">{demo ? '示例片目' : 'TMDB'}</span>
+          <span className="source-note">{inLibrary ? 'Jellyfin' : demo ? '示例片目' : 'TMDB'}</span>
+          {inLibrary && library.status !== 'error' && <IconButton aria-label="刷新片库" title="刷新片库"
+            ml="auto" radius="full" color="gray" variant="soft" disabled={library.status === 'loading'}
+            onClick={library.retry}><RefreshCw size={16} /></IconButton>}
           {!waiting && genres.length > 0 && <Select.Root value={genre} onValueChange={setGenre} size="2">
             <Select.Trigger className="genre" aria-label="筛选类型" radius="full" variant="soft">
               <ListFilter size={16} />{genre === 'all' ? '全部类型' : genre}
@@ -243,13 +233,13 @@ function Browse({ feed, retry }: { feed: Feed; retry: () => void }) {
             </Select.Content>
           </Select.Root>}
         </div>
-        {feed.source === 'unavailable' && <RetryNotice seconds={feed.retryAfter} retry={retry} />}
-        {storageError && <p role="status">浏览器存储不可用，想看列表仅本次有效。</p>}
+        {!inLibrary && feed.source === 'unavailable' && <RetryNotice seconds={feed.retryAfter} retry={retry} />}
+        {!inLibrary && storageError && <p role="status">浏览器存储不可用，想看列表仅本次有效。</p>}
         {matches === null && <p role="status" className="warning">暂时无法搜索 TMDB，正在显示热榜内的匹配。</p>}
         {waiting ? <div className="loading" role="status"><Spinner />正在搜索 TMDB</div>
           : visible.length ? <div className="films">
           {visible.map(film => {
-            const actions = actionsFor(film)
+            const actions = inLibrary ? undefined : actionsFor(film)
             return <div className="film" key={film.id}>
               <FilmDialog film={film} actions={actions}>
                 <button className="open-film" aria-label={'查看' + film.title + '详情'}>
@@ -258,27 +248,31 @@ function Browse({ feed, retry }: { feed: Feed; retry: () => void }) {
                   <span className="meta">{[film.year, sections[film.kind], film.genres[0]].filter(Boolean).join('  ·  ')}</span>
                 </button>
               </FilmDialog>
-              <IconButton className="pin" radius="full" aria-label={(actions.saved ? '移出想看 ' : '加入想看 ') + film.title}
+              {actions && <IconButton className="pin" radius="full" aria-label={(actions.saved ? '移出想看 ' : '加入想看 ') + film.title}
                 aria-pressed={actions.saved} onClick={actions.toggle}>
                 {actions.saved ? <Check size={18} /> : <Bookmark size={17} />}
-              </IconButton>
+              </IconButton>}
             </div>
           })}
-        </div> : <div className="empty" role="status">
+        </div> : inLibrary ? null : <div className="empty" role="status">
           <p>{section === 'saved' && !saved.length ? '还没有想看的影片' : '当前列表里没有匹配的影片'}</p>
           <Button variant="soft" radius="full" onClick={() => navigate(section === 'saved' && !saved.length ? 'all' : section)}>
             <ArrowLeft size={15} />{section === 'saved' && !saved.length ? '去发现' : '清除筛选'}
           </Button>
         </div>}
+        {inLibrary && <div className="library-actions" role="status">
+          <LibraryActions library={library} searching={!!term} clear={() => navigate('library')} />
+        </div>}
       </section>
     </main>
     <footer className="wrap">
-      <span>{demo ? '演示模式 · 片名、评分与片源均为虚构' : '本周热门 · 影视资料与图片来自 TMDB'}　/　想看仅保存在此浏览器</span>
+      {inLibrary ? <span>影视资料与图片来自家庭片库 · 搜索仅查询 Jellyfin</span> :
+        <span>{demo ? '演示模式 · 片名、评分与片源均为虚构' : '本周热门 · 影视资料与图片来自 TMDB'}　/　想看仅保存在此浏览器</span>}
       <Dialog.Root>
         <Dialog.Trigger><button>关于与数据来源</button></Dialog.Trigger>
         <Dialog.Content maxWidth="440px">
           <Dialog.Title>关于家庭影院</Dialog.Title>
-          <Dialog.Description>{demo ? '当前展示原创示例。配置服务端 TMDB_READ_TOKEN 后可浏览真实热榜。' :
+          <Dialog.Description>{inLibrary ? '片库中的搜索和播放只使用已连接的 Jellyfin 服务。' : demo ? '当前展示原创示例。配置服务端 TMDB_READ_TOKEN 后可浏览真实热榜。' :
             '搜索片名会查询 TMDB。打开详情时优先查找 Jellyfin，未入库或未启用片库时，自动向已配置的在线源和网盘搜索服务发送片名。'}</Dialog.Description>
           <a href="https://www.themoviedb.org/" target="_blank" rel="noreferrer"><img className="tmdb-logo" src="/tmdb.svg" width="110" alt="TMDB" /></a>
           <p className="credits" lang="en">This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
@@ -304,8 +298,10 @@ function Cinema() {
     return () => { active = false; controller.abort(); clearTimeout(timeout) }
   }, [revision])
   return <Theme accentColor="amber" grayColor="sand" radius="large" appearance="dark" className="cinema">
-    {feed ? <Browse feed={feed} key={feed.source} retry={() => { setFeed(null); setRevision(r => r + 1) }} /> :
-      <div className="loading" role="status"><Spinner />正在载入影视墙</div>}
+    <CastProvider>
+      {feed ? <Browse feed={feed} key={feed.source} retry={() => { setFeed(null); setRevision(r => r + 1) }} /> :
+        <div className="loading" role="status"><Spinner />正在载入影视墙</div>}
+    </CastProvider>
   </Theme>
 }
 

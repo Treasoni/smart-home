@@ -7,6 +7,9 @@ app/**
 !app/database.py
 !app/rooms.py
 !app/cinema.py
+!app/cast.py
+!app/lan.py
+!app/library.py
 !app/media_types.py
 !app/jellyfin.py
 !app/providers.py
