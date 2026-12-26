@@ -2,10 +2,10 @@
 
 import json
 import sqlite3
-from collections import defaultdict
+from collections import Counter, defaultdict
 from itertools import combinations
 from math import dist
-from typing import Literal, NamedTuple
+from typing import Annotated, Literal, NamedTuple
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
@@ -14,6 +14,9 @@ from . import geometry
 from .security import authorized
 
 router = APIRouter(prefix="/api/floor-plan", tags=["floor plan"])
+Wall = Literal["north", "east", "south", "west"] | int
+AssetId = Annotated[str, Field(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")]
+Color = Annotated[str, Field(pattern=r"^#[0-9a-fA-F]{6}$")]
 DEFAULT_DIMENSIONS = {
     "sofa": (200, 85, 85), "bed": (160, 200, 106), "table": (120, 75, 77), "lamp": (40, 40, 165),
     "armchair": (85, 82, 82), "ottoman": (54, 54, 42), "bench": (120, 40, 45), "chair": (48, 52, 84),
@@ -33,7 +36,7 @@ class Point(PlanModel):
 
 
 class Opening(PlanModel):
-    wall: Literal["north", "east", "south", "west"] | int
+    wall: Wall
     kind: Literal["door", "window"]
     offset: int | None = Field(default=None, ge=0, exclude_if=lambda value: value is None)
     width: int | None = Field(default=None, ge=20, le=600, exclude_if=lambda value: value is None)
@@ -75,10 +78,7 @@ class Item(Point):
         "sofa", "bed", "table", "lamp", "armchair", "ottoman", "bench", "chair", "coffee_table",
         "desk", "nightstand", "dresser", "wardrobe", "bookcase", "tv_console", "single_bed", "custom",
     ]
-    model_id: str | None = Field(
-        default=None, pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
-        exclude_if=lambda value: value is None,
-    )
+    model_id: AssetId | None = Field(default=None, exclude_if=lambda value: value is None)
     rotation: int = Field(ge=0, le=359)
     width: int | None = Field(default=None, ge=10, le=2000, exclude_if=lambda value: value is None)
     depth: int | None = Field(default=None, ge=10, le=2000, exclude_if=lambda value: value is None)
@@ -86,8 +86,28 @@ class Item(Point):
     material: Literal["fabric", "leather", "wood", "metal", "stone", "matte"] | None = Field(
         default=None, exclude_if=lambda value: value is None,
     )
-    color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$", exclude_if=lambda value: value is None)
+    color: Color | None = Field(default=None, exclude_if=lambda value: value is None)
     binding_id: str | None = Field(default=None, min_length=1, max_length=128)
+
+
+class Finish(PlanModel):
+    material: Literal["paint", "oak", "tile", "marble", "concrete", "brick", "texture"]
+    color: Color | None = Field(default=None, exclude_if=lambda v: v is None)
+    texture_id: AssetId | None = Field(default=None, exclude_if=lambda v: v is None)
+    scale: int | None = Field(default=None, ge=10, le=600, exclude_if=lambda v: v is None)
+    rotation: int | None = Field(default=None, ge=0, le=270, multiple_of=90, exclude_if=lambda v: v is None)
+
+
+class WallOverride(PlanModel):
+    wall: Wall
+    finish: Finish
+
+
+class Surfaces(PlanModel):
+    walls: Finish | None = Field(default=None, exclude_if=lambda v: v is None)
+    floor: Finish | None = Field(default=None, exclude_if=lambda v: v is None)
+    ceiling: Finish | None = Field(default=None, exclude_if=lambda v: v is None)
+    overrides: list[WallOverride] | None = Field(default=None, max_length=32, exclude_if=lambda v: v is None)
 
 
 class PlanRoom(PlanModel):
@@ -102,6 +122,14 @@ class PlanRoom(PlanModel):
     )
     openings: list[Opening] = Field(max_length=32)
     items: list[Item] = Field(max_length=32)
+    surfaces: Surfaces | None = Field(default=None, exclude_if=lambda v: v is None)
+
+    def wall_index(self, wall: Wall) -> int:
+        if self.vertices is None and isinstance(wall, str):
+            return ("north", "east", "south", "west").index(wall)
+        if self.vertices is not None and isinstance(wall, int) and 0 <= wall < len(self.vertices):
+            return wall
+        raise HTTPException(422, "请选择房间轮廓上的墙面")
 
 
 class FloorPlan(PlanModel):
@@ -126,17 +154,41 @@ class _Layout(NamedTuple):
     furniture: list[geometry.Footprint]
 
 
+def _validate_surfaces(room: PlanRoom) -> list[str]:
+    surfaces = room.surfaces
+    if surfaces is None:
+        if "surfaces" in room.model_fields_set:
+            raise HTTPException(422, "请提供有效的空间材质")
+        return []
+    if any(getattr(surfaces, key) is None for key in surfaces.model_fields_set):
+        raise HTTPException(422, "空间材质不能留空")
+    finishes = [finish for finish in (surfaces.walls, surfaces.floor, surfaces.ceiling) if finish is not None]
+    seen = set()
+    for override in surfaces.overrides or []:
+        index = room.wall_index(override.wall)
+        if index in seen:
+            raise HTTPException(422, "同一面墙只能设置一次材质")
+        seen.add(index)
+        finishes.append(override.finish)
+    if not finishes:
+        raise HTTPException(422, "请指定装修材质")
+    textures = []
+    for finish in finishes:
+        if any(getattr(finish, key) is None for key in finish.model_fields_set):
+            raise HTTPException(422, "材质参数不能留空")
+        if (finish.material == "texture") != (finish.texture_id is not None):
+            raise HTTPException(422, "仅自定义贴图材质需要指定贴图")
+        if finish.texture_id:
+            textures.append(finish.texture_id)
+    return textures
+
+
 def _validate_openings(room: PlanRoom, sides: list[geometry.Edge]) -> list[geometry.DoorSweep]:
     spans = defaultdict(list)
     doors = []
     for opening in room.openings:
         width = opening.checked_width(room.height)
-        if room.vertices is None and isinstance(opening.wall, str):
-            index = ("north", "east", "south", "west").index(opening.wall)
-        elif room.vertices is not None and isinstance(opening.wall, int) and 0 <= opening.wall < len(sides):
-            index = opening.wall
-        else:
-            raise HTTPException(422, "请选择房间轮廓上的墙面")
+        index = room.wall_index(opening.wall)
         length = dist(*sides[index])
         half = width / 2
         center = opening.offset if opening.offset is not None else length / 2
@@ -199,10 +251,11 @@ def _footprint(room: PlanRoom, item: Item) -> geometry.Footprint:
     return geometry.footprint((room.x + item.x, room.y + item.y), width, depth, item.rotation)
 
 
-def _validate(db: sqlite3.Connection, rooms: list[PlanRoom]) -> None:
+def _validate(db: sqlite3.Connection, rooms: list[PlanRoom]) -> Counter[tuple[str, str]]:
     if len({room.room_id for room in rooms}) != len(rooms):
         raise HTTPException(422, "同一房间只能放置一次")
     used = set()
+    textures = Counter()
     outlines = []
     layouts = []
     doors = []
@@ -212,6 +265,8 @@ def _validate(db: sqlite3.Connection, rooms: list[PlanRoom]) -> None:
         outline = [(room.x + x, room.y + y) for x, y in _outline(room)]
         outlines.append(outline)
         walls = geometry.edges(outline)
+        for texture_id in _validate_surfaces(room):
+            textures[room.room_id, texture_id] += 1
         footprints = [_footprint(room, item) for item in room.items]
         layouts.append(_Layout(room, walls, footprints))
         doors.extend(_validate_openings(room, walls))
@@ -232,9 +287,13 @@ def _validate(db: sqlite3.Connection, rooms: list[PlanRoom]) -> None:
     refs = {item.model_id for room in rooms for item in room.items if item.model_id}
     if refs and not refs.issubset(row[0] for row in db.execute("SELECT id FROM furniture_models")):
         raise HTTPException(409, "模型已删除，请重新加载模型库")
+    texture_ids = {texture_id for _, texture_id in textures}
+    if texture_ids and not texture_ids.issubset(row[0] for row in db.execute("SELECT id FROM surface_textures")):
+        raise HTTPException(409, "贴图已删除，请重新加载贴图库")
     if any(geometry.overlaps(a, b) for a, b in combinations(outlines, 2)):
         raise HTTPException(422, "房间不能重叠")
     _validate_sweeps(doors, layouts)
+    return textures
 
 
 def _revision(db: sqlite3.Connection) -> int:
@@ -264,7 +323,7 @@ def save_plan(request: Request, data: FloorPlan) -> FloorPlan:
     with authorized(request, admin=True) as (db, _):
         if data.revision != _revision(db):
             raise HTTPException(409, "户型已变更，请重新加载后再编辑")
-        _validate(db, data.rooms)
+        textures = _validate(db, data.rooms)
         db.execute("DELETE FROM floor_rooms")
         for position, room in enumerate(data.rooms):
             db.execute(
@@ -279,5 +338,9 @@ def save_plan(request: Request, data: FloorPlan) -> FloorPlan:
                   item.width, item.depth, item.height, item.material, item.color, item.model_id)
                  for i, item in enumerate(room.items)],
             )
+        db.executemany(
+            "INSERT INTO floor_texture_refs (room_id, texture_id, uses) VALUES (?, ?, ?)",
+            [(room_id, texture_id, uses) for (room_id, texture_id), uses in textures.items()],
+        )
         db.execute("UPDATE floor_plan SET revision = revision + 1 WHERE id = 1")
         return FloorPlan(revision=_revision(db), rooms=data.rooms)

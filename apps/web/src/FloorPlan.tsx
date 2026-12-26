@@ -1,6 +1,6 @@
 import { Component, lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode, type RefObject } from 'react'
 import {
-  Armchair, BedDouble, Box, Boxes, Check, DoorOpen, Grid2X2, LampFloor, PanelsTopLeft, PenTool, Plus,
+  Armchair, BedDouble, Box, Boxes, Check, DoorOpen, Grid2X2, LampFloor, PaintRoller, PanelsTopLeft, PenTool, Plus,
   Magnet, Redo2, RotateCw, Save, Sofa, SquareDashed, Table2, Trash2, Undo2, X, Pentagon, GitCommitHorizontal, SlidersHorizontal,
 } from 'lucide-react'
 import { flushSync } from 'react-dom'
@@ -18,6 +18,9 @@ import PlanLights from './PlanLights'
 import { FinishFields, ModelLibrary } from './ModelLibrary'
 import { useCustomModels, usesModel, type CustomModel } from './customModels'
 import { preset } from './furniture'
+import { remapSurfaces, textureIds, type Target } from './surfaces'
+import { useTextures } from './textures'
+import SurfaceEditor from './SurfaceEditor'
 import './floor-plan.css'
 
 const Preview = lazy(() => import('./PlanPreview'))
@@ -173,6 +176,8 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
   const [selected, setSelected] = useState('')
   const [item, setItem] = useState(-1)
   const [library, setLibrary] = useState<'add' | 'replace'>()
+  const [targetSurface, setTargetSurface] = useState<Target>()
+  const [showCeiling, setShowCeiling] = useState(false)
   const [snapping, setSnapping] = useState(true)
   const [chosenWall, chooseWall] = useState<Wall>('north')
   const [chosenOpening, chooseOpening] = useState(-1)
@@ -190,6 +195,7 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
   }, [])
   const lit = useMemo(() => Object.values(lights).flat(), [lights])
   const current = history[step]
+  const textures = useTextures(current)
   const collection = useCustomModels(current, saved?.revision, !!library)
   const byId = new Map(collection.records.map(row => [row.id, row]))
   const layout = preview ?? current
@@ -223,6 +229,12 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
     return () => window.removeEventListener('beforeunload', warn)
   }, [dirty, modified])
 
+  function decorate(target?: Target) {
+    setTargetSurface(target)
+    setShowCeiling(target === 'ceiling')
+    if (target) setItem(-1)
+  }
+
   function setWall(side: Wall, index = -1) {
     setCustom(undefined)
     chooseWall(side)
@@ -237,6 +249,7 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
   }
 
   function select(id: string, index = -1) {
+    if (index >= 0 && targetSurface) decorate()
     setCustom(undefined)
     setSelected(id)
     setItem(index)
@@ -363,8 +376,10 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
 
   function editCorners(action: 'convert' | 'split' | 'remove') {
     if (action === 'convert') {
-      const openings = active.openings.map(o => ({ ...o, wall: Object.keys(walls).indexOf(String(o.wall)) }))
-      if (update({ ...active, vertices: outline(active), openings })) setWall(0)
+      const side = (w: Wall) => Object.keys(walls).indexOf(String(w))
+      const openings = active.openings.map(o => ({ ...o, wall: side(o.wall) }))
+      const converted = remapSurfaces(active, w => [side(w)])
+      if (update({ ...converted, vertices: outline(active), openings })) setWall(side(wall))
       return
     }
     if (typeof wall !== 'number' || !active.vertices) return
@@ -380,14 +395,18 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
     const openings = active.openings.map(o => ({
       ...o, wall: typeof o.wall === 'number' && o.wall > wall ? o.wall + (split ? 1 : -1) : o.wall,
     }))
-    const next = polygonRoom({ ...active, openings }, vertices.map(p => ({ x: p.x + active.x, y: p.y + active.y })))
+    const remapped = remapSurfaces(active, side => {
+      if (typeof side !== 'number' || side < wall) return [side]
+      if (side === wall) return split ? [wall, wall + 1] : []
+      return [side + (split ? 1 : -1)]
+    })
+    const next = polygonRoom({ ...remapped, openings }, vertices.map(p => ({ x: p.x + active.x, y: p.y + active.y })))
     if (update(next)) setWall(split ? wall + 1 : (wall + vertices.length - 1) % vertices.length)
   }
 
-  function forgetModel(id: string) {
-    collection.deleted(id)
-    // Retire snapshots that could otherwise resurrect a deleted model.
-    const states = history.filter(rooms => !usesModel(rooms, id))
+  function pruneHistory(references: (rooms: PlanRoom[]) => boolean) {
+    // Retire snapshots that could otherwise resurrect a deleted asset.
+    const states = history.filter(rooms => !references(rooms))
     setHistory(states)
     setStep(states.indexOf(current))
   }
@@ -460,6 +479,11 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
     {collection.limited && <div className="fp-error" role="status">
       模型和贴图总量超过预览内存预算，部分家具以等尺寸方块显示。可精简贴图后重新导入。
     </div>}
+    {textures.failed && <div className="fp-error" role="alert">
+      部分装修贴图暂时无法读取，已保留设置并显示底色。
+      <button className="secondary" onClick={textures.retry}>重试加载贴图</button>
+    </div>}
+    {textures.limited && <div role="status">部分大图使用低分辨率预览，已保存的贴图不受影响。</div>}
     <div inert={busy}>
       <div className="fp-add">
         <PanelsTopLeft size={19} />
@@ -503,9 +527,13 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
               picked ? '拉角调尺寸 · 拖圆柄旋转' : active.vertices ? '拖动顶点 · 点墙选中' : '拖动圆点调整墙体'}</span>
           </div>
           <div className="fp-view">
-            <PlanBoard rooms={current} preview={preview} names={names} models={byId} selected={active?.room_id ?? ''}
+            <PlanBoard rooms={current} preview={preview} names={names} models={byId} textures={textures.images}
+              selected={active?.room_id ?? ''}
               item={item} snapping={snapping} drawing={drawing} select={select} change={change}
-              sketch={sketch} addPoint={addPoint} wall={wall} setWall={setWall} selectedOpening={custom ? -1 : gapIndex} />
+              sketch={sketch} addPoint={addPoint} wall={wall} setWall={(side, index) => {
+                setWall(side, index)
+                if (targetSurface && index === undefined) decorate('wall')
+              }} selectedOpening={custom ? -1 : gapIndex} />
             {dragError && <div className="fp-error">{dragError}</div>}
             {empty && !drawing && <div className="fp-empty">
               <div className="fp-sketch"><PanelsTopLeft /></div>
@@ -529,6 +557,8 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
               <Suspense fallback={<div className="fp-empty">正在加载 3D 预览…</div>}>
                 <Preview rooms={model.length ? model : sample} selected={drawing || active?.room_id || 'sample'} lit={lit}
                   customModels={collection.models}
+                  textures={textures.images} showCeiling={showCeiling} onCeilingChange={setShowCeiling}
+                  inspectingWall={targetSurface === 'wall' && !drawing ? wall : undefined}
                   selectedItem={drawing || empty || !picked ? undefined : item}
                   selectedOpening={drawing || empty || custom || picked ? undefined : gapIndex}
                   onItem={empty || drawing ? undefined : select} />
@@ -544,6 +574,8 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
             {layout.map(r => <option key={r.room_id} value={r.room_id}>{names.get(r.room_id) ?? '已移除房间'}</option>)}
           </select>
           <b>{area(active)} m²</b>
+          <button className="fp-decor-toggle" aria-expanded={!!targetSurface}
+            onClick={() => decorate(targetSurface ? undefined : 'walls')}><PaintRoller />空间装修</button>
           <div className="fp-dims">
             {(Object.keys(dimensions) as (keyof typeof dimensions)[]).map(key =>
               <Dimension key={active.room_id + key} label={dimensions[key]} value={active[key]}
@@ -553,6 +585,10 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
             if (change(current.filter(r => r.room_id !== active.room_id), true)) select('')
           }}><Trash2 />移出图纸</button>
         </div>
+        {targetSurface && <SurfaceEditor room={active} rooms={current} wall={wall} pickWall={setWall}
+          target={targetSurface} select={decorate} images={textures.images}
+          edit={(next, merge) => change(replaceRoom(current, next), true, merge)}
+          forget={id => pruneHistory(rooms => textureIds(rooms).has(id))} />}
         <div className="fp-palette">
           <div>
             <select aria-label="选择墙面" value={wall} onChange={e => setWall(active.vertices ? +e.target.value : e.target.value as Wall)}>
@@ -625,7 +661,10 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
         </div>
       </section>}
       {library && <ModelLibrary choose={chooseModel} close={() => setLibrary(undefined)}
-        collection={collection} rooms={current} forget={forgetModel}
+        collection={collection} rooms={current} forget={id => {
+          collection.deleted(id)
+          pruneHistory(rooms => usesModel(rooms, id))
+        }}
         replacing={library === 'replace' ? picked : undefined} />}
       {current.map(r => {
         const lamp = !drawing && active?.room_id === r.room_id && picked?.kind === 'lamp' ? r.items[item] : undefined

@@ -24,10 +24,12 @@
 !/apps/api/app/rooms.py
 !/apps/api/app/floor_plan.py
 !/apps/api/app/models.py
+!/apps/api/app/textures.py
 !/apps/api/app/model_validation.py
 !/apps/api/app/geometry.py
 !/apps/api/tests/test_floor_plan.py
 !/apps/api/tests/test_models.py
+!/apps/api/tests/test_textures.py
 !/apps/api/tests/test_model_validation.py
 !/apps/api/app/auth.py
 !/apps/api/app/security.py
@@ -81,6 +83,14 @@
 !/apps/web/src/customModels.ts
 !/apps/web/src/ModelEditor.tsx
 !/apps/web/src/custom-models.css
+!/apps/web/src/surfaces.ts
+!/apps/web/src/rasterSize.ts
+!/apps/web/src/surfacePatterns.ts
+!/apps/web/src/surfaceMaterials.ts
+!/apps/web/src/SurfaceEditor.tsx
+!/apps/web/src/TextureLibrary.tsx
+!/apps/web/src/textures.ts
+!/apps/web/src/surfaces.css
 !/apps/web/src/model-library.css
 !/apps/web/src/alignment.ts
 !/apps/web/src/FloorPlan.tsx
@@ -93,6 +103,7 @@
 !/apps/web/e2e/spatial-furniture.spec.ts
 !/apps/web/e2e/spatial-library.spec.ts
 !/apps/web/e2e/spatial-import.spec.ts
+!/apps/web/e2e/spatial-surfaces.spec.ts
 !/apps/web/src/theme.css
 !/apps/web/src/Design.tsx
 !/apps/web/src/inventory.css

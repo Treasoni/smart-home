@@ -28,19 +28,22 @@ _METADATA = """
 """
 
 
-class Details(BaseModel):
+class AssetName(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     name: Annotated[str, StringConstraints(
         strip_whitespace=True, min_length=1, max_length=40, pattern=r"^[^\x00-\x1f\x7f]+$",
     )]
-    category: Literal["座椅", "桌几", "床具", "收纳", "灯具", "其他"]
-    width: int = Field(ge=10, le=2000)
-    depth: int = Field(ge=10, le=2000)
-    height: int = Field(ge=10, le=450)
 
     @property
     def name_key(self) -> str:
         return normalize("NFKC", self.name).casefold()
+
+
+class Details(AssetName):
+    category: Literal["座椅", "桌几", "床具", "收纳", "灯具", "其他"]
+    width: int = Field(ge=10, le=2000)
+    depth: int = Field(ge=10, le=2000)
+    height: int = Field(ge=10, le=450)
 
 
 class Upload(Details):
@@ -66,9 +69,9 @@ def list_models(request: Request) -> list[Model]:
         return [Model(**row) for row in db.execute(_METADATA + " ORDER BY m.rowid DESC")]
 
 
-def _preflight(request: Request) -> None:
+def authorize_upload(request: Request) -> None:
     # Refuse unauthorized bodies before reading them. Never keep a transaction
-    # open while a client streams or the validator inspects a model.
+    # open while a client streams or the validator inspects an asset.
     with authorized(request, admin=True):
         pass
 
@@ -83,22 +86,20 @@ def _metadata(request: Request) -> Upload:
         raise HTTPException(422, "请检查模型名称、分类、尺寸和格式") from None
 
 
-async def _read_file(request: Request) -> bytes:
-    if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/octet-stream":
-        raise HTTPException(415, "请上传二进制模型文件")
+async def read_upload(request: Request, limit: int, too_large: str, incomplete: str) -> bytes:
     lengths = request.headers.getlist("content-length")
     if lengths:
         if len(lengths) != 1 or not lengths[0].isascii() or not lengths[0].isdigit():
             raise HTTPException(400, "文件长度无效")
-        if len(lengths[0]) > 20 or int(lengths[0]) > MAX_MODEL_BYTES:
-            raise HTTPException(413, _TOO_LARGE)
+        if len(lengths[0]) > 20 or int(lengths[0]) > limit:
+            raise HTTPException(413, too_large)
     data = BytesIO()
     async for chunk in request.stream():
-        if data.tell() + len(chunk) > MAX_MODEL_BYTES:
-            raise HTTPException(413, _TOO_LARGE)
+        if data.tell() + len(chunk) > limit:
+            raise HTTPException(413, too_large)
         data.write(chunk)
     if lengths and data.tell() != int(lengths[0]):
-        raise HTTPException(400, "模型文件传输不完整")
+        raise HTTPException(400, incomplete)
     return data.getvalue()
 
 
@@ -128,9 +129,11 @@ def _store(request: Request, meta: Upload, data: bytes) -> Model:
 
 @router.post("", status_code=201)
 async def upload(request: Request) -> Model:
-    await asyncio.to_thread(_preflight, request)
+    await asyncio.to_thread(authorize_upload, request)
     meta = _metadata(request)
-    data = await _read_file(request)
+    if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/octet-stream":
+        raise HTTPException(415, "请上传二进制模型文件")
+    data = await read_upload(request, MAX_MODEL_BYTES, _TOO_LARGE, "模型文件传输不完整")
     return await asyncio.to_thread(_store, request, meta, data)
 
 

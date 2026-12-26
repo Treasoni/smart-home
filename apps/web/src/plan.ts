@@ -1,4 +1,5 @@
 import { request } from './http'
+import { surfaceError, type Surfaces } from './surfaces'
 import { blocksSweep, cutsSweep, openingWidth, openingHeight, sillHeight, sweeps, sweepsOverlap, type Sector } from './swing'
 import { twiceArea, contourError, polygonsOverlap } from './geometry'
 import { furniture, preset, collide, fits, footprint, itemError, type Material } from './furniture'
@@ -23,6 +24,7 @@ export type Edge = { wall: Wall; a: Point; b: Point; length: number; nx: number;
 export type PlanRoom = Point & {
   room_id: string; width: number; depth: number; height: number; openings: Opening[]; items: Item[]
   vertices?: Point[]
+  surfaces?: Surfaces
 }
 export type Plan = { revision: number; rooms: PlanRoom[] }
 export const planApi = {
@@ -337,6 +339,10 @@ export function validate(rooms: PlanRoom[], previous: PlanRoom[] = []) {
     if (rooms.slice(0, index).some(r => overlaps(r, room))) return '房间不能重叠，请调整位置或尺寸'
     if (room.openings.length > 32) return '每个房间最多放置 32 个门窗'
     const outlineEdges = edges(room)
+    if (room.surfaces !== undefined) {
+      const error = surfaceError(room.surfaces, outlineEdges)
+      if (error) return error
+    }
     for (const o of room.openings) {
       const e = outlineEdges.find(e => e.wall === o.wall)
       if (!e) return '请选择有效的墙面'

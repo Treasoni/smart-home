@@ -1,19 +1,25 @@
 import { useEffect, useRef, useState } from 'react'
-import { Minus, Plus, Scan } from 'lucide-react'
+import { Layers3, Minus, Plus, Scan } from 'lucide-react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { SVGRenderer } from 'three/addons/renderers/SVGRenderer.js'
 import { createFurnitureModels, svgTriangleLimit } from './FurnitureModels'
 import type { ExternalModel } from './externalModels'
-import { edges, itemSize, outline, type Edge, type Item, type Opening, type PlanRoom } from './plan'
+import { edges, itemSize, outline, type Edge, type Item, type Opening, type PlanRoom, type Wall } from './plan'
 import { openingHeight, openingWidth, sillHeight, sweepPoints, sweeps, type Sector } from './swing'
+import { defaultFinish, wallFinish } from './surfaces'
+import { createSurfaceMaterials } from './surfaceMaterials'
 
 type Props = {
   rooms: PlanRoom[]
   selected: string
   selectedOpening?: number
   selectedItem?: number
+  inspectingWall?: Wall
   customModels?: ReadonlyMap<string, ExternalModel>
+  textures: ReadonlyMap<string, HTMLImageElement>
+  showCeiling: boolean
+  onCeilingChange: (show: boolean) => void
   lit: string[]
   onItem?: (roomId: string, index: number) => void
 }
@@ -22,7 +28,8 @@ type Props = {
 function floorTexture() {
   const canvas = document.createElement('canvas')
   canvas.width = canvas.height = 512
-  const ctx = canvas.getContext('2d')!
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return null
   const palette = ['#e1ba93', '#e8c39f', '#e7c09a', '#ebcaa9', '#eac49e']
   ctx.fillStyle = '#c19774'
   ctx.fillRect(0, 0, 512, 512)
@@ -44,7 +51,7 @@ function floorTexture() {
   return map
 }
 
-type Perimeter = { room: PlanRoom; edges: Edge[]; active?: Opening; rank: number }
+type Perimeter = { room: PlanRoom; edges: Edge[]; active?: Opening; rank: number; inspectingWall?: Wall }
 type Span = { from: number; to: number }
 
 // Split at the exact endpoints of shared boundaries. The adjoining room may
@@ -53,7 +60,8 @@ function wallSections(boundary: Perimeter, edge: Edge, plan: Perimeter[]) {
   const { room } = boundary
   const { a, b, length, nx, ny } = edge
   const dx = b.x - a.x, dy = b.y - a.y
-  const shared: Span[] = []
+  const inspect = boundary.inspectingWall === edge.wall
+  const shared: (Span & { inspected: boolean })[] = []
   const gaps: (Span & { opening: Opening; active: boolean })[] = []
   function addGap(opening: Opening, center: number, active: boolean, start = 0, end = length) {
     const radius = openingWidth(opening) / 2
@@ -63,7 +71,7 @@ function wallSections(boundary: Perimeter, edge: Edge, plan: Perimeter[]) {
   const local = room.openings.filter(o => o.wall === edge.wall)
   for (const gap of local) addGap(gap, gap.offset ?? length / 2, gap === boundary.active)
   const doors = local.filter(o => o.kind === 'door')
-  for (const { room: next, edges, active, rank } of plan) {
+  for (const { room: next, edges, active, rank, inspectingWall } of plan) {
     if (room === next || room.x > next.x + next.width || next.x > room.x + room.width ||
       room.y > next.y + next.depth || next.y > room.y + room.depth) continue
     for (const other of edges) {
@@ -76,9 +84,11 @@ function wallSections(boundary: Perimeter, edge: Edge, plan: Perimeter[]) {
       const end = start + sign * other.length
       const from = Math.max(0, Math.min(start, end)), to = Math.min(length, Math.max(start, end))
       if (to - from < 1e-6) continue
-      shared.push({ from, to })
+      shared.push({ from, to, inspected: inspectingWall === other.wall })
       for (const opposite of next.openings) {
         if (opposite.wall !== other.wall) continue
+        // A high transom in a taller neighbor may sit entirely above this wall.
+        if (inspect && sillHeight(opposite) >= room.height - 8) continue
         const center = start + sign * (opposite.offset ?? other.length / 2)
         addGap(opposite, center, opposite === active, from, to)
         // Draw a shared door once, preferring the selected room's hardware.
@@ -89,19 +99,23 @@ function wallSections(boundary: Perimeter, edge: Edge, plan: Perimeter[]) {
       }
     }
   }
-  const cuts = [0, length, ...[...shared, ...gaps].flatMap(s => [s.from, s.to])].sort((a, b) => a - b)
+  // Inspect the entire selected face, including any shared spans. A door
+  // crossing a neighbor's corner should still receive a single frame.
+  const breaks = inspect ? gaps : [...shared, ...gaps]
+  const cuts = [0, length, ...breaks.flatMap(s => [s.from, s.to])].sort((a, b) => a - b)
   const sections = cuts.slice(1).flatMap((to, index) => {
     const from = cuts[index], center = (from + to) / 2
     const contains = (span: Span) => span.from < center && center < span.to
-    return to - from < 1e-6 ? [] : [{ from, to, shared: shared.some(contains), gap: gaps.find(contains) }]
+    return to - from < 1e-6 ? [] : [{ from, to, shared: !inspect && shared.some(contains), gap: gaps.find(contains) }]
   })
-  return { sections, doors, shared }
+  return { sections, doors, shared, inspect }
 }
 
 // Share geometry and materials over the entire lifetime of the editor, including drags.
 function createModel(webgl: boolean, reportLimit?: (limited: boolean) => void) {
   const cube = new THREE.BoxGeometry()
   const models = createFurnitureModels(webgl)
+  const finishes = createSurfaceMaterials(webgl)
   const arc = new THREE.RingGeometry(.977, 1, 24, 1, 0, Math.PI / 2)
   const accent = 0xb36237
   const arcMaterial = new THREE.MeshBasicMaterial({ color: accent, side: THREE.DoubleSide })
@@ -124,7 +138,7 @@ function createModel(webgl: boolean, reportLimit?: (limited: boolean) => void) {
   const pickable = new Map<THREE.Object3D, { id: string; index: number }>()
   const generated: THREE.BufferGeometry[] = []
 
-  function part(parent: THREE.Group, color: number | THREE.MeshLambertMaterial, x: number, y: number, z: number,
+  function part(parent: THREE.Group, color: number | THREE.Material, x: number, y: number, z: number,
     w: number, h: number, d: number, geometry: THREE.BufferGeometry = cube) {
     if (typeof color === 'number' && !colors.has(color)) colors.set(color, new THREE.MeshLambertMaterial({ color }))
     const mesh = new THREE.Mesh(geometry, typeof color === 'number' ? colors.get(color)! : color)
@@ -156,7 +170,7 @@ function createModel(webgl: boolean, reportLimit?: (limited: boolean) => void) {
   }
 
   function addLeaf(parent: THREE.Group, edge: Edge, door: Opening, sector: Sector,
-    active: boolean, shared: boolean) {
+    active: boolean, display: 'low' | 'full' | 'cutaway') {
     const { origin, u, v, radius: width } = sector
     const height = openingHeight(door)
     // Include the whole arc even when deselected, so selection doesn't move the camera.
@@ -186,9 +200,9 @@ function createModel(webgl: boolean, reportLimit?: (limited: boolean) => void) {
     // An outward leaf is hidden behind its wall from inside. Keep it full
     // when inspected from outside, even if the wall itself is cut away.
     const inspectOutside = active && door.direction === 'out'
-    const cut = shared ? leaf : inspectOutside ? undefined : layer()
+    const cut = display === 'low' ? leaf : display === 'full' || inspectOutside ? undefined : layer()
     if (cut) part(cut, timber, width / 2, 11, 0, width, 18, 4)
-    if (shared) return
+    if (display === 'low') return
     sides.push({ wall: leaf, cut, dx: edge.nx, dz: edge.ny })
     const border = Math.min(10, width * .14)
     const handle = Math.min(99, height / 2)
@@ -218,7 +232,8 @@ function createModel(webgl: boolean, reportLimit?: (limited: boolean) => void) {
     if (fullHeight) part(parent, 0x594032, x - side * (panel / 2 - 6), Math.min(100, height / 2), inner * 4.5, 3, 32, 4)
   }
 
-  function addWall(parent: THREE.Group, boundary: Perimeter, index: number, plan: Perimeter[]) {
+  function addWall(parent: THREE.Group, boundary: Perimeter, index: number, plan: Perimeter[],
+    textures: Props['textures']) {
     const { room, edges: loop } = boundary
     const edge = loop[index]
     const { height } = room
@@ -257,51 +272,69 @@ function createModel(webgl: boolean, reportLimit?: (limited: boolean) => void) {
       return geometry
     }
 
-    const wall = layer(), cut = layer()
+    const { sections, doors, shared: dividers, inspect } = wallSections(boundary, edge, plan)
+    const wall = layer(), cut = inspect ? undefined : layer()
     sides.push({ wall, cut, dx: nx, dz: ny })
-    const plaster = 0xf9f1e3, trim = 0xc39b75
-    const { sections, doors, shared: dividers } = wallSections(boundary, edge, plan)
+    const trim = 0xc39b75
+    const finish = wallFinish(room, edge.wall)
+    const plaster = finish && finishes.surface(finish, 'wall', textures)
     for (const door of doors) {
       const center = door.offset ?? edge.length / 2
-      const shared = dividers.some(s => s.from <= center && center <= s.to)
+      // The door can be owned by the other room on a shared span.
+      const shared = dividers.find(s => s.from <= center && center <= s.to)
+      const display = inspect || shared?.inspected ? 'full' : shared ? 'low' : 'cutaway'
       const active = door === boundary.active
       if (door.door_type === 'sliding') {
-        addSlider(shared ? layer() : cut, door, center, inner, active)
-        if (!shared) addSlider(wall, door, center, inner, active, Math.min(openingHeight(door), height - 4))
+        if (display === 'low') addSlider(layer(), door, center, inner, active)
+        else {
+          if (display === 'cutaway' && cut) addSlider(cut, door, center, inner, active)
+          const tracks = shared?.inspected ? layer() : wall
+          addSlider(tracks, door, center, inner, active, Math.min(openingHeight(door), height - 4))
+        }
       } else {
-        for (const sector of sweeps(edge, door)) addLeaf(parent, edge, door, sector, active, shared)
+        for (const sector of sweeps(edge, door)) addLeaf(parent, edge, door, sector, active, display)
       }
     }
     for (const { from, to, shared, gap } of sections) {
       // Low dividers stay visible from both sides. Only outer walls face the camera.
       const low = shared ? layer() : cut
       const x = (from + to) / 2, w = to - from
+      function section(layer: THREE.Group, y: number, h: number, geometry: THREE.BufferGeometry = cube) {
+        if (plaster?.project) {
+          geometry = geometry.clone()
+          generated.push(geometry)
+          plaster.project(geometry, { x, top: height - y - h / 2, width: w, height: h, thickness: 8 })
+        }
+        part(layer, plaster?.material ?? 0xf9f1e3, x, y, 0, w, h, 8, geometry)
+      }
       if (!gap) {
         const geometry = panel(from, to)
-        part(low, plaster, x, 10, 0, w, 20, 8, geometry)
+        if (low) section(low, 10, 20, geometry)
         if (!shared) {
-          part(wall, plaster, x, height / 2, 0, w, height, 8, geometry)
+          section(wall, height / 2, height, geometry)
           part(wall, trim, x, 5, inner, w, 10, 9, geometry)
         }
         continue
       }
       const door = gap.opening.kind === 'door'
       const frame = gap.active ? accent : trim
-      if (door) part(low, frame, x, 1, 0, w, 2, 8)
-      else part(low, gap.active ? 0x4094aa : 0x8dbfca, x, 7, 0, w, 14, 8)
+      if (low) {
+        if (door) part(low, frame, x, 1, 0, w, 2, 8)
+        else part(low, gap.active ? 0x4094aa : 0x8dbfca, x, 7, 0, w, 14, 8)
+      }
       if (shared) continue
-      const sill = sillHeight(gap.opening), h = openingHeight(gap.opening)
+      const sill = sillHeight(gap.opening), h = Math.min(openingHeight(gap.opening), height - sill)
       const header = Math.min(height, sill + h + 4)
       for (const end of [from - 1.8, to + 1.8]) {
         part(wall, frame, end, sill + h / 2, 0, 4, h, 12)
       }
-      if (header < height) part(wall, plaster, x, (height + header) / 2, 0, w, height - header, 8)
+      if (header < height) section(wall, (height + header) / 2, height - header)
       part(wall, frame, x, header - 2, 0, w + 8, 4, 12)
       if (door) {
         part(wall, frame, x, 1, 0, w, 2, 8)
       } else {
         if (sill > 0) {
-          part(wall, plaster, x, sill / 2, 0, w, sill, 8)
+          section(wall, sill / 2, sill)
           const base = Math.min(sill, 10)
           part(wall, trim, x, base / 2, inner, w, base, 9)
         }
@@ -322,7 +355,8 @@ function createModel(webgl: boolean, reportLimit?: (limited: boolean) => void) {
     pickable.clear()
   }
 
-  function update({ rooms, selected, selectedOpening, selectedItem, lit, customModels }: Props) {
+  function update({ rooms, selected, selectedOpening, selectedItem, inspectingWall, lit,
+    customModels, textures, showCeiling }: Props) {
     clear()
     bounds.makeEmpty()
     // Keep the editor responsive even if a large asset is placed many times.
@@ -330,6 +364,7 @@ function createModel(webgl: boolean, reportLimit?: (limited: boolean) => void) {
     let meshes = 4096, limited = false
     const plan = rooms.map((room, index) => ({
       room, edges: edges(room), rank: room.room_id === selected ? -1 : index,
+      inspectingWall: room.room_id === selected ? inspectingWall : undefined,
       active: room.room_id === selected && selectedOpening !== undefined ? room.openings[selectedOpening] : undefined,
     }))
     for (const boundary of plan) {
@@ -348,15 +383,32 @@ function createModel(webgl: boolean, reportLimit?: (limited: boolean) => void) {
       generated.push(slab, surface)
       const base = part(group, selected === room_id ? 0xb26b3e : 0xb1a192, 0, -15.5, 0, 1, 1, 1, slab)
       base.rotation.x = -Math.PI / 2
-      const uv = surface.attributes.uv
-      for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / 240, uv.getY(i) / 240)
-      const boards = new THREE.Mesh(surface, floor)
+      const finish = room.surfaces?.floor
+      const flooring = finish && finishes.surface(finish, 'floor', textures)
+      if (flooring) flooring.project?.(surface)
+      else {
+        const uv = surface.attributes.uv
+        for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / 240, uv.getY(i) / 240)
+      }
+      const boards = new THREE.Mesh(surface, flooring?.material ?? floor)
       boards.rotation.x = -Math.PI / 2
       boards.receiveShadow = true
       group.add(boards)
       base.renderOrder = -3
       boards.renderOrder = -2
-      boundary.edges.forEach((_, index) => addWall(group, boundary, index, plan))
+      if (showCeiling) {
+        const top = finishes.surface(room.surfaces?.ceiling ?? defaultFinish('ceiling'), 'ceiling', textures)
+        const geometry = new THREE.ShapeGeometry(shape)
+        generated.push(geometry)
+        top.project?.(geometry)
+        const ceiling = new THREE.Mesh(geometry, top.material)
+        ceiling.rotation.x = -Math.PI / 2
+        ceiling.position.y = height + .1
+        ceiling.renderOrder = 3
+        ceiling.raycast = () => {} // A translucent ceiling never blocks furniture selection.
+        group.add(ceiling)
+      }
+      boundary.edges.forEach((_, index) => addWall(group, boundary, index, plan, textures))
       room.items.forEach((item, index) => {
         const active = selected === room_id && selectedItem === index
         let source = item.kind === 'custom' && item.model_id ? customModels?.get(item.model_id) : undefined
@@ -374,6 +426,7 @@ function createModel(webgl: boolean, reportLimit?: (limited: boolean) => void) {
       })
     }
     models.prune()
+    finishes.prune()
     reportLimit?.(limited)
     root.position.copy(bounds.getCenter(new THREE.Vector3())).negate()
     return bounds.getSize(new THREE.Vector3())
@@ -396,6 +449,7 @@ function createModel(webgl: boolean, reportLimit?: (limited: boolean) => void) {
   function dispose() {
     clear()
     models.dispose()
+    finishes.dispose()
     for (const resource of new Set([
       cube, arc, arcMaterial, footprint, copper, glazing, floor, ...colors.values(),
     ])) {
@@ -457,6 +511,7 @@ function createView(host: HTMLDivElement, reportLimit: (limited: boolean) => voi
   let pending: Props | undefined
   let lastKey = ''
   let lastModels: Props['customModels']
+  let lastTextures: Props['textures'] | undefined
   function render() {
     frame = 0
     if (!width || !height) return
@@ -529,10 +584,12 @@ function createView(host: HTMLDivElement, reportLimit: (limited: boolean) => voi
   return {
     update(props: Props) {
       onItem = props.onItem
-      const key = JSON.stringify([props.rooms, props.selected, props.selectedOpening, props.selectedItem, props.lit])
-      if (key === lastKey && lastModels === props.customModels) return
+      const key = JSON.stringify([props.rooms, props.selected, props.selectedOpening, props.selectedItem,
+        props.lit, props.showCeiling, props.inspectingWall])
+      if (key === lastKey && lastModels === props.customModels && lastTextures === props.textures) return
       lastKey = key
       lastModels = props.customModels
+      lastTextures = props.textures
       pending = props
       invalidate()
     },
@@ -574,6 +631,10 @@ export default function PlanPreview(props: Props) {
     <div ref={host} aria-label="3D 户型预览" role="img"
       style={{ width: '100%', height: '100%', cursor: 'grab' }} />
     <span className="fp-grid-label">{limited ? '部分复杂模型以方块显示' : '拖动旋转 · 双指或滚轮缩放'}</span>
+    <button type="button" aria-label="显示天花板" aria-pressed={props.showCeiling}
+      title={props.showCeiling ? '隐藏天花板' : '显示天花板'} onClick={() => props.onCeilingChange(!props.showCeiling)}>
+      <Layers3 size={15} />天花板 · {props.showCeiling ? '开' : '关'}
+    </button>
     <div className="fp-zoom">
       <button aria-label="缩小 3D 视图" title="缩小" onClick={() => view.current?.zoom(.8)}><Minus /></button>
       <button aria-label="重置 3D 视角" title="重置视角" onClick={() => view.current?.reset()}><Scan /></button>

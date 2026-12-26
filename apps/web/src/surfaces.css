@@ -1,0 +1,152 @@
+.fp-view button[aria-label="显示天花板"] {
+  position: absolute; right: 14px; top: 13px; border-radius: 18px; padding: 0 12px; height: 32px;
+  color: var(--muted); background: var(--surface); box-shadow: 0 2px 7px #60472c12; font-size: 12px;
+  border: 1px solid var(--stroke);
+}
+.fp .fp-view button[aria-label="显示天花板"][aria-pressed=true] { background: var(--action); color: white; border-color: transparent }
+.fp-panel .fp-decor-toggle {
+  color: var(--accent); border-radius: 10px; background: var(--tint); padding: 0 14px; height: 38px; font-weight: 590;
+}
+.fp .fp-panel .fp-decor-toggle[aria-expanded=true] { background: var(--action); color: #fff }
+.fp-decor {
+  border-top: 1px solid var(--stroke); padding-top: 14px; margin-top: 14px; display: grid; gap: 16px;
+}
+.fp-decor-head, .fp-decor-head > div, .fp-override-note, .fp-finish-options, .fp-tint, .fp-dots, .fp-tiling,
+.fp-tiling label, .fp-tiling span, .fp-texture-tools, .fp-textures footer, .fp-texture-card button > span {
+  display: flex; align-items: center; gap: 10px;
+}
+.fp-decor-head { flex-wrap: wrap }
+.fp-decor-head > div { border-radius: 12px; background: var(--bg); padding: 4px; gap: 2px }
+.fp-decor-head button {
+  color: var(--muted); min-height: 33px; padding-inline: 16px; font-weight: 520; white-space: nowrap; border-radius: 9px;
+}
+.fp .fp-decor-head button[aria-pressed=true] {
+  color: var(--accent); background: var(--surface); box-shadow: 0 1px 5px #5c412516; font-weight: 650;
+}
+.fp-decor-head .fp-surface-reset { margin-left: auto; font-size: 13px; padding: 0 8px }
+.fp-decor-head > button:last-child { width: 33px; padding: 0 }
+.fp .fp-decor-head select { font-size: 13px; height: 36px }
+.fp-override-note { margin-top: -4px; font-size: 13px; color: var(--muted); flex-wrap: wrap }
+.fp-override-note button, .fp-uncolor, .fp-texture-preview div button { color: var(--accent); font-weight: 560 }
+.fp-finishes { display: grid; grid-template-columns: repeat(7,minmax(0,1fr)); gap: 12px }
+.fp .fp-finishes button {
+  flex-direction: column; gap: 7px; border-radius: 11px; font-size: 13px; padding-bottom: 3px; overflow: visible;
+}
+.fp .fp-finishes button[aria-pressed=true] { color: var(--accent); font-weight: 660 }
+.fp-sample {
+  height: clamp(60px, 5.2vw, 84px); width: 100%; display: grid; place-items: center; position: relative;
+  border-radius: 11px; box-shadow: inset 0 0 0 1px #281c1512; background-size: cover;
+  background-position: center; background-blend-mode: multiply; color: var(--accent);
+}
+.fp-decor .fp-sample > svg { width: 24px; height: 24px }
+.fp-finishes button:last-child .fp-sample:has(> svg) {
+  background: var(--bg) !important; border: 1px dashed var(--soft); box-shadow: none;
+}
+.fp-finishes button[aria-pressed=true] .fp-sample {
+  box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent);
+}
+.fp-sample i {
+  width: 21px; height: 21px; border-radius: 50%; display: grid; place-items: center; background: var(--action);
+  box-shadow: 0 1px 4px #281c1521; position: absolute; top: 6px; right: 6px; color: #fff;
+}
+.fp-sample i svg { width: 14px; height: 14px; stroke-width: 2.6 }
+.fp-finish-options { font-size: 13px; color: var(--muted); justify-content: space-between; flex-wrap: wrap }
+.fp-tint, .fp-tiling { gap: 12px; flex-wrap: wrap }
+.fp-dots { gap: 9px }
+.fp-dots button {
+  height: 27px; width: 27px; border-radius: 50%; border: 1px solid #2418071c; color: #fff;
+}
+.fp-dots svg { stroke-width: 2.5; filter: drop-shadow(0 0 2px #493320aa) }
+.fp-dots button[aria-pressed=true] { box-shadow: 0 0 0 2px var(--surface), 0 0 0 3.5px var(--accent) }
+.fp-tint .fp-color-entry { color: var(--text) }
+.fp-tiling span, .fp-tiling button {
+  padding: 0 11px; background: var(--bg); height: 36px; border: 1px solid var(--stroke); border-radius: 10px;
+}
+.fp-tiling input { color: var(--text); border: 0; width: 39px; font-size: 15px; background: none; padding: 0 }
+.fp-tiling button { color: var(--accent); min-width: 80px; font-variant-numeric: tabular-nums }
+.fp-decor .fp-error { margin-bottom: 0 }
+.fp dialog:has(.fp-textures) { width: min(820px, calc(100vw - 28px)); max-height: calc(100dvh - 32px); overflow-y: auto }
+.fp-textures { display: grid; gap: 18px }
+.fp-textures .fp-error { margin: 0 }
+.fp-textures p, .fp-textures small { color: var(--muted); font-size: 13px; line-height: 1.6 }
+.fp .fp-texture-drop {
+  border: 1.5px dashed var(--stroke); border-radius: 15px; padding: 24px 20px; justify-content: start;
+  gap: 16px; color: var(--accent); background: var(--bg); text-align: left;
+}
+.fp-texture-drop > * { pointer-events: none }
+.fp-texture-drop .secondary { margin-left: auto }
+.fp-texture-drop strong { display: block; color: var(--text); font-size: 16px; margin-bottom: 3px }
+.fp-texture-drop:is(:hover,[data-over=true]) { border-color: var(--accent); background: var(--tint) }
+.fp-textures .fp-texture-drop > svg { width: 30px; height: 30px }
+.fp-texture-tools { justify-content: space-between; flex-wrap: wrap }
+.fp-texture-grid {
+  display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 12px;
+  overflow-y: auto; max-height: 47dvh; margin: -4px; padding: 4px;
+}
+.fp-texture-card { border: 1px solid var(--stroke); border-radius: 13px; overflow: hidden }
+.fp-texture-card:has([aria-pressed=true]) { border-color: var(--accent); background: var(--tint) }
+.fp .fp-textures .fp-texture-card > button { display: block; width: 100%; text-align: left }
+.fp-texture-card > button:focus-visible { outline-offset: -3px }
+.fp-texture-card img { width: 100%; aspect-ratio: 1.5; object-fit: cover; display: block }
+.fp-texture-card button > span { justify-content: space-between; padding: 10px }
+.fp-texture-card strong { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.fp-texture-card button > span svg { width: 17px; height: 17px; color: var(--accent) }
+.fp-texture-card small { font-size: 11px }
+.fp-texture-preview {
+  display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); align-items: center; gap: 24px;
+}
+.fp-texture-preview img { width: 100%; height: min(280px, 38dvh); background: var(--bg); object-fit: contain; border-radius: 14px }
+.fp-texture-preview div { display: grid; justify-items: start; gap: 12px; overflow-wrap: anywhere }
+.fp-texture-preview label { display: grid; gap: 7px; color: var(--muted); min-width: 0; width: 100% }
+.fp-texture-preview input {
+  background: var(--bg); color: var(--text); font-size: 16px; width: 100%; min-width: 0; height: 42px;
+  border: 1px solid var(--stroke); border-radius: 10px; padding-inline: 12px;
+}
+.fp-textures footer { justify-content: end; margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--stroke) }
+@media (max-width: 980px) {
+  .fp-finishes { gap: 9px }
+  .fp-measure > .fp-decor-toggle { padding: 0 10px; font-size: 13px }
+  .fp-dots { gap: 7px }
+}
+@media (max-width: 760px) {
+  .fp-decor { gap: 13px }
+  .fp-decor-head { gap: 5px }
+  .fp-decor-head > div { width: 100%; margin-bottom: 3px }
+  .fp-decor-head > div button { flex: 1; font-size: 13px; padding-inline: 4px }
+  .fp-decor-head > button:last-child { display: none }
+  .fp-decor-head .fp-surface-reset { padding: 0; min-height: 30px }
+  .fp-finishes { grid-template-columns: repeat(4,minmax(0,1fr)); gap: 10px }
+  .fp .fp-finishes button { font-size: 12px }
+  .fp-sample { height: 52px }
+  .fp-tint { width: 100%; gap: 10px }
+  .fp-tint > span { display: none }
+  .fp-tint .fp-color-entry { margin-left: 0 }
+  .fp-dots { width: 100%; gap: 4px; justify-content: space-between }
+  .fp-dots button { width: clamp(20px,6.5vw,29px); height: clamp(20px,6.5vw,29px) }
+  .fp-tiling { gap: 8px }
+  .fp-tiling input { font-size: 16px }
+  .fp-tiling button { min-width: 72px }
+  .fp-texture-grid { grid-template-columns: repeat(3,minmax(0,1fr)) }
+  .fp-texture-preview { grid-template-columns: minmax(0,1fr); gap: 14px }
+  .fp-texture-preview img { height: min(190px, 28dvh) }
+  .fp-textures { gap: 14px }
+  .fp .fp-texture-drop { flex-direction: column; padding: 16px; gap: 10px; text-align: center }
+  .fp-texture-drop .secondary { margin: auto }
+  .fp-textures small { font-size: 12px }
+}
+@media (max-width: 540px) {
+  .fp-measure { gap: 6px }
+  .fp-measure > select { max-width: 31% }
+  .fp-measure > .fp-decor-toggle { padding-inline: 6px; gap: 4px; margin-left: auto }
+  .fp-measure > .fp-remove { margin: 0 }
+  .fp-texture-grid { grid-template-columns: repeat(2,minmax(0,1fr)) }
+  .fp-texture-tools label { width: 100% }
+  .fp-texture-card small { font-size: 11px }
+  .fp-texture-card .fp-card-actions { margin: 0 5px }
+}
+@media (max-width: 370px) {
+  .fp-measure > .fp-decor-toggle svg, .fp-measure > .fp-remove svg { display: none }
+  .fp-decor-head > div button { font-size: 12px; padding: 0 }
+  .fp-texture-card .fp-card-actions button { min-width: 27px }
+  .fp-texture-card small { font-size: 10px }
+}

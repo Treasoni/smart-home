@@ -87,6 +87,25 @@ def initialize(path: Path) -> None:
                 position INTEGER NOT NULL,
                 layout TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS surface_textures (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                name_key TEXT NOT NULL UNIQUE,
+                width INTEGER NOT NULL,
+                height INTEGER NOT NULL,
+                digest BLOB NOT NULL UNIQUE,
+                data BLOB NOT NULL,
+                thumbnail BLOB NOT NULL
+            );
+            -- The layout holds the finishes. Keep their references in the
+            -- same transaction for referential integrity and library counts.
+            CREATE TABLE IF NOT EXISTS floor_texture_refs (
+                room_id TEXT NOT NULL REFERENCES floor_rooms(room_id) ON DELETE CASCADE,
+                texture_id TEXT NOT NULL REFERENCES surface_textures(id) ON DELETE RESTRICT,
+                uses INTEGER NOT NULL CHECK (uses > 0),
+                PRIMARY KEY (room_id, texture_id)
+            );
+            CREATE INDEX IF NOT EXISTS texture_uses ON floor_texture_refs(texture_id);
             CREATE TABLE IF NOT EXISTS furniture_models (
                 id TEXT PRIMARY KEY,
                 name TEXT NOT NULL,

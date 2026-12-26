@@ -8,6 +8,7 @@ app/**
 !app/rooms.py
 !app/floor_plan.py
 !app/models.py
+!app/textures.py
 !app/model_validation.py
 !app/geometry.py
 !app/auth.py

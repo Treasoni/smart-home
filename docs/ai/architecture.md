@@ -31,6 +31,9 @@ smart-home 使用 Monorepo、模块化单体后端和 Docker Compose。Web 使�
 | `/api/users` | GET、POST | 管理员列出或新增账号 |
 | `/api/users/{id}` | PATCH | 管理员调整其他账号的角色、启用状态或密码 |
 | `/api/users/{id}/room-permissions` | GET、PATCH | 管理员查询或按差异批量修改指定成员的房间权限 |
+| `/api/textures` | GET、POST | 管理员读取贴图元数据和已保存引用次数，或上传一张静态图片，成功返回 201 |
+| `/api/textures/{id}` | PATCH、DELETE | 管理员用 `{name}` 重命名或删除无引用的贴图，删除成功返回 204 |
+| `/api/textures/{id}/file`、`/api/textures/{id}/thumbnail` | GET | 管理员读取归一化的 WebP 贴图或缩略图 |
 | `/api/models` | GET、POST | 管理员获取模型元数据和已保存引用次数，或写入单个自包含 GLB，成功返回 201 |
 | `/api/models/{id}` | PATCH、DELETE | 管理员修改名称、分类和默认尺寸或删除无引用的模型。删除成功返回 204 |
 | `/api/models/{id}/file` | GET | 管理员读取自包含文件，响应类型为 `model/gltf-binary` |
@@ -65,6 +68,16 @@ smart-home 使用 Monorepo、模块化单体后端和 Docker Compose。Web 使�
 家具 `kind` 可以是内置的 16 款之一，也可以是 `custom`。前端 `furniture.ts` 中的默认尺寸与 API 的 `DEFAULT_DIMENSIONS` 一致。可分别指定 `material` 和 `color`，前者限于 `fabric`、`leather`、`wood`、`metal`、`stone`、`matte`，后者是以 # 开头的六位十六进制字符串。无效值和显式空值均返回 422，不更改已保存的户型。仅 `lamp` 可以使用同房间的灯具绑定。
 
 `ModelLibrary.tsx` 负责搜索、选款及单件家具外观。`FurnitureSymbol.tsx` 为平面图生成矢量图形与纹理。`modelThumbnails.ts` 和 `PlanPreview.tsx` 复用 `FurnitureModels.ts` 构建的模型，内置缩略图在页面内存中复用，自定义缩略图按页生成并在离开户型编辑器时释放。WebGL 使用本地生成的纹理、凹凸贴图、粗糙度和金属度。无 WebGL 时使用 SVG，通过颜色和明暗近似材质，缺少三维渲染时仍可用平面图选款。相同材质和色值可共用资源，灯光状态使用独立材质，场景更新时释放闲置材质。点选模型只改变选中项。
+
+### 空间装修与贴图
+
+`floor_rooms.layout` 的可选字段 `surfaces` 包含 `walls`、`floor`、`ceiling` 和单面墙覆盖数组 `overrides`。每条覆盖使用 `{wall, finish}`，沿用门窗的矩形墙名或异形边序号，不可重复或越界。单面优先，未设置则继承本房间墙面。转为异形时按北、东、南、西映射到 0–3，分段时两个子段继承，合并时保留前一段。恢复最后一项默认值后省略整个字段。
+
+材质 `material` 为 `paint`、`oak`、`tile`、`marble`、`concrete`、`brick` 或 `texture`。仅 `texture` 必须传 `texture_id`。可另存六位色号 `color`、旋转前图片宽度 `scale`（10–600 整数厘米）与 `rotation`（顺时针 0、90、180、270 度）。`surfaceMaterials.ts` 依据实际坐标生成纹理坐标，地板与天花板从房间左上角起算，墙段从起点上方起算，门窗两侧保持连续。查看单面墙时临时展开当前墙段。天花板默认隐藏，半透明展示时不拦截家具拾取，显隐不写入户型。无 WebGL 时 3D 仅保留底色。
+
+`TextureLibrary.tsx` 负责本地预览和管理。上传请求头 `X-Texture-Name` 是名称经 encodeURIComponent 编码后的值，正文为 PNG、JPEG 或 WebP 原始字节。Nginx 与 API 限制单张 8 MiB。API 在解码前后核对管理员权限，限制静态图单边 4096 像素、并发解码数 2。Pillow 校正方向、移除元数据并生成最长边 2048 和 256 像素的 WebP。按名称及内容去重，至多 64 张，主图共 100 MiB。
+
+`surface_textures` 存储主图和缩略图，`floor_texture_refs` 维护各房间显式使用次数，与户型在同一事务中更新。删除房间清理引用，删除仍在使用的贴图返回 409。前端另保护草稿，清理失效的历史快照。多处共享同一图片，离开或替换时释放临时 URL 与 GPU 资源。多张主图累计超出 16 × 1024² 像素的预算时，后续使用缩略图预览。文件暂不可用时可重试。
 
 ### 自定义家具库
 

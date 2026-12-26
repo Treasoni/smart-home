@@ -8,6 +8,7 @@ import secrets
 import struct
 import subprocess
 import time
+import zlib
 from urllib.error import HTTPError
 from urllib.parse import quote
 from urllib.request import HTTPCookieProcessor, ProxyHandler, Request, build_opener
@@ -20,6 +21,7 @@ SESSION = "/api/auth/session"
 BINDINGS = "/api/bindings"
 PLAN = "/api/floor-plan"
 MODELS = "/api/models"
+TEXTURES = "/api/textures"
 HA = "/api/ha"
 HA_URL = "http://127.0.0.1:18733"
 
@@ -59,12 +61,16 @@ def web_client(address):
     check(host == "127.0.0.1", "Web 必须只监听本机")
     client = build_opener(ProxyHandler({}), HTTPCookieProcessor())
 
-    def request(method, path, body=None, status=200, *, metadata=None):
+    def request(method, path, body=None, status=200, *, metadata=None, texture_name=None):
         headers = {"X-Smart-Home": "1", "Origin": f"http://{address}"} if method != "GET" else {}
         if metadata is not None:
             data = body
             headers["Content-Type"] = "application/octet-stream"
             headers["X-Model-Meta"] = quote(json.dumps(metadata, ensure_ascii=False), safe="")
+        elif texture_name is not None:
+            data = body
+            headers["Content-Type"] = "image/png"
+            headers["X-Texture-Name"] = quote(texture_name, safe="")
         else:
             data = json.dumps(body).encode() if body is not None else None
             if data:
@@ -77,6 +83,10 @@ def web_client(address):
         with response:
             payload = response.read()
             check(response.status == status, f"{method} {path} 预期 {status}，实际 {response.status}")
+            if path.startswith(TEXTURES + "/") and path.endswith(("/file", "/thumbnail")) and status == 200:
+                check(response.headers.get_content_type() == "image/webp"
+                      and payload[:4] == b"RIFF" and payload[8:12] == b"WEBP", "贴图未转为 WebP")
+                return payload
             if path.endswith("/file") and status == 200:
                 check(response.headers.get_content_type() == "model/gltf-binary", "模型媒体类型错误")
                 return payload
@@ -122,6 +132,39 @@ def model_fixture():
             + info + struct.pack("<I4s", len(binary), b"BIN\0") + binary)
 
 
+def texture_fixture():
+    # A greyscale pattern with metadata, deliberately larger than the proxy's default 1 MiB.
+    def chunk(tag, payload):
+        return struct.pack(">I", len(payload)) + tag + payload + struct.pack(">I", zlib.crc32(tag + payload))
+
+    width, height = 3072, 768
+    row = b"\0" + bytes(range(256)) * (width // 256)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0))
+            + chunk(b"tEXt", b"Comment\0fixture-private-note") + chunk(b"IDAT", zlib.compress(row * height, 0))
+            + chunk(b"IEND", b""))
+
+
+def upload_texture(request, as_member):
+    png = texture_fixture()
+    request("POST", TEXTURES, png[:32], 422, texture_name="残缺图片")
+    check(request("GET", TEXTURES) == [], "无效图片不应入库")
+    texture = request("POST", TEXTURES, png, 201, texture_name="横纹 01")
+    path = f"{TEXTURES}/{texture['id']}"
+    image = request("GET", path + "/file")
+    thumbnail = request("GET", path + "/thumbnail")
+    check(texture == {"id": texture["id"], "name": "横纹 01", "width": 2048, "height": 512,
+                      "size": len(image), "uses": 0}, "贴图缩放或存储信息错误")
+    check(image != thumbnail and b"fixture-private-note" not in image + thumbnail, "缩略图错误或原始元数据未移除")
+    request("POST", TEXTURES, png, 409, texture_name="同图副本")
+    as_member("GET", TEXTURES, status=403)
+    as_member("POST", TEXTURES, png[:32], 403, texture_name="成员贴图")
+    as_member("GET", path + "/file", status=403)
+    as_member("GET", path + "/thumbnail", status=403)
+    as_member("PATCH", path, {"name": "成员改名"}, 403)
+    as_member("DELETE", path, status=403)
+    return texture, image, thumbnail
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--no-build", action="store_true", help="使用已构建的镜像")
@@ -163,6 +206,7 @@ def main():
         request("GET", HA, status=401)
         request("GET", PLAN, status=401)
         request("GET", MODELS, status=401)
+        request("GET", TEXTURES, status=401)
         owner, reader = credentials(), credentials()
         admin = request("POST", "/api/auth/setup", owner, 201)
         check(admin["role"] == "admin" and admin["enabled"], "首个账户应为可用的管理员")
@@ -274,6 +318,14 @@ def main():
             "kind": "custom", "model_id": model["id"], "x": 264, "y": 198, "rotation": 0, "binding_id": None,
             "width": 38, "depth": 36, "height": 42, "material": "wood", "color": "#B56845",
         }
+        texture, image, thumbnail = upload_texture(request, as_member)
+        texture_path = f"{TEXTURES}/{texture['id']}"
+        finish = {"material": "texture", "texture_id": texture["id"], "scale": 120, "rotation": 90}
+        wall = {"wall": 3, "finish": {**finish, "scale": 60, "rotation": 270}}
+        surfaces = {
+            "walls": {"material": "paint", "color": "#f3E7D2"},
+            "floor": finish, "ceiling": {"material": "concrete"}, "overrides": [wall],
+        }
 
         # The bounding boxes overlap. Measured perpendicular to the long edges,
         # the centres are 36 / sqrt(2) cm apart, just over the 25 cm needed.
@@ -309,10 +361,14 @@ def main():
             )],
             "openings": openings,
             "items": [fixture, table, aligned, neighbor, tangent, chair, bench, stool],
+            "surfaces": surfaces,
         }
         empty_plan = request("GET", PLAN)
         plan = request("PUT", PLAN, {**empty_plan, "rooms": [layout]})
         check(plan["rooms"] == [layout] and plan["revision"] > empty_plan["revision"], "异形户型保存失败")
+        request("DELETE", texture_path, status=409)
+        updated_texture = {**texture, "name": "浅灰横纹", "uses": 2}
+        check(request("PATCH", texture_path, {"name": "浅灰横纹"}) == updated_texture, "贴图改名或引用计数错误")
         request("DELETE", model_path, status=409)
         details = {"name": "圆木凳", "category": "座椅", "width": 40, "depth": 40, "height": 45}
         updated_model = {**model, **details, "uses": 1}
@@ -342,6 +398,9 @@ def main():
             (replace_item(chair, color="#12gg56"), "颜色包含非十六进制字符"),
             (replace_item(fixture, color=None), "颜色显式传空值"),
             (replace_item(bench, model_id=model["id"]), "内置家具带有自定义模型引用"),
+            ({"surfaces": {**surfaces, "overrides": [wall, wall]}}, "同一面墙重复覆盖"),
+            ({"surfaces": {**surfaces, "floor": {**finish, "scale": 9}}}, "贴图重复宽度过小"),
+            ({"surfaces": {**surfaces, "floor": {**finish, "rotation": 45}}}, "贴图旋转角度无效"),
             (replace_opening(door, hinge="start"), "换铰链后门扇撞灯"),
             (replace_opening(window, offset=101), "同墙门窗间距不足"),
             (replace_opening(window, sill=106), "窗顶超出墙高"),
@@ -402,6 +461,10 @@ def main():
         check(request("GET", MODELS) == [updated_model], "重建后模型库或引用计数发生变化")
         check(request("GET", model_path + "/file") == packed, "重建后模型数据发生变化")
         as_member("GET", model_path + "/file", status=403)
+        check(request("GET", TEXTURES) == [updated_texture], "重建后贴图库或引用计数发生变化")
+        check(request("GET", texture_path + "/file") == image, "重建后贴图内容发生变化")
+        check(request("GET", texture_path + "/thumbnail") == thumbnail, "重建后缩略图发生变化")
+        as_member("GET", texture_path + "/file", status=403)
         check(request("GET", PLAN) == plan, "重建后轮廓、门窗、家具型号、外观、尺寸、角度、位置或绑定发生变化")
 
         # Wait for the startup refresh before requesting a manual sync.
@@ -451,7 +514,17 @@ def main():
               "恢复灯具默认外观后不应再返回材质或颜色，其他家具应保持原样")
         request("DELETE", model_path, status=409)
         restored["rooms"][0]["items"].remove(stool)
-        request("PUT", PLAN, restored)
+        del restored["rooms"][0]["surfaces"]["overrides"]
+        one_use = request("PUT", PLAN, restored)
+        check(request("GET", TEXTURES) == [{**updated_texture, "uses": 1}], "地板贴图应仍有一次引用")
+        request("DELETE", texture_path, status=409)
+        del one_use["rooms"][0]["surfaces"]
+        cleared = request("PUT", PLAN, one_use)
+        check(cleared["rooms"] == one_use["rooms"] and request("GET", PLAN) == cleared, "默认材质恢复失败")
+        request("DELETE", texture_path, status=204)
+        request("GET", texture_path + "/file", status=404)
+        request("GET", texture_path + "/thumbnail", status=404)
+        check(request("GET", TEXTURES) == [], "清除全部引用后应可删除贴图")
         request("DELETE", model_path, status=204)
         request("GET", model_path + "/file", status=404)
         check(request("GET", MODELS) == [], "移除全部引用后应可删除模型")

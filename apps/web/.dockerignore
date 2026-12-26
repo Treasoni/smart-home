@@ -36,6 +36,14 @@ src/**
 !src/customModels.ts
 !src/ModelEditor.tsx
 !src/custom-models.css
+!src/surfaces.ts
+!src/rasterSize.ts
+!src/surfacePatterns.ts
+!src/surfaceMaterials.ts
+!src/SurfaceEditor.tsx
+!src/TextureLibrary.tsx
+!src/textures.ts
+!src/surfaces.css
 !src/model-library.css
 !src/alignment.ts
 !src/FloorPlan.tsx

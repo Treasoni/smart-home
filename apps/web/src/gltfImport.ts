@@ -1,5 +1,7 @@
 // Build one self-contained GLB from explicitly selected local files. Never
 // resolve URIs through fetch, the page URL, a filesystem path or a CDN.
+import { imageSize } from './rasterSize'
+
 const limit = 20 * 1024 * 1024
 const magic = 0x46546c67, jsonChunk = 0x4e4f534a, binChunk = 0x004e4942
 const align = (length: number) => Math.ceil(length / 4) * 4
@@ -109,25 +111,6 @@ function checkScene(doc: Document) {
     check(Array.isArray(roots) && roots.length <= nodes.length && new Set(roots).size === roots.length &&
       roots.every(i => index(i, nodes.length) && !parents.has(i)), '场景包含重复或无效的根节点')
   }
-}
-
-function imageSize(data: Uint8Array, mime: string) {
-  const view = new DataView(data.buffer, data.byteOffset, data.byteLength)
-  if (mime === 'image/png' && view.getUint32(0) === 0x89504e47 && view.getUint32(12) === 0x49484452) {
-    return [view.getUint32(16), view.getUint32(20)]
-  }
-  if (mime === 'image/jpeg' && view.getUint16(0) === 0xffd8) {
-    let pos = 2
-    while (pos + 8 < data.length && data[pos++] === 0xff) {
-      if (data[pos] === 0xff) continue
-      const marker = data[pos++]
-      if ([0xc0, 0xc1, 0xc2].includes(marker)) return [view.getUint16(pos + 5), view.getUint16(pos + 3)]
-      const length = view.getUint16(pos)
-      if (length < 2) break
-      pos += length
-    }
-  }
-  throw new Error('贴图格式无效，仅支持 PNG 或 JPEG')
 }
 
 async function pack(main: File, files: File[], binary: boolean) {

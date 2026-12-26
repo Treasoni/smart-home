@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from 'react'
+import { useId, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from 'react'
 import { Maximize, Minus, Plus } from 'lucide-react'
 import {
   area, bounds, clamp, itemSize, metres, replaceRoom, resize, roomAt, snap, walls, edges,
@@ -7,6 +7,8 @@ import {
 } from './plan'
 import { axes, preset } from './furniture'
 import { FurnitureSymbol } from './FurnitureSymbol'
+import { finishColor, repeatSize, wallFinish, type Finish } from './surfaces'
+import { patternImage } from './surfacePatterns'
 import { labelPoint, twiceArea } from './geometry'
 import { sweepPoints, sweeps } from './swing'
 import { adjustItem, adjustmentText, type Grip, type Adjustment } from './alignment'
@@ -14,6 +16,7 @@ import { adjustItem, adjustmentText, type Grip, type Adjustment } from './alignm
 type Part = Grip | number | keyof typeof walls | { vertex: number } | { gap: Opening; edge: Edge; index: number; handle?: number }
 type Drag = { start: Point; room?: PlanRoom; part?: Part; origin: Point; dx: number; dy: number }
 type Props = {
+  textures: ReadonlyMap<string, HTMLImageElement>
   models: ReadonlyMap<string, { name: string }>
   rooms: PlanRoom[]; preview?: PlanRoom[]; names: Map<string, string>; selected: string; item: number; drawing: string
   snapping: boolean; sketch?: Point[]; addPoint: (p: Point, close: boolean) => void
@@ -138,13 +141,30 @@ function drawingBounds(rooms: PlanRoom[]) {
   return { x, y, width: right - x, depth: bottom - y }
 }
 
-export default function PlanBoard({ rooms, preview, names, models, selected, item, drawing, select, change,
+function surfacePaint(id: string, finish: Finish, textures: Props['textures'], angle = 0) {
+  const color = finishColor(finish)
+  const image = finish.texture_id ? textures.get(finish.texture_id) : undefined
+  const src = image?.src ?? patternImage(finish.material)
+  if (!src) return { paint: color }
+  const width = repeatSize(finish)
+  const height = image ? width * image.naturalHeight / image.naturalWidth : width
+  return { paint: 'url(#' + id + ')', definition: <defs>
+    <pattern id={id} width={width} height={height} patternUnits="userSpaceOnUse"
+      patternTransform={'rotate(' + (angle + (finish.rotation ?? 0)) + ')'}>
+      <rect width={width} height={height} fill={color} />
+      <image href={src} width={width} height={height} style={{ mixBlendMode: 'multiply' }} />
+    </pattern>
+  </defs> }
+}
+
+export default function PlanBoard({ rooms, preview, names, models, textures, selected, item, drawing, select, change,
   sketch, addPoint, wall, setWall, selectedOpening, snapping }: Props) {
   const [feedback, setFeedback] = useState<{ room: PlanRoom; guides: Adjustment['guides']; text: string }>()
   const [cursor, setCursor] = useState<Point>()
   const [blockedGap, setBlockedGap] = useState<{ room: PlanRoom; gap: Opening; edge: Edge }>()
   const [blocked, setBlocked] = useState<{ room: PlanRoom; it: Item }>()
   const svg = useRef<SVGSVGElement>(null)
+  const patternKey = useId()
   const drag = useRef<Drag | null>(null)
   const [size, setSize] = useState({ width: 500, height: 400 })
   const [zoom, setZoom] = useState(1)
@@ -305,7 +325,7 @@ export default function PlanBoard({ rooms, preview, names, models, selected, ite
         </pattern>
       </defs>
       <rect x={x} y={y} width={width} height={height} fill="url(#fp-grid)" />
-      {layers.map(({ room, active, parts, conflicts }) => {
+      {layers.map(({ room, active, parts, conflicts }, index) => {
         const { depth: h, room_id: id } = room
         const picked = active && room.items[item]
         const handle = picked && axes(picked).v
@@ -314,18 +334,28 @@ export default function PlanBoard({ rooms, preview, names, models, selected, ite
         const big = Math.min(label.width, h) > 70 * unit
         const name = names.get(id) ?? '已移除房间'
         const limit = Math.max(1, Math.floor((label.width / unit - 28) / 14))
-        const floor = { fill: 'var(--fp-floor)', stroke: 'var(--fp-line)', style: { strokeWidth: 10 } }
+        const key = patternKey + '-' + index
+        const fill = room.surfaces?.floor && surfacePaint(key, room.surfaces.floor, textures)
+        const floor = { fill: fill?.paint ?? 'var(--fp-floor)', fillOpacity: fill ? .68 : 1,
+          stroke: 'var(--fp-line)', style: { strokeWidth: 10 } }
         return <g key={id} data-room={id} transform={`translate(${room.x} ${room.y})`}
           className={'fp-space' + (active ? ' active' : '')} onPointerDown={e => start(e, room)}>
+          {fill?.definition}
           {room.vertices ? <polygon {...floor} points={pairs(room.vertices)} strokeLinejoin="round" /> :
             <rect width={room.width} height={h} {...floor} />}
           {parts.map(edge => {
             const { a, b } = edge
             const chosen = active && item < 0 && edge.wall === wall
+            const finish = wallFinish(room, edge.wall)
+            const inset = finish && surfacePaint(key + '-' + edge.wall, finish, textures,
+              Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI)
             return <g key={edge.wall} onPointerDown={e => {
               start(e, room)
               if (!drawing) setWall(edge.wall)
             }}>
+              {inset?.definition}
+              {inset && <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={inset.paint}
+                strokeWidth="7" strokeLinecap="round" pointerEvents="none" />}
               <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} data-edge={edge.wall} stroke="transparent"
                 style={{ strokeWidth: 16 * unit, cursor: 'pointer' }} />
               {chosen && <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke="var(--orange-9)"
@@ -348,7 +378,8 @@ export default function PlanBoard({ rooms, preview, names, models, selected, ite
             <text className="fp-label" y={room.items.length ? 5 : -3}>
               {name.length > limit ? name.slice(0, limit - 1) + '…' : name}
             </text>
-            {!room.items.length && <text y="17" fontSize="12" fill="var(--muted)">{area(room)} m²</text>}
+            {!room.items.length && <text y="17" fontSize="12" fill="var(--muted)" stroke="var(--fp-floor)"
+              strokeWidth="3" paintOrder="stroke">{area(room)} m²</text>}
           </g>}
           {active && parts.map(({ wall: side, a, b, length, nx, ny }, i) => {
             // Keep the selected piece's rotation control off the wall measurement.
