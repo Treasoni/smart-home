@@ -16,10 +16,10 @@ export default defineConfig({
       cwd: '../api',
       command: python + ' -m uvicorn app.main:app --host 127.0.0.1 --port 18731',
       url: api + '/api/health',
-      env: { SMART_HOME_DB: join(tmpdir(), 'smart-home-e2e-' + randomUUID() + '.sqlite3') },
+      env: { SMART_HOME_DB: join(tmpdir(), 'smart-home-e2e-' + randomUUID() + '.sqlite3'), TMDB_READ_TOKEN: '' },
     },
     {
-      command: 'npm run dev -- --port 18732 --strictPort',
+      command: 'npm run dev -- --mode e2e --port 18732 --strictPort',
       url: baseURL,
       env: { API_ORIGIN: api },
     },

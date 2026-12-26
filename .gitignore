@@ -22,6 +22,8 @@
 !/apps/api/app/main.py
 !/apps/api/app/database.py
 !/apps/api/app/rooms.py
+!/apps/api/app/cinema.py
+!/apps/api/tests/test_cinema.py
 !/apps/api/tests/test_rooms.py
 !/apps/web/.dockerignore
 !/apps/web/Dockerfile
@@ -34,6 +36,16 @@
 !/apps/web/index.html
 !/apps/web/public/favicon.svg
 !/apps/web/public/living-room.webp
+!/apps/web/public/tide.webp
+!/apps/web/public/orbit.webp
+!/apps/web/public/autumn.webp
+!/apps/web/public/films.webp
+!/apps/web/public/tmdb.svg
+!/apps/web/src/entry.ts
+!/apps/web/src/Cinema.tsx
+!/apps/web/src/catalog.ts
+!/apps/web/src/cinema.css
+!/apps/web/e2e/cinema.spec.ts
 !/apps/web/src/main.tsx
 !/apps/web/src/Dialogs.tsx
 !/apps/web/src/rooms.ts

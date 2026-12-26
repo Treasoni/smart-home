@@ -32,7 +32,7 @@ def web_client(address):
             response = conn.getresponse()
             payload = response.read()
             check(response.status == status, f"{method} {path} 预期 {status}，实际 {response.status}")
-            if path == "/":
+            if path in ("/", "/cinema"):
                 return payload.decode()
             return json.loads(payload) if payload else None
 
@@ -47,7 +47,10 @@ def web_client(address):
                 raise
             time.sleep(0.25)
     check('id="root"' in page, "首页缺少应用挂载点")
+    check(request("GET", "/cinema") == page, "影视墙直达地址应加载应用入口")
     check(request("GET", "/api/health")["status"] == "ok", "API 健康检查失败")
+    check(request("GET", "/api/cinema/trending") == {"source": "unconfigured", "items": []},
+          "未配置 TMDB 时应使用本地示例")
     return request
 
 
@@ -60,7 +63,7 @@ def main():
     def compose(*command, capture=False):
         result = subprocess.run(
             ["docker", "compose", "-f", "compose.yaml", "-p", project, *command],
-            cwd=ROOT, env={**os.environ, "SMART_HOME_PORT": "0"},
+            cwd=ROOT, env={**os.environ, "SMART_HOME_PORT": "0", "TMDB_READ_TOKEN": ""},
             stdout=subprocess.PIPE if capture else None, text=True, check=True,
         )
         if capture:

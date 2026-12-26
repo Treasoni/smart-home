@@ -6,3 +6,4 @@ app/**
 !app/main.py
 !app/database.py
 !app/rooms.py
+!app/cinema.py

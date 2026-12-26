@@ -1,0 +1,195 @@
+* { box-sizing: border-box }
+body { margin: 0; background: #101214 }
+.radix-themes {
+  --cinema-bg: #101214;
+  --gold: #f3d393;
+  --quiet: #a4a8ac;
+  --default-font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  --cursor-button: pointer;
+  --cursor-link: pointer;
+  --cursor-select: pointer;
+  -webkit-font-smoothing: antialiased;
+}
+.cinema { background: var(--cinema-bg); color: #f7f7f5 }
+.cinema :is(h1,h2,p), .film-detail :is(p,h3) { margin: 0 }
+.cinema a { text-decoration: none; color: inherit }
+.cinema button:not(.rt-reset) { padding: 0; background: none; border: none; cursor: pointer; color: inherit; font: inherit }
+.cinema :is(a,button):focus-visible { outline: 3px solid var(--gold); outline-offset: 4px }
+.cinema .wrap { width: min(90%, 1520px); margin-inline: auto }
+.cinema header { background: #15181a; position: relative; z-index: 1 }
+.cinema .floating { position: absolute; width: 100%; background: linear-gradient(#05090ebe,transparent) }
+.bar, .bar .brand, .bar nav, .bar .home, .hero-controls, .feature-actions, .pager, .counter,
+.eyebrow, .facts, .score, .shelf-header, .caption, .sources > div, .detail-top, .cinema footer,
+.loading, .warning { display: flex; align-items: center }
+.bar { min-height: 78px; gap: clamp(16px, 3vw, 58px) }
+.cinema .bar .brand { font-size: 21px; font-weight: 650; gap: 10px; flex-shrink: 0; letter-spacing: .02em }
+.brand svg { color: var(--gold); width: 30px; height: 30px; stroke-width: 1.8 }
+.bar nav { gap: clamp(22px,2.55vw,42px) }
+.cinema .bar nav button { position: relative; color: #f4f4f4cf; font-size: 15px; white-space: nowrap; padding-block: 12px }
+.cinema .bar nav button[aria-current] { font-weight: 620; color: var(--gold) }
+.bar nav button[aria-current]::after { position: absolute; content: ""; height: 2px; left: 15%; right: 15%; bottom: 4px; background: var(--gold) }
+.cinema .bar nav button:hover, .cinema .home:hover { color: white }
+.cinema .bar .home { gap: 7px; font-size: 14px; min-height: 44px; flex-shrink: 0; color: #f5f6f7e8 }
+.cinema .film-search { width: clamp(180px, 18vw, 300px); margin-left: auto; height: 37px; color: #f4f5f6;
+  background: #10131773; border: 1px solid #ffffff38; backdrop-filter: blur(14px); font-size: 14px }
+.film-search input::placeholder { color: #e0e3e5bc }
+.film-search input::-webkit-search-cancel-button { display: none }
+.film-search .rt-TextFieldSlot { color: #f4f5f6c4 }
+.spotlight { position: relative; isolation: isolate; overflow: hidden }
+.backdrop, .backdrop::after { position: absolute; inset: 0; z-index: -1 }
+.backdrop::after { content: ""; z-index: 0; background:
+  linear-gradient(90deg,#0a0f14de 0%,#0a101572 33%,transparent 65%),
+  linear-gradient(0deg,var(--cinema-bg) 0%,#10121495 11%,transparent 43%) }
+.art { display: block; width: 100%; height: 100%; object-fit: cover }
+.backdrop .art { object-position: 58% 30% }
+.backdrop[data-id^=sample] .art { object-position: 75% top }
+.feature-inner { display: flex; flex-direction: column; justify-content: flex-end;
+  min-height: clamp(465px, 36.7vw, 675px); padding-block: 110px clamp(54px,5vw,90px) }
+.feature-copy { width: min(47%,570px); text-shadow: 0 2px 24px #050a1266 }
+.eyebrow { font-size: 13px; color: var(--gold); font-weight: 580; letter-spacing: .28em; gap: 12px }
+.eyebrow::before { content: ""; background: currentColor; height: 1px; width: 32px }
+.cinema h1 { font: 700 clamp(56px,5.4vw,94px)/1.18 "Songti SC","STSong","Noto Serif CJK SC",serif;
+  letter-spacing: .09em; margin: 16px 0 18px; text-wrap: balance; overflow-wrap: anywhere }
+.cinema h1.long-title { font-size: clamp(34px,3vw,56px); letter-spacing: .035em; line-height: 1.26;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden }
+.facts { gap: 12px; color: #edeff0; font-size: 14px; flex-wrap: wrap }
+.facts span + span::before { content: "·"; color: #ffffff8c; margin-right: 12px }
+.score { gap: 5px; line-height: 1; color: var(--gold); font-size: 14px; font-variant-numeric: tabular-nums; font-weight: 600 }
+.facts .score { font-size: 16px }
+.facts .score svg { width: 16px; height: 16px }
+.feature-copy p { max-width: 30em; line-height: 1.84; font-size: 15px; color: #e4e7e9df; margin-top: 16px;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere }
+.hero-controls, .cinema footer { justify-content: space-between }
+.hero-controls { margin-top: 27px }
+.feature-actions { gap: 14px }
+.cinema .primary-action, .save.rt-Button { height: 45px; padding: 0 23px; font-size: 15px; font-weight: 600 }
+.cinema .primary-action { background: var(--gold); color: #231d12; padding-right: 18px }
+.cinema .primary-action:hover { background: #ffe4aa }
+.save.rt-Button, .cinema .pager button, .film-detail .dismiss, .cinema .film .pin {
+  color: #fafafa; border: 1px solid #ffffff40; background: #25292e94; backdrop-filter: blur(14px) }
+.save.rt-Button:hover, .cinema .pager button:hover, .film-detail .dismiss:hover, .cinema .film .pin:hover { background: #494c50c4 }
+.save.rt-Button[aria-pressed=true], .cinema .film .pin[aria-pressed=true] { color: var(--gold); border-color: #f3d39392; background: #241e16c4 }
+.pager { gap: 11px }
+.cinema .pager button, .film-detail .dismiss { height: 39px; width: 39px }
+.pager svg { width: 20px; height: 20px }
+.counter { gap: 12px; font-size: 13px; margin-right: 12px; letter-spacing: .08em; font-variant-numeric: tabular-nums }
+.counter i { width: 50px; height: 1px; background: #ffffff87 }
+.shelf { padding-top: 26px; padding-bottom: 50px; min-height: 300px }
+.shelf-header { gap: 13px; margin: 0 0 21px; min-height: 38px }
+.shelf-header h2 { font-size: 24px; line-height: 1.3; font-weight: 640; letter-spacing: .01em }
+.source-note { font-size: 12px; color: var(--quiet); border-left: 1px solid #ffffff38; line-height: 1.15; padding-left: 13px }
+.cinema .genre { margin-left: auto; height: 35px; background: #ffffff0d; color: #e3e4e6; border: 1px solid #ffffff17; gap: 8px }
+.genre .rt-SelectTriggerInner svg { margin-right: 7px; vertical-align: middle }
+.films { display: grid; grid-template-columns: repeat(6,minmax(0,1fr)); gap: 32px clamp(14px,1.45vw,26px) }
+.film { position: relative; min-width: 0 }
+.cinema .open-film { display: block; width: 100%; text-align: left; border-radius: 12px }
+.poster { display: block; background: #242a30; overflow: hidden; aspect-ratio: 2/3; border-radius: 12px; position: relative }
+.poster .art { position: absolute; inset: 0; object-position: 70% 50%; transition: transform .28s ease }
+.print { background: url('/films.webp') no-repeat; background-size: 300% 200% }
+.missing { background: linear-gradient(140deg,#333c43,#1c232c); color: #838e9a; display: grid; place-items: center }
+.cinema .film .pin { position: absolute; top: 9px; right: 9px; width: 35px; height: 35px }
+.caption { justify-content: space-between; gap: 7px; font-size: 16px; margin-top: 12px }
+.caption strong { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.meta { display: block; font-size: 13px; margin-top: 4px; color: var(--quiet) }
+.cinema footer { gap: 12px; flex-wrap: wrap; font-size: 12px; line-height: 1.8; color: var(--quiet); border-top: 1px solid #ffffff1c; padding-block: 21px 32px }
+.cinema footer button:hover { color: var(--gold) }
+.rt-DialogContent.film-detail { position: relative; border-radius: 20px; background: #191c20; padding: clamp(20px,3vw,34px) }
+.film-detail .dismiss { position: absolute; top: 13px; right: 13px }
+.detail-top { gap: 5% }
+.detail-top .poster { width: 28%; flex-shrink: 0 }
+.detail-top > div:last-child { min-width: 0; flex: 1 }
+.detail-top .rt-Heading { font-size: 26px; margin: 0 31px 6px 0; line-height: 1.3; overflow-wrap: anywhere }
+.detail-top .facts { font-size: 13px; gap: 7px; margin: 13px 0 18px; color: #c5c9ce }
+.detail-top .facts span + span::before { margin-right: 7px }
+.detail-top .save { height: 38px; padding-inline: 15px; font-size: 14px }
+.original, .credits { color: var(--quiet); font-size: 14px; overflow-wrap: anywhere }
+.film-detail .story { color: #d1d5db; margin: 20px 0; font-size: 15px; line-height: 1.85; overflow-wrap: anywhere }
+.film-detail h3 { font-size: 16px; font-weight: 600 }
+.film-detail small { color: var(--quiet); font-weight: 400; font-size: 12px; margin-left: 6px }
+.sources { display: grid; gap: 1px; border-radius: 13px; overflow: hidden; margin-top: 11px }
+.sources > div { padding: 13px 16px; gap: 10px; background: #ffffff09; font-size: 14px }
+.sources svg { color: var(--gold); width: 17px; height: 17px }
+.sources span { color: #c4c8cc; margin-left: auto }
+.tmdb-logo { margin-top: 22px; height: auto }
+.credits { margin: 6px 0 0 }
+.loading, .empty { display: flex; justify-content: center; align-items: center; padding: 75px 0; gap: 15px; color: var(--quiet) }
+.empty { flex-direction: column }
+.warning { gap: 15px; font-size: 14px; color: var(--gold); margin-bottom: 20px; flex-wrap: wrap }
+@media (hover: hover) and (pointer: fine) {
+  .cinema .film .pin[aria-pressed=false] { opacity: 0 }
+  .cinema .film:is(:hover,:focus-within) .pin[aria-pressed=false] { opacity: 1 }
+  .open-film:hover .art { transform: scale(1.045) }
+}
+@media (max-width: 1120px) {
+  .films { grid-template-columns: repeat(3,minmax(0,1fr)) }
+  .counter { display: none }
+  .feature-copy { width: 54% }
+}
+@media (max-width: 850px) {
+  .cinema .bar .brand { font-size: 18px; gap: 6px }
+  .brand svg { width: 25px; height: 25px }
+  .bar { gap: 21px }
+  .bar nav { gap: 18px }
+  .bar .home span { display: none }
+  .feature-copy { width: 57% }
+  .cinema h1 { font-size: 48px }
+}
+@media (max-width: 680px) {
+  .bar { display: grid; grid-template-columns: auto minmax(0,1fr) 30px; gap: 0 13px; padding-top: 7px }
+  .bar nav { grid-row: 2; grid-column: 1/-1; gap: 25px }
+  .bar nav button { min-height: 44px }
+  .bar .home { justify-content: center }
+  .cinema .bar .brand { font-size: 17px }
+  .cinema .film-search { font-size: 16px; width: 100%; height: 35px; min-width: 0 }
+  .film-search input::placeholder { font-size: 13px }
+  .cinema .floating { background: linear-gradient(#080d12d9,#080d1266 55%,transparent) }
+  .feature-inner { min-height: clamp(460px,107vw,550px); padding-block: 175px 30px }
+  .backdrop { inset: 85px 0 0 }
+  .backdrop::before { content: ""; position: absolute; inset: 0 0 auto; height: 55px; background: linear-gradient(#101214,transparent) }
+  .backdrop .art { object-position: 60% top }
+  .backdrop[data-id^=sample] .art { object-position: 73% 0 }
+  .backdrop[data-id=sample-autumn] .art { object-position: 85% 0 }
+  .backdrop::after { background: linear-gradient(0deg,var(--cinema-bg),#101214c7 23%,#10121410 74%),linear-gradient(90deg,#060d1540,transparent) }
+  .feature-copy { width: 100% }
+  .eyebrow { font-size: 11px }
+  .cinema h1 { font-size: 40px; margin-block: 10px 12px }
+  .cinema h1.long-title { font-size: 28px }
+  .facts { font-size: 12px; gap: 7px }
+  .facts span + span::before { margin-right: 7px }
+  .feature-copy p { font-size: 13px; margin-top: 11px; max-width: 100%; line-height: 1.65 }
+  .hero-controls { margin-top: 19px; gap: 11px }
+  .feature-actions, .pager { gap: 8px }
+  .cinema .primary-action, .save.rt-Button { height: 42px; padding: 0 15px; font-size: 14px; gap: 5px }
+  .cinema .pager button { height: 36px; width: 36px }
+  .shelf { padding-top: 14px; padding-bottom: 32px }
+  .shelf-header { gap: 9px; margin-bottom: 15px }
+  .source-note { padding-left: 9px; font-size: 11px }
+  .shelf-header h2 { font-size: 20px }
+  .films { grid-template-columns: repeat(3,minmax(0,1fr)); gap: 23px 13px }
+  .caption { margin-top: 8px; font-size: 14px }
+  .caption .score { font-size: 12px; gap: 3px }
+  .meta { font-size: 12px }
+  .poster { border-radius: 9px }
+  .cinema .film .pin { top: 6px; right: 6px; background: #121619a8 }
+  .detail-top .rt-Heading { font-size: 20px }
+  .detail-top .facts { font-size: 12px; margin: 9px 0 }
+  .detail-top .poster { width: 32% }
+  .detail-top .original { font-size: 12px }
+  .film-detail .story { font-size: 14px; margin: 15px 0 }
+}
+@media (max-width: 510px) {
+  .films { grid-template-columns: repeat(2,minmax(0,1fr)) }
+  .feature-inner { padding-top: 202px }
+  .backdrop[data-id=sample-tide] .art { object-position: 71% 0 }
+}
+@media (max-width: 365px) {
+  .cinema .primary-action, .save.rt-Button { padding: 0 10px; font-size: 13px }
+  .cinema .pager button { width: 32px; height: 32px }
+  .pager, .feature-actions { gap: 5px }
+  .shelf-header h2 { font-size: 18px }
+  .cinema .genre { font-size: 12px; padding-inline: 10px }
+  .sources > div { font-size: 12px; padding-inline: 10px }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cinema *, .film-detail * { transition: none !important; animation: none !important }
+}

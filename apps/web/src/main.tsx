@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
-  Check, ChevronRight, CircleHelp, DoorOpen, LayoutGrid, List, Moon,
+  Check, ChevronRight, CircleHelp, Clapperboard, DoorOpen, LayoutGrid, List, Moon,
   Plus, RotateCw, Scan, Search, Sun, WifiOff, X,
 } from 'lucide-react'
 import { api, ApiError, allKinds, kinds, type Kind, type Room } from './rooms'
@@ -91,6 +91,9 @@ function App() {
             {online ? '本地服务在线' : status === 'offline' ? '连接中断' : '正在连接'}
           </span>
           <span className="divider" />
+          <a href="/cinema" className="icon-button cinema-link" aria-label="家庭影院" title="家庭影院">
+            <Clapperboard /><span>影视</span>
+          </a>
           <button className="icon-button" aria-label={themeLabel} title={themeLabel} onClick={() => setDark(!dark)}>
             {dark ? <Sun /> : <Moon />}
           </button>

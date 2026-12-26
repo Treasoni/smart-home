@@ -5,6 +5,7 @@ services:
     pull_policy: never
     environment:
       SMART_HOME_DB: /data/smart-home.sqlite3
+      TMDB_READ_TOKEN: "${TMDB_READ_TOKEN:-}"
     volumes:
       - room_data:/data
     healthcheck:

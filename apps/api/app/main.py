@@ -7,7 +7,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from . import rooms
+from . import cinema, rooms
 from .database import connect, initialize
 
 
@@ -15,11 +15,13 @@ from .database import connect, initialize
 async def lifespan(app: FastAPI):
     app.state.db_path = Path(os.getenv("SMART_HOME_DB", "data/smart-home.sqlite3"))
     initialize(app.state.db_path)
+    app.state.trending = cinema.TrendingCache()
     yield
 
 
 app = FastAPI(title="Smart Home", lifespan=lifespan)
 app.include_router(rooms.router)
+app.include_router(cinema.router)
 
 
 @app.get("/api/health")
