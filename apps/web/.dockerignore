@@ -18,6 +18,8 @@ public/**
 src/**
 !src/main.tsx
 !src/entry.ts
+!src/Setup.tsx
+!src/setup.css
 !src/Cinema.tsx
 !src/shelf.tsx
 !src/Cast.tsx

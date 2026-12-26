@@ -3,9 +3,13 @@ import { randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-const api = 'http://127.0.0.1:18731'
-const baseURL = 'http://127.0.0.1:18732'
+// Keep parallel worktree runs on different loopback ports.
+const apiPort = Number(process.env.CINEMA_TEST_PORT ?? 18731)
+if (!Number.isInteger(apiPort) || apiPort < 1024 || apiPort > 65534) throw new Error('Invalid CINEMA_TEST_PORT')
+const api = 'http://127.0.0.1:' + apiPort
+const baseURL = 'http://127.0.0.1:' + (apiPort + 1)
 const python = process.platform === 'win32' ? '.venv/Scripts/python.exe' : '.venv/bin/python'
+const code = process.env.SETUP_TEST_CODE ??= randomUUID()
 
 export default defineConfig({
   testDir: './e2e',
@@ -14,10 +18,13 @@ export default defineConfig({
   webServer: [
     {
       cwd: '../api',
-      command: python + ' -m uvicorn app.main:app --host 127.0.0.1 --port 18731',
+      command: python + ' -m uvicorn app.main:app --host 127.0.0.1 --port ' + apiPort,
       url: api + '/api/health',
       env: {
         SMART_HOME_DB: join(tmpdir(), 'smart-home-e2e-' + randomUUID() + '.sqlite3'),
+        CINEMA_SETUP: '1', CINEMA_BUNDLED: '1', CINEMA_PAIRING_CODE: code,
+        CINEMA_SETUP_DIR: join(tmpdir(), 'smart-home-setup-' + randomUUID()),
+        CINEMA_LAN_PASSWORD: '', CINEMA_LAN_IP: '', CINEMA_LAN_PORT: '8090', CINEMA_OPENLIST_PORT: '8444',
         TMDB_READ_TOKEN: '', JELLYFIN_URL: '', JELLYFIN_API_KEY: '', JELLYFIN_USER_ID: '',
         TVBOX_API_URL: '', PANSOU_URL: '', PANSOU_TOKEN: '',
         PAN115_COOKIE: '', PAN115_FOLDER_ID: '', QUARK_COOKIE: '', QUARK_FOLDER_ID: '',
@@ -28,7 +35,7 @@ export default defineConfig({
       },
     },
     {
-      command: 'npm run dev -- --mode e2e --port 18732 --strictPort',
+      command: 'npm run dev -- --mode e2e --port ' + (apiPort + 1) + ' --strictPort',
       url: baseURL,
       env: { API_ORIGIN: api },
     },

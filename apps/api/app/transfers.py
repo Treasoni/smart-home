@@ -2,7 +2,6 @@
 import asyncio
 import hashlib
 import logging
-import os
 import re
 import secrets
 import sqlite3
@@ -20,6 +19,7 @@ from . import providers, transfer_115, transfer_baidu, transfer_quark
 from .database import connect
 from .ingest import Mounts
 from .media_types import Choice, Selection, Source, TransferOffer, TransferState
+from .settings import setting
 from .transfer_types import Account, Drive, Outcome, Share
 
 DRIVERS = {"115": transfer_115, "quark": transfer_quark, "baidu": transfer_baidu}
@@ -35,8 +35,8 @@ MAX_OFFERS = 4096
 def _accounts() -> dict[Drive, Account]:
     accounts = {}
     for drive, (cookie_name, folder_name, pattern) in CONFIG.items():
-        cookie = os.getenv(cookie_name, "").strip()
-        folder = os.getenv(folder_name, "").strip()
+        cookie = setting(cookie_name).strip()
+        folder = setting(folder_name).strip()
         if not re.fullmatch(r"[\x21-\x7e]+=[\x20-\x7e]*", cookie) or not re.fullmatch(pattern, folder):
             continue
         if drive == "baidu":
@@ -85,7 +85,7 @@ class Transfers:
         self.path = path
         self.mounts = mounts
         self.accounts = _accounts()
-        self.profiles = {drive: os.getenv(cookie.replace("_COOKIE", "_PROFILE"), "").strip() or "home"
+        self.profiles = {drive: setting(cookie.replace("_COOKIE", "_PROFILE")).strip() or "home"
                          for drive, (cookie, _, _) in CONFIG.items()}
         self.offers: OrderedDict[str, Target] = OrderedDict()
         self.jobs: dict[Drive, tuple[str, asyncio.Task]] = {}

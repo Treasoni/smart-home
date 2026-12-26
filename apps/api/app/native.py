@@ -16,6 +16,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import Field
 
 from . import cast, dlna, jellyfin, lan
+from .settings import setting
 
 router = APIRouter(prefix="/api/cinema/cast", tags=["cinema"], route_class=cast.CastRoute)
 media = APIRouter(prefix="/api/cinema/receiver", include_in_schema=False)
@@ -42,7 +43,7 @@ def _origin() -> str:
     # Never use the request Host or a phone-supplied address for a renderer.
     base = os.getenv("CINEMA_DLNA_ORIGIN", "").strip().rstrip("/")
     if not base:
-        host = os.getenv("CINEMA_LAN_IP", "")
+        host = setting("CINEMA_LAN_IP")
         port = os.getenv("CINEMA_LAN_PORT", "8090")
         base = f"http://{host}:{port}"
     try:

@@ -18,6 +18,7 @@ from . import catalog
 from .database import connect
 from .jellyfin import IndexChanged, Jellyfin, relay
 from .media_types import Selection, Stage, TransferState
+from .settings import setting
 from .transfer_types import Drive, Outcome, name_key, root_names
 from .webdav import WebDAV
 
@@ -58,7 +59,7 @@ class Mounts:
                 or not self.remote.startswith("/") or ".." in self.remote.split("/")
                 or not self.jellyfin.client):
             return ""
-        profile = os.getenv(PROFILES[drive], "").strip() or "home"
+        profile = setting(PROFILES[drive]).strip() or "home"
         return hashlib.sha256((self.dav.identity(drive) + "\0" + profile).encode()).hexdigest()
 
     async def before(self, drive: Drive) -> set[str] | None:

@@ -2,13 +2,16 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   Check, ChevronRight, CircleHelp, Clapperboard, DoorOpen, LayoutGrid, List, Moon,
-  Plus, RotateCw, Scan, Search, Sun, WifiOff, X,
+  Plus, RotateCw, Scan, Search, Settings, Sun, WifiOff, X,
 } from 'lucide-react'
+import { checkSetup } from './entry'
 import { api, ApiError, allKinds, kinds, type Kind, type Room } from './rooms'
 import { Help, KindIcon, RoomDialog, type RoomSelection } from './Dialogs'
 import './styles.css'
 
 function App() {
+  const [hasSetup, setHasSetup] = useState(false)
+  useEffect(() => checkSetup(setHasSetup), [])
   const [rooms, setRooms] = useState<Room[]>([])
   const [status, setStatus] = useState<'pending' | 'online' | 'offline'>('pending')
   const [dialog, setDialog] = useState<RoomSelection | 'help' | null>(null)
@@ -94,6 +97,9 @@ function App() {
           <a href="/cinema" className="icon-button cinema-link" aria-label="家庭影院" title="家庭影院">
             <Clapperboard /><span>影视</span>
           </a>
+          {hasSetup && <a href="/setup" className="icon-button" aria-label="影院设置" title="影院设置">
+            <Settings />
+          </a>}
           <button className="icon-button" aria-label={themeLabel} title={themeLabel} onClick={() => setDark(!dark)}>
             {dark ? <Sun /> : <Moon />}
           </button>

@@ -1,0 +1,140 @@
+"""Local checks. Requires Python + cryptography and Compose, no engine or network."""
+import json
+import os
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+from init import prepare_tls
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes
+
+ROOT = Path(__file__).resolve().parent
+COMPOSE = [os.environ["COMPOSE_BIN"]] if "COMPOSE_BIN" in os.environ else ["docker", "compose"]
+
+
+class Deploy(unittest.TestCase):
+    def test_compose(self):
+        result = subprocess.check_output(
+            [*COMPOSE, "-f", "compose.yaml", "config", "--format", "json"], cwd=ROOT,
+            env={**os.environ, "CINEMA_BIND_IP": "127.0.0.1", "CINEMA_SETUP_PORT": "18443",
+                 "CINEMA_LAN_PORT": "18090", "CINEMA_OPENLIST_PORT": "18444", "CINEMA_MOVIES_DIR": "./movies"},
+        )
+        services = json.loads(result)["services"]
+        self.assertEqual(set(services), {"init", "web", "api", "jellyfin", "openlist"})
+        for name, service in services.items():
+            self.assertRegex(service["image"], r":v?\d+\.\d+\.\d+$")
+            self.assertEqual(service["pull_policy"], "never")
+            self.assertNotIn("build", service)
+            self.assertNotEqual(service.get("network_mode"), "host")
+            self.assertNotIn("docker.sock", str(service))
+            if name != "web":
+                self.assertNotIn("ports", service)
+        self.assertEqual(services["init"]["network_mode"], "none")
+        self.assertEqual(
+            {(p["host_ip"], str(p["published"]), p["target"]) for p in services["web"]["ports"]},
+            {("127.0.0.1", "18443", 8443), ("127.0.0.1", "18444", 8444), ("127.0.0.1", "18090", 8081)},
+        )
+        api = services["api"]["environment"]
+        for key in ("CINEMA_SETUP", "CINEMA_BUNDLED"):
+            self.assertEqual(api[key], "1")
+        self.assertEqual(api["CINEMA_LAN_PORT"], "18090")
+        self.assertEqual(api["CINEMA_OPENLIST_PORT"], "18444")
+        self.assertEqual(api["CINEMA_SETUP_DIR"], "/setup-data")
+        mounts = {s: {m["target"]: m for m in data["volumes"]} for s, data in services.items()}
+        self.assertEqual(mounts["api"]["/setup-data"]["source"], str(ROOT / "setup-data"))
+        self.assertTrue(mounts["web"]["/tls"]["read_only"])
+        self.assertNotIn("/tls", mounts["api"])
+        library = mounts["jellyfin"]
+        self.assertEqual(library["/media/local"]["source"], str(ROOT / "movies"))
+        self.assertEqual(library["/media/cloud"]["source"], mounts["api"]["/catalog"]["source"])
+        self.assertTrue(all(library[path]["read_only"] for path in ("/media/local", "/media/cloud")))
+
+    def test_gateway_boundaries(self):
+        nginx = (ROOT / "nginx.setup.conf").read_text()
+        setup, protected, shared = nginx.split("server {")[1:]
+        for listener in (setup, protected):
+            for directive in ("auth_request /internal/setup-access;", "proxy_set_header Cookie $http_cookie;",
+                              "ssl_certificate /tls/server.crt;", "proxy_set_header X-Forwarded-Proto https;",
+                              "location ^~ /internal { return 404; }", "access_log off;"):
+                self.assertIn(directive, listener)
+        self.assertIn("listen 8444 ssl;", protected)
+        self.assertIn("set $openlist openlist:5244;", protected)
+        proxied = protected.split("location / {")[1]
+        for directive in ('proxy_set_header Cookie "";', "proxy_set_header Authorization $http_authorization;",
+                          "proxy_hide_header Set-Cookie;", "proxy_pass http://$openlist;"):
+            self.assertIn(directive, proxied)
+        self.assertNotIn("auth_request off;", proxied)
+        self.assertIn("auth_request /internal/cinema-access;", shared)
+        self.assertIn("location ^~ /api/cinema/transfers { return 403; }", shared)
+        self.assertNotIn("$http_cookie", shared)
+
+    def test_tls(self):
+        with tempfile.TemporaryDirectory() as folder:
+            tls, custom, setup = [Path(folder) / name for name in ("tls", "certs", "setup-data")]
+            for path in tls, custom, setup:
+                path.mkdir()
+            (setup / "pairing.txt").write_text("preserve")
+            host = "192.168.1.9"
+            prepare_tls(tls, custom, setup, host)
+            cert = x509.load_pem_x509_certificate((tls / "server.crt").read_bytes())
+            self.assertEqual(cert.fingerprint(hashes.SHA256()).hex(":").upper(),
+                             (setup / "tls.sha256").read_text().strip())
+            self.assertEqual((tls / "server.key").stat().st_mode & 0o777, 0o600)
+            names = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+            self.assertIn(host, [str(item.value) for item in names])
+            previous = (tls / "server.key").read_bytes()
+            prepare_tls(tls, custom, setup, host)
+            self.assertEqual((tls / "server.key").read_bytes(), previous)
+            (custom / "server.crt").write_bytes((tls / "server.crt").read_bytes())
+            with self.assertRaises(OSError):
+                prepare_tls(tls, custom, setup, host)
+            (custom / "server.key").write_bytes(previous)
+            prepare_tls(tls, custom, setup, host)
+            self.assertEqual((tls / "source").read_bytes(), b"custom")
+            self.assertEqual((setup / "pairing.txt").read_text(), "preserve")
+
+    def test_installers(self):
+        # A stand-in CLI checks file selection and command flow without building or starting anything.
+        with tempfile.TemporaryDirectory() as folder:
+            out = Path(folder) / "bundle"
+            cli = Path(folder) / "docker"
+            cli.write_text("""#!/bin/sh
+case "$1 $2" in
+    "compose -f")
+        case "$4" in
+            config) exec "$COMPOSE_TEST_BIN" -f "$3" config "$5" ;;
+            up|port) exit 0 ;;
+        esac ;;
+    "image inspect") echo linux/arm64 ;;
+    "image save") test "$3" = --platform && echo "$7" > "$6" ;;
+    "image load") test -s "$4" ;;
+    "version --format") echo linux/arm64 ;;
+    "build --platform") exit 0 ;;
+    *) exit 1 ;;
+esac
+""")
+            cli.chmod(0o700)
+            # Use Compose's own image list, even when it is installed as a Docker plugin.
+            if len(COMPOSE) == 1:
+                command = COMPOSE[0]
+            else:
+                command = Path(folder) / "compose"
+                command.write_text('#!/bin/sh\nPATH="$ORIGINAL_PATH" exec docker compose "$@"\n')
+                command.chmod(0o700)
+            env = {**os.environ, "PATH": folder + os.pathsep + os.environ["PATH"],
+                   "ORIGINAL_PATH": os.environ["PATH"], "COMPOSE_TEST_BIN": str(command)}
+            subprocess.run(["sh", ROOT / "package.sh", "linux/arm64", out], check=True, env=env)
+            self.assertEqual({x.name for x in out.iterdir()}, {
+                "compose.yaml", "nginx.setup.conf", "init.py", "install.sh", "README.md",
+                "api.tar", "web.tar", "openlist.tar", "jellyfin.tar", "platform", "SHA256SUMS",
+            })
+            subprocess.run(["sh", out / "install.sh"], check=True, env=env)
+            (out / "api.tar").write_text("changed")
+            failed = subprocess.run(["sh", out / "install.sh"], env=env, capture_output=True)
+            self.assertNotEqual(failed.returncode, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

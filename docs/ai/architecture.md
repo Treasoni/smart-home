@@ -6,7 +6,9 @@ smart-home 使用 Monorepo、模块化单体后端和 Docker Compose。Web 使�
 
 ## 目录与模块
 
-- `apps/web` 包含页面、房间表单和同源 HTTP 客户端。开发使用 Vite 代理，容器使用 Nginx。中控始终只绑定本机。可选 `cinema-lan` 服务复用前端镜像，另设影院专用端口，由 `lan.py` 验证 Nginx 内部认证请求。未设置有效密码则拒绝访问。
+- `apps/web` 包含页面、房间表单和同源 HTTP 客户端。开发使用 Vite 代理，容器使用 Nginx。根 Compose 的中控只绑定本机。可选 `cinema-lan` 服务复用前端镜像，另设影院专用端口，由 `lan.py` 验证 Nginx 内部认证请求。未设置有效密码则拒绝访问。
+- `Setup.tsx` 负责配对、登录、逐项检查、应用和停用。`setup.py` 校验管理会话、同源请求和配置版本。`setup_store.py` 保存管理员口令验证值及加密后的服务配置。会话在单个 API 进程内，重启后需登录。加密密钥与数据库分开保管。
+- `settings.py` 为请求及其后台任务提供配置快照。网页未接管的字段沿用环境变量，停用写入显式空值。`setup_checks.py` 只检测草稿，应用时重新检查。更新片库、挂载和转存客户端前检查活动任务。`setup_jellyfin.py` 仅对随附 Jellyfin 执行初始化和本地建库。
 - `apps/web/src/entry.ts` 按路径分别加载房间与影院模块。`/cinema` 使用 Radix Themes，示例和真实想看列表分开写入当前浏览器的 localStorage。收藏保存片目快照，以便下榜后仍能查看。
 - `apps/api/app/cinema.py` 在服务端读取可选配置 `TMDB_READ_TOKEN`。配置后并行请求 TMDB 电影和剧集周榜，交错返回简中资料。成功缓存 15 分钟，失败在 20 秒内返回带 Retry-After 的 503。浏览器直接从 TMDB 图片域名加载海报和背景。
 - `resolver.py` 处理详情选片，`jellyfin.py` 用媒体类型和 TMDB ID 建立 60 秒内存索引并发放临时播放地址。片库命中或出错均不自动外搜。缺片、未配置片库或主动查找其他来源时，`providers.py` 并发查询已配置的 CMS 与 PanSou，逐组报告状态。
@@ -20,13 +22,17 @@ smart-home 使用 Monorepo、模块化单体后端和 Docker Compose。Web 使�
 - `webdav.py` 只读列举本次转存的文件和子目录，按需转发 GET、HEAD 和 Range。`catalog.py` 将可识别的正片或剧集生成为共享目录中的 STRM 和 NFO。Jellyfin 刷新后，按媒体类型、TMDB ID 和具体文件路径检查入库结果，再试读首个视频。浏览器仅接收短期同源播放地址。
 - `apps/api/app/main.py` 负责应用生命周期、错误处理和数据库健康检查。`database.py` 负责建表、事务和连接释放。`rooms.py` 管理房间输入、名称唯一性与 CRUD。
 - `compose.yaml` 编排 Web 和 API。`SMART_HOME_PORT` 选择宿主机端口。`SMART_HOME_DB` 指定数据库文件，容器挂载整个 `/data` 目录，以保留 SQLite 的事务文件。
-- Compose 的 `openlist` 和 `jellyfin` 配置可单独启用。一次性初始化容器只设置 OpenList 专用卷的目录所有者。Jellyfin 只读挂载中控生成的目录。`deploy` 只包含脱敏配置示例。两个自建镜像分别使用应用子目录和文件白名单构建。
+- 根 Compose 的 `openlist` 和 `jellyfin` 可选。另有[独立安装模板](../../deploy/README.md)，预置两者及只读电影目录。初始化容器在隔离网络中准备卷和证书。Nginx 分别提供管理 HTTPS、受管理员会话保护的 OpenList HTTPS、只读家庭观影入口。两个自建镜像分别使用应用子目录和文件白名单构建。
 - `.ai/` 保存共享规则，`docs/ai/` 保存任务进度。本机学习记录和工作流运行状态不参与共享。
 
 用户操作从浏览器经 Web 入口到达 API，数据库提交成功后界面重新读取列表。房间 UUID 在改名和重启时保持稳定。列表按创建顺序返回。类型与面积是本地元数据，本阶段没有绑定真实设备。
 
 | 路径 | 方法 | 结果 |
 | --- | --- | --- |
+| `/api/admin/session` | GET | 返回向导开关、是否已认领、当前登录状态和随附服务标识 |
+| `/api/admin/claim`、`login`、`logout` | POST | 一次性认领、管理员登录及退出 |
+| `/api/admin/settings` | GET | 返回当前版本、非敏感设置与已保存的凭据字段名 |
+| `/api/admin/test`、`/api/admin/apply` | POST | 检测单项草稿、保存生效或停用。转存授权和家庭密码仅做格式检查 |
 | `/api/health` | GET | 检查数据库可读，正常时返回 `status=ok` |
 | `/api/cinema/trending` | GET | 返回来源和本周热门片目，未配置时返回 unconfigured 及空列表，由前端展示示例 |
 | `/api/cinema/search` | POST | 按片名查询 TMDB 首页，保留电影和剧集，排除人物与成人标记条目 |

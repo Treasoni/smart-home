@@ -1,0 +1,105 @@
+name: smart-home-cinema
+services:
+  init:
+    image: smart-home-setup-api:0.7.0
+    pull_policy: never
+    user: "0:0"
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+    security_opt: ["no-new-privileges:true"]
+    entrypoint: ["python", "/init.py"]
+    environment:
+      CINEMA_TLS_HOST: "${CINEMA_TLS_HOST:-${CINEMA_BIND_IP:-}}"
+    volumes:
+      - ./init.py:/init.py:ro
+      - ./certs:/certs:ro
+      - ./setup-data:/setup-data
+      - tls:/tls
+      - cinema_catalog:/catalog
+      - openlist_data:/openlist
+
+  api:
+    image: smart-home-setup-api:0.7.0
+    pull_policy: never
+    restart: unless-stopped
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    command: ["python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
+    environment:
+      SMART_HOME_DB: /data/smart-home.sqlite3
+      CINEMA_SETUP: "1"
+      CINEMA_SETUP_DIR: /setup-data
+      CINEMA_BUNDLED: "1"
+      CINEMA_LAN_PORT: "${CINEMA_LAN_PORT:-8090}"
+      CINEMA_OPENLIST_PORT: "${CINEMA_OPENLIST_PORT:-8444}"
+      CINEMA_MOUNT_ROOT: /catalog
+      CINEMA_STREAM_ORIGIN: http://api:8000
+      JELLYFIN_MOUNT_ROOT: /media/cloud
+    volumes:
+      - room_data:/data
+      - ./setup-data:/setup-data
+      - cinema_catalog:/catalog
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/api/health', timeout=3)"]
+      interval: 5s
+      timeout: 4s
+      retries: 10
+      start_period: 10s
+
+  web:
+    image: smart-home-setup-web:0.7.0
+    pull_policy: never
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "${CINEMA_BIND_IP:-0.0.0.0}:${CINEMA_SETUP_PORT:-8443}:8443"
+      - "${CINEMA_BIND_IP:-0.0.0.0}:${CINEMA_OPENLIST_PORT:-8444}:8444"
+      - "${CINEMA_BIND_IP:-0.0.0.0}:${CINEMA_LAN_PORT:-8090}:8081"
+    volumes:
+      - ./nginx.setup.conf:/etc/nginx/conf.d/default.conf:ro
+      - tls:/tls:ro
+    healthcheck:
+      test: ["CMD", "wget", "-Y", "off", "-q", "--no-check-certificate", "-O", "/dev/null", "https://127.0.0.1:8443/setup"]
+      interval: 5s
+      timeout: 4s
+      retries: 8
+      start_period: 5s
+
+  jellyfin:
+    image: jellyfin/jellyfin:12.4.0
+    pull_policy: never
+    restart: unless-stopped
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    volumes:
+      - jellyfin_config:/config
+      - jellyfin_cache:/cache
+      - "${CINEMA_MOVIES_DIR:-./movies}:/media/local:ro"
+      - cinema_catalog:/media/cloud:ro
+
+  openlist:
+    image: openlistteam/openlist:v4.2.10
+    pull_policy: never
+    restart: unless-stopped
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    # Its first-start log may contain administrator credentials.
+    logging:
+      driver: none
+    volumes:
+      - openlist_data:/opt/openlist/data
+
+volumes:
+  room_data:
+  cinema_catalog:
+  openlist_data:
+  jellyfin_config:
+  jellyfin_cache:
+  tls:

@@ -1,13 +1,13 @@
 """Read only the selected transfer's files from a configured WebDAV mount."""
 import asyncio
 import hashlib
-import os
 import re
 from urllib.parse import quote, unquote, urlsplit
 from xml.etree import ElementTree as ET
 
 import httpx2
 
+from .settings import setting
 from .transfer_types import Drive, name_key, root_names
 
 PATHS = {"115": "PAN115_DAV_PATH", "quark": "QUARK_DAV_PATH", "baidu": "BAIDU_DAV_PATH"}
@@ -119,12 +119,12 @@ class WebDAV:
         self.paths: dict[Drive, str] = {}
         self._ids: dict[Drive, str] = {}
         self._client: httpx2.AsyncClient | None = None
-        user = os.getenv("CINEMA_DAV_USER", "")
-        password = os.getenv("CINEMA_DAV_PASSWORD", "")
+        user = setting("CINEMA_DAV_USER")
+        password = setting("CINEMA_DAV_PASSWORD")
         if not user.strip() or ":" in user or not password.strip() or not (user + password).isprintable():
             return
         try:
-            origin, self._prefix = _reference(os.getenv("CINEMA_DAV_URL", ""))
+            origin, self._prefix = _reference(setting("CINEMA_DAV_URL"))
         except ValueError:
             return
         if origin is None:
@@ -132,7 +132,7 @@ class WebDAV:
         self._origin = origin
         for drive, key in PATHS.items():
             try:
-                parts = _parts(os.getenv(key, ""), absolute=True)
+                parts = _parts(setting(key), absolute=True)
             except ValueError:
                 continue
             self.paths[drive] = "/" + "/".join(parts)

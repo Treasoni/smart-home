@@ -3,8 +3,9 @@ import { createRoot } from 'react-dom/client'
 import { Button, Dialog, IconButton, Select, Spinner, TextField, Theme } from '@radix-ui/themes'
 import {
   Aperture, ArrowLeft, Bookmark, BookmarkCheck, Check, ChevronLeft, ChevronRight, Cloud,
-  House, Library, ListFilter, MonitorPlay, RefreshCw, Search, Star, X,
+  House, Library, ListFilter, MonitorPlay, RefreshCw, Search, Settings, Star, X,
 } from 'lucide-react'
+import { checkSetup } from './entry'
 import { type Feed, type Film, loadTrending, offlinePreview, readWatchlist } from './catalog'
 import { CastButton, CastProvider } from './Cast'
 import { Art, useLibrary, useTitleSearch } from './shelf'
@@ -133,12 +134,13 @@ function LibraryActions({ library, searching, clear }: {
   </> : <>片库里暂无可播放的影片</>
 }
 
-function Browse({ feed, retry }: { feed: Feed; retry: () => void }) {
+function Browse({ feed, retry, hasSetup }: { feed: Feed; retry: () => void; hasSetup: boolean }) {
   const demo = feed.source !== 'tmdb'
   const storageKey = demo ? 'cinema.demo.saved.v1' : 'cinema.tmdb.saved.v1'
   const [saved, setSaved] = useState(() => readWatchlist(storageKey))
   const [storageError, setStorageError] = useState(false)
-  const [section, setSection] = useState<Section>('all')
+  const [section, setSection] = useState<Section>(() =>
+    new URLSearchParams(location.search).get('section') === 'library' ? 'library' : 'all')
   const [query, setQuery] = useState('')
   const [genre, setGenre] = useState('all')
   useEffect(() => {
@@ -191,8 +193,10 @@ function Browse({ feed, retry }: { feed: Feed; retry: () => void }) {
 
   return <>
     <header className={showHero ? 'floating' : ''}>
-      <div className="wrap bar">
-        <button className="brand" onClick={() => navigate('all')}><Aperture />家庭影院</button>
+      <div className={hasSetup ? 'wrap bar with-setup' : 'wrap bar'}>
+        <button className="brand" aria-label="家庭影院" onClick={() => navigate('all')}>
+          <Aperture /><span>家庭影院</span>
+        </button>
         <nav aria-label="影视分类">
           {(Object.keys(sections) as Section[]).map(key =>
             <button key={key} aria-current={section === key ? 'page' : undefined}
@@ -208,6 +212,7 @@ function Browse({ feed, retry }: { feed: Feed; retry: () => void }) {
             onClick={() => navigate(section)}><X size={16} /></IconButton></TextField.Slot>}
         </TextField.Root>
         <CastButton />
+        {hasSetup && <a className="home" href="/setup" aria-label="影院设置" title="影院设置"><Settings size={18} /></a>}
         {!document.documentElement.hasAttribute('data-cinema-lan') &&
           <a className="home" href="/" aria-label="返回中控"><House size={18} /><span>中控</span></a>}
       </div>
@@ -262,6 +267,9 @@ function Browse({ feed, retry }: { feed: Feed; retry: () => void }) {
         </div>}
         {inLibrary && <div className="library-actions" role="status">
           <LibraryActions library={library} searching={!!term} clear={() => navigate('library')} />
+          {hasSetup && library.status === 'unconfigured' && <Button asChild variant="soft" radius="full">
+            <a href="/setup">连接家庭片库</a>
+          </Button>}
         </div>}
       </section>
     </main>
@@ -272,7 +280,8 @@ function Browse({ feed, retry }: { feed: Feed; retry: () => void }) {
         <Dialog.Trigger><button>关于与数据来源</button></Dialog.Trigger>
         <Dialog.Content maxWidth="440px">
           <Dialog.Title>关于家庭影院</Dialog.Title>
-          <Dialog.Description>{inLibrary ? '片库中的搜索和播放只使用已连接的 Jellyfin 服务。' : demo ? '当前展示原创示例。配置服务端 TMDB_READ_TOKEN 后可浏览真实热榜。' :
+          <Dialog.Description>{inLibrary ? '片库中的搜索和播放只使用已连接的 Jellyfin 服务。' : demo ?
+            (hasSetup ? '当前展示原创示例。在影院设置中开启「热门海报」后可浏览真实热榜。' : '当前展示原创示例。配置服务端 TMDB_READ_TOKEN 后可浏览真实热榜。') :
             '搜索片名会查询 TMDB。打开详情时优先查找 Jellyfin，未入库或未启用片库时，自动向已配置的在线源和网盘搜索服务发送片名。'}</Dialog.Description>
           <a href="https://www.themoviedb.org/" target="_blank" rel="noreferrer"><img className="tmdb-logo" src="/tmdb.svg" width="110" alt="TMDB" /></a>
           <p className="credits" lang="en">This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
@@ -284,6 +293,8 @@ function Browse({ feed, retry }: { feed: Feed; retry: () => void }) {
 }
 
 function Cinema() {
+  const [hasSetup, setHasSetup] = useState(false)
+  useEffect(() => checkSetup(setHasSetup), [])
   const [feed, setFeed] = useState<Feed | null>(null)
   const [revision, setRevision] = useState(0)
   useEffect(() => {
@@ -299,7 +310,7 @@ function Cinema() {
   }, [revision])
   return <Theme accentColor="amber" grayColor="sand" radius="large" appearance="dark" className="cinema">
     <CastProvider>
-      {feed ? <Browse feed={feed} key={feed.source} retry={() => { setFeed(null); setRevision(r => r + 1) }} /> :
+      {feed ? <Browse feed={feed} hasSetup={hasSetup} key={feed.source} retry={() => { setFeed(null); setRevision(r => r + 1) }} /> :
         <div className="loading" role="status"><Spinner />正在载入影视墙</div>}
     </CastProvider>
   </Theme>

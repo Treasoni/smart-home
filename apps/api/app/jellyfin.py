@@ -1,7 +1,6 @@
 """Match TMDB titles against a configured Jellyfin library and relay original video."""
 import asyncio
 import json
-import os
 import re
 import secrets
 from collections import OrderedDict
@@ -13,6 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
 
 from .media_types import Choice, Selection, Source
+from .settings import setting
 
 router = APIRouter(prefix="/api/cinema/play", tags=["cinema"])
 INDEX_SECONDS = 60
@@ -43,9 +43,9 @@ def _available(row: dict) -> bool:
 
 class Jellyfin:
     def __init__(self, *, transport: httpx2.AsyncBaseTransport | None = None):
-        base = os.getenv("JELLYFIN_URL", "").strip()
-        key = os.getenv("JELLYFIN_API_KEY", "").strip()
-        self.user = os.getenv("JELLYFIN_USER_ID", "").strip()
+        base = setting("JELLYFIN_URL").strip()
+        key = setting("JELLYFIN_API_KEY").strip()
+        self.user = setting("JELLYFIN_USER_ID").strip()
         self.client: httpx2.AsyncClient | None = None
         self.configured = bool(base or key or self.user)
         self._index: dict[str, tuple[float, dict[str, str]]] = {}
@@ -197,7 +197,7 @@ class Jellyfin:
         """Register only explicitly opted-in libraries. Never edit an existing one."""
         if not self.client:
             raise ValueError("Missing library")
-        if os.getenv("JELLYFIN_CREATE_LIBRARIES", "").lower() == "true":
+        if setting("JELLYFIN_CREATE_LIBRARIES").lower() == "true":
             response = await self.client.get("Library/VirtualFolders")
             response.raise_for_status()
             folders = response.json()

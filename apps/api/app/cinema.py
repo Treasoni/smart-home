@@ -1,7 +1,6 @@
 import asyncio
 import http.client
 import json
-import os
 import re
 from itertools import zip_longest
 from math import ceil
@@ -11,6 +10,8 @@ from urllib.parse import urlencode
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
+
+from .settings import setting
 
 router = APIRouter(prefix="/api/cinema", tags=["cinema"])
 Kind = Literal["movie", "tv"]
@@ -152,7 +153,7 @@ async def search(body: TitleSearch, request: Request, response: Response) -> Tre
 
 class TrendingCache:
     def __init__(self):
-        self.token = os.getenv("TMDB_READ_TOKEN", "").strip()
+        self.token = setting("TMDB_READ_TOKEN").strip()
         self.lock = asyncio.Lock()
         self.expires = 0.0
         self.result: Trending | None = None

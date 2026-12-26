@@ -2,7 +2,6 @@
 import asyncio
 import ipaddress
 import json
-import os
 import re
 import unicodedata
 from urllib.parse import SplitResult, unquote, urlsplit
@@ -10,6 +9,7 @@ from urllib.parse import SplitResult, unquote, urlsplit
 import httpx2 as httpx
 
 from .media_types import Choice, Selection, Source
+from .settings import setting
 
 MAX_BYTES = 1024 * 1024
 MAX_CMS = 4
@@ -203,7 +203,7 @@ async def _cms(address: str, selection: Selection, number: int) -> list[Ranked] 
 
 
 async def search_online(selection: Selection) -> Source:
-    configured = re.split(r"[,\n]", os.getenv("TVBOX_API_URL", ""))
+    configured = re.split(r"[,\n]", setting("TVBOX_API_URL"))
     urls = list(dict.fromkeys(item.strip() for item in configured if item.strip()))
     if not urls:
         return Source(status="unconfigured")
@@ -248,10 +248,10 @@ def _drive_matches(selection: Selection, groups: dict, token: str) -> list[Ranke
 
 
 async def search_drives(selection: Selection) -> Source:
-    base = os.getenv("PANSOU_URL", "").strip().rstrip("/")
+    base = setting("PANSOU_URL").strip().rstrip("/")
     if not base:
         return Source(status="unconfigured")
-    token = os.getenv("PANSOU_TOKEN", "").strip()
+    token = setting("PANSOU_TOKEN").strip()
     headers = {"Authorization": f"Bearer {token}"} if token else {}
     query = {"kw": selection.title, "res": "merge", "cloud_types": list(DRIVES)}
     try:

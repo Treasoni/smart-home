@@ -48,6 +48,7 @@ test('窄屏搜索、无匹配、清空和查看海报详情', async ({ browser,
   const search = page.getByRole('searchbox')
   await search.fill('没有这样的片名')
   await expect(page.getByText('当前列表里没有匹配的影片')).toBeVisible()
+  expect((await search.boundingBox())?.width).toBeGreaterThan(45)
   await search.fill('Autumn')
   await expect(page.locator('.open-film')).toHaveCount(1)
   await page.getByRole('button', { name: '查看第七个秋天详情' }).tap()

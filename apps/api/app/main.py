@@ -8,8 +8,10 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from . import cast, cinema, ingest, jellyfin, lan, library, native, resolver, rooms, transfers
+from . import cast, cinema, ingest, jellyfin, lan, library, native, resolver, rooms, setup, transfers
 from .database import connect, initialize
+from .settings import using
+from .setup_store import SetupStore
 
 
 def _public_request(record: logging.LogRecord) -> bool:
@@ -21,17 +23,21 @@ def _public_request(record: logging.LogRecord) -> bool:
 async def lifespan(app: FastAPI):
     app.state.db_path = Path(os.getenv("SMART_HOME_DB", "data/smart-home.sqlite3"))
     initialize(app.state.db_path)
-    app.state.trending = cinema.TrendingCache()
-    app.state.jellyfin = jellyfin.Jellyfin()
-    app.state.casting = cast.Casting()
-    app.state.native = native.Native(app.state.casting, app.state.jellyfin)
-    app.state.library = library.Library(app.state.jellyfin)
-    app.state.mounts = ingest.Mounts(app.state.db_path, app.state.jellyfin)
-    app.state.transfers = transfers.Transfers(app.state.db_path, app.state.mounts)
+    app.state.setup = SetupStore(app.state.db_path)
+    app.state.active_media = 0
+    with using(app.state.setup.values):
+        app.state.trending = cinema.TrendingCache()
+        app.state.jellyfin = jellyfin.Jellyfin()
+        app.state.casting = cast.Casting()
+        app.state.native = native.Native(app.state.casting, app.state.jellyfin)
+        app.state.library = library.Library(app.state.jellyfin)
+        app.state.mounts = ingest.Mounts(app.state.db_path, app.state.jellyfin)
+        app.state.transfers = transfers.Transfers(app.state.db_path, app.state.mounts)
     access = logging.getLogger("uvicorn.access")
     access.addFilter(_public_request)
     try:
-        app.state.mounts.resume()
+        with using(app.state.setup.values):
+            app.state.mounts.resume()
         yield
     finally:
         await app.state.transfers.close()
@@ -41,6 +47,9 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Smart Home", lifespan=lifespan)
+app.add_middleware(setup.SettingsContext)
+app.include_router(setup.router)
+app.include_router(setup.internal)
 app.include_router(rooms.router)
 app.include_router(cinema.router)
 app.include_router(cast.router)

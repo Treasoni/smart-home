@@ -4,6 +4,11 @@
 app/**
 !app/__init__.py
 !app/main.py
+!app/setup_jellyfin.py
+!app/setup.py
+!app/setup_store.py
+!app/setup_checks.py
+!app/settings.py
 !app/database.py
 !app/rooms.py
 !app/cinema.py
