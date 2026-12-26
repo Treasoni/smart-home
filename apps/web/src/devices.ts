@@ -32,12 +32,19 @@ export type RoomInventory = {
   devices: { binding_id: string; name: string; entities: RoomEntity[] }[]
 }
 
+export function litBindings(data?: RoomInventory) {
+  if (!data || data.stale) return []
+  return data.devices.filter(d => d.entities.some(e => e.entity_id.startsWith('light.') && e.state === 'on'))
+    .map(d => d.binding_id)
+}
+
 const roomPath = (roomId: string) => 'rooms/' + encodeURIComponent(roomId) + '/devices'
 
 export const devicesApi = {
   bindings: (version: number) => request<Binding[]>('bindings?config_version=' + version),
   bind: (data: BindingChange) => request<Binding[]>('bindings', 'PUT', data, 20000),
   inRoom: (roomId: string) => request<RoomInventory>(roomPath(roomId)),
+  overview: (query: string) => request<Record<string, RoomInventory>>('room-devices?' + query),
   light: (roomId: string, bindingId: string, entityId: string, state: 'on' | 'off') =>
     request<{ confirmed: boolean }>(roomPath(roomId) + '/' + encodeURIComponent(bindingId) + '/control',
       'POST', { entity_id: entityId, state }, 20000),

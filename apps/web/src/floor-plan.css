@@ -7,6 +7,7 @@
 .fp-heading { flex-wrap: wrap; margin-bottom: 22px }
 .fp-heading h1 { font-size: 27px; letter-spacing: -.7px }
 .fp-heading p { color: var(--muted); font-size: 13px; margin-top: 5px; font-variant-numeric: tabular-nums }
+.fp-visit { color: var(--accent); font-size: 13px; font-weight: 600; min-height: 30px; margin-top: 3px }
 .fp-actions { gap: 3px }
 .fp-actions .primary { margin-left: 12px }
 .fp-actions span, .fp button:not(.light-switch), .fp h2 { display: inline-flex; align-items: center; justify-content: center; gap: 6px }

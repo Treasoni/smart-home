@@ -4,16 +4,16 @@ import asyncio
 import sqlite3
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import uuid4
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import ha_client, ha_store
 from .ha_client import Entity, HAError, Snapshot
 from .permissions import Grant
-from .rooms import SharedRoom, require_room_access
+from .rooms import SharedRoom, require_room_access, visible_rooms
 from .security import authorized
 
 router = APIRouter(prefix="/api", tags=["room devices"])
@@ -173,18 +173,19 @@ def _stale(state: ha_store.HAState) -> bool:
             or datetime.now(UTC) - datetime.fromisoformat(state.last_sync) > timedelta(seconds=150))
 
 
-@router.get("/rooms/{room_id}/devices")
-def in_room(room_id: str, request: Request) -> RoomInventory:
-    with authorized(request) as (db, actor):
-        room = require_room_access(db, actor.id, room_id)
-        access = room.access if isinstance(room, SharedRoom) else "control"
-        result = RoomInventory(access=access)
-        rows = db.execute(
-            "SELECT id, kind, target_id FROM room_bindings WHERE room_id=? ORDER BY rowid", (room.id,),
-        ).fetchall()
-        if not rows:
-            return result
-        state = ha_store.read(db)
+def _inventories(db: sqlite3.Connection, grants: dict[str, Grant]) -> dict[str, RoomInventory]:
+    """Read one local snapshot for the entire authorized set, without contacting HA."""
+    result = {key: RoomInventory(access=access) for key, access in grants.items()}
+    if not grants:
+        return result
+    placeholders = ",".join("?" for _ in grants)
+    rows = db.execute(
+        f"SELECT id, kind, target_id, room_id FROM room_bindings WHERE room_id IN ({placeholders}) ORDER BY rowid",
+        tuple(grants),
+    ).fetchall()
+    if not rows:
+        return result
+    state = ha_store.read(db)
     stale = _stale(state)
     names = {device.id: device.name for device in state.devices}
     groups: dict[tuple[str, str], list[Entity]] = defaultdict(list)
@@ -196,17 +197,36 @@ def in_room(room_id: str, request: Request) -> RoomInventory:
         if not items:
             continue  # Only admins can see orphaned bindings for cleanup.
         name = names[row["target_id"]] if row["kind"] == "device" else items[0].name
-        result.devices.append(BoundDevice(
+        inventory = result[row["room_id"]]
+        inventory.stale = stale
+        inventory.last_sync = state.last_sync
+        inventory.devices.append(BoundDevice(
             binding_id=row["id"], name=name, entities=[
                 RoomEntity(entity_id=item.entity_id, name=item.name, state=item.state, unit=item.unit,
-                           can_control=access == "control" and item.can_control and not stale)
+                           can_control=inventory.access == "control" and item.can_control and not stale)
                 for item in items
             ],
         ))
-    if result.devices:
-        result.stale = stale
-        result.last_sync = state.last_sync
     return result
+
+
+@router.get("/rooms/{room_id}/devices")
+def in_room(room_id: str, request: Request) -> RoomInventory:
+    with authorized(request) as (db, actor):
+        room = require_room_access(db, actor.id, room_id)
+        access = room.access if isinstance(room, SharedRoom) else "control"
+        return _inventories(db, {room.id: access})[room.id]
+
+
+@router.get("/room-devices")
+def overview(request: Request, room_id: Annotated[list[str], Query(min_length=1, max_length=40)]) -> dict[str, RoomInventory]:
+    requested = set(room_id)
+    with authorized(request) as (db, actor):
+        grants = {
+            room.id: room.access if isinstance(room, SharedRoom) else "control"
+            for room in visible_rooms(db, actor.id) if room.id in requested
+        }
+        return _inventories(db, grants)
 
 
 def _light(

@@ -5,6 +5,37 @@
 }
 .fp .fp-preview-bar button[aria-expanded=true] { color: white; background: var(--action) }
 .fp-preview { position: absolute; inset: 0; overflow: hidden; container-type: inline-size }
+.fp-preview :is(.fp-lamp-pin, .fp-room-pin) {
+  position: absolute; top: 0; left: 0; visibility: hidden;
+  touch-action: manipulation; transition: none;
+}
+.fp-preview .fp-lamp-pin { width: 44px; height: 44px; border-radius: 50%; z-index: 1 }
+.fp-lamp-pin span {
+  display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%;
+  color: var(--text); background: var(--surface); border: 1px solid var(--soft); box-shadow: 0 2px 8px #42250f35;
+}
+.fp-lamp-pin[data-state=unlinked] span { color: var(--muted); border: 1px dashed currentColor }
+.fp-lamp-pin[data-state=on] span { color: #6a3504; background: #ffdb84; border-color: #fff6d2 }
+.fp-lamp-pin[data-state=on] svg { fill: #fff4ce }
+.fp-lamp-pin[aria-pressed=true], .fp-lamp-pin:focus-visible, .fp-lamp-pin:hover { z-index: 2 }
+.fp-lamp-pin[aria-pressed=true] span, .fp-lamp-pin:hover span {
+  box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--action), 0 4px 12px #42250f35;
+}
+.fp .fp-preview .fp-room-pin {
+  flex-direction: column; gap: 1px; padding: 3px 6px; border: 1px solid var(--stroke); border-radius: 12px;
+  color: var(--text); background: color-mix(in srgb, var(--surface) 96%, transparent);
+  box-shadow: 0 2px 10px #3a260f20; font-size: 13px; line-height: 17px;
+}
+.fp-room-pin strong { display: flex; align-items: center; max-width: 100%; gap: 5px; font-weight: 620 }
+.fp-room-pin span, .fp-room-pin small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; max-width: 100% }
+.fp-room-pin small { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums }
+.fp-room-pin i { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--soft) }
+.fp-room-pin[data-tone=on] i { background: #ec9728; box-shadow: 0 0 0 3px #f2a32e2e }
+.fp-room-pin[data-tone=offline] i { background: var(--red) }
+.fp .fp-room-pin:is([aria-pressed=true], :hover) { border-color: var(--accent); color: var(--accent) }
+.fp-room-pin:not([data-size=full]) small, .fp-room-pin[data-size=dot] span { display: none }
+.fp-room-pin[data-size=dot] i { width: 11px; height: 11px }
+.fp-preview :is(.fp-lamp-pin, .fp-room-pin) ~ .fp-zoom { z-index: 3 }
 .fp-times {
   position: absolute; left: 13px; top: 12px; display: flex; align-items: center; padding: 3px; border-radius: 18px;
   background: var(--surface); box-shadow: 0 2px 8px #50372414; border: 1px solid var(--stroke);

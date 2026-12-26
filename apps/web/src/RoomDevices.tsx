@@ -24,27 +24,41 @@ export function Reading({ item, stale, busy, pending, control, change }: {
 }
 
 export function useRoomDevices(roomId: string, control: boolean, interval = 2000) {
-  const [data, setData] = useState<RoomInventory>()
+  const state = useInventory(roomId, true, interval)
+  return { ...state, data: state.data?.[roomId],
+    change: async (binding: string, item: RoomEntity) => {
+      if (control) await state.change(roomId, binding, item)
+    } }
+}
+
+export function useFloorDevices(ids: string[]) {
+  const query = new URLSearchParams(ids.map(id => ['room_id', id])).toString()
+  return useInventory(query, false, 2000)
+}
+
+function useInventory(scope: string, single: boolean, interval: number) {
+  const [data, setData] = useState<Record<string, RoomInventory>>()
   const [unreachable, setUnreachable] = useState(false)
   const [pending, setPending] = useState('')
   const [warning, setWarning] = useState('')
-  const awaiting = useRef<{ bindingId: string; entityId: string; state: string } | null>(null)
+  const awaiting = useRef<{ roomId: string; bindingId: string; entityId: string; state: string } | null>(null)
   const sequence = useRef(0)
   const timer = useRef<number | undefined>(undefined)
   const alive = useRef(false)
 
   const read = useCallback(async () => {
-    if (document.hidden || !alive.current) return
+    if (document.hidden || !alive.current || !scope) return
     window.clearTimeout(timer.current)
     const id = ++sequence.current
     try {
-      const next = await devicesApi.inRoom(roomId)
+      const next = single ? { [scope]: await devicesApi.inRoom(scope) } : await devicesApi.overview(scope)
       if (id !== sequence.current || document.hidden) return
       const expected = awaiting.current
       if (expected) {
-        const item = next.devices.find(d => d.binding_id === expected.bindingId)?.entities
+        const current = next[expected.roomId]
+        const item = current?.devices.find(d => d.binding_id === expected.bindingId)?.entities
           .find(e => e.entity_id === expected.entityId)
-        if (!item || (!next.stale && item.state === expected.state)) {
+        if (!item || (!current.stale && item.state === expected.state)) {
           setWarning('')
           awaiting.current = null
         }
@@ -63,10 +77,11 @@ export function useRoomDevices(roomId: string, control: boolean, interval = 2000
         timer.current = window.setTimeout(read, interval)
       }
     }
-  }, [roomId, interval])
+  }, [scope, single, interval])
 
   useEffect(() => {
     alive.current = true
+    setData(undefined)
     function visibility() {
       if (document.hidden) {
         ++sequence.current
@@ -87,10 +102,11 @@ export function useRoomDevices(roomId: string, control: boolean, interval = 2000
     }
   }, [read])
 
-  async function change(bindingId: string, item: RoomEntity) {
-    if (pending || !control || !item.can_control || data?.stale || document.hidden) return
+  async function change(roomId: string, bindingId: string, item: RoomEntity) {
+    const room = data?.[roomId]
+    if (pending || room?.access !== 'control' || !item.can_control || room.stale || document.hidden) return
     const state = item.state === 'on' ? 'off' : 'on'
-    awaiting.current = { bindingId, entityId: item.entity_id, state }
+    awaiting.current = { roomId, bindingId, entityId: item.entity_id, state }
     setPending(item.entity_id)
     setWarning('')
     try {

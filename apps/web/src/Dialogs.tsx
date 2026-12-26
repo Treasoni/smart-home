@@ -37,7 +37,7 @@ export function RoomDialog({ selection, close, onSuccess, onError, canEdit, mana
   manage: () => void
   selection: RoomSelection
   close: () => void
-  onSuccess: (message: string) => void
+  onSuccess: (message: string, createdId?: string) => void
   onError: (error: unknown) => void
 }) {
   const room = 'room' in selection ? selection.room : null
@@ -85,9 +85,13 @@ export function RoomDialog({ selection, close, onSuccess, onError, canEdit, mana
         onSuccess('已删除房间')
       } else {
         const data = { name: value, kind, area: area ? +area : null }
-        if (room) await api.update(room.id, data)
-        else await api.create(data)
-        onSuccess(room ? '已保存修改' : '已添加房间')
+        if (room) {
+          await api.update(room.id, data)
+          onSuccess('已保存修改')
+        } else {
+          const created = await api.create(data)
+          onSuccess('已添加房间', created.id)
+        }
       }
     } catch (err) {
       setBusy(false)
@@ -153,9 +157,28 @@ export function RoomDialog({ selection, close, onSuccess, onError, canEdit, mana
   </Modal>
 }
 
-export function Help({ close, canEdit, devices, plan }: { close: () => void; canEdit: boolean; devices: boolean; plan: boolean }) {
+export function Help({ close, canEdit, devices, plan, control }: {
+  close: () => void; canEdit: boolean; devices: boolean; plan: boolean; control: boolean
+}) {
+  if (control) return <Modal title="使用 3D 家庭" close={close}>
+    <div className="guide">
+      <h3>如何查看整层设备？</h3>
+      <p>打开后默认显示整层，房间标记会显示亮灯数、温度或设备状态。点房间可查看详情，点“返回整层”恢复设备列表。多层住宅可切换楼层，也可以点“整栋总览”逐层查看。家庭成员只看到获授权的房间。</p>
+      <h3>怎么开关灯？</h3>
+      <p>点模型上方的灯泡，找到对应的灯，再点开关。也可以直接使用房间设备列表。点选模型和旋转视角都不会操作真实设备。</p>
+      {canEdit && <>
+        <h3>第一次怎么设置？</h3>
+        <p>先添加房间，一键布置或自行设计。在设备中心连接 Home Assistant，把灯绑定到这个房间。回到这里，点灯泡，选择真实灯具，再点“关联并保存”。</p>
+        <p>户型设计中的光照模拟只改变预览效果。保存户型后，回到 3D 家庭查看真实状态。</p>
+      </>}
+      <h3>为什么没有开关？</h3>
+      <p>只支持已连接且允许控制的单灯。灯组、传感器、离线设备和只读房间只显示状态。沙发和桌子等家具仅用于展示。</p>
+    </div>
+  </Modal>
   if (plan && canEdit) return <Modal title="户型设计帮助" close={close}>
     <div className="guide">
+      <h3>画好后怎么用？</h3>
+      <p>点击“保存户型”，进入顶部的“3D 家庭”。点灯泡查看设备，再点开关。需要修改户型时可随时回来。</p>
       <h3>如何编辑多层户型？</h3>
       <p>旧图自动归入 1F。点楼层栏的“＋”创建楼层，地下层使用负标高。切换时保留草稿，点“保存户型”一起保存所有楼层。在房间布局中选择“移动到楼层”，可连同家具、装修和灯具绑定一起移动。删除楼层前需先移空并保存。</p>
       <p>在“参考底图”选择相邻楼层，青色虚线表示只读墙线。绘制或拖动房间时可跨层吸附，按住 Alt 暂停。选中房间后点“对齐房间”，选择参考房间和锚点，预览位移再应用。切层会关闭底图。</p>

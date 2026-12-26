@@ -1,0 +1,117 @@
+.live-home { --live-muted: color-mix(in srgb, var(--tint) 48%, var(--surface)) }
+.live-heading, .live-actions, .live-toolbar, .live-toolbar label, .live-saved, .live-room, .live-selection > div,
+.live-selection strong { display: flex; align-items: center; gap: 10px }
+.live-heading, .live-room, .live-selection > div { justify-content: space-between }
+.live-heading { flex-wrap: wrap; gap: 16px; margin-bottom: 22px }
+.live-heading h1 { font-size: 27px; letter-spacing: -.7px }
+.live-heading p, .live-panel p, .live-start p, .live-footnote { color: var(--muted); font-size: 14px; line-height: 1.65 }
+.live-heading p { margin-top: 5px }
+.live-toolbar { flex-wrap: wrap; gap: 12px 18px; margin-bottom: 16px }
+.live-toolbar label { min-width: 0; font-weight: 580; white-space: nowrap }
+.live-toolbar select { font-weight: 500; max-width: 230px }
+.live-toolbar > button, .live-link { font-weight: 600; color: var(--accent); min-height: 36px }
+.live-toolbar > button { margin-left: auto }
+.live-toolbar > .live-reload { margin-left: 0; width: 32px; border-radius: 10px; color: var(--muted) }
+.live-toolbar > .live-reload:hover { background: var(--tint); color: var(--accent) }
+.live-saved { color: var(--accent); margin-bottom: 16px }
+.live-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(302px, 30%); align-items: start; gap: 20px }
+.live-levels {
+  display: flex; gap: 3px; min-width: 0; padding: 4px; overflow-x: auto; max-width: 100%;
+  background: var(--surface); border: 1px solid var(--stroke); border-radius: 14px; scrollbar-width: thin;
+}
+.live-levels button {
+  flex: none; border-radius: 10px; padding-inline: 14px; min-height: 34px; white-space: nowrap; font-weight: 550;
+}
+.live-levels button[aria-pressed=true] { color: white; background: var(--action) }
+.live-scenes { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); min-width: 0 }
+.live-simplified {
+  position: absolute; top: 10px; left: 14px; background: var(--surface); color: var(--muted);
+  font-size: 12px; padding: 5px 9px; border-radius: 8px; pointer-events: none;
+}
+.live-scenes .live-start { border: 0; box-shadow: none }
+.live-scenes .live-floor-title, .live-panel .live-room-row > button {
+  display: flex; width: 100%; min-width: 0; min-height: 38px; font-size: 15px; font-weight: 600; justify-content: start;
+}
+.fp .live-scenes .live-floor-title { padding: 8px 18px; min-height: 46px; justify-content: flex-start }
+.live-panel .live-room-row > button strong { font-weight: 600; min-width: 0; text-align: left }
+.live-floor-title span, .live-room-row > button span {
+  margin-left: auto; color: var(--muted); white-space: nowrap; font-weight: 450; font-size: 12px;
+}
+.live-floor-title svg, .live-room-row > button svg { color: var(--accent) }
+.live-room-row { border-top: 1px solid var(--stroke); padding: 8px 0 12px }
+.live-room-row:last-child { padding-bottom: 0 }
+.live-room-row .room-device { margin: 6px 0; padding-block: 6px }
+.live-room-row .room-device h4 { margin: 4px 0 0 }
+.live-panel .live-back { margin: -6px 0 8px; font-size: 13px }
+.live-subhead { font-size: 14px; margin: 16px 0 8px; color: var(--accent) }
+.live-building .live-scene .fp-view { height: clamp(325px, 33svh, 430px) }
+@media (min-width: 811px) {
+  .live-panel { max-height: max(455px, 72svh); overflow-y: auto; position: sticky; top: 16px; scrollbar-width: thin }
+}
+.live-start, .live-panel, .live-scene {
+  min-width: 0; border: 1px solid var(--stroke); border-radius: 22px; box-shadow: var(--shadow); background: var(--surface);
+}
+.live-scene { overflow: hidden }
+.live-scene .fp-view { height: clamp(430px, 62vh, 760px); background: #f4efe7 }
+.live-home .fp-zoom button { width: 42px; height: 40px }
+.live-footnote { padding: 12px 18px; font-size: 13px }
+.live-start {
+  min-height: 380px; padding: 40px 28px; display: flex; align-items: center; flex-direction: column; justify-content: center;
+  gap: 14px; text-align: center; background: radial-gradient(ellipse at top right, var(--live-muted), var(--surface) 75%);
+}
+.live-start > svg { color: var(--accent); margin-bottom: 4px }
+.live-start h2 { font-size: 21px; letter-spacing: -.5px }
+.live-start p { max-width: 365px; margin-bottom: 6px; overflow-wrap: anywhere }
+.live-panel { padding: 22px; scroll-margin-block: 14px; overflow-wrap: anywhere }
+.live-room { margin-bottom: 16px }
+.live-room h2 { font-size: 21px; display: block; letter-spacing: -.4px }
+.live-room span { flex: none; font-size: 12px; color: var(--muted); background: var(--bg); padding: 5px 10px; border-radius: 10px }
+.live-selection { padding: 10px 14px 14px; background: var(--live-muted); border-radius: 15px; margin-bottom: 15px }
+.live-selection strong { gap: 6px; color: var(--accent); font-size: 15px }
+.live-selection button { margin-right: -6px; width: 32px; height: 32px }
+.live-selection button svg { width: 17px; height: 17px }
+.live-selection p, .live-setup p, .live-tip { font-size: 13px }
+.live-inventory h3, .live-setup h3 { font-weight: 600; font-size: 15px; margin: 0 0 10px }
+.live-inventory h3 span { color: var(--muted); font-size: 13px; font-weight: 500; margin-left: 4px }
+.live-inventory { margin-top: 18px }
+.live-chosen, .live-chosen h3 { display: flex; align-items: center; gap: 6px }
+.live-chosen { justify-content: space-between; margin-top: -8px }
+.live-chosen h3 { color: var(--accent); margin: 0 }
+.live-chosen button { margin-right: -8px; flex: none }
+.live-panel .live-time { margin-top: 12px; font-size: 12px }
+.live-home .live-linked { box-shadow: inset 0 0 0 1.5px var(--accent); background: var(--live-muted) }
+.live-panel .room-device-alert { color: var(--accent) }
+.live-panel .light-switch { padding: 0 }
+.live-linker label { display: grid; font-weight: 550; font-size: 13px; gap: 8px }
+.live-linker select, .live-linker button { width: 100% }
+.live-linker button { margin-top: 10px }
+.live-setup { background: var(--bg); padding: 16px; border-radius: 14px; margin-block: 14px }
+.live-setup > svg { color: var(--accent); margin-bottom: 8px }
+.live-setup .live-link { margin-top: 6px }
+@media (max-width: 980px) {
+  .live-grid { gap: 14px }
+  .live-panel { padding: 16px }
+  .live-scene .fp-view { height: 445px }
+}
+@media (max-width: 810px) {
+  .live-levels { flex-basis: 100% }
+  .live-levels button { padding-inline: 12px }
+  .live-grid { grid-template-columns: minmax(0, 1fr) }
+  .live-heading { margin-bottom: 15px; gap: 12px }
+  .live-heading h1 { font-size: 24px }
+  .live-heading p { font-size: 13px }
+  .live-actions .secondary { min-height: 36px; padding-inline: 13px; font-size: 13px; border-radius: 10px }
+  .live-start, .live-panel, .live-scene { border-radius: 18px }
+  .live-start { padding: 28px 16px; min-height: 280px; gap: 10px }
+  .live-start h2 { font-size: 18px }
+  .live-scene .fp-view { height: clamp(290px, 43svh, 440px) }
+  .live-home .fp-grid-label { max-width: calc(100% - 154px); font-size: 11px }
+  .live-toolbar { gap: 9px; margin-bottom: 12px; font-size: 13px }
+  .live-toolbar label { flex: 1 1 130px; gap: 6px }
+  .live-toolbar select { flex: 1; width: 0; padding-inline: 6px; max-width: none }
+  .live-toolbar label:nth-child(2) { flex-basis: 46% }
+  .live-room { margin-bottom: 10px }
+  .live-room h2 { font-size: 18px }
+  .live-selection { padding-block: 6px 10px; margin-bottom: 12px }
+  .live-inventory { margin-top: 12px }
+}

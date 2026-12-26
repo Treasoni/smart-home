@@ -74,6 +74,29 @@ def member(client, browser):
     return guest, f"/api/users/{user_id}/room-permissions"
 
 
+def test_overview_only_returns_requested_visible_devices_and_respects_revocation(client, rooms, member, browser):
+    living, study = rooms
+    viewer, endpoint = member
+    bind(client, change(living))
+    bind(client, change(study, "corridor", "entity"))
+    url = "/api/room-devices"
+    query = {"room_id": [living, study, "missing", study]}
+    assert browser().get(url, params=query).status_code == 401
+    assert viewer.get(url, params=query).json() == {}
+    assert client.get(url, params={"room_id": [living] * 41}).status_code == 422
+    grant(client, endpoint, living, "none", "view")
+    response = viewer.get(url, params=query)
+    assert response.json() == {living: viewer.get(devices(living)).json()}
+    assert study not in response.text and "light.private" not in response.text
+    grant(client, endpoint, study, "none", "control")
+    data = viewer.get(url, params=query).json()
+    assert data == {key: viewer.get(devices(key)).json() for key in rooms}
+    assert data[study]["devices"][0]["entities"][0]["can_control"]
+    assert not data[living]["devices"][0]["entities"][0]["can_control"]
+    grant(client, endpoint, study, "control", "none")
+    assert viewer.get(url, params={"room_id": [study, "missing"]}).json() == {}
+
+
 def test_device_and_independent_entity_inherit_room_grants(client, rooms, member):
     living, study = rooms
     viewer, endpoint = member

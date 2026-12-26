@@ -49,6 +49,8 @@ src/**
 !src/model-library.css
 !src/alignment.ts
 !src/FloorPlan.tsx
+!src/HomeControl.tsx
+!src/home-control.css
 !src/LevelBar.tsx
 !src/levels.css
 !src/PlanBoard.tsx

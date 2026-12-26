@@ -1,0 +1,426 @@
+import { randomUUID } from 'node:crypto'
+import { expect, test, type Page } from '@playwright/test'
+import { example, findSpace, roomAt, type HousePlan } from '../src/plan'
+
+const fixture = 'http://127.0.0.1:18733'
+const api = '/api/floor-plan?version=2'
+const write = { headers: { 'X-Smart-Home': '1' }, failOnStatusCode: true }
+const read = async (page: Page): Promise<HousePlan> => (await page.request.get(api, { failOnStatusCode: true })).json()
+const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
+const view = (page: Page) => page.getByRole('img', { name: '3D 户型预览' })
+const marker = (page: Page) => button(page, '选择客厅的落地灯1')
+const link = (page: Page) => page.getByLabel('选择真实灯具', { exact: true })
+const command = { entity_id: 'light.floor_lamp', service: 'turn_off' }
+const visible = '/api/floor-plan/visible'
+const roomMarkers = (page: Page) => page.locator('[data-room-marker]')
+const roomButton = (page: Page, name: string) => roomMarkers(page).and(button(page, '查看' + name + '的设备'))
+
+type Home = {
+  living: string; hidden: string; binding: string; calls: () => Promise<unknown>
+  create: (name: string, kind: string) => Promise<string>; version: number
+}
+
+async function loginAdmin(page: Page) {
+  const { request } = page
+  const { setup_required } = await (await request.get('/api/auth/session')).json()
+  await request.post('/api/auth/' + (setup_required ? 'setup' : 'login'), {
+    ...write, data: { username: '本地管理员', password: process.env.SMART_HOME_E2E_PASSWORD },
+  })
+}
+
+async function withHome(page: Page, linked: boolean, run: (home: Home) => Promise<void>) {
+  await loginAdmin(page)
+  const { request } = page
+  const before = await read(page)
+  const ids: string[] = []
+  let version: number | undefined
+  async function create(name: string, kind: string) {
+    const room = await request.post('/api/rooms', { ...write, data: { name, kind } })
+    const id: string = (await room.json()).id
+    ids.push(id)
+    return id
+  }
+  try {
+    await request.get(fixture + '/mode/normal', { failOnStatusCode: true })
+    const living = await create('客厅', 'living')
+    const hidden = await create('私人书房', 'study')
+    const connection = await request.put('/api/ha', {
+      ...write, data: { url: fixture, token: process.env.SMART_HOME_E2E_HA_TOKEN },
+    })
+    const configVersion: number = (await connection.json()).config_version
+    version = configVersion
+    const bindings = await request.put('/api/bindings', {
+      ...write, data: { kind: 'device', target_id: 'floor', previous_id: null, room_id: living, config_version: version },
+    })
+    const binding: string = (await bindings.json()).find((row: { room_id: string }) => row.room_id === living).id
+    const plan = await read(page)
+    const rooms = plan.levels.find(l => l.id === 'ground')!.rooms
+    const layout = example(living)
+    if (linked) layout.items.find(item => item.kind === 'lamp')!.binding_id = binding
+    rooms.push(findSpace(rooms, layout)!)
+    rooms.push(findSpace(rooms, roomAt(hidden, 0, 0, 260, 300))!)
+    await request.put(api, { ...write, data: plan })
+    const calls = async () => (await request.get(fixture + '/calls', { failOnStatusCode: true })).json()
+    await run({ living, hidden, binding, calls, create, version: configVersion })
+  } finally {
+    if (version !== undefined) await request.delete('/api/ha?config_version=' + version, write)
+    for (const id of ids) await request.delete('/api/rooms/' + id, write)
+    // Deleting the test rooms also clears their placements. Only empty floors can be removed.
+    const { revision, levels } = await read(page)
+    const extra = levels.filter(l => !before.levels.some(old => old.id === l.id))
+    if (extra.length) await request.put(api, {
+      ...write, data: { revision, levels: before.levels, removed_level_ids: extra.map(l => l.id) },
+    })
+    expect((await read(page)).levels).toEqual(before.levels)
+  }
+}
+
+async function openControl(page: Page) {
+  await page.goto('/')
+  await button(page, '3D 家庭').click()
+  await expect(view(page)).toBeVisible()
+  await expect(marker(page)).toBeVisible()
+  await expect(page.getByLabel('2D 户型画布')).toHaveCount(0)
+  await expect(button(page, '保存户型')).toHaveCount(0)
+  await expect(button(page, '光照设置')).toHaveCount(0)
+}
+
+async function saveLink(page: Page) {
+  const result = page.waitForResponse(r => r.url().endsWith(api) && r.request().method() === 'PUT')
+  await button(page, '关联并保存').click()
+  return (await result).status()
+}
+
+test('3D 家庭可直接关联模型，只有明确点击开关才会发出灯控指令', async ({ page }) => {
+  await page.setViewportSize({ width: 1420, height: 950 })
+  await withHome(page, false, async ({ binding, living, calls }) => {
+    const original = await read(page)
+    await openControl(page)
+    await expect(marker(page)).toHaveAttribute('data-state', 'unlinked')
+    await marker(page).click()
+    await expect(marker(page)).toHaveAttribute('aria-pressed', 'true')
+    await link(page).selectOption(binding)
+    await page.screenshot({ path: 'test-results/control-link.png', fullPage: true })
+    expect(await read(page)).toEqual(original)
+    expect(await saveLink(page)).toBe(200)
+    await expect(link(page)).toHaveCount(0)
+    const expected = structuredClone(original)
+    expected.revision++
+    const room = expected.levels.flatMap(level => level.rooms).find(r => r.room_id === living)!
+    room.items.find(item => item.kind === 'lamp')!.binding_id = binding
+    expect(await read(page)).toEqual(expected)
+
+    await button(page, '房间').click()
+    await button(page, '3D 家庭').click()
+    await marker(page).click()
+    const toggle = page.getByRole('switch')
+    await expect(toggle).toBeChecked()
+    await expect(marker(page)).toHaveAttribute('data-state', 'on')
+    expect(await calls()).toEqual([])
+    await page.mouse.move(0, 0)
+    await page.screenshot({ path: 'test-results/control-desktop.png', fullPage: true })
+    await toggle.click()
+    await expect(toggle).not.toBeChecked()
+    await expect(marker(page)).toHaveAttribute('data-state', 'linked')
+    expect(await calls()).toEqual([command])
+    expect(await read(page)).toEqual(expected)
+  })
+})
+
+test('3D 家庭的成员只看已授权房间，权限变化后开关与模型即时收回', async ({ page, browser, baseURL }) => {
+  test.setTimeout(45000)
+  await withHome(page, true, async ({ living, hidden, calls }) => {
+    const account = { username: '家人' + randomUUID().slice(0, 6), password: randomUUID() }
+    const member = await page.request.post('/api/users', { ...write, data: { ...account, role: 'member' } })
+    const path = '/api/users/' + (await member.json()).id
+    const grant = (previous: string, access: string) => page.request.patch(path + '/room-permissions', {
+      ...write, data: { changes: [{ room_id: living, previous, access }] },
+    })
+    const phone = await browser.newPage({ baseURL, hasTouch: true, viewport: { width: 390, height: 844 } })
+    try {
+      await grant('none', 'view')
+      await phone.request.post('/api/auth/login', { ...write, data: account })
+      const paths: string[] = []
+      phone.on('request', request => {
+        const url = new URL(request.url())
+        paths.push(url.pathname + url.search)
+      })
+      await openControl(phone)
+      await marker(phone).tap()
+      await expect(button(phone, '户型设计')).toHaveCount(0)
+      await expect(button(phone, '设备中心')).toHaveCount(0)
+      await expect(link(phone)).toHaveCount(0)
+      await expect(phone.getByText('私人书房')).toHaveCount(0)
+      await expect(phone.getByText('落地灯', { exact: true }).first()).toBeVisible()
+      const toggle = phone.getByRole('switch')
+      await expect(toggle).toHaveCount(0)
+      await grant('view', 'control')
+      await expect(toggle).toBeChecked({ timeout: 9000 })
+      for (const width of [390, 320]) {
+        await phone.setViewportSize({ width, height: 844 })
+        await expect.poll(() => phone.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+        await toggle.scrollIntoViewIfNeeded()
+        await expect(toggle).toBeInViewport()
+        if (width === 390) await phone.screenshot({ path: 'test-results/control-mobile.png', fullPage: true })
+      }
+      expect(await calls()).toEqual([])
+      await toggle.tap()
+      await expect(toggle).not.toBeChecked()
+      await grant('control', 'view')
+      await expect(toggle).toHaveCount(0, { timeout: 9000 })
+      await expect(marker(phone)).toBeVisible()
+      await grant('view', 'none')
+      await expect(view(phone)).toHaveCount(0, { timeout: 9000 })
+      await expect(marker(phone)).toHaveCount(0)
+      await expect(phone.getByText(/客厅|落地灯/)).toHaveCount(0)
+      expect(paths).toContain(visible)
+      expect(paths.filter(p => p.includes(hidden) || (p.startsWith('/api/floor-plan') && p !== visible) ||
+        /^\/api\/(models|textures|bindings|ha)([/?]|$)/.test(p))).toEqual([])
+      expect(await calls()).toEqual([command])
+    } finally {
+      await phone.close()
+      await page.request.patch(path, { ...write, data: { enabled: false } })
+    }
+  })
+})
+
+test('默认展示整层设备，选房和选灯保留整层，撤销部分授权后按剩余房间重新取景', async ({ page, browser, baseURL }) => {
+  test.setTimeout(45000)
+  await page.setViewportSize({ width: 1420, height: 980 })
+  await withHome(page, true, async ({ living, hidden: study, calls, version, create }) => {
+    await page.request.put('/api/bindings', {
+      ...write, data: { kind: 'device', target_id: 'meter', previous_id: null, room_id: study, config_version: version },
+    })
+    async function inspectFloor(target: Page) {
+      const back = button(target, '返回整层')
+      const temperature = target.getByText('书房温度', { exact: true })
+      await openControl(target)
+      await expect(roomMarkers(target)).toHaveCount(2)
+      await expect(roomMarkers(target).and(target.locator('[aria-pressed=true]'))).toHaveCount(0)
+      await expect(back).toHaveCount(0)
+      await expect(temperature).toBeVisible()
+      await expect(target.getByRole('switch')).toBeChecked()
+      await expect(roomButton(target, '客厅')).toContainText('亮灯 1 盏')
+      await expect(roomButton(target, '私人书房')).toContainText('23.5°C')
+      if (target === page) await target.screenshot({ path: 'test-results/control-floor.png', fullPage: true })
+      await roomButton(target, '客厅').click()
+      await expect(roomButton(target, '客厅')).toHaveAttribute('aria-pressed', 'true')
+      await expect(temperature).toHaveCount(0)
+      await expect(roomButton(target, '私人书房')).toBeVisible()
+      await expect(roomMarkers(target)).toHaveCount(2)
+      await back.click()
+      await expect(temperature).toBeVisible()
+      await expect(roomButton(target, '客厅')).toHaveAttribute('aria-pressed', 'false')
+      await marker(target).click()
+      await expect(marker(target)).toHaveAttribute('aria-pressed', 'true')
+      await expect(temperature).toHaveCount(0)
+      await expect(roomMarkers(target)).toHaveCount(2)
+      await expect(target.getByRole('switch')).toBeChecked()
+    }
+    await inspectFloor(page)
+
+    const secret = await create('未授权卧室', 'bedroom')
+    const layout = await read(page)
+    const rooms = layout.levels.find(l => l.id === 'ground')!.rooms
+    rooms.push(findSpace(rooms, example(secret))!)
+    await page.request.put(api, { ...write, data: layout })
+    const account = { username: '家人' + randomUUID().slice(0, 6), password: randomUUID() }
+    const member = await page.request.post('/api/users', { ...write, data: { ...account, role: 'member' } })
+    const path = '/api/users/' + (await member.json()).id
+    const guest = await browser.newPage({ baseURL })
+    try {
+      await page.request.patch(path + '/room-permissions', {
+        ...write, data: { changes: [{ room_id: living, previous: 'none', access: 'control' },
+          { room_id: study, previous: 'none', access: 'view' }] },
+      })
+      await guest.request.post('/api/auth/login', { ...write, data: account })
+      const requests: string[] = []
+      guest.on('request', req => requests.push(req.url()))
+      const [initial] = await Promise.all([
+        guest.waitForResponse(r => new URL(r.url()).pathname === visible && r.ok()),
+        inspectFloor(guest),
+      ])
+      const projected = (await initial.json()).levels
+      expect(projected).toHaveLength(1)
+      expect(projected[0].rooms).toMatchObject([{ room_id: living, x: 0 }, { room_id: study, x: 400 }])
+      expect(JSON.stringify(projected)).not.toContain(secret)
+      await expect(guest.getByText('未授权卧室')).toHaveCount(0)
+      await expect(roomButton(guest, '未授权卧室')).toHaveCount(0)
+      expect(requests.filter(url => url.includes(secret))).toEqual([])
+
+      // Withdraw the selected room while its lamp is active. A local filter alone
+      // would leave the study at x=400 and retain the geometry of the old view.
+      const [updated] = await Promise.all([
+        guest.waitForResponse(async r => new URL(r.url()).pathname === visible && r.ok() &&
+          (await r.json()).levels[0]?.rooms.length === 1, { timeout: 10000 }),
+        page.request.patch(path + '/room-permissions', {
+          ...write, data: { changes: [{ room_id: living, previous: 'control', access: 'none' }] },
+        }),
+      ])
+      expect((await updated.json()).levels[0].rooms).toMatchObject([{ room_id: study, x: 0, y: 0 }])
+      await expect(roomMarkers(guest)).toHaveCount(1)
+      await expect(roomButton(guest, '私人书房')).toBeVisible()
+      await expect(guest.getByText('书房温度', { exact: true })).toBeVisible()
+      await expect(guest.getByRole('switch')).toHaveCount(0)
+      await expect(marker(guest)).toHaveCount(0)
+      await expect(guest.getByText(/客厅|落地灯/)).toHaveCount(0)
+      expect(await calls()).toEqual([])
+    } finally {
+      await guest.close()
+      await page.request.patch(path, { ...write, data: { enabled: false } })
+    }
+  })
+})
+
+test('整栋总览逐层排列，点房间或灯泡进入对应楼层，保留设备开关', async ({ page }) => {
+  await page.setViewportSize({ width: 1420, height: 1200 })
+  await withHome(page, true, async ({ create, calls }) => {
+    const bedroom = await create('二层卧室', 'bedroom')
+    const plan = await read(page)
+    plan.levels.push({ id: 'upstairs', name: '2F', elevation: 300, rooms: [example(bedroom)] })
+    await page.request.put(api, { ...write, data: plan })
+    const saved = await read(page)
+    const first = button(page, '查看楼层 1F')
+    const second = button(page, '查看楼层 2F')
+    const overview = button(page, '整栋总览')
+    await openControl(page)
+    await expect(roomMarkers(page)).toHaveCount(2)
+    await second.click()
+    await expect(roomButton(page, '二层卧室')).toBeVisible()
+    await expect(roomMarkers(page)).toHaveCount(1)
+    await first.click()
+    await expect(marker(page)).toBeVisible()
+    await overview.click()
+    await expect(view(page)).toHaveCount(2)
+    await expect(roomMarkers(page)).toHaveCount(3)
+    await expect(roomButton(page, '二层卧室')).toBeVisible()
+    const boxes = await view(page).evaluateAll(views => views.map(v => v.getBoundingClientRect().toJSON()))
+    expect(boxes[1].top).toBeGreaterThanOrEqual(boxes[0].bottom)
+    await page.screenshot({ path: 'test-results/control-building.png', fullPage: true })
+    await roomButton(page, '二层卧室').click()
+    await expect(view(page)).toHaveCount(1)
+    await expect(roomButton(page, '二层卧室')).toBeVisible()
+    await expect(marker(page)).toHaveCount(0)
+    await expect(button(page, '返回整层')).toBeVisible()
+    await overview.click()
+    await expect(view(page)).toHaveCount(2)
+    await marker(page).click()
+    await expect(view(page)).toHaveCount(1)
+    await expect(marker(page)).toHaveAttribute('aria-pressed', 'true')
+    await expect(roomMarkers(page)).toHaveCount(2)
+    await expect(page.getByRole('switch')).toBeChecked()
+    expect(await calls()).toEqual([])
+    expect(await read(page)).toEqual(saved)
+  })
+})
+
+test('无 WebGL 时也可选灯，并发保存冲突不会覆盖别人的户型或开关设备', async ({ page }) => {
+  await page.addInitScript(() => { HTMLCanvasElement.prototype.getContext = () => null })
+  await withHome(page, false, async ({ binding, living, calls }) => {
+    await openControl(page)
+    await expect(view(page).locator('svg')).toBeVisible()
+    await marker(page).click()
+    await link(page).selectOption(binding)
+    const other = await read(page)
+    other.levels.find(l => l.id === 'ground')!.rooms.find(r => r.room_id === living)!.height = 310
+    const response = await page.request.put(api, { ...write, data: other })
+    const saved = await response.json()
+    expect(await saveLink(page)).toBe(409)
+    await expect(page.getByText('户型已在其他位置修改，请重新加载后再试')).toBeVisible()
+    await button(page, '重新加载').click()
+    await expect(marker(page)).toHaveAttribute('data-state', 'unlinked')
+    expect(await read(page)).toEqual(saved)
+    expect(await calls()).toEqual([])
+  })
+})
+
+test('选择后设备列表变化时禁止自动改绑另一盏灯', async ({ page }) => {
+  await withHome(page, false, async ({ binding, living, calls }) => {
+    const original = await read(page)
+    let replaced = false
+    await page.route('**/api/room-devices?*', async route => {
+      const response = await route.fetch()
+      const data = await response.json()
+      if (replaced) {
+        data[living].devices[0].binding_id = 'another'
+        data[living].devices[0].name = '另一盏灯'
+      }
+      await route.fulfill({ response, json: data })
+    })
+    await openControl(page)
+    await marker(page).click()
+    await expect(link(page)).toHaveValue(binding)
+    replaced = true
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+    await expect(page.getByText('原灯具已不可用，请重新选择。')).toBeVisible()
+    await expect(link(page)).toHaveValue('')
+    await expect(button(page, '关联并保存')).toBeDisabled()
+    await link(page).selectOption('another')
+    await expect(button(page, '关联并保存')).toBeEnabled()
+    expect(await read(page)).toEqual(original)
+    expect(await calls()).toEqual([])
+  })
+})
+
+test('没有灯模型时可自动放置，编辑后直接回到同一房间控制', async ({ page }) => {
+  await withHome(page, false, async ({ living, binding, calls }) => {
+    const original = await read(page)
+    const room = original.levels.flatMap(l => l.rooms).find(r => r.room_id === living)!
+    room.items = room.items.filter(i => i.kind !== 'lamp')
+    await page.request.put(api, { ...write, data: original })
+    await page.goto('/')
+    await button(page, '3D 家庭').click()
+    await page.getByLabel('选择房间', { exact: true }).selectOption(living)
+    await button(page, '添加并关联').click()
+    await expect(marker(page)).toHaveAttribute('data-state', 'on')
+    const added = (await read(page)).levels.flatMap(l => l.rooms).find(r => r.room_id === living)!
+    expect(added.items.slice(0, -1)).toEqual(room.items)
+    expect(added.items.at(-1)).toMatchObject({ kind: 'lamp', binding_id: binding })
+    await button(page, '编辑户型').click()
+    await expect(page.getByLabel('当前房间')).toHaveValue(living)
+    await page.getByLabel('墙高（米）').fill('3.1')
+    await page.getByLabel('墙高（米）').blur()
+    await button(page, '保存并进入 3D 家庭').click()
+    await expect(page.getByLabel('选择房间', { exact: true })).toHaveValue(living)
+    await expect(marker(page)).toHaveAttribute('data-state', 'on')
+    expect((await read(page)).levels.flatMap(l => l.rooms).find(r => r.room_id === living)?.height).toBe(310)
+    expect(await calls()).toEqual([])
+  })
+})
+
+test('没有布局时成员收到明确提示，管理员可一键布置并保存带灯的示例房间', async ({ page, browser, baseURL }) => {
+  await loginAdmin(page)
+  const before = await read(page)
+  const account = { username: '家人' + randomUUID().slice(0, 6), password: randomUUID() }
+  const member = await page.request.post('/api/users', { ...write, data: { ...account, role: 'member' } })
+  const path = '/api/users/' + (await member.json()).id
+  const response = await page.request.post('/api/rooms', { ...write, data: { name: '客厅', kind: 'living' } })
+  const room = await response.json()
+  const guest = await browser.newPage({ baseURL })
+  try {
+    await page.request.patch(path + '/room-permissions', {
+      ...write, data: { changes: [{ room_id: room.id, previous: 'none', access: 'view' }] },
+    })
+    await guest.request.post('/api/auth/login', { ...write, data: account })
+    await guest.goto('/')
+    await button(guest, '3D 家庭').click()
+    await expect(guest.getByText('这个房间还没有 3D 布局')).toBeVisible()
+    await expect(button(guest, '一键布置并保存')).toHaveCount(0)
+    await expect(view(guest)).toHaveCount(0)
+    await page.goto('/')
+    await button(page, '3D 家庭').click()
+    await page.getByLabel('选择房间', { exact: true }).selectOption(room.id)
+    await page.screenshot({ path: 'test-results/control-start.png', fullPage: true })
+    await button(page, '一键布置并保存').click()
+    await expect(marker(page)).toHaveAttribute('data-state', 'unlinked')
+    const rooms = (await read(page)).levels.find(l => l.id === 'ground')!.rooms
+    expect(rooms.find(r => r.room_id === room.id)).toMatchObject(example(room.id))
+    await openControl(guest)
+    await expect(guest.getByRole('switch')).toHaveCount(0)
+  } finally {
+    await guest.close()
+    await page.request.patch(path, { ...write, data: { enabled: false } })
+    await page.request.delete('/api/rooms/' + room.id, write)
+    expect((await read(page)).levels).toEqual(before.levels)
+  }
+})

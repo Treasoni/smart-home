@@ -170,10 +170,13 @@ function OpeningFields({ o, edit, invalid }: {
   </>
 }
 
-type Props = { rooms: Room[]; create: () => void; refresh: () => void; dirty: RefObject<boolean> }
+type Props = {
+  rooms: Room[]; create: () => void; refresh: () => void; dirty: RefObject<boolean>
+  startRoom: string; control: (id?: string) => void
+}
 type Snapshot = { levels: Level[]; changed: string; moved?: string }
 
-export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
+export default function FloorPlan({ rooms, create, refresh, dirty, control, startRoom }: Props) {
   const [saved, setSaved] = useState<LoadedPlan>()
   const [history, setHistory] = useState<Snapshot[]>([{ levels: [ground], changed: ground.id }])
   const [levelId, setLevelId] = useState(ground.id)
@@ -299,19 +302,22 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
     setBusy(true)
     try {
       const next = await planApi.load()
-      const initial = next.levels.find(l => l.id === levelId) ?? next.levels.find(l => l.id === ground.id)!
+      const fromControl = !saved && startRoom && next.levels.find(l => l.rooms.some(r => r.room_id === startRoom))
+      const initial = fromControl || next.levels.find(l => l.id === levelId) || next.levels.find(l => l.id === ground.id)!
       setHistory([{ levels: next.levels, changed: initial.id }])
       setStep(0)
       setSaved(next)
       setConflict(false)
-      switchLevel(initial)
+      switchLevel(initial, fromControl ? startRoom : undefined)
+      if (!saved && !fromControl && startRoom) setCandidate(startRoom)
     } catch (e) {
       setError(e instanceof ApiError ? e.message : '读取户型失败')
     } finally { setBusy(false) }
   }
   useEffect(() => { void load() }, [])
+  useEffect(() => { if (startRoom) setCandidate(startRoom) }, [startRoom])
 
-  async function save() {
+  async function save(openControl = false) {
     if (!saved || !modified || busy || conflict || preview || drawing) return
     for (const entry of levels) {
       const issue = validate(entry.rooms)
@@ -325,6 +331,10 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
     try {
       const result = await planApi.save(saved, levels)
       setSaved({ ...saved, revision: result.revision, levels })
+      if (openControl) {
+        dirty.current = false
+        control(active?.room_id)
+      }
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) setConflict(true)
       setError(e instanceof ApiError ? e.message : '保存失败，请重试')
@@ -529,7 +539,12 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
 
   return <main className="container fp">
     <div className="fp-heading">
-      <div><h1>户型设计</h1><p>共 {levels.length} 层 · 本层 {layout.length} 个房间 · {total} m²</p></div>
+      <div><h1>户型设计</h1><p>共 {levels.length} 层 · 本层 {layout.length} 个房间 · {total} m²</p>
+        <button className="fp-visit" disabled={busy || !!preview || !!drawing || (modified && (conflict || !!collisions.length))}
+          onClick={() => modified ? void save(true) : control(active?.room_id)}>
+          <Box size={15} />{modified ? '保存并进入 3D 家庭' : '进入 3D 家庭控制灯光'}
+        </button>
+      </div>
       <div className="fp-actions">
         <span role="status" className={modified ? 'changed' : ''}>
           {modified ? '未保存' : saved.revision > 0 && <><Check size={15} />已保存</>}

@@ -12,6 +12,7 @@ from test_textures import image, upload as upload_texture
 
 LEGACY = "/api/floor-plan"
 PLAN = LEGACY + "?version=2"
+VISIBLE = LEGACY + "/visible"
 ROOMS = "/api/rooms"
 GROUND = {"id": "ground", "name": "1F", "elevation": 0, "rooms": []}
 UPPER = {"id": "upper", "name": "2F", "elevation": 320, "rooms": []}
@@ -33,6 +34,121 @@ def grant_control(client, room_id):
         "changes": [{"room_id": room_id, "previous": "none", "access": "control"}],
     }).raise_for_status()
     return account
+
+
+def visible_level(index, *rooms):
+    return {"id": f"view-{index}", "name": f"楼层 {index}", "elevation": (index - 1) * 300, "rooms": list(rooms)}
+
+
+def test_visible_plan_is_empty_for_no_placed_grants_and_never_grants_edit_access(client, browser):
+    first = room(client, "客厅")
+    second = room(client, "书房")
+    empty = {"levels": []}
+    assert client.get(VISIBLE).json() == empty
+    guest = browser()
+    assert guest.get(VISIBLE).status_code == 401
+    guest.post("/api/auth/login", json=grant_control(client, first["room_id"])).raise_for_status()
+    client.put(PLAN, json={"revision": 0, "levels": [{**GROUND, "rooms": [second]}, UPPER]}).raise_for_status()
+    response = guest.get(VISIBLE)
+    assert response.headers["cache-control"] == "no-store"
+    assert response.json() == empty
+    assert client.get(VISIBLE).json() == {"levels": [visible_level(1, second)]}
+    assert guest.get(PLAN).status_code == guest.get(LEGACY).status_code == 403
+    assert guest.put(VISIBLE, json=empty).status_code == 405
+    assert guest.get(f"{LEGACY}/rooms/{first['room_id']}").status_code == 404
+
+
+def test_visible_plan_keeps_relative_layout_and_recomputes_aliases_after_revocation(client, browser):
+    first = {**room(client, "客厅"), "x": 1213, "y": -673}
+    second = {**room(client, "书房"), "x": 813, "y": 119}
+    third = {**room(client, "卧室"), "x": -105, "y": 71}
+    hidden = {**room(client, "储藏室"), "x": -2600, "y": -1700}
+    private = room(client, "私密楼层")
+    levels = [
+        {**BASEMENT, "name": "隐藏真实名称", "rooms": [first, hidden, second]},
+        {**GROUND, "rooms": [private]},
+        {**UPPER, "rooms": [third]},
+    ]
+    client.put(PLAN, json={"revision": 0, "levels": levels}).raise_for_status()
+    account = {"username": "访客", "password": secrets.token_urlsafe(16)}
+    user = client.post("/api/users", json=account).json()
+
+    def grant(layout, previous, access):
+        client.patch(f"/api/users/{user['id']}/room-permissions", json={
+            "changes": [{"room_id": layout["room_id"], "previous": previous, "access": access}],
+        }).raise_for_status()
+
+    guest = browser()
+    guest.post("/api/auth/login", json=account).raise_for_status()
+    assert guest.get(VISIBLE).json() == {"levels": []}
+    grant(third, "none", "view")
+    grant(first, "none", "control")
+    grant(second, "none", "view")
+    upper = {**third, "x": 0, "y": 0}
+    expected = {"levels": [
+        visible_level(1, {**first, "x": 400, "y": 0}, {**second, "x": 0, "y": 792}),
+        visible_level(2, upper),
+    ]}
+    assert guest.get(VISIBLE).json() == expected
+    # A hidden edit must not affect ordering, local coordinates or any revision in the projection.
+    hidden.update(x=1700, y=1700)
+    levels[1]["name"] = "私有"
+    client.put(PLAN, json={"revision": 1, "levels": levels}).raise_for_status()
+    assert guest.get(VISIBLE).json() == expected
+    grant(second, "view", "none")
+    assert guest.get(VISIBLE).json() == {"levels": [
+        visible_level(1, {**first, "x": 0, "y": 0}), visible_level(2, upper),
+    ]}
+    grant(first, "control", "none")
+    assert guest.get(VISIBLE).json() == {"levels": [visible_level(1, upper)]}
+    grant(third, "view", "none")
+    assert guest.get(VISIBLE).json() == {"levels": []}
+    assert client.get(PLAN).json() == {"revision": 2, "levels": levels}
+
+
+def test_visible_plan_supports_full_coordinate_span_without_relaxing_editor_limits(client):
+    first = {**room(client, "西北角"), "x": -5000, "y": -5000}
+    second = {**room(client, "东南角"), "x": 5000, "y": 5000}
+    client.put(LEGACY, json={"revision": 0, "rooms": [first, second]}).raise_for_status()
+    view = visible_level(1, {**first, "x": 0, "y": 0}, {**second, "x": 10000, "y": 10000})
+    assert client.get(VISIBLE).json() == {"levels": [view]}
+    assert client.put(LEGACY, json={"revision": 1, "rooms": view["rooms"]}).status_code == 422
+
+
+def test_visible_plan_redacts_assets_and_only_exposes_own_lamp_bindings(client, browser, database):
+    first, other = room(client, "主卧"), room(client, "次卧")
+    room_id = first["room_id"]
+    account = grant_control(client, room_id)
+    with connect(database) as db:
+        db.execute("""INSERT INTO room_bindings (id, kind, target_id, name, room_id)
+                      VALUES ('desk', 'entity', 'registry-id', '台灯', ?)""", (room_id,))
+    model = upload_model(client, triangle()).json()
+    texture = upload_texture(client, image()).json()
+    lamp = {"kind": "lamp", "x": 45, "y": 40, "rotation": 0, "binding_id": "desk"}
+    custom = {"kind": "custom", "x": 200, "y": 125, "rotation": 15,
+              "width": 70, "depth": 60, "height": 85, "binding_id": None}
+    first["items"] = [lamp, {**custom, "model_id": model["id"]}]
+    finish = {"material": "texture", "texture_id": texture["id"], "color": "#cbdafe"}
+    first["surfaces"] = {
+        "floor": finish, "ceiling": finish, "walls": {"material": "brick"},
+        "overrides": [{"wall": "west", "finish": finish}],
+    }
+    client.put(LEGACY, json={"revision": 0, "rooms": [first]}).raise_for_status()
+    guest = browser()
+    guest.post("/api/auth/login", json=account).raise_for_status()
+    plain = {"material": "paint", "color": finish["color"]}
+    projected = {**first, "items": [lamp, custom], "surfaces": {
+        "floor": plain, "ceiling": plain, "walls": {"material": "brick"},
+        "overrides": [{"wall": "west", "finish": plain}],
+    }}
+    assert guest.get(VISIBLE).json() == {"levels": [visible_level(1, projected)]}
+    for asset in (f"/api/models/{model['id']}/file", f"/api/textures/{texture['id']}/file"):
+        assert guest.get(asset).status_code == 403
+    assert client.get(LEGACY).json()["rooms"] == [first]
+    # Simulate a stale placement whose binding already belongs to another room.
+    with connect(database) as db:
+        db.execute("UPDATE room_bindings SET room_id = ? WHERE id = 'desk'", (other["room_id"],))
+    assert guest.get(VISIBLE).json()["levels"][0]["rooms"][0]["items"][0]["binding_id"] is None
 
 
 def test_upgrade_preserves_plan_permissions_bindings_and_assets(browser, owner, database):

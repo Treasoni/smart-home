@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
-import { Layers3, Minus, Plus, Scan } from 'lucide-react'
+import { useEffect, useRef, useState, type ButtonHTMLAttributes } from 'react'
+import { Layers3, Lightbulb, Minus, Plus, Scan } from 'lucide-react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { SVGRenderer } from 'three/addons/renderers/SVGRenderer.js'
@@ -7,6 +7,7 @@ import { createFurnitureModels, svgTriangleLimit } from './FurnitureModels'
 import type { ExternalModel } from './externalModels'
 import { edges, itemSize, outline, type Edge, type Item, type Opening, type PlanRoom, type Wall } from './plan'
 import { openingHeight, openingWidth, sillHeight, sweepPoints, sweeps, type Sector } from './swing'
+import { labelPoint } from './geometry'
 import { defaultFinish, wallFinish } from './surfaces'
 import { createSurfaceMaterials } from './surfaceMaterials'
 import { LightingPresets, type Lighting } from './LightingControls'
@@ -28,6 +29,10 @@ type Props = {
   onLightingChange: (lighting: Lighting) => void
   onRenderer: (webgl: boolean) => void
   onItem?: (roomId: string, index: number) => void
+  daily?: boolean
+  onRoom?: (id: string) => void
+  roomNames?: Map<string, string>
+  roomStatus?: Map<string, { text: string; tone: 'on' | 'neutral' | 'offline' }>
 }
 
 // Tile in world units, so resizing the room never stretches the oak boards.
@@ -147,7 +152,7 @@ function createModel(webgl: boolean, reportLimit?: (limited: boolean) => void) {
   const bounds = new THREE.Box3()
   const sides: { wall: THREE.Group; cut?: THREE.Group; dx: number; dz: number }[] = []
   const svgStacks: { group: THREE.Group; center: THREE.Vector3 }[] = []
-  const pickable = new Map<THREE.Object3D, { id: string; index: number }>()
+  const pickable = new Map<THREE.Object3D, { id: string; index?: number }>()
   const generated: THREE.BufferGeometry[] = []
 
   function part(parent: THREE.Group, color: number | THREE.Material, x: number, y: number, z: number,
@@ -376,7 +381,7 @@ function createModel(webgl: boolean, reportLimit?: (limited: boolean) => void) {
   }
 
   function update({ rooms, selected, selectedOpening, selectedItem, inspectingWall, lit,
-    customModels, textures, showCeiling, lighting }: Props) {
+    customModels, textures, showCeiling, lighting, daily }: Props) {
     clear()
     bounds.makeEmpty()
     // Keep the editor responsive even if a large asset is placed many times.
@@ -392,6 +397,7 @@ function createModel(webgl: boolean, reportLimit?: (limited: boolean) => void) {
       const { x, y, width, depth, height, room_id } = room
       const group = new THREE.Group()
       group.position.set(x, 0, y)
+      if (daily) pickable.set(group, { id: room_id })
       root.add(group)
       bounds.expandByPoint(new THREE.Vector3(x, -15, y))
       bounds.expandByPoint(new THREE.Vector3(x + width, height, y + depth))
@@ -441,7 +447,7 @@ function createModel(webgl: boolean, reportLimit?: (limited: boolean) => void) {
             meshes -= source.meshes
           }
         }
-        const on = lampOn(item, lit, lighting.simulate)
+        const on = lampOn(item, lit, !daily && lighting.simulate)
         if (on) bulbs.push({
           x: x + item.x, y: y + item.y, height: itemSize(item).height,
           priority: (item.binding_id ? 2 : 0) + (room_id === selected ? 1 : 0),
@@ -520,7 +526,104 @@ function makeRenderer() {
   return renderer
 }
 
-function createView(host: HTMLDivElement, reportLimit: (limited: boolean) => void,
+type ScenePins = Map<HTMLButtonElement, THREE.Vector3>
+const pinOffsets = [[0, 0], ...[16, 32, 48].flatMap(d => [
+  [0, d], [0, -d], [d, 0], [-d, 0], [d, d], [d, -d], [-d, d], [-d, -d],
+])]
+
+// Keep real buttons outside the renderer so they remain focusable in both WebGL and SVG.
+function SceneMarkers({ pins, rooms, roomNames, roomStatus, selected, selectedItem, lit, onItem, onRoom }:
+  Props & { pins: ScenePins }) {
+  const press = useRef<THREE.Vector2 | null>(null)
+  function marker(point: THREE.Vector3, select: () => void):
+    ButtonHTMLAttributes<HTMLButtonElement> & { ref: React.RefCallback<HTMLButtonElement> } {
+    return {
+      ref(button) {
+        if (!button) return
+        pins.set(button, point)
+        return () => { pins.delete(button) }
+      },
+      onPointerDown(e) {
+        press.current = e.isPrimary && e.button === 0 ? new THREE.Vector2(e.clientX, e.clientY) : null
+      },
+      onPointerMove(e) {
+        if (press.current && Math.hypot(e.clientX - press.current.x, e.clientY - press.current.y) > 4) press.current = null
+      },
+      onPointerCancel() { press.current = null },
+      onClick(e) {
+        if (!e.detail || press.current) select()
+        press.current = null
+      },
+    }
+  }
+
+  return <>
+    {rooms.flatMap(room => {
+      let number = 0
+      return room.items.map((item, index) => {
+        if (item.kind !== 'lamp') return null
+        const name = '选择' + (roomNames?.get(room.room_id) ?? '房间') + '的落地灯' + ++number
+        const state = lampOn(item, lit, false) ? 'on' : item.binding_id ? 'linked' : 'unlinked'
+        const point = new THREE.Vector3(room.x + item.x, itemSize(item).height, room.y + item.y)
+        return <button className="fp-lamp-pin" key={room.room_id + '-' + index} type="button"
+          aria-label={name} aria-pressed={selected === room.room_id && selectedItem === index}
+          data-state={state} title={name + (item.binding_id ? ' · 查看设备' : ' · 尚未关联设备')}
+          {...marker(point, () => onItem?.(room.room_id, index))}>
+          <span><Lightbulb size={18} /></span>
+        </button>
+      })
+    })}
+    {roomStatus && rooms.map(room => {
+      const id = room.room_id, name = roomNames?.get(id) ?? '房间'
+      const status = roomStatus.get(id) ?? { text: '读取中…', tone: 'neutral' }
+      // The widest usable band stays inside a concave room even if its centre falls in a recess.
+      const anchor = labelPoint(outline(room), [], 0)
+      const point = new THREE.Vector3(room.x + anchor.x, 0, room.y + anchor.y)
+      return <button key={id} className="fp-room-pin" type="button" data-room-marker={id} data-tone={status.tone}
+        aria-label={'查看' + name + '的设备'} aria-description={status.text} aria-pressed={selected === id}
+        title={name + ' · ' + status.text} {...marker(point, () => onRoom?.(id))}>
+        <strong><i /><span>{name}</span></strong>
+        <small>{status.text}</small>
+      </button>
+    })}
+  </>
+}
+
+// Work in screen pixels after projection. Keep touch targets available on top of
+// the model without DOM measurements or a React render on every camera movement.
+function placeMarkers(pins: ScenePins, camera: THREE.Camera, offset: THREE.Vector3, width: number, height: number) {
+  const point = new THREE.Vector3()
+  const occupied: { x: number; y: number; w: number; h: number }[] = []
+  const formats = [['full', width < 440 ? 84 : 98, 44], ['short', 60, 32], ['dot', 26, 26]] as const
+  // Reserve space for lamps first. Only room labels may shrink or move aside.
+  for (const room of [false, true]) for (const [button, anchor] of pins) {
+    if (button.hasAttribute('data-room-marker') !== room) continue
+    point.copy(anchor).add(offset).project(camera)
+    const x = (1 + point.x) * width / 2, y = (1 - point.y) * height / 2
+    function place(cx: number, cy: number, w: number, h: number, format?: string) {
+      const left = Math.round(THREE.MathUtils.clamp(cx - w / 2, 5, width - w - 5))
+      const top = Math.round(THREE.MathUtils.clamp(cy - h / 2, 5, height - h - 58))
+      const x = left + w / 2, y = top + h / 2
+      if (room && occupied.some(box => Math.abs(box.x - x) < (w + box.w) / 2 + 2 &&
+        Math.abs(box.y - y) < (h + box.h) / 2 + 2)) return false
+      occupied.push({ x, y, w, h })
+      if (format) {
+        button.dataset.size = format
+        button.style.width = w + 'px'
+        button.style.height = h + 'px'
+      }
+      button.style.transform = `translate(${left}px, ${top}px)`
+      return true
+    }
+    const inside = x >= 0 && x <= width && y >= 0 && y <= height
+    const visible = inside && (room
+      ? formats.some(([format, w, h]) => pinOffsets.some(([dx, dy]) => place(x + dx, y + dy, w, h, format)))
+      : place(x, y - 22, 44, 44))
+    button.style.visibility = visible ? 'visible' : 'hidden'
+  }
+}
+
+function createView(host: HTMLDivElement, pins: ScenePins, reportLimit: (limited: boolean) => void,
   reportLamps: (limited: boolean) => void) {
   const renderer = makeRenderer()
   const webgl = renderer instanceof THREE.WebGLRenderer
@@ -574,6 +677,7 @@ function createView(host: HTMLDivElement, reportLimit: (limited: boolean) => voi
     camera.bottom = -camera.top
     camera.updateProjectionMatrix()
     renderer.render(scene, camera)
+    if (pins.size) placeMarkers(pins, camera, model.root.position, width, height)
   }
   function invalidate() {
     if (!frame) frame = requestAnimationFrame(render)
@@ -593,6 +697,7 @@ function createView(host: HTMLDivElement, reportLimit: (limited: boolean) => voi
   function releaseScene() {
     if (suspended) return
     suspended = true
+    for (const button of pins.keys()) button.style.visibility = 'hidden'
     scene.clear()
     model.dispose()
     lights.dispose()
@@ -614,9 +719,15 @@ function createView(host: HTMLDivElement, reportLimit: (limited: boolean) => voi
   function down(e: PointerEvent) {
     start = e.isPrimary && e.button === 0 ? new THREE.Vector2(e.clientX, e.clientY) : undefined
   }
+  function move(e: PointerEvent) {
+    if (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 4) start = undefined
+  }
+  function cancel() { start = undefined }
   function up(e: PointerEvent) {
-    const onItem = latest?.onItem
-    if (!e.isPrimary || !onItem || !start || start.distanceTo(new THREE.Vector2(e.clientX, e.clientY)) > 4) return
+    const origin = start
+    cancel()
+    if (!e.isPrimary || !latest || suspended || !origin || origin.distanceTo(new THREE.Vector2(e.clientX, e.clientY)) > 4) return
+    if (!latest.onItem && !latest.onRoom) return
     const rect = host.getBoundingClientRect()
     const ray = new THREE.Raycaster()
     ray.setFromCamera(new THREE.Vector2((e.clientX - rect.left) * 2 / rect.width - 1,
@@ -632,21 +743,29 @@ function createView(host: HTMLDivElement, reportLimit: (limited: boolean) => voi
         node = node.parent
       }
       if (node) continue
-      if (target) onItem(target.id, target.index)
+      if (target) {
+        if (target.index === undefined) latest.onRoom?.(target.id)
+        else latest.onItem?.(target.id, target.index)
+      }
       break
     }
   }
   host.addEventListener('pointerdown', down)
+  host.addEventListener('pointermove', move)
+  host.addEventListener('pointercancel', cancel)
   host.addEventListener('pointerup', up)
 
   return {
     webgl,
     update(props: Props) {
-      if (latest && latest.levelId !== props.levelId) controls.reset()
-      if (latest?.lighting !== props.lighting) invalidate()
+      if (latest && latest.levelId !== props.levelId) {
+        cancel()
+        controls.reset()
+      }
+      if (latest?.lighting !== props.lighting || !!latest?.roomStatus !== !!props.roomStatus) invalidate()
       latest = props
       const key = JSON.stringify([props.rooms, props.selected, props.selectedOpening, props.selectedItem,
-        props.lit, props.showCeiling, props.inspectingWall, props.lighting.simulate])
+        props.lit, props.showCeiling, props.inspectingWall, props.lighting.simulate, props.daily])
       if (key === lastKey && lastModels === props.customModels && lastTextures === props.textures) return
       lastKey = key
       lastModels = props.customModels
@@ -665,6 +784,8 @@ function createView(host: HTMLDivElement, reportLimit: (limited: boolean) => voi
     dispose() {
       observer.disconnect()
       host.removeEventListener('pointerdown', down)
+      host.removeEventListener('pointermove', move)
+      host.removeEventListener('pointercancel', cancel)
       host.removeEventListener('pointerup', up)
       controls.removeEventListener('change', invalidate)
       element.removeEventListener('webglcontextlost', releaseScene)
@@ -682,9 +803,10 @@ export default function PlanPreview(props: Props) {
   const [limited, setLimited] = useState(false)
   const [lampsLimited, setLampsLimited] = useState(false)
   const host = useRef<HTMLDivElement>(null)
+  const pins = useRef<ScenePins>(new Map())
   const view = useRef<ReturnType<typeof createView> | null>(null)
   useEffect(() => {
-    view.current = createView(host.current!, setLimited, setLampsLimited)
+    view.current = createView(host.current!, pins.current, setLimited, setLampsLimited)
     props.onRenderer(view.current.webgl)
     return () => { view.current?.dispose(); view.current = null }
   }, [])
@@ -693,13 +815,14 @@ export default function PlanPreview(props: Props) {
   return <div className={'fp-preview ' + props.lighting.time}>
     <div ref={host} aria-label="3D 户型预览" role="img"
       style={{ width: '100%', height: '100%', cursor: 'grab' }} />
-    <LightingPresets value={props.lighting} change={props.onLightingChange} />
+    {props.daily ? <SceneMarkers {...props} pins={pins.current} /> :
+      <LightingPresets value={props.lighting} change={props.onLightingChange} />}
     <span className="fp-grid-label">{limited ? '部分复杂模型以方块显示' :
       lampsLimited ? '仅 ' + lightLimit + ' 盏灯照亮周围' : '拖动旋转 · 双指或滚轮缩放'}</span>
-    <button type="button" aria-label="显示天花板" aria-pressed={props.showCeiling}
+    {!props.daily && <button type="button" aria-label="显示天花板" aria-pressed={props.showCeiling}
       title={props.showCeiling ? '隐藏天花板' : '显示天花板'} onClick={() => props.onCeilingChange(!props.showCeiling)}>
       <Layers3 size={15} />天花板 · {props.showCeiling ? '开' : '关'}
-    </button>
+    </button>}
     <div className="fp-zoom">
       <button aria-label="缩小 3D 视图" title="缩小" onClick={() => view.current?.zoom(.8)}><Minus /></button>
       <button aria-label="重置 3D 视角" title="重置视角" onClick={() => view.current?.reset()}><Scan /></button>

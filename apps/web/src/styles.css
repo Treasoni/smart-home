@@ -15,14 +15,14 @@ header { background: var(--surface); border-bottom: 1px solid var(--stroke) }
 .brand { gap: 11px; font-size: 21px; font-weight: 690; letter-spacing: -.85px; white-space: nowrap }
 .home-nav { display: flex; align-items: center; gap: 5px; margin: 0 auto 0 46px }
 .home-nav button { white-space: nowrap }
-@media (min-width:811px) and (max-width:950px) {
+@media (min-width:811px) and (max-width:1120px) {
   .topbar:has(.home-nav) .tools :is(.status,.divider) { display: none }
 }
 @media (max-width:480px) {
   .topbar .home-nav button { padding-inline: 3px; gap: 5px }
 }
-@media (max-width:360px) {
-  .topbar .home-nav svg { display: none }
+@media (max-width:405px) {
+  .topbar .home-nav:has(button:nth-child(4)) svg { display: none }
 }
 .home-nav button {
   display: flex; align-items: center; justify-content: center; gap: 8px;
@@ -30,6 +30,10 @@ header { background: var(--surface); border-bottom: 1px solid var(--stroke) }
 }
 .home-nav svg { width: 18px; height: 18px }
 .home-nav button[aria-current] { color: var(--accent); background: var(--tint); font-weight: 630 }
+@media (min-width:811px) and (max-width:940px) {
+  .topbar .home-nav { margin-left: 14px; gap: 0 }
+  .topbar .home-nav button { padding-inline: 10px; gap: 5px; font-size: 14px }
+}
 .tools { gap: 5px }
 .hint {
   background: var(--sand-12); color: var(--sand-1); border-radius: 8px; font-size: 12px;

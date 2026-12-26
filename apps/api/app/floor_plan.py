@@ -1,4 +1,4 @@
-"""One local, admin-only floor plan. Coordinates and dimensions are integer centimetres."""
+"""Admin-managed floor plan and room-scoped views in integer centimetres."""
 
 import json
 import sqlite3
@@ -115,6 +115,10 @@ class Surfaces(PlanModel):
     ceiling: Finish | None = Field(default=None, exclude_if=lambda v: v is None)
     overrides: list[WallOverride] | None = Field(default=None, max_length=32, exclude_if=lambda v: v is None)
 
+    def finishes(self) -> list[Finish]:
+        base = [finish for finish in (self.walls, self.floor, self.ceiling) if finish is not None]
+        return base + [override.finish for override in self.overrides or []]
+
 
 class PlanRoom(PlanModel):
     room_id: str = Field(min_length=1, max_length=128)
@@ -159,6 +163,23 @@ class Building(PlanModel):
     levels: list[Level] = Field(min_length=1, max_length=32)
 
 
+class VisibleRoom(PlanRoom):
+    # Original room origins range from -5000 to 5000 cm on each axis.
+    x: int = Field(ge=0, le=10000)
+    y: int = Field(ge=0, le=10000)
+
+
+class VisibleLevel(PlanModel):
+    id: str
+    name: str
+    elevation: int
+    rooms: list[VisibleRoom]
+
+
+class VisiblePlan(PlanModel):
+    levels: list[VisibleLevel]
+
+
 class BuildingUpdate(Building):
     removed_level_ids: list[LevelId] = Field(default_factory=list, max_length=32)
     removed_room_ids: list[Annotated[str, Field(min_length=1, max_length=128)]] = Field(
@@ -191,14 +212,13 @@ def _validate_surfaces(room: PlanRoom) -> list[str]:
         return []
     if any(getattr(surfaces, key) is None for key in surfaces.model_fields_set):
         raise HTTPException(422, "空间材质不能留空")
-    finishes = [finish for finish in (surfaces.walls, surfaces.floor, surfaces.ceiling) if finish is not None]
     seen = set()
     for override in surfaces.overrides or []:
         index = room.wall_index(override.wall)
         if index in seen:
             raise HTTPException(422, "同一面墙只能设置一次材质")
         seen.add(index)
-        finishes.append(override.finish)
+    finishes = surfaces.finishes()
     if not finishes:
         raise HTTPException(422, "请指定装修材质")
     textures = []
@@ -379,6 +399,61 @@ def _validate_update(db: sqlite3.Connection, saved: list[Level], data: BuildingU
     placed = {room.room_id for level in levels for room in level.rooms}
     if sorted(existing.keys() - placed) != sorted(data.removed_room_ids):
         raise HTTPException(422, "房间移除清单与户型不符，请检查所有楼层")
+
+
+@router.get("/visible")
+def get_visible_plan(request: Request) -> VisiblePlan:
+    """Project only authorized placements into per-floor coordinates in one read transaction."""
+    with authorized(request) as (db, actor):
+        rows = db.execute(
+            """SELECT f.room_id, f.layout, l.elevation
+               FROM floor_rooms f JOIN floor_levels l ON l.id = f.level_id
+               WHERE ? OR EXISTS (
+                   SELECT 1 FROM room_permissions p
+                   WHERE p.user_id = ? AND p.room_id = f.room_id AND p.access IN ('view', 'control')
+               )
+               ORDER BY l.elevation, f.position""", (actor.role == "admin", actor.id),
+        ).fetchall()
+        if not rows:
+            return VisiblePlan(levels=[])
+
+        # Keep dimensions for placeholder models. Never borrow a binding from another room.
+        items = defaultdict(list)
+        placeholders = ",".join("?" for _ in rows)
+        for item in db.execute(
+            f"""SELECT i.room_id, i.kind, i.x, i.y, i.rotation, i.width, i.depth, i.height,
+                       i.material, i.color, b.id AS binding_id
+                FROM floor_items i LEFT JOIN room_bindings b
+                  ON i.kind = 'lamp' AND b.id = i.binding_id AND b.room_id = i.room_id
+                WHERE i.room_id IN ({placeholders}) ORDER BY i.room_id, i.position""",
+            [row["room_id"] for row in rows],
+        ):
+            fields = dict(item)
+            room_id = fields.pop("room_id")
+            items[room_id].append(Item(**fields))
+
+        # Hidden floors and rooms do not affect numbering, spacing or the local origins.
+        groups = defaultdict(list)
+        for row in rows:
+            groups[row["elevation"]].append((row["room_id"], json.loads(row["layout"])))
+        levels = []
+        for index, group in enumerate(groups.values(), start=1):
+            left = min(layout["x"] for _, layout in group)
+            top = min(layout["y"] for _, layout in group)
+            rooms = []
+            for room_id, layout in group:
+                layout["x"] -= left
+                layout["y"] -= top
+                room = VisibleRoom(room_id=room_id, items=items[room_id], **layout)
+                if room.surfaces:
+                    for finish in room.surfaces.finishes():
+                        if finish.texture_id:
+                            finish.material = "paint"
+                            finish.texture_id = None
+                rooms.append(room)
+            levels.append(VisibleLevel(id=f"view-{index}", name=f"楼层 {index}",
+                                       elevation=(index - 1) * 300, rooms=rooms))
+        return VisiblePlan(levels=levels)
 
 
 @router.get("")

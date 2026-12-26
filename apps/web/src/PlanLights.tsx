@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { Reading, useRoomDevices } from './RoomDevices'
 import type { Item, PlanRoom } from './plan'
+import { litBindings } from './devices'
 
 // Only subscribe to rooms with linked lights or a lamp currently being configured.
 export default function PlanLights({ room, lamp, update, illuminate }: {
@@ -10,9 +11,7 @@ export default function PlanLights({ room, lamp, update, illuminate }: {
   const { room_id: id } = room
   const { data, pending, warning, unreachable, change } = useRoomDevices(id, true, lamp ? 2000 : 10000)
   useEffect(() => {
-    const on = !data?.stale && data?.devices.filter(d =>
-      d.entities.some(e => e.entity_id.startsWith('light.') && e.state === 'on')).map(d => d.binding_id)
-    illuminate(id, on || [])
+    illuminate(id, litBindings(data))
     return () => illuminate(id, [])
   }, [data, id, illuminate])
 
