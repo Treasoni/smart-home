@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button, IconButton, Spinner } from '@radix-ui/themes'
-import { ArrowLeft, Cloud, ExternalLink, Library, MonitorPlay, Play, RefreshCw, Search, X } from 'lucide-react'
+import { Airplay, ArrowLeft, Cloud, ExternalLink, Library, MonitorPlay, Play, RefreshCw, Search, X } from 'lucide-react'
 import type Hls from 'hls.js'
 import type { Film } from './catalog'
 import { DriveTransfer, isLibraryUrl, type Offer, type WatchItem } from './DriveTransfer'
-import { CastPlayerButton, useCast } from './Cast'
+import { airPlayUrl, CastPlayerButton, useCast } from './Cast'
 import './playback.css'
 
 type Channel = 'library' | 'online' | 'drives'
@@ -73,21 +73,80 @@ export function playMedia(video: HTMLVideoElement, url: string, failed: () => vo
   }
 }
 
+type Video = HTMLVideoElement & {
+  webkitShowPlaybackTargetPicker?: () => void
+  webkitCurrentPlaybackTargetIsWireless?: boolean
+}
+
 function Player({ title, choice, stop }: { title: string; choice: Choice; stop: () => void }) {
-  const ref = useRef<HTMLVideoElement>(null)
+  const ref = useRef<Video>(null)
   const [failed, setFailed] = useState(false)
+  const [airPlay, setAirPlay] = useState<'hidden' | 'preparing' | 'ready' | 'unavailable'>('hidden')
+  const [wireless, setWireless] = useState(false)
+  const [pickerError, setPickerError] = useState(false)
+
   useEffect(() => {
     const video = ref.current!
     setFailed(false)
+    setPickerError(false)
     video.scrollIntoView({ block: 'nearest' })
-    return playMedia(video, choice.url, () => setFailed(true))
+    const local = () => playMedia(video, choice.url, () => setFailed(true))
+    if (typeof video.webkitShowPlaybackTargetPicker !== 'function') return local()
+
+    const change = () => {
+      setWireless(video.webkitCurrentPlaybackTargetIsWireless === true)
+      setPickerError(false)
+    }
+    change()
+    video.addEventListener('webkitcurrentplaybacktargetiswirelesschanged', change)
+    const controller = new AbortController()
+    let release: (() => void) | undefined
+    let active = true
+    function fallback() {
+      if (!active) return
+      release?.()
+      setAirPlay('unavailable')
+      release = local()
+    }
+    if (isLibraryUrl(choice.url)) {
+      // Prepare the receiver's URL before the user gesture. The picker itself must run synchronously.
+      setAirPlay('preparing')
+      airPlayUrl(choice.url, controller).then(url => {
+        if (!active) return
+        setAirPlay('ready')
+        release = playMedia(video, url, fallback)
+      }).catch(fallback)
+    } else {
+      setAirPlay('ready')
+      release = local()
+    }
+    return () => {
+      active = false
+      controller.abort()
+      video.removeEventListener('webkitcurrentplaybacktargetiswirelesschanged', change)
+      release?.()
+    }
   }, [choice])
+
+  function pickAirPlay() {
+    setPickerError(false)
+    try { ref.current?.webkitShowPlaybackTargetPicker?.() }
+    catch { setPickerError(true) }
+  }
+
   return <div className="watch-player">
     <div><strong>{choice.label}</strong>
-      <CastPlayerButton title={title} item={choice} video={ref} />
+      <CastPlayerButton title={title} item={choice} video={ref} preparing={airPlay === 'preparing'} />
+      {airPlay !== 'hidden' && <Button type="button" className="cast-airplay" size="1" radius="full" variant="soft"
+        aria-label="AirPlay" aria-pressed={wireless} title="AirPlay" disabled={airPlay !== 'ready'} onClick={pickAirPlay}>
+        {airPlay === 'preparing' ? <Spinner /> : <Airplay size={16} />}<span>AirPlay</span>
+      </Button>}
       <IconButton size="1" radius="full" variant="soft" color="gray" aria-label="关闭播放器" onClick={stop}><X size={15} /></IconButton>
     </div>
     <video ref={ref} aria-label={choice.label} controls playsInline crossOrigin="anonymous" />
+    {airPlay === 'unavailable' ? <p role="status">AirPlay 暂不可用，已切回本机播放。</p>
+      : pickerError ? <p role="status">无法打开 AirPlay，请重试或使用系统播放控件。</p>
+      : wireless && <p role="status">正在使用 AirPlay</p>}
     {failed && <p role="alert">播放失败，可能是格式不兼容或片源不可用。请重新选择或换一个来源。</p>}
   </div>
 }

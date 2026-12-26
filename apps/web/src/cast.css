@@ -3,7 +3,9 @@
   color: #f4f5f7; flex: none; min-height: 42px; font-size: 14px; white-space: nowrap;
 }
 .cinema .bar button.cast-trigger:is(:hover, [data-connected=true]) { color: var(--gold) }
-.watch-player .cast-player.rt-Button { min-height: 34px; margin-left: auto; padding-inline: 12px; flex: none }
+.watch-player :is(.cast-player, .cast-airplay).rt-Button { min-height: 34px; padding-inline: 12px; flex: none }
+.watch-player .cast-player.rt-Button { margin-left: auto }
+.watch-player .cast-airplay[aria-pressed=true] { background: #19453c; color: #96e2c7 }
 .watch-player > div:has(.cast-player) strong { min-width: 0 }
 .watch-player > div:has(.cast-player) .rt-IconButton { flex: none }
 .cast-dialog.rt-DialogContent {
@@ -16,12 +18,26 @@
 }
 .cast-heading > svg { color: var(--gold) }
 .cast-heading .rt-IconButton { width: 38px; height: 38px; margin-left: auto }
-.cast-dialog .cast-hint, .cast-dialog .cast-error, .cast-form p, .cast-remote p {
+.cast-dialog .cast-hint, .cast-dialog .cast-error, .cast-form p, .cast-remote p, .cast-devices p {
   margin: 14px 0 0; line-height: 1.7; font-size: 14px; color: #c7cbd1;
 }
 .cast-dialog .cast-error { color: #ffbd97 }
-.cast-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; margin-top: 22px }
-.cast-form p { color: var(--gold); margin: 0; text-align: center }
+.cast-dialog .cast-protocol { margin-block: 10px 0; color: var(--gold); font-size: 14px }
+.cast-form, .cast-devices { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin-top: 17px }
+.cast-devices > div:first-child { display: flex; align-items: center; justify-content: space-between }
+.cast-devices > div:first-child button { min-height: 32px; padding-inline: 13px }
+.cast-form { border-top: 1px solid #ffffff18; padding-top: 17px }
+.cast-form p, .cast-devices p { margin: 0; font-size: 13px }
+.cast-form strong, .cast-devices strong { font-weight: 600; font-size: 15px }
+.cast-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px;
+  max-height: min(180px, 30dvh); overflow-y: auto; overscroll-behavior: contain }
+.cast-list .rt-Button {
+  color: #f4f5f7; height: auto; min-height: 46px; padding: 10px 12px; gap: 10px;
+  white-space: normal; line-height: 1.45; text-align: left; border-radius: 12px;
+}
+.cast-list .rt-Button:focus-visible { outline-offset: -2px }
+.cast-list svg { color: var(--gold); flex: none }
+.cast-list span { min-width: 0; flex: 1; overflow-wrap: anywhere }
 .cast-form input {
   display: block; text-align: center; width: 100%; padding: 14px 0 14px .4em;
   color: white; font: 600 clamp(24px, 7vw, 32px)/1.2 ui-monospace, monospace; letter-spacing: .4em;
@@ -62,4 +78,10 @@
 @media (max-width: 395px) {
   .watch-player .cast-player.rt-Button { width: 36px; padding: 0 }
   .watch-player .cast-player span { display: none }
+  .cast-dialog .cast-hint { font-size: 13px; margin-top: 10px }
+  .cast-dialog .cast-form input { padding-block: 10px }
+}
+@media (max-width: 360px) {
+  .watch-player .cast-airplay.rt-Button { width: 36px; padding: 0 }
+  .watch-player .cast-airplay > span:not(.rt-Spinner) { display: none }
 }

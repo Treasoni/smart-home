@@ -24,6 +24,7 @@ export default defineConfig({
         BAIDU_COOKIE: '', BAIDU_FOLDER_PATH: '',
         CINEMA_DAV_URL: '', CINEMA_DAV_USER: '', CINEMA_DAV_PASSWORD: '', CINEMA_MOUNT_ROOT: '',
         CINEMA_STREAM_ORIGIN: '', JELLYFIN_CREATE_LIBRARIES: 'false',
+        CINEMA_DLNA_LOCATIONS: '', CINEMA_DLNA_INTERFACE: '', CINEMA_DLNA_ORIGIN: '',
       },
     },
     {

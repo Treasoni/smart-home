@@ -8,6 +8,9 @@ app/**
 !app/rooms.py
 !app/cinema.py
 !app/cast.py
+!app/dlna.py
+!app/native.py
+!app/discovery.py
 !app/lan.py
 !app/library.py
 !app/media_types.py

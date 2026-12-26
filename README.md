@@ -35,12 +35,30 @@ docker compose ps
 **跨设备使用**需要让手机和电视访问同一个影院。独立入口默认关闭，启用后只提供影院页面和影院 API。所有登录者共用片库和已配置的网盘权限，包括转存。请只向可信家人提供密码。HTTP Basic 本身不加密，建议在可信网络中通过 HTTPS 反向代理使用，保留原始 Host 和 Authorization，禁止向公网映射。请勿直接开放中控、API 或 Vite 开发端口。
 
 1. 参考 [Compose 配置](deploy/compose.env.example)，在项目根目录的本地 `.env` 中填写 `CINEMA_LAN_IP`、`CINEMA_LAN_PORT` 和 `CINEMA_LAN_PASSWORD`。IP 填部署机器的家庭网络地址，默认值 `127.0.0.1` 仅本机可用。用户名固定为 `cinema`，密码使用至少 12 位可打印 ASCII 字符，建议随机生成并用单引号包裹。未配置有效密码时拒绝访问。
-2. 运行 `docker compose --profile cinema-lan up -d --build --wait`。已有其他服务时保留原来的 profile，例如增加 `--profile jellyfin`。要关闭附加入口，运行 `docker compose --profile cinema-lan stop cinema-lan`。
-3. 假设部署机器为 `192.168.1.20`、端口为默认的 `8090`，电视打开 `http://192.168.1.20:8090/cinema/tv`，手机打开 `http://192.168.1.20:8090/cinema`。分别登录。使用 HTTPS 代理时改用代理地址及对应路径。
-4. 电视选择“手机投屏”，在手机点“连接电视”，输入电视显示的 6 位配对码。也可在手机正在播放时点“投屏”，输入配对码后从当前时间接着看。配对码 5 分钟有效且只能用一次，每台电视同时连接一部手机。配对最多维持 6 小时，服务重启、电视刷新或长时间离线后需要重新配对。
-5. 配对后在手机选择具体片源或剧集即可交给电视播放。手机可暂停、继续、跳转或停止。关闭手机页面或选择“断开连接”会保留电视播放。若电视浏览器限制自动播放，在电视上按确定键。选择“停止播放”后可继续投送另一部影片。
+2. 在 Linux 家庭服务器上使用 `docker compose --profile dlna up -d --build --wait` 同时启动局域网入口和 DLNA 自动发现。仅用 AirPlay、固定 DLNA 地址或网页配对时运行 `docker compose --profile cinema-lan up -d --build --wait`。保留原来启用的其他 profile，例如增加 `--profile jellyfin`。
+3. 假设部署机器为 `192.168.1.20`、端口为默认的 `8090`，手机打开 `http://192.168.1.20:8090/cinema` 并登录。使用 HTTPS 代理时改用代理地址。原生投屏时电视只需开启相应的接收功能，无需打开网页。
 
-电视浏览器需要保持页面打开，并支持影片编码。当前通过影院网页投送片源，电视自行取流，未实现系统镜像、原生 DLNA、AirPlay 或 Chromecast。支持 Jellyfin 直放、已入库的网盘影片、搜索得到的 MP4、WebM 和 HLS。外部片源需要电视可访问且允许跨域，HTTPS 页面应使用 HTTPS 片源。在线链接需在搜索后 15 分钟内发起投送，过期可重新选片。网盘分享页请先转存并完成入库。
+#### 选择投屏方式
+
+| 方式 | 在手机上的操作 | 电视端要求 |
+| --- | --- | --- |
+| DLNA | 点“连接电视”，在 DLNA 设备列表中选电视，关闭面板后选片或选集。已在播放时可直接点“投屏”选电视。 | 电视开启 DLNA 或 UPnP 媒体渲染器（MediaRenderer），与影院服务器在同一家庭网络。 |
+| AirPlay | iPhone 或 iPad 用 Safari 打开影片并播放，点播放器的 AirPlay 按钮，在系统列表中选电视。可通过系统控件切换设备。 | Apple TV 或已开启 AirPlay 的兼容电视，与手机在同一网络。 |
+| 网页配对 | 手机点“连接电视”并输入六位配对码。 | 电视浏览器打开 `/cinema/tv`，选择“手机投屏”，保持页面打开。 |
+
+**DLNA** 支持暂停、继续、跳转、停止和断开。开始投送时会尝试接续手机进度，设备不支持定位时提示从头播放。关闭手机页面或断开连接时电视可继续取流。“停止播放”会停止本次播放并撤销相应的片库链接。电视报告片源已被其他控制器替换时，需要重新选择设备。
+
+**AirPlay** 使用 [Safari 的系统选屏器](https://developer.apple.com/documentation/webkitjs/adding_an_airplay_button_to_your_safari_media_controls)。设备名称由系统显示。保留手机播放页，实际可用性取决于设备、系统和视频编码。当前不包含整屏镜像或 Chromecast。
+
+**网页配对**的配对码 5 分钟内可用一次，连接最多维持 6 小时。若浏览器限制自动播放，在电视上按确定键。手机断开后电视网页会继续播放。
+
+#### 投屏排查
+
+- 搜不到 DLNA 设备时，确认 `CINEMA_LAN_IP` 是部署机器与电视同网的内网 IPv4、家庭网络未启用客户端隔离，并允许 SSDP 组播。查看 `docker compose --profile dlna logs --tail=50 dlna`。仅发现进程使用 [Docker 主机网络](https://docs.docker.com/engine/network/drivers/host/)，它通过内部 Unix 套接字通信，不对外开放控制端口。
+- macOS、Windows 或有虚拟网络隔离时，组播可能无法到达电视。可仅启用 `cinema-lan`，在 `CINEMA_DLNA_LOCATIONS` 填电视提供的 UPnP 设备描述 XML 地址后重建。最多 12 个，使用逗号分隔。仅接受以家庭私有 IPv4 为主机的 HTTP 地址，控制端点必须来自同一 IP。直接运行 API 时也可用 `CINEMA_DLNA_INTERFACE` 显式指定本机发现网卡 IPv4。
+- 找到设备但无法播放时，先试手机和电视均可解码的 MP4。当前直放原文件，不自动转码。网盘分享需先转存并完成入库。来自已配置在线源的 MP4、WebM 和 HLS 由接收端直接读取，需在搜索后 15 分钟内发起 DLNA 投送。播放器还受跨域、HTTPS 和设备自身协议支持限制。
+- Jellyfin 投屏使用单片随机链接，最长有效 6 小时，原始票据失效或服务重启后需重新选片。持有链接的人可读取该视频，请勿分享链接或在外层代理记录完整播放路径。DLNA 默认用配置的局域网地址和端口，必要时可用 `CINEMA_DLNA_ORIGIN` 指定电视能访问的源地址。AirPlay 使用手机打开的同源地址。外层代理应保留 `/api/cinema/receiver/` 的 GET、HEAD 和 Range 请求及应用自身的票据校验，接收器无需家庭密码。
+- 要停用自动发现，运行 `docker compose --profile dlna stop dlna` 并在后续启动时仅启用所需的 profile。若要一起关闭局域网入口，运行 `docker compose --profile dlna stop dlna cinema-lan`。
 
 ### 连接已有 Jellyfin 与搜索服务
 

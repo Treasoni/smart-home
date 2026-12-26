@@ -16,6 +16,8 @@ T-MEDIA-04 · 115、夸克与百度转存可接入只读 WebDAV 虚拟挂载，�
 
 T-MEDIA-05 · 新增电视浏览器页面和方向键操作。手机可配对投送、接续进度和控制播放。两端都可独立浏览 Jellyfin。Compose 可按需启用带密码的影院入口。
 
+T-MEDIA-06 · 手机可选择影院服务器发现的 DLNA 设备或使用 Safari 系统 AirPlay 选屏。电视无需打开浏览器。保留网页配对。
+
 ## 正在进行
 
 暂无。
@@ -42,6 +44,10 @@ T-MEDIA-05 于 2026-12-26 在 P5 交接。`python3.12 .ai/agent.py verify --run 
 
 另用 `docker compose --profile cinema-lan up -d --build --wait` 对应的隔离部署验证两个独立浏览器会话。Jellyfin 12.4.0 合成视频在约 23 秒交接，跳播返回 206，手机断开退出后电视继续播放。模拟 CMS 返回 HLS 地址，电视独立请求并播放测试分段。检查了 320 至 1440 像素下的导航布局。临时服务和凭据已清理。
 
+T-MEDIA-06 于 2026-12-26 完成 P5 交接。移走本机验证脚本产生的 Python 缓存后，`python3.12 .ai/agent.py verify --run development T-MEDIA-06` 通过 471 项 API 测试、TypeScript 与 Vite 构建、31 项 Chrome 场景及 Compose 构建与重建。`git diff --check` 通过。
+
+使用 `COMPOSE_PROFILES=dlna` 和独立网桥执行 `docker compose up -d --build --wait`。模拟电视经 SSDP 发现并接收 SOAP 指令，验证从第 2 秒接续、暂停、跳至 12 秒、继续、停止与断开。修复连续操作时状态查询占用指令额度的问题。未登录的接收器可用临时单片地址请求 HEAD 和 Range，分段返回 206，登录页外的影院请求返回 401，停止后的原地址返回 404。Chrome 模拟 WebKit 选屏手势、无线状态与失败回退。已清理模拟设备、临时服务、卷与测试密码。
+
 ## 当前问题
 
 没有阻塞。容器验收使用临时 Linux ARM64 环境，未覆盖 x86 主机、真实手机或生产部署。重新运行验收前需准备 Docker Compose、Chrome 和本地开发依赖。
@@ -60,4 +66,6 @@ T-MEDIA-03 后续在本机使用授权的小型测试分享和空目标目录逐
 
 T-MEDIA-04 后续按 README 配置只读 WebDAV 和 Jellyfin，逐盘验证同一接收目录的可见性、片库权限、实际视频兼容性和入库速度。
 
-T-MEDIA-05 后续使用实体手机和电视复测局域网登录、遥控器按键与目标片源编码。网页投送要求电视浏览器保持打开，尚未覆盖系统原生投屏协议。
+T-MEDIA-05 后续使用实体手机和电视复测局域网登录、遥控器按键与目标片源编码。网页投送要求电视浏览器保持打开。
+
+T-MEDIA-06 后续在真实家庭网络验证 SSDP 组播、目标电视支持的编码与跳播行为，再用 iPhone Safari 和兼容接收端核对 AirPlay 系统选屏及播放。

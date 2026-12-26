@@ -13,6 +13,8 @@ smart-home 使用 Monorepo、模块化单体后端和 Docker Compose。Web 使�
 - `apps/web/src/Playback.tsx` 在用户选定来源后才加载媒体。家庭视频由 API 中转，外部视频由浏览器请求，按需加载 hls.js。网盘分享在新窗口打开。
 - `shelf.tsx` 共享片库与搜索逻辑。`library.py` 通过 Jellyfin 查询电影和剧集，每页最多 24 个条目，凭半小时有效的随机票据加载海报或选择影片，选片时重新检查条目。片库搜索不调用 TMDB。
 - `TV.tsx` 提供方向键导航，`receiver.ts` 持有电视播放器，`Cast.tsx` 提供手机遥控。`cast.py` 在单个 API 进程内管理一次性配对码、控制令牌、待确认指令和播放状态。电视轮询时上报状态并确认序号。服务重启需重新配对。
+- `discovery.py` 在可选的主机网络容器中通过指定网卡发送 SSDP 请求，只监听共享卷中的 Unix 套接字。`dlna.py` 限定设备描述和控制地址属于同一内网 IP，使用 AVTransport 执行播放、暂停、定位、停止与状态查询。`native.py` 管理设备、控制令牌和单片链接。DLNA 和网页配对共用手机遥控界面。
+- `Playback.tsx` 在支持 WebKit 选屏的设备上为片库视频申请独立链接，只有点击按钮才调用系统选择器。局域网 Nginx 仅对指定格式的接收端链接免除 Basic 登录，后端仍校验入口配置、链接有效期和原始播放票据。控制接口与普通片库播放均需通过局域网登录。
 - `DriveTransfer.tsx` 在支持的分享下显示目标目录和转存进度。`transfers.py` 为已配置网盘的分享签发 15 分钟有效的操作票据，点击后调用 `transfer_115.py`、`transfer_quark.py` 或 `transfer_baidu.py`。API 单进程运行，每家网盘同时只执行一个任务。SQLite 的 `cinema_transfers` 只保存去重摘要、状态、原因和更新时间，不保存分享或会话。
 - `ingest.py` 管理入库任务。转存回执和待挂载记录一同提交。服务重启时仅恢复挂载和扫描。启用挂载后，`cinema_mounts`、`cinema_media` 另存片目信息、顶层名称、相对路径、账号与挂载位置摘要、任务状态和文件标识。
 - `webdav.py` 只读列举本次转存的文件和子目录，按需转发 GET、HEAD 和 Range。`catalog.py` 将可识别的正片或剧集生成为共享目录中的 STRM 和 NFO。Jellyfin 刷新后，按媒体类型、TMDB ID 和具体文件路径检查入库结果，再试读首个视频。浏览器仅接收短期同源播放地址。
@@ -32,7 +34,8 @@ smart-home 使用 Monorepo、模块化单体后端和 Docker Compose。Web 使�
 | `/api/cinema/play/{ticket}` | GET、HEAD | 凭进程内有效票据中转匹配条目的原视频，支持单段 Range |
 | `/api/cinema/library`、`/api/cinema/library/select` | POST | 按关键字分页浏览 Jellyfin，选片后返回正片或分集播放项 |
 | `/api/cinema/library/art/{ticket}/{kind}` | GET | 按票据中转海报或背景图 |
-| `/api/cinema/cast/{action}` | POST | 电视使用 open、sync，手机使用 join、command、state，两端都可以 close |
+| `/api/cinema/cast/{action}` | POST | 网页配对使用 open、sync、join，原生投屏使用 devices、connect、airplay，DLNA 和网页配对共用 command、state、close |
+| `/api/cinema/receiver/{key}` | GET、HEAD | 凭限时单片链接中转视频，支持单段 Range。DLNA 停止播放后撤销对应链接 |
 | `/internal/cinema-access` | GET | 仅内部认证子请求，拒绝 Web 端直接访问 |
 | `/api/cinema/transfers/start` | POST | 凭票据提交整份分享或返回已有状态，只有明确失败后才允许主动重试 |
 | `/api/cinema/transfers/status` | POST | 查询转存及入库状态，确认入库后返回当前可播放条目 |

@@ -8,13 +8,13 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from . import cast, cinema, ingest, jellyfin, lan, library, resolver, rooms, transfers
+from . import cast, cinema, ingest, jellyfin, lan, library, native, resolver, rooms, transfers
 from .database import connect, initialize
 
 
 def _public_request(record: logging.LogRecord) -> bool:
-    # Internal STRM routes contain a durable, per-file playback token.
-    return "/internal/cinema/" not in record.getMessage()
+    path = record.getMessage()
+    return not any(secret in path for secret in ("/internal/cinema/", "/cinema/receiver/", "/cinema/play/"))
 
 
 @asynccontextmanager
@@ -24,6 +24,7 @@ async def lifespan(app: FastAPI):
     app.state.trending = cinema.TrendingCache()
     app.state.jellyfin = jellyfin.Jellyfin()
     app.state.casting = cast.Casting()
+    app.state.native = native.Native(app.state.casting, app.state.jellyfin)
     app.state.library = library.Library(app.state.jellyfin)
     app.state.mounts = ingest.Mounts(app.state.db_path, app.state.jellyfin)
     app.state.transfers = transfers.Transfers(app.state.db_path, app.state.mounts)
@@ -43,6 +44,8 @@ app = FastAPI(title="Smart Home", lifespan=lifespan)
 app.include_router(rooms.router)
 app.include_router(cinema.router)
 app.include_router(cast.router)
+app.include_router(native.router)
+app.include_router(native.media)
 app.include_router(library.router)
 app.include_router(lan.router)
 app.include_router(resolver.router)

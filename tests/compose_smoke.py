@@ -104,6 +104,14 @@ def check_cinema_lan(address, password):
         return
     fetch("/cinema/tv", 401, login="wrong-password")
     fetch("/api/cinema/trending", 401)
+    fetch("/api/cinema/cast/devices", 401, data={})
+    fetch("/api/cinema/cast/airplay", 401, data={"url": "/api/cinema/play/invalid"})
+    fetch("/api/cinema/play/invalid", 401)
+    # Receiver URLs bypass the Basic challenge, but the API must reject an unknown ticket.
+    receiver = "/api/cinema/receiver/" + "A" * 43 + ".mp4"
+    fetch(receiver, 404)
+    fetch(receiver, 403, data={})
+    fetch("/api/cinema/receiver/invalid.mp4", 404)
     page = fetch("/cinema", 200, login=password)
     check(b"<html data-cinema-lan" in page and b'id="root"' in page, "未标记局域网影院页面")
     check(fetch("/cinema/tv", 200, login=password) == page, "电视入口未加载影院页面")
@@ -144,6 +152,7 @@ def main():
                            "QUARK_FOLDER_ID": "", "BAIDU_COOKIE": "", "BAIDU_FOLDER_PATH": "",
                            "COMPOSE_PROFILES": "cinema-lan", "CINEMA_LAN_IP": "127.0.0.1",
                            "CINEMA_LAN_PORT": "0", "CINEMA_LAN_PASSWORD": password,
+                           "CINEMA_DLNA_LOCATIONS": "", "CINEMA_DLNA_ORIGIN": "",
                            "CINEMA_DAV_URL": "", "CINEMA_DAV_USER": "",
                            "CINEMA_DAV_PASSWORD": "", "CINEMA_CATALOG_VOLUME": "cinema_catalog",
                            "JELLYFIN_CREATE_LIBRARIES": "false"},

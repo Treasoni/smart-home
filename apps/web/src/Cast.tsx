@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { Button, Dialog, IconButton, Spinner } from '@radix-ui/themes'
-import { Cast, ExternalLink, Pause, Play, RotateCcw, RotateCw, Square, Tv, Unplug, X } from 'lucide-react'
+import { Cast, ChevronRight, ExternalLink, Pause, Play, RefreshCw, RotateCcw, RotateCw, Square, Tv, Unplug, X } from 'lucide-react'
 import { isLibraryUrl, type WatchItem } from './DriveTransfer'
 import './cast.css'
 
@@ -10,6 +10,17 @@ const phases = {
 }
 type Screen = {
   phase: keyof typeof phases; title: string; label: string; position: number; duration: number; online: boolean
+  device?: string; resumed?: boolean
+}
+type Device = { id: string; name: string }
+type Replies = {
+  devices: { enabled: boolean; devices: Device[] }
+  connect: { token: string }
+  join: { token: string }
+  state: Screen
+  command: { ok: true; resumed?: boolean }
+  close: { ok: true }
+  airplay: { url: string }
 }
 type Command = 'play' | 'pause' | 'stop' | 'seek'
 type PlayerItem = { title: string; item: WatchItem; video: RefObject<HTMLVideoElement | null> }
@@ -23,10 +34,12 @@ const Context = createContext<(Controls & { cast: (selection: Selection) => Prom
 const key = 'cinema.cast.controller.v1'
 const failures: Record<number, string> = {
   404: '配对码不正确，请核对电视上的六位数字。',
-  409: '电视已离线，请保持电视端页面打开。',
-  410: '连接已失效，请重新配对。',
+  409: '电视已离线，请检查设备和网络连接。',
+  410: '连接已失效，请刷新设备列表或重新配对。',
   422: '播放地址已失效，请重新选择片源。',
   429: '操作过于频繁，请稍后再试。',
+  502: '连接或播放失败，请检查电视是否在线、是否支持该视频格式。',
+  503: '连接或播放失败，请检查电视和投屏服务。',
 }
 
 function restore() {
@@ -42,8 +55,9 @@ function canCast(url: string) {
   } catch { return false }
 }
 
-async function post(path: 'join' | 'command' | 'state' | 'close', body: object, controller = new AbortController()) {
-  const timer = window.setTimeout(() => controller.abort(), 6500)
+async function post<K extends keyof Replies>(path: K, body: object, controller = new AbortController()): Promise<Replies[K]> {
+  const timeout = ['devices', 'connect', 'command'].includes(path) ? 15000 : 6500
+  const timer = window.setTimeout(() => controller.abort(), timeout)
   try {
     const response = await fetch('/api/cinema/cast/' + path, {
       method: 'POST', redirect: 'error', cache: 'no-store', signal: controller.signal,
@@ -52,13 +66,61 @@ async function post(path: 'join' | 'command' | 'state' | 'close', body: object, 
     })
     if (!response.ok) throw response.status
     const result = await response.json()
-    if (path === 'join' && typeof result?.token === 'string' && result.token) return result
+    if ((path === 'join' || path === 'connect') && typeof result?.token === 'string' && result.token) return result
+    if (path === 'devices' && typeof result?.enabled === 'boolean' && Array.isArray(result.devices)
+      && result.devices.every((device: Device) => typeof device?.id === 'string' && device.id
+        && typeof device.name === 'string' && device.name)) return result
+    if (path === 'airplay' && typeof result?.url === 'string'
+      && /^\/api\/cinema\/receiver\/[A-Za-z0-9_-]{1,128}\.(mp4|m4v|mov|mkv|avi|webm|ts|mpeg)$/.test(result.url)) return result
     if (path === 'state' && Object.hasOwn(phases, result?.phase) && typeof result.online === 'boolean'
       && typeof result.title === 'string' && typeof result.label === 'string'
+      && (result.device == null || typeof result.device === 'string')
       && Number.isFinite(result.position) && Number.isFinite(result.duration)) return result
     if ((path === 'command' || path === 'close') && result?.ok === true) return result
     throw new Error('Invalid response')
   } finally { clearTimeout(timer) }
+}
+
+export async function airPlayUrl(url: string, controller: AbortController) {
+  if (!isLibraryUrl(url)) throw new Error('Invalid stream')
+  const result = await post('airplay', { url }, controller)
+  return result.url
+}
+
+// Discovery has its own lifecycle, so a slow scan never blocks entering the browser pairing code.
+function Devices({ busy, select }: { busy: boolean; select: (device: Device) => void }) {
+  const [scan, setScan] = useState(0)
+  const [result, setResult] = useState<Device[] | 'loading' | 'disabled' | 'failed'>('loading')
+  useEffect(() => {
+    const controller = new AbortController()
+    let active = true
+    setResult('loading')
+    post('devices', {}, controller).then(data => {
+      if (active) setResult(data.enabled ? data.devices : 'disabled')
+    }).catch(() => { if (active) setResult('failed') })
+    return () => { active = false; controller.abort() }
+  }, [scan])
+
+  return <section className="cast-devices" aria-label="DLNA 设备">
+    <div>
+      <strong>DLNA 设备</strong>
+      <Button size="1" radius="full" variant="soft" aria-label="刷新设备"
+        disabled={busy || result === 'loading'} onClick={() => setScan(value => value + 1)}>
+        {result === 'loading' ? <Spinner /> : <RefreshCw size={13} />}刷新
+      </Button>
+    </div>
+    {Array.isArray(result) && result.length ? <div className="cast-list">
+      {result.map(device => <Button key={device.id} variant="soft" color="gray"
+        disabled={busy} onClick={() => select(device)}>
+        <Tv size={18} aria-hidden="true" /><span>{device.name}</span><ChevronRight size={16} aria-hidden="true" />
+      </Button>)}
+    </div> : <p role="status">
+      {result === 'loading' ? '正在查找同一局域网的电视…'
+        : result === 'disabled' ? '尚未启用 DLNA 设备发现。'
+        : result === 'failed' ? '无法查找 DLNA 设备，请刷新重试。'
+        : '未发现设备，请检查电视和服务器是否在同一局域网。'}
+    </p>}
+  </section>
 }
 
 function clock(seconds: number) {
@@ -83,10 +145,11 @@ function Remote({ screen, busy, command }: {
 
   return <div className="cast-remote">
     <div role="status" className="cast-phase" data-ok={online && !['blocked', 'error'].includes(phase)}>
-      {online ? phases[phase] : '电视已离线，请重新打开电视端'}
+      {online ? phases[phase] : failures[409]}
     </div>
     {phase === 'idle' ? <p>返回影视墙选择影片和片源，就能在电视上观看。</p> : <>
       <div className="cast-title"><strong>{title}</strong><span>{label}</span></div>
+      {screen.resumed === false && <p role="status">电视不支持续播，已从头播放。</p>}
       <input aria-label="电视播放进度" type="range" min={0} max={duration || 1} step="any"
         disabled={!seekable || busy} value={current} aria-valuetext={clock(current)}
         onChange={event => setPreview(event.target.valueAsNumber)}
@@ -114,6 +177,7 @@ function Remote({ screen, busy, command }: {
 
 export function CastProvider({ children }: { children: ReactNode }) {
   const [token, setToken] = useState(restore)
+  const [device, setDevice] = useState('')
   const [opened, setOpened] = useState(false)
   const [screen, setScreen] = useState<Screen | null>(null)
   const [pending, setPending] = useState<Selection | null>(null)
@@ -124,12 +188,13 @@ export function CastProvider({ children }: { children: ReactNode }) {
   const returnFocus = useRef<HTMLElement | null>(null)
   const sending = useRef(false)
 
-  function connect(value: string) {
+  function connect(value: string, name = '') {
     try {
       if (value) sessionStorage.setItem(key, value)
       else sessionStorage.removeItem(key)
     } catch { /* Keep the pairing in memory if storage is unavailable. */ }
     setToken(value)
+    setDevice(name)
     setScreen(null)
     setCode('')
     setUnreachable(false)
@@ -150,7 +215,8 @@ export function CastProvider({ children }: { children: ReactNode }) {
       try {
         const next: Screen = await post('state', { token }, controller)
         if (!active) return
-        setScreen(next)
+        setScreen(last => last?.resumed === false && next.resumed === undefined
+          && last.title === next.title && last.label === next.label ? { ...next, resumed: false } : next)
         setUnreachable(false)
       } catch (cause) {
         if (!active) return
@@ -167,7 +233,7 @@ export function CastProvider({ children }: { children: ReactNode }) {
     return () => { active = false; clearTimeout(timer); controller?.abort() }
   }, [token, opened, busy])
 
-  async function perform(task: () => Promise<void>) {
+  async function perform(task: () => Promise<unknown>) {
     if (sending.current) return false
     sending.current = true
     setBusy(true)
@@ -191,9 +257,11 @@ export function CastProvider({ children }: { children: ReactNode }) {
     const player = video?.current
     const time = player?.currentTime ?? selection.position ?? 0
     const position = Number.isFinite(time) ? Math.max(0, time) : 0
-    await post('command', { token: id, action: 'load', title, label: item.label, url: item.url, position })
+    // The video element may hold a temporary AirPlay ticket. Cast only the original selection.
+    const result = await post('command', { token: id, action: 'load', title, label: item.label, url: item.url, position })
     player?.pause()
-    setScreen({ phase: 'loading', title, label: item.label, position, duration: 0, online: true })
+    setScreen({ phase: 'loading', title, label: item.label, position: result.resumed === false ? 0 : position,
+      duration: 0, online: true, resumed: result.resumed })
   }
 
   async function cast(selection: Selection) {
@@ -207,11 +275,12 @@ export function CastProvider({ children }: { children: ReactNode }) {
     return ok
   }
 
-  function pair() {
-    if (code.length !== 6) return
+  function pair(selected?: Device) {
+    if (!selected && code.length !== 6) return
     void perform(async () => {
-      const result = await post('join', { code })
-      connect(result.token)
+      setDevice(selected?.name ?? '')
+      const result = selected ? await post('connect', { id: selected.id }) : await post('join', { code })
+      connect(result.token, selected?.name)
       if (pending) {
         setPending(null)
         await load(result.token, pending)
@@ -234,6 +303,7 @@ export function CastProvider({ children }: { children: ReactNode }) {
     connected: Boolean(token), open, busy, cast,
     send: (title: string, item: WatchItem, position = 0) => cast({ title, item, position }),
   }
+  const name = screen?.device || device
   return <Context.Provider value={controls}>
     {children}
     <Dialog.Root open={opened} onOpenChange={value => {
@@ -249,19 +319,29 @@ export function CastProvider({ children }: { children: ReactNode }) {
           <Dialog.Close><IconButton variant="soft" color="gray" radius="full" aria-label="关闭投屏面板"><X size={19} /></IconButton></Dialog.Close>
         </div>
         <Dialog.Description size="2" className="cast-hint">
-          {token ? '关闭面板后，电视会继续播放。' : '请在同一局域网的电视浏览器打开电视端，输入电视上显示的 6 位配对码。'}
+          {token ? '关闭面板后，电视会继续播放。'
+            : pending ? '准备投屏《' + pending.title + '》' : '选择同一局域网的电视，或使用网页配对。'}
         </Dialog.Description>
-        {!token ? <form className="cast-form" onSubmit={event => { event.preventDefault(); pair() }}>
-          {pending && <p>准备投屏《{pending.title}》</p>}
-          <input aria-label="电视配对码" type="text" inputMode="numeric" autoComplete="one-time-code"
-            placeholder="000000" maxLength={6} value={code} disabled={busy}
-            onChange={event => { setCode(event.target.value.replace(/\D/g, '')); setError('') }} />
-          <Button type="submit" radius="full" size="3" className="cast-primary" disabled={busy || code.length !== 6}>
-            {busy && <Spinner />}{pending ? '配对并投屏' : '配对'}
-          </Button>
-        </form> : unreachable ? <p className="cast-error" role="status">暂时无法获取电视状态，正在重新连接…</p>
-          : screen ? <Remote key={screen.title + screen.label} screen={screen} busy={busy} command={command} />
-            : <p className="cast-hint" role="status">正在获取电视状态…</p>}
+        {!token ? <>
+          {opened && <Devices busy={busy} select={pair} />}
+          {busy && device && <p className="cast-hint" role="status">正在连接{device}…</p>}
+          <form className="cast-form" onSubmit={event => { event.preventDefault(); pair() }}>
+            <strong>网页配对</strong>
+            <p>在电视浏览器打开电视端，输入电视上显示的 6 位配对码。</p>
+            <input aria-label="电视配对码" type="text" inputMode="numeric" autoComplete="one-time-code"
+              placeholder="000000" maxLength={6} value={code} disabled={busy}
+              onChange={event => { setCode(event.target.value.replace(/\D/g, '')); setError('') }} />
+            <Button type="submit" radius="full" size="3" className="cast-primary" disabled={busy || code.length !== 6}>
+              {busy && !device && <Spinner />}{pending ? '配对并投屏' : '配对'}
+            </Button>
+          </form>
+          {!pending && <p className="cast-hint">使用 AirPlay 时，请先在 Safari 播放影片，再点播放器的 AirPlay 按钮。</p>}
+        </> : <>
+          {(screen || name) && <p className="cast-protocol">{name ? 'DLNA · ' + name : '网页配对'}</p>}
+          {unreachable ? <p className="cast-error" role="status">暂时无法获取电视状态，正在重新连接…</p>
+            : screen ? <Remote key={screen.title + screen.label} screen={screen} busy={busy} command={command} />
+              : <p className="cast-hint" role="status">{busy ? '正在投屏…' : '正在获取电视状态…'}</p>}
+        </>}
         {error && <p className="cast-error" role="alert">{error}</p>}
         <div className="cast-footer">
           <a href="/cinema/tv" target="_blank" rel="noopener noreferrer"><Tv size={16} />打开电视端<ExternalLink size={13} /></a>
@@ -285,10 +365,10 @@ export function CastButton() {
     aria-label={label} aria-haspopup="dialog" title={label}><Cast size={20} /><span>{label}</span></button>
 }
 
-export function CastPlayerButton(props: PlayerItem) {
+export function CastPlayerButton({ preparing, ...props }: PlayerItem & { preparing?: boolean }) {
   const { cast, busy, open } = useContext(Context)!
   if (!canCast(props.item.url)) return null
-  return <Button type="button" className="cast-player" size="1" radius="full" variant="soft" disabled={busy}
+  return <Button type="button" className="cast-player" size="1" radius="full" variant="soft" disabled={busy || preparing}
     aria-label="投屏到电视" title="投屏到电视" aria-haspopup="dialog" onClick={async () => {
       if (await cast(props)) open()
     }}><Cast size={16} /><span>投屏</span></Button>

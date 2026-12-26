@@ -24,6 +24,11 @@
 !/apps/api/app/rooms.py
 !/apps/api/app/cinema.py
 !/apps/api/app/cast.py
+!/apps/api/app/native.py
+!/apps/api/app/discovery.py
+!/apps/api/app/dlna.py
+!/apps/api/tests/test_native.py
+!/apps/api/tests/test_dlna.py
 !/apps/api/app/lan.py
 !/apps/api/app/library.py
 !/apps/api/tests/test_cast.py
@@ -78,6 +83,7 @@
 !/apps/web/src/receiver.ts
 !/apps/web/src/tv.css
 !/apps/web/e2e/tv.spec.ts
+!/apps/web/e2e/native-cast.spec.ts
 !/apps/web/src/Playback.tsx
 !/apps/web/src/DriveTransfer.tsx
 !/apps/web/e2e/transfers.spec.ts

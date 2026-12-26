@@ -200,19 +200,19 @@ class Casting:
         _limit(room.reads, now, 8)
         return {**room.state.model_dump(), "online": room.online(now)}
 
+    def valid_source(self, url: str, jellyfin) -> bool:
+        if url.startswith("/api/cinema/play/"):
+            return jellyfin.can_cast(url)
+        return self._online.get(hashlib.sha256(url.encode()).digest(), 0) > monotonic()
+
     def command(self, body: Command, jellyfin) -> dict:
         now = monotonic()
         room = self._room(body.token, now, tv=False)
         _limit(room.controls, now, 20)
         if not room.online(now):
             raise HTTPException(409, "电视暂时离线")
-        if isinstance(body, Load):
-            if body.url.startswith("/api/cinema/play/"):
-                allowed = jellyfin.can_cast(body.url)
-            else:
-                allowed = hashlib.sha256(body.url.encode()).digest() in self._online
-            if not allowed:
-                raise HTTPException(422, "播放地址已失效，请重新选片")
+        if isinstance(body, Load) and not self.valid_source(body.url, jellyfin):
+            raise HTTPException(422, "播放地址已失效，请重新选片")
         if len(room.commands) >= MAX_COMMANDS:
             raise HTTPException(429, "电视尚未确认操作，请稍后再试")
         room.seq += 1
@@ -229,7 +229,7 @@ class Casting:
         raise HTTPException(410, "投屏连接已断开，请重新配对")
 
 
-class _CastRoute(APIRoute):
+class CastRoute(APIRoute):
     """Check the origin before parsing, and never echo invalid tokens or source URLs."""
 
     def get_route_handler(self):
@@ -257,7 +257,7 @@ class _CastRoute(APIRoute):
         return guarded
 
 
-router = APIRouter(prefix="/api/cinema/cast", tags=["cinema"], route_class=_CastRoute)
+router = APIRouter(prefix="/api/cinema/cast", tags=["cinema"], route_class=CastRoute)
 
 
 @router.post("/open")
@@ -277,14 +277,20 @@ async def sync(body: Sync, request: Request):
 
 @router.post("/state")
 async def state(body: Token, request: Request):
+    if body.token.startswith("dlna."):
+        return await request.app.state.native.state(body.token)
     return request.app.state.casting.state(body.token)
 
 
 @router.post("/command")
 async def command(body: Command, request: Request):
+    if body.token.startswith("dlna."):
+        return await request.app.state.native.command(body)
     return request.app.state.casting.command(body, request.app.state.jellyfin)
 
 
 @router.post("/close")
 async def close(body: Token, request: Request):
+    if body.token.startswith("dlna."):
+        return await request.app.state.native.close(body.token)
     return request.app.state.casting.close(body.token)
