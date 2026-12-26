@@ -23,6 +23,7 @@
 !/apps/api/app/database.py
 !/apps/api/app/rooms.py
 !/apps/api/app/floor_plan.py
+!/apps/api/app/geometry.py
 !/apps/api/tests/test_floor_plan.py
 !/apps/api/app/auth.py
 !/apps/api/app/security.py
@@ -64,6 +65,7 @@
 !/apps/web/public/spaces/hub.webp
 !/apps/web/src/main.tsx
 !/apps/web/src/plan.ts
+!/apps/web/src/geometry.ts
 !/apps/web/src/FloorPlan.tsx
 !/apps/web/src/PlanBoard.tsx
 !/apps/web/src/PlanPreview.tsx

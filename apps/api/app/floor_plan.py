@@ -4,11 +4,13 @@ import json
 import sqlite3
 from collections import defaultdict
 from itertools import combinations
+from math import dist
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
+from . import geometry
 from .security import authorized
 
 router = APIRouter(prefix="/api/floor-plan", tags=["floor plan"])
@@ -19,15 +21,19 @@ class PlanModel(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
 
-class Opening(PlanModel):
-    wall: Literal["north", "east", "south", "west"]
-    kind: Literal["door", "window"]
-
-
-class Item(PlanModel):
-    kind: Literal["sofa", "bed", "table", "lamp"]
+class Point(PlanModel):
     x: int = Field(ge=0, le=2000)
     y: int = Field(ge=0, le=2000)
+
+
+class Opening(PlanModel):
+    wall: Literal["north", "east", "south", "west"] | int
+    kind: Literal["door", "window"]
+    offset: int | None = Field(default=None, ge=0, exclude_if=lambda value: value is None)
+
+
+class Item(Point):
+    kind: Literal["sofa", "bed", "table", "lamp"]
     rotation: int = Field(ge=0, le=270, multiple_of=90)
     binding_id: str | None = Field(default=None, min_length=1, max_length=128)
 
@@ -39,7 +45,10 @@ class PlanRoom(PlanModel):
     width: int = Field(ge=150, le=2000)
     depth: int = Field(ge=150, le=2000)
     height: int = Field(ge=220, le=450)
-    openings: list[Opening] = Field(max_length=4)
+    vertices: list[Point] | None = Field(
+        default=None, min_length=3, max_length=32, exclude_if=lambda value: value is None,
+    )
+    openings: list[Opening] = Field(max_length=32)
     items: list[Item] = Field(max_length=32)
 
 
@@ -48,28 +57,60 @@ class FloorPlan(PlanModel):
     rooms: list[PlanRoom] = Field(max_length=40)
 
 
+def _outline(room: PlanRoom) -> geometry.Polygon:
+    if room.vertices is None:
+        if "vertices" in room.model_fields_set:
+            raise HTTPException(422, "请提供有效的房间轮廓")
+        return geometry.rectangle(0, 0, room.width, room.depth)
+    points = [(point.x, point.y) for point in room.vertices]
+    if not geometry.valid_outline(points, room.width, room.depth):
+        raise HTTPException(422, "请检查房间轮廓、边长和外接尺寸")
+    return points
+
+
+def _validate_openings(room: PlanRoom, outline: geometry.Polygon) -> None:
+    if len({opening.wall for opening in room.openings}) != len(room.openings):
+        raise HTTPException(422, "每面墙只能放置一扇门或窗")
+    sides = geometry.edges(outline)
+    for opening in room.openings:
+        if room.vertices is None and isinstance(opening.wall, str):
+            index = ("north", "east", "south", "west").index(opening.wall)
+        elif room.vertices is not None and isinstance(opening.wall, int) and 0 <= opening.wall < len(sides):
+            index = opening.wall
+        else:
+            raise HTTPException(422, "请选择房间轮廓上的墙面")
+        length = dist(*sides[index])
+        margin = (90 if opening.kind == "door" else 120) / 2 + 10
+        center = opening.offset if "offset" in opening.model_fields_set else length / 2
+        if center is None or not margin <= center <= length - margin:
+            raise HTTPException(422, "门窗两侧须各保留至少 10 厘米墙面")
+
+
+def _footprint(item: Item) -> geometry.Polygon:
+    width, depth = FOOTPRINTS[item.kind]
+    if item.rotation in (90, 270):
+        width, depth = depth, width
+    # Keep half-centimetres for odd-sized footprints.
+    return geometry.rectangle(item.x - width / 2, item.y - depth / 2, width, depth)
+
+
 def _validate(db: sqlite3.Connection, rooms: list[PlanRoom]) -> None:
     if len({room.room_id for room in rooms}) != len(rooms):
         raise HTTPException(422, "同一房间只能放置一次")
-    for a, b in combinations(rooms, 2):
-        if (a.x < b.x + b.width and b.x < a.x + a.width
-                and a.y < b.y + b.depth and b.y < a.y + a.depth):
-            raise HTTPException(422, "房间不能重叠")
-
     used = set()
+    outlines = []
     for room in rooms:
         if not db.execute("SELECT 1 FROM rooms WHERE id = ?", (room.room_id,)).fetchone():
             raise HTTPException(409, "房间已变更，请重新加载户型")
-        if len({opening.wall for opening in room.openings}) != len(room.openings):
-            raise HTTPException(422, "每面墙只能放置一扇门或窗")
+        outline = _outline(room)
+        outlines.append([(room.x + x, room.y + y) for x, y in outline])
+        _validate_openings(room, outline)
+        footprints = [_footprint(item) for item in room.items]
+        if not all(geometry.contains(outline, shape) for shape in footprints):
+            raise HTTPException(422, "请将家具完整放在房间内")
+        if any(geometry.overlaps(a, b) for a, b in combinations(footprints, 2)):
+            raise HTTPException(422, "家具不能重叠")
         for item in room.items:
-            width, depth = FOOTPRINTS[item.kind]
-            if item.rotation in (90, 270):
-                width, depth = depth, width
-            # Item coordinates denote the centre, including for odd-sized footprints.
-            if not (width / 2 <= item.x <= room.width - width / 2
-                    and depth / 2 <= item.y <= room.depth - depth / 2):
-                raise HTTPException(422, "请将家具完整放在房间内")
             if item.binding_id is None:
                 continue
             if item.kind != "lamp" or item.binding_id in used:
@@ -79,6 +120,8 @@ def _validate(db: sqlite3.Connection, rooms: list[PlanRoom]) -> None:
                 "SELECT 1 FROM room_bindings WHERE id = ? AND room_id = ?", (item.binding_id, room.room_id)
             ).fetchone():
                 raise HTTPException(409, "灯具绑定已变更，请重新加载户型")
+    if any(geometry.overlaps(a, b) for a, b in combinations(outlines, 2)):
+        raise HTTPException(422, "房间不能重叠")
 
 
 def _revision(db: sqlite3.Connection) -> int:

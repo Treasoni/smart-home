@@ -4,7 +4,7 @@ import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { SVGRenderer } from 'three/addons/renderers/SVGRenderer.js'
-import type { Item, PlanRoom, Wall } from './plan'
+import { edges, openingWidth, outline, type Edge, type Item, type Opening, type PlanRoom } from './plan'
 
 type Props = {
   rooms: PlanRoom[]
@@ -39,6 +39,49 @@ function floorTexture() {
   return map
 }
 
+type Perimeter = { room: PlanRoom; edges: Edge[] }
+type Span = { from: number; to: number }
+
+// Split at the exact endpoints of shared boundaries. The adjoining room may
+// traverse the same line in either direction and start partway along it.
+function wallSections(room: PlanRoom, edge: Edge, plan: Perimeter[]) {
+  const { a, b, length, nx, ny } = edge
+  const dx = b.x - a.x, dy = b.y - a.y
+  const shared: Span[] = []
+  const gaps: (Span & { kind: Opening['kind'] })[] = []
+  function addGap(opening: Opening, center: number, start = 0, end = length) {
+    const radius = openingWidth(opening.kind) / 2
+    const from = Math.max(start, center - radius), to = Math.min(end, center + radius)
+    if (from < to) gaps.push({ from, to, kind: opening.kind })
+  }
+  const local = room.openings.find(o => o.wall === edge.wall)
+  if (local) addGap(local, local.offset ?? length / 2)
+  for (const { room: next, edges } of plan) {
+    if (room === next || room.x > next.x + next.width || next.x > room.x + room.width ||
+      room.y > next.y + next.depth || next.y > room.y + room.depth) continue
+    for (const other of edges) {
+      if (nx * other.nx + ny * other.ny >= 0) continue
+      const x = next.x + other.a.x - room.x - a.x, y = next.y + other.a.y - room.y - a.y
+      const ex = other.b.x - other.a.x, ey = other.b.y - other.a.y
+      if (x * dy !== y * dx || ex * dy !== ey * dx) continue
+      const start = (x * dx + y * dy) / length
+      const sign = Math.sign(ex * dx + ey * dy)
+      const end = start + sign * other.length
+      const from = Math.max(0, Math.min(start, end)), to = Math.min(length, Math.max(start, end))
+      if (to - from < 1e-6) continue
+      shared.push({ from, to })
+      const opposite = next.openings.find(o => o.wall === other.wall)
+      if (opposite) addGap(opposite, start + sign * (opposite.offset ?? other.length / 2), from, to)
+    }
+  }
+  const cuts = [0, length, ...[...shared, ...gaps].flatMap(s => [s.from, s.to])].sort((a, b) => a - b)
+  return cuts.slice(1).flatMap((to, index) => {
+    const from = cuts[index], center = (from + to) / 2
+    const contains = (span: Span) => span.from < center && center < span.to
+    return to - from < 1e-6 ? [] : [{ from, to, shared: shared.some(contains), gap: gaps.find(contains) }]
+  })
+}
+
 // Share geometry and materials over the entire lifetime of the editor, including drags.
 function createModel(webgl: boolean) {
   const cube = new THREE.BoxGeometry()
@@ -51,7 +94,7 @@ function createModel(webgl: boolean) {
   const root = new THREE.Group()
   const sides: { wall: THREE.Group; cut: THREE.Group; dx: number; dz: number }[] = []
   const lamps = new Map<THREE.Object3D, { id: string; index: number }>()
-  const floors: THREE.PlaneGeometry[] = []
+  const generated: THREE.BufferGeometry[] = []
 
   function part(parent: THREE.Group, color: number, x: number, y: number, z: number,
     w: number, h: number, d: number, geometry: THREE.BufferGeometry = cube) {
@@ -101,89 +144,116 @@ function createModel(webgl: boolean) {
     return group
   }
 
-  function addWall(parent: THREE.Group, room: PlanRoom, rooms: PlanRoom[], side: Wall, dx: number, dz: number) {
-    const { width, depth, height } = room
-    const wall = new THREE.Group(), cut = new THREE.Group()
-    for (const group of [wall, cut]) {
-      group.position.set((width + dx * (width - 8)) / 2, 0, (depth + dz * (depth - 8)) / 2)
-      if (dx) group.rotation.y = Math.PI / 2
+  function addWall(parent: THREE.Group, boundary: Perimeter, index: number, plan: Perimeter[]) {
+    const { room, edges: loop } = boundary
+    const edge = loop[index]
+    const { height } = room
+    const { a, b, nx, ny } = edge
+    // Local X follows the directed edge. Place the 8 cm wall inside the outline.
+    function layer() {
+      const group = new THREE.Group()
+      group.position.set(a.x - nx * 4, 0, a.y - ny * 4)
+      group.rotation.y = -Math.atan2(b.y - a.y, b.x - a.x)
       parent.add(group)
+      return group
     }
-    // A full-height divider would hide the interior of the room behind it.
-    const neighbor = rooms.find(r => dx
-      ? (dx > 0 ? r.x === room.x + width : r.x + r.width === room.x) &&
-        Math.min(r.y + r.depth, room.y + depth) - Math.max(r.y, room.y) >= depth / 2
-      : (dz > 0 ? r.y === room.y + depth : r.y + r.depth === room.y) &&
-        Math.min(r.x + r.width, room.x + width) - Math.max(r.x, room.x) >= width / 2)
-    if (neighbor) wall.visible = false
-    else sides.push({ wall, cut, dx, dz })
-    const length = dx ? depth - 16 : width
-    const aligned = neighbor && (dx
-      ? neighbor.y === room.y && neighbor.depth === depth
-      : neighbor.x === room.x && neighbor.width === width)
-    const opposite = { north: 'south', south: 'north', east: 'west', west: 'east' }
-    const opening = room.openings.find(o => o.wall === side) ??
-      (aligned ? neighbor.openings.find(o => o.wall === opposite[side]) : undefined)
-    const door = opening?.kind === 'door'
-    const span = !opening ? 0 : door ? 90 : 120
+    // Meet the neighboring inner face on its angle bisector. Limit acute
+    // miters so that the corner can't fold through a nearby opening.
+    const inner = Math.sign((b.y - a.y) * nx - (b.x - a.x) * ny)
+    function miter(other: Edge) {
+      const dot = other.nx * nx + other.ny * ny
+      const tangent = ((b.x - a.x) * other.nx + (b.y - a.y) * other.ny) / edge.length
+      return THREE.MathUtils.clamp(-8 * tangent / (1 + dot), -16, 16)
+    }
+    function panel(from: number, to: number) {
+      const start = from === 0 ? miter(loop[(index + loop.length - 1) % loop.length]) : 0
+      const end = to === edge.length ? miter(loop[(index + 1) % loop.length]) : 0
+      if (!start && !end) return cube
+      const geometry = cube.clone()
+      const p = geometry.attributes.position
+      const width = to - from
+      const limit = start && end ? .48 : .96
+      for (let i = 0; i < p.count; i++) {
+        if (p.getZ(i) * inner < 0) continue
+        const shift = p.getX(i) < 0 ? start : end
+        p.setX(i, p.getX(i) + THREE.MathUtils.clamp(shift / width, -limit, limit))
+      }
+      geometry.computeVertexNormals()
+      generated.push(geometry)
+      return geometry
+    }
+
+    const wall = layer(), cut = layer()
+    sides.push({ wall, cut, dx: nx, dz: ny })
     const plaster = 0xf9f1e3, trim = 0xc39b75
-    function panel(x: number, w: number) {
-      part(wall, plaster, x, height / 2, 0, w, height, 8)
-      part(wall, trim, x, 5, 0, w, 10, 10)
-      part(cut, plaster, x, 10, 0, w, 20, 8)
-    }
-    if (!opening) return panel(0, length)
-    for (const k of [-1, 1]) {
-      panel(k * (length + span) / 4, (length - span) / 2)
-      part(wall, trim, k * (span / 2 + 1.8), door ? 106 : 150, 0, 4, door ? 211 : 119, 12)
-    }
-    part(wall, plaster, 0, 210 + (height - 210) / 2, 0, span, height - 210, 8)
-    part(wall, trim, 0, 212, 0, span + 8, 4, 12)
-    if (door) {
-      part(cut, trim, 0, 1, 0, span, 2, 8)
-    } else {
-      part(wall, plaster, 0, 45, 0, span, 90, 8)
-      part(wall, trim, 0, 88, 0, span + 12, 4, 18)
-      part(wall, 0xb9dce2, 0, 150, 0, span, 120, 1)
-      part(wall, 0xfffaf0, 0, 150, 0, 4, 120, 6)
-      part(cut, 0x8dbfca, 0, 7, 0, span, 14, 8)
+    for (const { from, to, shared, gap } of wallSections(room, edge, plan)) {
+      // Low dividers stay visible from both sides. Only outer walls face the camera.
+      const low = shared ? layer() : cut
+      const x = (from + to) / 2, w = to - from
+      if (!gap) {
+        const geometry = panel(from, to)
+        part(low, plaster, x, 10, 0, w, 20, 8, geometry)
+        if (!shared) {
+          part(wall, plaster, x, height / 2, 0, w, height, 8, geometry)
+          part(wall, trim, x, 5, inner, w, 10, 9, geometry)
+        }
+        continue
+      }
+      const door = gap.kind === 'door'
+      if (door) part(low, trim, x, 1, 0, w, 2, 8)
+      else part(low, 0x8dbfca, x, 7, 0, w, 14, 8)
+      if (shared) continue
+      for (const end of [from - 1.8, to + 1.8]) {
+        part(wall, trim, end, door ? 106 : 150, 0, 4, door ? 211 : 119, 12)
+      }
+      part(wall, plaster, x, (height + 210) / 2, 0, w, height - 210, 8)
+      part(wall, trim, x, 212, 0, w + 8, 4, 12)
+      if (!door) {
+        part(wall, plaster, x, 45, 0, w, 90, 8)
+        part(wall, trim, x, 5, inner, w, 10, 9)
+        part(wall, trim, x, 88, 0, w + 12, 4, 18)
+        part(wall, 0xb9dce2, x, 150, 0, w, 120, 1)
+        part(wall, 0xfffaf0, x, 150, 0, 4, 120, 6)
+      }
     }
   }
 
   function clear() {
     root.clear()
-    for (const geometry of floors) geometry.dispose()
-    floors.length = sides.length = 0
+    for (const geometry of generated) geometry.dispose()
+    generated.length = sides.length = 0
     lamps.clear()
   }
 
   function update({ rooms, selected, lit }: Props) {
     clear()
     const bounds = new THREE.Box3()
-    for (const room of rooms) {
+    const plan = rooms.map(room => ({ room, edges: edges(room) }))
+    for (const boundary of plan) {
+      const { room } = boundary
       const { x, y, width, depth, height, room_id } = room
       const group = new THREE.Group()
       group.position.set(x, 0, y)
       root.add(group)
       bounds.expandByPoint(new THREE.Vector3(x, -15, y))
       bounds.expandByPoint(new THREE.Vector3(x + width, height, y + depth))
-      const base = part(group, selected === room_id ? 0xb26b3e : 0xb1a192,
-        width / 2, -8, depth / 2, width, 15, depth)
-      const surface = new THREE.PlaneGeometry(width, depth)
-      floors.push(surface)
+      // Triangulate the same contour for the plinth and floor, preserving concavities.
+      // Shape XY maps onto world XZ with an upward-facing normal for either winding.
+      const shape = new THREE.Shape(outline(room).map(p => new THREE.Vector2(p.x, -p.y)))
+      const slab = new THREE.ExtrudeGeometry(shape, { depth: 15, bevelEnabled: false })
+      const surface = new THREE.ShapeGeometry(shape)
+      generated.push(slab, surface)
+      const base = part(group, selected === room_id ? 0xb26b3e : 0xb1a192, 0, -15.5, 0, 1, 1, 1, slab)
+      base.rotation.x = -Math.PI / 2
       const uv = surface.attributes.uv
-      for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * width / 240, uv.getY(i) * depth / 240)
+      for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / 240, uv.getY(i) / 240)
       const boards = new THREE.Mesh(surface, floor)
       boards.rotation.x = -Math.PI / 2
-      boards.position.set(width / 2, 0, depth / 2)
       boards.receiveShadow = true
       group.add(boards)
       base.renderOrder = -3
       boards.renderOrder = -2
-      addWall(group, room, rooms, 'north', 0, -1)
-      addWall(group, room, rooms, 'south', 0, 1)
-      addWall(group, room, rooms, 'east', 1, 0)
-      addWall(group, room, rooms, 'west', -1, 0)
+      boundary.edges.forEach((_, index) => addWall(group, boundary, index, plan))
       room.items.forEach((item, index) => {
         const object = furnish(group, item, !!item.binding_id && lit.includes(item.binding_id))
         if (item.kind === 'lamp') lamps.set(object, { id: room_id, index })

@@ -67,7 +67,21 @@
 .fp-palette > div { gap: 6px }
 .fp-palette > div + div { border-left: 1px solid var(--stroke); padding-left: 14px }
 .fp-palette > select { margin-left: auto }
-.fp-palette button, .fp-picked button { min-height: 38px; padding: 0 13px; border-radius: 10px; background: var(--bg) }
+.fp-palette button, .fp-picked button, .fp-wall button { min-height: 38px; padding: 0 13px; border-radius: 10px; background: var(--bg) }
+.fp-wall {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-top: 14px;
+  padding: 10px 12px; border-radius: 13px; background: var(--bg); font-size: 13px;
+}
+.fp-wall b { font-weight: 600; color: var(--accent) }
+.fp-wall > span { color: var(--muted); margin-left: auto }
+.fp-wall button, .fp-wall .fp-dims span { background: var(--surface); border: 1px solid var(--stroke); height: 34px; min-height: 34px }
+.fp-wall .fp-dims { display: flex; order: initial; width: auto; margin: 0 }
+.fp-wall .fp-dims label { display: flex; margin: 0 }
+.fp-wall .fp-dims input { width: 46px }
+.fp-wall button { padding-inline: 10px }
+.fp-add strong { overflow-wrap: anywhere; max-width: 100% }
+.fp-add .primary { min-height: 38px; border-radius: 10px }
+.fp-error { overflow-wrap: anywhere }
 .fp-palette button[aria-pressed=true] { background: var(--tint); color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent) }
 .fp-picked span, .fp-lights > span { color: var(--muted); font-size: 13px }
 .fp-lights { padding-block: 10px }
@@ -89,6 +103,10 @@
   .fp-measure > select { max-width: 140px }
 }
 @media (max-width: 760px) {
+  .fp-add { gap: 6px }
+  .fp-wall { gap: 8px; padding-inline: 9px }
+  .fp-wall b { width: 100% }
+  .fp-wall > span { width: 100%; margin-left: 0 }
   .fp-view { height: clamp(285px, 42vh, 380px) }
   .fp-views { grid-template-columns: 1fr }
   .fp-views section, .fp-panel, .fp-lights { border-radius: 16px }
@@ -112,6 +130,8 @@
   .fp-panel { margin-top: 12px }
 }
 @media (max-width: 520px) {
+  .fp-add .secondary { padding-inline: 5px; gap: 3px }
+  .fp-add .secondary svg { display: none }
   .fp-heading { position: relative; min-height: 61px; align-items: flex-start }
   .fp-actions span:not(:empty) { position: absolute; right: 0; bottom: 0; margin: 0 }
   .fp-actions { align-self: flex-start }

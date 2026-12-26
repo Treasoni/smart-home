@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from app import ha, ha_client, ha_events
+from app.database import connect
 from app.ha_client import Entity, Snapshot
 
 PLAN = "/api/floor-plan"
@@ -127,7 +128,7 @@ def test_lamp_reference_follows_binding_lifecycle(client, rooms, monkeypatch, ac
         return client.put(PLAN, json={"revision": 0, "rooms": [{**layout, **overrides}]})
 
     assert save(room_id=rooms[1]).status_code == 409
-    assert save(items=[lamp, lamp]).status_code == 422
+    assert save(items=[lamp, {**lamp, "x": 60}]).status_code == 422
     assert save(items=[{**lamp, "kind": "table", "x": 90, "y": 90}]).status_code == 422
     assert save().json() == {"revision": 1, "rooms": [layout]}
     assert client.get("/api/bindings?config_version=1").json() == [binding]
@@ -144,3 +145,107 @@ def test_lamp_reference_follows_binding_lifecycle(client, rooms, monkeypatch, ac
     assert client.get(PLAN).json() == {"revision": 2, "rooms": expected}
     assert client.put(PLAN, json={"revision": 1, "rooms": []}).status_code == 409
     control.assert_not_awaited()
+
+
+def vertices(*pairs):
+    return [{"x": x, "y": y} for x, y in pairs]
+
+
+def polygon(room_id, *points):
+    return {**room(room_id), "vertices": vertices(*points), "openings": [], "items": []}
+
+
+def test_irregular_outline_and_openings_round_trip(client, rooms):
+    # Concave with a diagonal, opposite winding and a collinear split on the west wall.
+    outline = polygon(rooms[0], (0, 0), (0, 20), (0, 300), (200, 300), (200, 150), (400, 150), (300, 0))
+    outline["openings"] = [
+        {"kind": "door", "wall": 1, "offset": 55}, {"kind": "window", "wall": 2, "offset": 130},
+        {"kind": "door", "wall": 3}, {"kind": "window", "wall": 4}, {"kind": "window", "wall": 5},
+    ]
+    outline["items"] = [LAMP]
+    rectangle = {**room(rooms[1], 400), "openings": [{"wall": "south", "kind": "window", "offset": 70}]}
+    layout = [outline, rectangle]
+    response = client.put(PLAN, json={"revision": 0, "rooms": layout})
+    assert response.json() == {"revision": 1, "rooms": layout}
+    assert client.get(PLAN).json() == response.json()
+    assert client.put(PLAN, json={"revision": 0, "rooms": []}).status_code == 409
+
+
+def test_invalid_polygon_is_rejected_without_partial_writes(client, rooms):
+    nw, ne, se, sw = (0, 0), (400, 0), (400, 300), (0, 300)
+    for points in (
+        [nw, se], [nw, ne, se, sw, nw], [nw, ne, se, ne, sw],  # invalid vertex counts or duplicates
+        [nw, se, ne, sw], [nw, ne, se, (200, 0), sw],  # self-crossing or touching
+        [nw, ne, (300, 0), se, sw], [nw, ne, se, sw, (0, -20)],  # collinear reversal
+        [nw, (19, 0), ne, se, sw], [nw, ne, se, (10.5, 300), sw],
+        [(0, 1), (400, 1), se, sw], [nw, (399, 0), sw], [nw, ne, (400, 301), sw],
+        [(x, 0) for x in range(0, 401, 20)] + [(400, y) for y in range(20, 301, 20)] + [sw],
+    ):
+        data = [room(rooms[1], 400), polygon(rooms[0], *points)]
+        assert client.put(PLAN, json={"revision": 0, "rooms": data}).status_code == 422, points
+    assert client.get(PLAN).json() == EMPTY
+
+
+def test_opening_wall_type_actual_length_and_margins(client, rooms):
+    triangle = polygon(rooms[0], (0, 0), (400, 0), (0, 300))
+    short = polygon(rooms[0], (0, 0), (109, 0), (400, 0), (0, 300))
+    for shape, wall, offset in (
+        (triangle, "north", 70), (triangle, -1, 70), (triangle, 3, 70), (triangle, False, 70),
+        (triangle, 1, 54), (triangle, 1, 446), (triangle, 1, 55.5), (triangle, 1, None),
+        (room(rooms[0]), 1, 70), (room(rooms[0]), "east", 246),
+    ):
+        opening = {"kind": "door", "wall": wall, "offset": offset}
+        data = {"revision": 0, "rooms": [{**shape, "openings": [opening]}]}
+        assert client.put(PLAN, json=data).status_code == 422, opening
+    for shape, openings in (
+        (short, [{"kind": "door", "wall": 0}]),
+        (triangle, [{"kind": "door", "wall": 1}, {"kind": "window", "wall": 1}]),
+        (triangle, [{"kind": "window", "wall": 1, "offset": 431}]),
+    ):
+        data = {"revision": 0, "rooms": [{**shape, "openings": openings}]}
+        assert client.put(PLAN, json=data).status_code == 422
+    triangle["openings"] = [{"kind": "door", "wall": 1, "offset": 445}]
+    assert client.put(PLAN, json={"revision": 0, "rooms": [triangle]}).json()["rooms"] == [triangle]
+
+
+def test_room_overlap_respects_shared_slopes_and_concave_cutouts(client, rooms):
+    a = polygon(rooms[0], (0, 0), (400, 0), (0, 300))
+    b = polygon(rooms[1], (400, 0), (200, 150), (0, 300), (400, 300))
+    assert client.put(PLAN, json={"revision": 0, "rooms": [a, b]}).status_code == 200
+    for other in ({**b, "x": -1}, {**a, "room_id": rooms[1]}, room(rooms[1])):
+        assert client.put(PLAN, json={"revision": 1, "rooms": [a, other]}).status_code == 422
+    corner = polygon(rooms[0], (0, 0), (400, 0), (400, 150), (200, 150), (200, 300), (0, 300))
+    insert = {**room(rooms[1], 200), "y": 50, "width": 200, "depth": 150, "items": []}
+    assert client.put(PLAN, json={"revision": 1, "rooms": [corner, insert]}).status_code == 200
+    for shift in ({"x": 199}, {"y": 49}):
+        assert client.put(PLAN, json={"revision": 2, "rooms": [corner, {**insert, **shift}]}).status_code == 422
+
+
+def test_furniture_must_fit_rotated_footprint_and_can_touch_edges(client, rooms):
+    outline = polygon(rooms[0], (0, 0), (400, 0), (400, 300), (220, 300),
+                      (220, 150), (180, 150), (180, 300), (0, 300))
+    sofa = {"kind": "sofa", "x": 200, "y": 230, "rotation": 0, "binding_id": None}
+    rotated = {**sofa, "rotation": 270, "x": 80, "y": 180}
+    lamp = {**LAMP, "x": 143, "y": 260}
+    for items in (
+        [sofa],  # All four corners are inside, but the notch cuts through the centre.
+        [{**rotated, "x": 138}], [rotated, {**lamp, "x": 142}], [lamp, {**lamp, "y": 221}],
+    ):
+        assert client.put(PLAN, json={"revision": 0, "rooms": [{**outline, "items": items}]}).status_code == 422
+    outline["items"] = [rotated, lamp, {**lamp, "y": 220}]
+    assert client.put(PLAN, json={"revision": 0, "rooms": [outline]}).json()["rooms"] == [outline]
+
+
+def test_legacy_furniture_overlap_remains_readable_until_repaired(client, rooms, database):
+    layout = {**room(rooms[0]), "items": [LAMP]}
+    client.put(PLAN, json={"revision": 0, "rooms": [layout]}).raise_for_status()
+    # Previous versions allowed stacked furniture. Simulate the old persisted rows.
+    with connect(database) as db:
+        db.execute("""INSERT INTO floor_items (room_id, position, kind, x, y, rotation)
+                      SELECT room_id, 1, kind, x, y, rotation FROM floor_items WHERE position = 0""")
+    legacy = {"revision": 1, "rooms": [{**layout, "items": [LAMP, LAMP]}]}
+    assert client.get(PLAN).json() == legacy
+    assert client.put(PLAN, json=legacy).status_code == 422
+    assert client.get(PLAN).json() == legacy
+    legacy["rooms"][0]["items"][1] = {**LAMP, "x": 60}
+    assert client.put(PLAN, json=legacy).json() == {**legacy, "revision": 2}

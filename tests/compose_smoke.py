@@ -232,14 +232,23 @@ def main():
         as_member("PUT", BINDINGS, {**target, "previous_id": binding_id, "room_id": None}, 403)
 
         fixture = {"kind": "lamp", "x": 340, "y": 60, "rotation": 90, "binding_id": binding_id}
+        neighbor = {**fixture, "x": 300, "binding_id": None}
         layout = {
             "room_id": room_id, "x": 0, "y": 0, "width": 400, "depth": 300, "height": 280,
-            "openings": [{"wall": "north", "kind": "window"}, {"wall": "east", "kind": "door"}],
-            "items": [fixture],
+            "vertices": [{"x": x, "y": y} for x, y in (
+                (0, 0), (400, 0), (400, 300), (220, 300), (220, 180), (0, 180),
+            )],
+            "openings": [{"wall": 0, "kind": "window", "offset": 110},
+                         {"wall": 1, "kind": "door", "offset": 200}],
+            "items": [fixture, neighbor],
         }
         empty_plan = request("GET", PLAN)
         plan = request("PUT", PLAN, {**empty_plan, "rooms": [layout]})
-        check(plan["rooms"] == [layout] and plan["revision"] > empty_plan["revision"], "户型保存失败")
+        check(plan["rooms"] == [layout] and plan["revision"] > empty_plan["revision"], "异形户型保存失败")
+        # The two 40 cm lamp bases touch at x=320. One centimetre further would overlap.
+        collision = {**layout, "items": [fixture, {**neighbor, "x": 301}]}
+        request("PUT", PLAN, {**plan, "rooms": [collision]}, 422)
+        check(request("GET", PLAN) == plan, "家具碰撞应拒绝整次保存并保留原版本")
         as_member("GET", PLAN, status=403)
         as_member("PUT", PLAN, {**plan, "rooms": []}, 403)
         check(lamp_calls() == [], "编辑户型不应触发真实设备操作")
@@ -272,7 +281,7 @@ def main():
         check(as_member("POST", "/api/auth/login", reader) == member, "重建后原成员无法登录")
         check(as_member("GET", ROOMS) == [{**expected, "access": "control"}], "成员权限未持久化")
         check(request("GET", binding_path) == bindings, "重建后房间绑定发生变化")
-        check(request("GET", PLAN) == plan, "重建后户型、灯具位置或绑定发生变化")
+        check(request("GET", PLAN) == plan, "重建后异形轮廓、门窗偏移、灯具位置或绑定发生变化")
 
         # Wait for the startup refresh before requesting a manual sync.
         deadline = time.monotonic() + 15
@@ -312,7 +321,7 @@ def main():
         check(request("GET", f"{BINDINGS}?config_version=0") == [], "断开后仍有绑定")
         check(request("GET", devices)["devices"] == [], "断开后房间中仍有设备")
         detached = request("GET", PLAN)
-        check(detached["rooms"] == [{**layout, "items": [{**fixture, "binding_id": None}]}]
+        check(detached["rooms"] == [{**layout, "items": [{**fixture, "binding_id": None}, neighbor]}]
               and detached["revision"] > plan["revision"], "断开 HA 后应保留户型并清除灯具绑定")
         check(request("GET", HA) == initial_ha, "断开 HA 后仍保留连接或设备")
         request("POST", f"{HA}/sync", status=409)

@@ -7,6 +7,7 @@ app/**
 !app/database.py
 !app/rooms.py
 !app/floor_plan.py
+!app/geometry.py
 !app/auth.py
 !app/security.py
 !app/users.py
