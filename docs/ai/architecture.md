@@ -73,7 +73,18 @@ smart-home 使用 Monorepo、模块化单体后端和 Docker Compose。Web 使�
 
 `floor_rooms.layout` 的可选字段 `surfaces` 包含 `walls`、`floor`、`ceiling` 和单面墙覆盖数组 `overrides`。每条覆盖使用 `{wall, finish}`，沿用门窗的矩形墙名或异形边序号，不可重复或越界。单面优先，未设置则继承本房间墙面。转为异形时按北、东、南、西映射到 0–3，分段时两个子段继承，合并时保留前一段。恢复最后一项默认值后省略整个字段。
 
-材质 `material` 为 `paint`、`oak`、`tile`、`marble`、`concrete`、`brick` 或 `texture`。仅 `texture` 必须传 `texture_id`。可另存六位色号 `color`、旋转前图片宽度 `scale`（10–600 整数厘米）与 `rotation`（顺时针 0、90、180、270 度）。`surfaceMaterials.ts` 依据实际坐标生成纹理坐标，地板与天花板从房间左上角起算，墙段从起点上方起算，门窗两侧保持连续。查看单面墙时临时展开当前墙段。天花板默认隐藏，半透明展示时不拦截家具拾取，显隐不写入户型。无 WebGL 时 3D 仅保留底色。
+材质 `material` 为 `paint`、`oak`、`tile`、`marble`、`concrete`、`brick` 或 `texture`。仅 `texture` 必须传 `texture_id`。可另存六位色号 `color`。其余参数均可省略，显式空值和越界值会被拒绝。
+
+| 字段 | 含义 | 省略时 |
+| --- | --- | --- |
+| `scale`、`tile_height` | 旋转前单块图案的宽、高，分别为 10–600 整数厘米 | 使用材质默认宽度，高度按图像比例计算 |
+| `rotation` | 顺时针 0–359 整数度 | 0 |
+| `tiling` | `repeat` 重复、`mirror-x` 水平镜像、`mirror-y` 垂直镜像、`mirror` 双向镜像 | `repeat` |
+| `offset_x`、`offset_y` | 沿表面两轴的偏移，各为 −1000 至 1000 整数厘米 | 0 |
+
+`tileLayout` 供平面图、样片和 WebGL 共用。先确定单块尺寸与相邻镜像方式，再顺时针旋转，最后沿表面坐标平移。`surfacePaint.tsx` 用 SVG 图案和镜像引用重复铺设，`surfaceMaterials.ts` 逆向换算每个顶点的 UV。同图不同平铺方式共享像素，分开缓存纹理采样器，未使用时回收。
+
+地板与天花板从房间左上角起算，墙段从起点上方起算，门窗两侧保持连续。查看单面墙时临时展开当前墙段。天花板默认隐藏，半透明展示时不拦截家具拾取，显隐不写入户型。无 WebGL 时 3D 仅保留底色。
 
 `TextureLibrary.tsx` 负责本地预览和管理。上传请求头 `X-Texture-Name` 是名称经 encodeURIComponent 编码后的值，正文为 PNG、JPEG 或 WebP 原始字节。Nginx 与 API 限制单张 8 MiB。API 在解码前后核对管理员权限，限制静态图单边 4096 像素、并发解码数 2。Pillow 校正方向、移除元数据并生成最长边 2048 和 256 像素的 WebP。按名称及内容去重，至多 64 张，主图共 100 MiB。
 

@@ -292,7 +292,7 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
   }
 
   function record(next: PlanRoom[], merge = false) {
-    // Dragging through the native colour picker should undo in one step.
+    // A single drag in the colour picker or texture controls should undo in one step.
     const keep = merge && step > 0 && current !== saved?.rooms ? step : step + 1
     const states = [...history.slice(Math.max(0, keep - 49), keep), next]
     setHistory(states)

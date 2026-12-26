@@ -41,6 +41,8 @@ src/**
 !src/surfacePatterns.ts
 !src/surfaceMaterials.ts
 !src/SurfaceEditor.tsx
+!src/surfacePaint.tsx
+!src/TextureControls.tsx
 !src/TextureLibrary.tsx
 !src/textures.ts
 !src/surfaces.css

@@ -95,7 +95,13 @@ class Finish(PlanModel):
     color: Color | None = Field(default=None, exclude_if=lambda v: v is None)
     texture_id: AssetId | None = Field(default=None, exclude_if=lambda v: v is None)
     scale: int | None = Field(default=None, ge=10, le=600, exclude_if=lambda v: v is None)
-    rotation: int | None = Field(default=None, ge=0, le=270, multiple_of=90, exclude_if=lambda v: v is None)
+    tile_height: int | None = Field(default=None, ge=10, le=600, exclude_if=lambda v: v is None)
+    rotation: int | None = Field(default=None, ge=0, le=359, exclude_if=lambda v: v is None)
+    tiling: Literal["repeat", "mirror", "mirror-x", "mirror-y"] | None = Field(
+        default=None, exclude_if=lambda v: v is None,
+    )
+    offset_x: int | None = Field(default=None, ge=-1000, le=1000, exclude_if=lambda v: v is None)
+    offset_y: int | None = Field(default=None, ge=-1000, le=1000, exclude_if=lambda v: v is None)
 
 
 class WallOverride(PlanModel):

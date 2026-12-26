@@ -1,10 +1,11 @@
 import { useRef, useState } from 'react'
-import { Check, Images, Palette, RotateCcw, RotateCw, X } from 'lucide-react'
+import { Check, Images, Palette, RotateCcw, X } from 'lucide-react'
 import { edges, metres, wallName, type PlanRoom, type Wall } from './plan'
 import {
-  applyFinish, defaultFinish, finishColor, finishes, repeatSize, textureIds, wallFinish, type Finish, type Target,
+  applyFinish, defaultFinish, finishColor, finishes, textureIds, wallFinish, type Finish, type Target,
 } from './surfaces'
 import { patternImage } from './surfacePatterns'
+import { TextureControls } from './TextureControls'
 import { TextureLibrary } from './TextureLibrary'
 import { validColor } from './furniture'
 import './surfaces.css'
@@ -28,7 +29,7 @@ export default function SurfaceEditor({ room, rooms, wall, pickWall, target, sel
   const overrides = surfaces?.overrides ?? []
   const assigned = target === 'wall' ? overrides.find(o => o.wall === wall)?.finish : surfaces?.[target]
   const current = (target === 'wall' ? wallFinish(room, wall) : assigned) ?? defaultFinish(target)
-  const image = current.texture_id && images.get(current.texture_id)
+  const image = current.texture_id ? images.get(current.texture_id) : undefined
   function apply(next?: Finish, merge?: boolean) {
     edit(applyFinish(room, target, wall, next), merge)
   }
@@ -73,8 +74,8 @@ export default function SurfaceEditor({ room, rooms, wall, pickWall, target, sel
         </button>
       })}
     </div>
-    <FinishSettings key={room.room_id + target + (target === 'wall' ? wall : '') + current.material}
-      finish={current} apply={apply} />
+    <FinishSettings key={room.room_id + target + (target === 'wall' ? wall : '') + (current.texture_id ?? current.material)}
+      finish={current} image={image} apply={apply} />
     {library && <TextureLibrary selected={current.texture_id} used={textureIds(rooms)} close={() => setLibrary(false)}
       apply={id => {
         if (current.texture_id !== id) apply({ material: 'texture', texture_id: id })
@@ -83,14 +84,13 @@ export default function SurfaceEditor({ room, rooms, wall, pickWall, target, sel
   </div>
 }
 
-function FinishSettings({ finish, apply }: { finish: Finish; apply: (f: Finish, merge?: boolean) => void }) {
+function FinishSettings({ finish, apply, image }: {
+  finish: Finish; apply: (f: Finish, merge?: boolean) => void; image?: HTMLImageElement
+}) {
   const [typing, setTyping] = useState<string>()
-  const [width, setWidth] = useState<string>()
   const [error, setError] = useState('')
   const picking = useRef(false)
   const color = finishColor(finish)
-  const scale = repeatSize(finish)
-  const rotation = finish.rotation ?? 0
   function tint(next: string, merge = false) {
     setError('')
     if (next.toLowerCase() === color.toLowerCase()) return
@@ -134,25 +134,7 @@ function FinishSettings({ finish, apply }: { finish: Finish; apply: (f: Finish, 
         {finish.material === 'texture' && <button className="fp-uncolor" disabled={!finish.color}
           onClick={() => tint('#ffffff')}>原色</button>}
       </div>
-      {finish.material !== 'paint' && <div className="fp-tiling">
-        <label>平铺宽度<span>
-          <input aria-label="平铺宽度（厘米）" inputMode="numeric" value={width ?? scale}
-            onFocus={e => e.target.select()} onChange={e => setWidth(e.target.value)}
-            onKeyDown={e => {
-              if (e.key === 'Enter') e.currentTarget.blur()
-              if (e.key === 'Escape') setWidth(undefined)
-            }} onBlur={() => {
-              if (width === undefined) return
-              setWidth(undefined)
-              if (!/^\d+$/.test(width) || +width < 10 || +width > 600) return setError('平铺宽度须为 10 至 600 厘米的整数')
-              setError('')
-              if (scale !== +width) apply({ ...finish, scale: +width })
-            }} />cm
-        </span></label>
-        <button aria-label="旋转纹理" title="顺时针旋转 90°" onClick={() => apply({
-          ...finish, rotation: ((rotation + 90) % 360) as Finish['rotation'],
-        })}><RotateCw />{rotation}°</button>
-      </div>}
+      {finish.material !== 'paint' && <TextureControls finish={finish} image={image} apply={apply} error={setError} />}
     </div>
     {error && <div className="fp-error" role="alert">{error}</div>}
   </>

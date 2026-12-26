@@ -7,8 +7,8 @@ import {
 } from './plan'
 import { axes, preset } from './furniture'
 import { FurnitureSymbol } from './FurnitureSymbol'
-import { finishColor, repeatSize, wallFinish, type Finish } from './surfaces'
-import { patternImage } from './surfacePatterns'
+import { wallFinish } from './surfaces'
+import { surfacePaint } from './surfacePaint'
 import { labelPoint, twiceArea } from './geometry'
 import { sweepPoints, sweeps } from './swing'
 import { adjustItem, adjustmentText, type Grip, type Adjustment } from './alignment'
@@ -139,22 +139,6 @@ function drawingBounds(rooms: PlanRoom[]) {
     }
   }
   return { x, y, width: right - x, depth: bottom - y }
-}
-
-function surfacePaint(id: string, finish: Finish, textures: Props['textures'], angle = 0) {
-  const color = finishColor(finish)
-  const image = finish.texture_id ? textures.get(finish.texture_id) : undefined
-  const src = image?.src ?? patternImage(finish.material)
-  if (!src) return { paint: color }
-  const width = repeatSize(finish)
-  const height = image ? width * image.naturalHeight / image.naturalWidth : width
-  return { paint: 'url(#' + id + ')', definition: <defs>
-    <pattern id={id} width={width} height={height} patternUnits="userSpaceOnUse"
-      patternTransform={'rotate(' + (angle + (finish.rotation ?? 0)) + ')'}>
-      <rect width={width} height={height} fill={color} />
-      <image href={src} width={width} height={height} style={{ mixBlendMode: 'multiply' }} />
-    </pattern>
-  </defs> }
 }
 
 export default function PlanBoard({ rooms, preview, names, models, textures, selected, item, drawing, select, change,
@@ -335,7 +319,8 @@ export default function PlanBoard({ rooms, preview, names, models, textures, sel
         const name = names.get(id) ?? '已移除房间'
         const limit = Math.max(1, Math.floor((label.width / unit - 28) / 14))
         const key = patternKey + '-' + index
-        const fill = room.surfaces?.floor && surfacePaint(key, room.surfaces.floor, textures)
+        const flooring = room.surfaces?.floor
+        const fill = flooring && surfacePaint(key, flooring, textures.get(flooring.texture_id ?? ''))
         const floor = { fill: fill?.paint ?? 'var(--fp-floor)', fillOpacity: fill ? .68 : 1,
           stroke: 'var(--fp-line)', style: { strokeWidth: 10 } }
         return <g key={id} data-room={id} transform={`translate(${room.x} ${room.y})`}
@@ -347,8 +332,7 @@ export default function PlanBoard({ rooms, preview, names, models, textures, sel
             const { a, b } = edge
             const chosen = active && item < 0 && edge.wall === wall
             const finish = wallFinish(room, edge.wall)
-            const inset = finish && surfacePaint(key + '-' + edge.wall, finish, textures,
-              Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI)
+            const inset = finish && surfacePaint(key + '-' + edge.wall, finish, textures.get(finish.texture_id ?? ''), edge)
             return <g key={edge.wall} onPointerDown={e => {
               start(e, room)
               if (!drawing) setWall(edge.wall)

@@ -209,6 +209,26 @@ def test_legacy_layout_round_trip_and_texture_lifecycle_across_rooms(browser, ow
         assert client.put(PLAN, json={"revision": 4, "rooms": [first]}).status_code == 409
 
 
+def test_texture_placement_is_independent_per_surface_and_resets_without_changing_asset(client):
+    row = upload(client, image()).json()
+    texture = {"material": "texture", "texture_id": row["id"], "color": "#ccbbaa"}
+    layout = room(client)
+    surfaces = {
+        "floor": {**texture, "scale": 600, "tile_height": 10, "rotation": 359, "tiling": "mirror",
+                  "offset_x": -1000, "offset_y": 1000},
+        "walls": {"material": "brick", "tiling": "mirror-x", "offset_x": 0},
+        "overrides": [{"wall": "east", "finish": {**texture, "tiling": "mirror-y", "rotation": 45,
+                                                  "offset_x": 1000, "offset_y": -1000}}],
+        "ceiling": {"material": "oak", "tiling": "repeat", "scale": 10, "tile_height": 600, "rotation": 1},
+    }
+    for revision, floor in enumerate([surfaces["floor"], texture]):
+        rooms = [{**layout, "surfaces": {**surfaces, "floor": floor}}]
+        saved = client.put(PLAN, json={"revision": revision, "rooms": rooms})
+        assert saved.json() == {"revision": revision + 1, "rooms": rooms}
+        assert client.get(PLAN).json() == saved.json()
+        assert client.get(TEXTURES).json() == [{**row, "uses": 2}]
+
+
 def test_invalid_surfaces_and_nonexistent_texture_do_not_change_saved_plan(client):
     row = upload(client, image()).json()
     finish = {"material": "texture", "texture_id": row["id"]}
@@ -225,9 +245,13 @@ def test_invalid_surfaces_and_nonexistent_texture_do_not_change_saved_plan(clien
         assert save(bad) == 422
     for bad in ({"color": "#abc"}, {"color": "#00000000"}, {"color": None}, {"texture_id": None},
                 {"texture_id": "not-a-uuid"}, {"url": "external"}, {"scale": 9}, {"scale": 601}, {"scale": 10.5},
-                {"rotation": 360}, {"rotation": -90}, {"rotation": 45}, {"rotation": False}, {"rotation": 0.0},
-                {"rotation": None}, {"scale": None}):
+                {"tile_height": 9}, {"tile_height": 601}, {"tile_height": "24"}, {"tile_height": None},
+                {"rotation": 360}, {"rotation": -1}, {"rotation": 45.5}, {"rotation": False}, {"rotation": 0.0},
+                {"rotation": None}, {"scale": None}, {"tiling": "stretch"}, {"tiling": 1}, {"tiling": None}):
         assert save({"floor": {**finish, **bad}}) == 422
+    for key in ("offset_x", "offset_y"):
+        for value in (-1001, 1001, 0.5, False, "10", None):
+            assert save({"overrides": [{"wall": "west", "finish": {**finish, key: value}}]}) == 422
     for walls in (["west", "west"], [0], ["east", "other"], ["north"] * 33):
         assert save({"overrides": [{"wall": w, "finish": finish} for w in walls]}) == 422
     vertices = [{"x": 0, "y": 0}, {"x": 400, "y": 0}, {"x": 400, "y": 300}]

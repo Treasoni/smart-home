@@ -320,8 +320,10 @@ def main():
         }
         texture, image, thumbnail = upload_texture(request, as_member)
         texture_path = f"{TEXTURES}/{texture['id']}"
-        finish = {"material": "texture", "texture_id": texture["id"], "scale": 120, "rotation": 90}
-        wall = {"wall": 3, "finish": {**finish, "scale": 60, "rotation": 270}}
+        texture_ref = {"material": "texture", "texture_id": texture["id"]}
+        finish = {**texture_ref, "scale": 120, "tile_height": 70, "rotation": 45,
+                  "tiling": "mirror-x", "offset_x": -23, "offset_y": 8}
+        wall = {"wall": 3, "finish": {**texture_ref, "scale": 60, "rotation": 270}}
         surfaces = {
             "walls": {"material": "paint", "color": "#f3E7D2"},
             "floor": finish, "ceiling": {"material": "concrete"}, "overrides": [wall],
@@ -400,7 +402,10 @@ def main():
             (replace_item(bench, model_id=model["id"]), "内置家具带有自定义模型引用"),
             ({"surfaces": {**surfaces, "overrides": [wall, wall]}}, "同一面墙重复覆盖"),
             ({"surfaces": {**surfaces, "floor": {**finish, "scale": 9}}}, "贴图重复宽度过小"),
-            ({"surfaces": {**surfaces, "floor": {**finish, "rotation": 45}}}, "贴图旋转角度无效"),
+            ({"surfaces": {**surfaces, "floor": {**finish, "tile_height": 601}}}, "贴图重复高度过大"),
+            ({"surfaces": {**surfaces, "floor": {**finish, "rotation": 360}}}, "贴图旋转角度无效"),
+            ({"surfaces": {**surfaces, "floor": {**finish, "tiling": "other"}}}, "贴图平铺方式无效"),
+            ({"surfaces": {**surfaces, "floor": {**finish, "offset_y": -1001}}}, "贴图偏移超出范围"),
             (replace_opening(door, hinge="start"), "换铰链后门扇撞灯"),
             (replace_opening(window, offset=101), "同墙门窗间距不足"),
             (replace_opening(window, sill=106), "窗顶超出墙高"),
@@ -465,7 +470,7 @@ def main():
         check(request("GET", texture_path + "/file") == image, "重建后贴图内容发生变化")
         check(request("GET", texture_path + "/thumbnail") == thumbnail, "重建后缩略图发生变化")
         as_member("GET", texture_path + "/file", status=403)
-        check(request("GET", PLAN) == plan, "重建后轮廓、门窗、家具型号、外观、尺寸、角度、位置或绑定发生变化")
+        check(request("GET", PLAN) == plan, "重建后轮廓、门窗、贴图参数、家具型号、外观、尺寸、角度、位置或绑定发生变化")
 
         # Wait for the startup refresh before requesting a manual sync.
         deadline = time.monotonic() + 15

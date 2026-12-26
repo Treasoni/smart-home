@@ -88,6 +88,8 @@
 !/apps/web/src/surfacePatterns.ts
 !/apps/web/src/surfaceMaterials.ts
 !/apps/web/src/SurfaceEditor.tsx
+!/apps/web/src/surfacePaint.tsx
+!/apps/web/src/TextureControls.tsx
 !/apps/web/src/TextureLibrary.tsx
 !/apps/web/src/textures.ts
 !/apps/web/src/surfaces.css
@@ -104,6 +106,7 @@
 !/apps/web/e2e/spatial-library.spec.ts
 !/apps/web/e2e/spatial-import.spec.ts
 !/apps/web/e2e/spatial-surfaces.spec.ts
+!/apps/web/e2e/surface-uv.spec.ts
 !/apps/web/src/theme.css
 !/apps/web/src/Design.tsx
 !/apps/web/src/inventory.css

@@ -9,19 +9,52 @@ export const finishes = {
   brick: { label: '红砖', color: '#d99472', scale: 100 },
   texture: { label: '本地贴图', color: '#ffffff', scale: 100 },
 }
+export const tilingModes = {
+  repeat: '重复平铺',
+  'mirror-x': '水平镜像',
+  'mirror-y': '垂直镜像',
+  mirror: '双向镜像',
+}
+export const tileFields = {
+  scale: { label: '平铺宽度', min: 10, max: 600, unit: '厘米' },
+  tile_height: { label: '平铺高度', min: 10, max: 600, unit: '厘米' },
+  rotation: { label: '旋转角度', min: 0, max: 359, unit: '度' },
+  offset_x: { label: '水平偏移', min: -1000, max: 1000, unit: '厘米' },
+  offset_y: { label: '垂直偏移', min: -1000, max: 1000, unit: '厘米' },
+}
+export type TileField = keyof typeof tileFields
+const numericFields = Object.keys(tileFields) as TileField[]
+
+export function tileFieldError(field: TileField, value: number) {
+  const { label, min, max, unit } = tileFields[field]
+  return Number.isInteger(value) && value >= min && value <= max
+    ? '' : `${label}须为 ${min} 至 ${max} ${unit}的整数`
+}
+
 export type Finish = {
   material: keyof typeof finishes
   color?: string
   texture_id?: string
-  scale?: number
-  rotation?: 0 | 90 | 180 | 270
-}
+  tiling?: keyof typeof tilingModes
+} & Partial<Record<TileField, number>>
 type Base = 'walls' | 'floor' | 'ceiling'
 export type Target = Base | 'wall'
 export type Surfaces = Partial<Record<Base, Finish>> & { overrides?: { wall: Wall; finish: Finish }[] }
 
 export const finishColor = (finish: Finish) => finish.color ?? finishes[finish.material].color
 export const repeatSize = (finish: Finish) => finish.scale ?? finishes[finish.material].scale
+// Width and height describe a single unrotated tile in surface-local cm.
+// Translate the rotated pattern along the surface axes, independent of its angle.
+export function tileLayout(finish: Finish, aspect: number) {
+  const width = repeatSize(finish)
+  return {
+    width, height: finish.tile_height ?? width * aspect,
+    rotation: finish.rotation ?? 0,
+    offsetX: finish.offset_x ?? 0, offsetY: finish.offset_y ?? 0,
+    mirrorX: finish.tiling === 'mirror' || finish.tiling === 'mirror-x',
+    mirrorY: finish.tiling === 'mirror' || finish.tiling === 'mirror-y',
+  }
+}
 export const wallFinish = (room: PlanRoom, wall: Wall) =>
   room.surfaces?.overrides?.find(entry => entry.wall === wall)?.finish ?? room.surfaces?.walls
 
@@ -54,10 +87,14 @@ export function surfaceError(surfaces: Surfaces, edges: Edge[]) {
   for (const f of allFinishes(surfaces)) {
     if (!f || !Object.hasOwn(finishes, f.material)) return '请选择有效的装修材质'
     if (f.color !== undefined && !/^#[0-9a-f]{6}$/i.test(f.color)) return '请填写六位十六进制颜色'
-    if (f.scale !== undefined && (!Number.isInteger(f.scale) || f.scale < 10 || f.scale > 600)) {
-      return '平铺宽度须为 10 至 600 厘米的整数'
+    for (const field of numericFields) {
+      const value = f[field]
+      const issue = value !== undefined && tileFieldError(field, value)
+      if (issue) return issue
     }
-    if (f.rotation !== undefined && ![0, 90, 180, 270].includes(f.rotation)) return '请选择有效的贴图方向'
+    if (f.tiling !== undefined && (typeof f.tiling !== 'string' || !Object.hasOwn(tilingModes, f.tiling))) {
+      return '请选择有效的平铺方式'
+    }
     if (f.material === 'texture' ? !f.texture_id : f.texture_id !== undefined) return '请从本地贴图库选择贴图'
   }
   return ''

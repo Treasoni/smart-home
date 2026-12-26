@@ -1,8 +1,9 @@
 import * as THREE from 'three'
-import { finishColor, repeatSize, type Finish } from './surfaces'
+import { finishColor, tileLayout, type Finish } from './surfaces'
 import { patternCanvas } from './surfacePatterns'
 
 type Source = HTMLCanvasElement | HTMLImageElement
+type Layout = ReturnType<typeof tileLayout>
 type Layer = 'floor' | 'wall' | 'ceiling'
 type Panel = { x: number; top: number; width: number; height: number; thickness: number }
 const properties = {
@@ -33,9 +34,11 @@ function opaqueImage(source: Source) {
 
 // Sample in cm from the top left of the room or the top of the directed
 // wall. Use actual mitered vertices, not a separate UV rectangle per panel.
-function project(geometry: THREE.BufferGeometry, finish: Finish, aspect: number, panel?: Panel) {
+function project(geometry: THREE.BufferGeometry, layout: Layout, panel?: Panel) {
   const { position, normal, uv } = geometry.attributes
-  const width = repeatSize(finish), height = width * aspect
+  const { width, height, offsetX, offsetY, rotation } = layout
+  const angle = rotation * Math.PI / 180
+  const cos = Math.cos(angle), sin = Math.sin(angle)
   for (let i = 0; i < position.count; i++) {
     let x = position.getX(i), y = -position.getY(i)
     if (panel) {
@@ -46,35 +49,51 @@ function project(geometry: THREE.BufferGeometry, finish: Finish, aspect: number,
       if (normal.getX(i)) x += z
       if (normal.getY(i)) y += z
     }
-    // Inverse of the clockwise rotation in plan coordinates, then flip Y for Three.
-    switch (finish.rotation) {
-      case 90: uv.setXY(i, y / width, 1 + x / height); break
-      case 180: uv.setXY(i, -x / width, 1 + y / height); break
-      case 270: uv.setXY(i, -y / width, 1 - x / height); break
-      default: uv.setXY(i, x / width, 1 - y / height)
-    }
+    // Undo the surface-space offset, then clockwise rotation. Flip Y for Three.
+    x -= offsetX
+    y -= offsetY
+    uv.setXY(i, (x * cos + y * sin) / width, 1 - (y * cos - x * sin) / height)
   }
 }
 
 export function createSurfaceMaterials(webgl: boolean) {
-  const maps = new Map<Source, THREE.Texture>()
+  const maps = new Map<Source, { pixels: Source; variants: Map<string, THREE.Texture> }>()
   const materials = new Map<string, THREE.MeshStandardMaterial>()
   const used = new Set<THREE.Material | THREE.Texture>()
 
-  function surface(finish: Finish, layer: Layer, images: ReadonlyMap<string, HTMLImageElement>) {
-    const kind = finish.material
-    const source = !webgl ? undefined : kind === 'texture'
-      ? images.get(finish.texture_id!) : patternCanvas(kind)
-    let map = source && maps.get(source)
-    if (source && !map) {
-      map = new THREE.Texture(opaqueImage(source))
-      map.wrapS = map.wrapT = THREE.RepeatWrapping
+  // Wrapping belongs to the GPU sampler. Share the opaque pixels across all
+  // four modes and keep size, rotation and offsets entirely in the geometry.
+  function texture(source: Source, layout: Layout) {
+    let cache = maps.get(source)
+    if (!cache) {
+      cache = { pixels: opaqueImage(source), variants: new Map() }
+      maps.set(source, cache)
+    }
+    const wrapS = layout.mirrorX ? THREE.MirroredRepeatWrapping : THREE.RepeatWrapping
+    const wrapT = layout.mirrorY ? THREE.MirroredRepeatWrapping : THREE.RepeatWrapping
+    const key = [wrapS, wrapT].join(':')
+    let map = cache.variants.get(key)
+    if (!map) {
+      map = new THREE.Texture(cache.pixels)
+      map.wrapS = wrapS
+      map.wrapT = wrapT
       map.colorSpace = THREE.SRGBColorSpace
       map.anisotropy = 4
       map.needsUpdate = true
-      maps.set(source, map)
+      cache.variants.set(key, map)
     }
-    if (map) used.add(map)
+    used.add(map)
+    return map
+  }
+
+  function surface(finish: Finish, layer: Layer, images: ReadonlyMap<string, Source>) {
+    const kind = finish.material
+    const source = !webgl ? undefined : kind === 'texture'
+      ? images.get(finish.texture_id!) : patternCanvas(kind)
+    const aspect = source && ('naturalHeight' in source
+      ? source.naturalHeight / source.naturalWidth : source.height / source.width)
+    const layout = aspect ? tileLayout(finish, aspect) : undefined
+    const map = source && layout && texture(source, layout)
     const color = finishColor(finish)
     const key = [layer, kind, color, map?.uuid].join(':')
     let material = materials.get(key)
@@ -91,12 +110,10 @@ export function createSurfaceMaterials(webgl: boolean) {
       materials.set(key, material)
     }
     used.add(material)
-    const aspect = source && ('naturalHeight' in source
-      ? source.naturalHeight / source.naturalWidth : source.height / source.width)
     return {
       material,
-      project: aspect ? (geometry: THREE.BufferGeometry, panel?: Panel) =>
-        project(geometry, finish, aspect, panel) : undefined,
+      project: layout ? (geometry: THREE.BufferGeometry, panel?: Panel) =>
+        project(geometry, layout, panel) : undefined,
     }
   }
 
@@ -107,9 +124,12 @@ export function createSurfaceMaterials(webgl: boolean) {
       materials.delete(key)
       material.dispose()
     }
-    for (const [key, map] of maps) if (!used.has(map)) {
-      maps.delete(key)
-      map.dispose()
+    for (const [source, { variants }] of maps) {
+      for (const [key, map] of variants) if (!used.has(map)) {
+        variants.delete(key)
+        map.dispose()
+      }
+      if (!variants.size) maps.delete(source)
     }
     used.clear()
   }
