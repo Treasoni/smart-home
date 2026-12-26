@@ -1,0 +1,132 @@
+.catalog-back, .catalog-options, .catalog-toolbar, .catalog-foot, .catalog-note, .brand-catalog a,
+.integration-meta, .catalog-connect, .catalog-origin, .catalog-actions, .matched-devices, .matched-devices button,
+.inventory-brand, .inventory-brand button {
+  display: flex; align-items: center; gap: 7px;
+}
+.catalog-back {
+  font-size: 14px; color: var(--muted); font-weight: 530; min-height: 36px; margin: -6px 0 15px;
+}
+.catalog-banner {
+  background: #f1e7d8; border-radius: 24px; position: relative; overflow: hidden; isolation: isolate;
+  --paper: #f1e7d8;
+}
+[data-theme=dark] .catalog-banner { background: #372b22; --paper: #372b22 }
+.catalog-banner img {
+  position: absolute; z-index: -1; inset: 0 0 0 auto; height: 100%; width: 58%;
+  object-fit: cover; object-position: 50% 62%; mask-image: linear-gradient(90deg, transparent, black 46%);
+}
+[data-theme=dark] .catalog-banner img { opacity: .78 }
+.catalog-banner > div { padding: 30px 4%; width: 62%; background: linear-gradient(90deg, var(--paper) 70%, transparent) }
+.catalog-banner h1 { font-size: 32px }
+.catalog-banner p { font-size: 14px; line-height: 1.6; margin-top: 7px }
+.catalog-banner .search { margin-top: 20px; width: min(100%, 412px); height: 45px; border-radius: 13px }
+.catalog-toolbar, .catalog-options, .catalog-note, .catalog-connect, .catalog-actions, .inventory-brand { flex-wrap: wrap }
+.catalog-toolbar, .catalog-foot, .catalog-note, .catalog-connect, .matched-devices, .inventory-brand { justify-content: space-between }
+.catalog-toolbar { margin: 25px 0 17px; row-gap: 14px; color: var(--muted); font-size: 14px }
+.catalog-options button {
+  border-radius: 20px; padding: 0 17px; min-height: 38px; color: var(--muted); font-size: 14px;
+  background: var(--surface); border: 1px solid var(--stroke); font-weight: 530;
+}
+.catalog-options button[aria-pressed=true] { color: white; background: var(--action); border-color: var(--action) }
+.catalog-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 17px }
+.brand-card {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; text-align: left; align-items: center;
+  gap: 16px 13px; padding: 20px 21px 15px; background: var(--surface); border: 1px solid var(--stroke);
+  box-shadow: var(--shadow); border-radius: 18px;
+}
+.catalog-icon {
+  display: grid; place-items: center; width: 48px; height: 48px; border-radius: 15px; color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 13%, var(--surface));
+}
+.catalog-icon[data-category="照明"] { --ink: #a7650e }
+.catalog-icon[data-category="家电"] { --ink: #567547 }
+.catalog-icon[data-category="传感器"] { --ink: #36707e }
+.catalog-icon[data-category="开关插座"] { --ink: #a04f3b }
+.catalog-icon[data-category="影音"] { --ink: #735586 }
+[data-theme=dark] .catalog-icon { color: color-mix(in srgb, var(--ink) 40%, white); background: color-mix(in srgb, var(--ink) 30%, var(--surface)) }
+.catalog-description { display: grid; gap: 5px; overflow-wrap: anywhere }
+.catalog-description strong { font-size: 17px; letter-spacing: -.4px; font-weight: 620 }
+.catalog-description span, .brand-card > svg, .catalog-foot, .catalog-note, .catalog-connect, .catalog-origin {
+  font-size: 13px; color: var(--muted); line-height: 1.55;
+}
+.catalog-foot { grid-column: 1 / -1; border-top: 1px solid var(--stroke); padding-top: 13px; font-size: 12px }
+.catalog-count, .brand-catalog a:not(.primary), .matched-devices button, .catalog-all { color: var(--accent); font-weight: 570 }
+.catalog-note { margin-top: 24px; gap: 12px }
+.brand-catalog a { text-decoration: none; gap: 4px }
+.brand-catalog a:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px }
+.catalog-empty { display: grid; justify-items: center; gap: 11px; padding: 40px 0; text-align: center }
+.catalog-empty p { color: var(--muted); font-size: 14px; margin-bottom: 10px }
+.brand-catalog dialog { width: min(528px, calc(100% - 28px)); max-height: calc(100dvh - 30px) }
+.integration-guide { display: grid; gap: 17px; font-size: 14px; overflow-wrap: anywhere }
+.matched-devices, .inventory-brand {
+  background: var(--tint); color: var(--accent); font-size: 13px; border-radius: 12px; padding: 10px 13px;
+}
+.matched-devices button, .inventory-brand button { flex-shrink: 0; gap: 2px; min-height: 26px; font-weight: 600 }
+.inventory-brand { margin-bottom: 15px }
+.integration-meta { gap: 12px }
+.integration-meta > div { display: grid; gap: 3px }
+.integration-meta small { color: var(--muted); font-size: 12px }
+.integration-meta strong { font-size: 16px; font-weight: 630 }
+.integration-meta a { margin-left: auto; font-size: 13px; flex-shrink: 0 }
+.integration-steps { padding: 0; margin: 0; list-style: none; counter-reset: step }
+.integration-steps li { position: relative; padding-left: 34px; counter-increment: step; line-height: 1.62 }
+.integration-steps li::before {
+  content: counter(step); position: absolute; left: 0; top: 0; width: 23px; height: 23px; border-radius: 50%;
+  font-weight: 600; font-size: 12px; display: grid; place-items: center; color: var(--accent); background: var(--tint);
+}
+.integration-steps li + li { margin-top: 14px }
+.integration-steps p { color: var(--muted); font-size: 13px; margin-top: 3px }
+.integration-steps summary { color: var(--accent); font-size: 13px; cursor: pointer; margin-top: 4px }
+.integration-steps details a { margin-top: 5px; width: fit-content; font-size: 13px }
+.catalog-connect, .catalog-origin { border-top: 1px solid var(--stroke); padding-top: 15px }
+.integration-guide .stale-note { margin: 0 }
+.catalog-actions { gap: 10px }
+.catalog-actions .primary, .catalog-actions .secondary { flex: 1 }
+.catalog-all { width: 100%; font-size: 13px; padding-block: 4px }
+.catalog-result { font-size: 13px; color: var(--accent); line-height: 1.6 }
+@media (hover:hover) {
+  .brand-card:hover { transform: translateY(-2px); box-shadow: 0 9px 22px #4528100b; border-color: var(--orange-7) }
+  .brand-card:hover > svg, .catalog-back:hover, .catalog-options button[aria-pressed=false]:hover { color: var(--accent) }
+  .brand-catalog a:not(.primary):hover, .catalog-all:hover, .matched-devices button:hover { text-decoration: underline }
+}
+@media (max-width: 1040px) {
+  .catalog-grid { grid-template-columns: repeat(2, minmax(0,1fr)) }
+  .catalog-banner > div { width: 70% }
+}
+@media (max-width: 700px) {
+  .brand-catalog .catalog-back { margin-bottom: 10px }
+  .catalog-banner { border-radius: 18px }
+  .catalog-banner h1 { font-size: 26px }
+  .catalog-banner img { width: 55%; object-position: 51% center }
+  .catalog-banner > div { padding: 21px 18px; width: 100%; background: linear-gradient(90deg, var(--paper) 45%, transparent 75%) }
+  .catalog-banner p { font-size: 13px; width: 58%; text-wrap: balance }
+  .catalog-banner p span { display: none }
+  .catalog-banner .search { margin-top: 14px; height: 42px }
+  .catalog-toolbar { margin: 17px 0 13px; font-size: 13px }
+  .catalog-options { gap: 6px }
+  .catalog-options button { font-size: 13px; padding-inline: 12px; min-height: 35px }
+  .brand-card { padding: 15px 15px 12px; gap: 12px 10px }
+  .catalog-foot { padding-top: 10px }
+  .catalog-grid { gap: 12px }
+  .catalog-description strong { font-size: 16px }
+  .catalog-actions :is(.primary, .secondary) { padding-inline: 10px }
+  .integration-guide { gap: 14px }
+  .catalog-connect button { width: 100% }
+}
+@media (max-width: 620px) {
+  .catalog-grid { grid-template-columns: minmax(0, 1fr) }
+  .catalog-toolbar > span { display: none }
+  .catalog-toolbar .catalog-options { gap: 4px; width: 100% }
+  .catalog-toolbar .catalog-options button { padding-inline: 4px; flex: auto }
+  .catalog-options button { padding-inline: 10px }
+  .device-heading .ha-tools { flex-wrap: wrap }
+}
+@media (max-width: 380px) {
+  .catalog-actions :is(.primary, .secondary) { font-size: 13px; padding-inline: 7px }
+  .catalog-actions { gap: 6px }
+  .matched-devices { flex-wrap: wrap }
+  .catalog-banner p { width: 60% }
+}
+@media (prefers-reduced-motion: reduce) {
+  .brand-card:hover { transform: none }
+}

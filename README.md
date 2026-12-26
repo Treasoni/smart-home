@@ -56,6 +56,15 @@ docker compose ps
 
 **数据与备份。** 令牌在 API 内加密后保存，浏览器无法从 API 取回已保存的令牌。密钥文件为数据库同目录下的 `<数据库文件名>.ha.key`，在 Linux 和 macOS 上只允许文件所有者读写。断开后保留此文件。设备名称、状态与实例地址等家庭数据以明文保存在 SQLite 中。请限制对整个数据目录和备份的访问，同时拿到数据库和密钥即可解密令牌。备份前停止服务，完整备份数据卷并加密保管。仅恢复数据库而丢失密钥时，需要重新配置连接。
 
+## 按品牌接入新设备
+
+1. 管理员先打开“设备中心”查看同步清单。设备已经出现时，可直接绑定房间。还没接入时点“品牌目录”，按品牌、协议或集成名称搜索，也可按设备类型筛选。未连接 HA 或没有公网时仍能查看本地说明。
+2. 核对型号、网关和协议。例如有 [Hue 网桥](https://www.home-assistant.io/integrations/hue/)时选 Philips Hue，小米传感器先确认是否支持 [Xiaomi BLE](https://www.home-assistant.io/integrations/xiaomi_ble/)。需要 [Matter 网桥](https://www.home-assistant.io/integrations/matter/#using-a-matter-bridge)时还要准备 Matter Server。HA Container 需要单独维护这项服务。
+3. 确认页面显示的是自己的 HA 地址，点击“在 HA 中配置”。在新标签页用 **HA 管理员账号** 登录，按提示配对或授权。中控管理员身份与 HA 管理权限相互独立。浏览器无法解析容器内部地址、旧版 HA 未打开向导时，请从浏览器能访问的同一 HA 实例进入“设置 → 设备与服务”，检查已发现设备或点击“添加集成”搜索指南给出的名称。
+4. 返回指南点“同步设备”，再点“查看匹配设备”核对型号并绑定房间。新增数只比较打开指南时和同步后的同厂商设备 ID，无法确认第三方授权结果。部分网关上报不同的厂商名，独立实体也没有厂商信息，此时点“查看全部设备”再搜索设备或实体。取消授权或同步失败时不会自动创建绑定。
+
+[本地目录](apps/web/src/brands.ts) 首批收录 Philips Hue、小米、Aqara、Yeelight、Tuya、TP-Link、IKEA、Roborock、Shelly、SwitchBot、Sonos 和 Nanoleaf。型号支持情况请查阅每项指南中的官方文档。文档及[完整官方目录](https://www.home-assistant.io/integrations/)需要联网，部分集成依赖厂商云服务。中控不会代填厂商凭据或安装社区扩展。
+
 ## 绑定设备与开关灯
 
 1. 在“房间”添加客厅。打开“设备中心”完成同步，找到灯具，点击“绑定房间”，选择客厅并保存。也可以在“实体”页分配独立注册的实体。设备的所有实体一起分配，只有状态、缺少稳定注册编号的独立条目暂不能绑定。
@@ -82,6 +91,7 @@ Web 接入 [Radix UI](https://www.radix-ui.com/primitives/docs/overview/introduc
 - [主题](apps/web/src/theme.css) 管理暖白、木色、焦糖色、文字和边框。新增页面优先使用现有的主题变量。[共用组件](apps/web/src/Design.tsx) 提供标识、提示和房间视图切换。
 - 登录和房间横幅使用 `public/interior.webp`，房间封面按类型加载 `public/spaces/<类型>.webp`。图像均为随 Web 打包的生成配图，无需外部图片服务。图像不代表真实户型、房间状态或用户照片。
 - [设备卡片](apps/web/src/Inventory.tsx) 展示同步结果。颜色之外还用文字标明可用性或缓存状态。接入新的实体类型时保留单位、缺失值和离线状态。
+- [品牌目录](apps/web/src/BrandCatalog.tsx) 复用本地图片、图标和弹窗。更新目录时核对 HA 官方文档、集成标识、网关要求和配置入口，运行 `npm --prefix apps/web run test:e2e -- -g 品牌`。
 
 ## 本机开发
 

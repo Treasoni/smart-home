@@ -156,6 +156,8 @@ export function RoomDialog({ selection, close, onSuccess, onError, canEdit, mana
 export function Help({ close, canEdit, devices }: { close: () => void; canEdit: boolean; devices: boolean }) {
   if (canEdit && devices) return <Modal title="设备中心帮助" close={close}>
     <div className="guide">
+      <h3>怎样按品牌添加设备？</h3>
+      <p>先在清单里找已有设备。还没接入时，打开“品牌目录”选择型号对应的方式，在 Home Assistant 中完成配置，再回来同步和绑定房间。</p>
       <h3>在哪里生成令牌？</h3>
       <p>打开 Home Assistant 的个人资料，在“安全”中创建长期访问令牌。建议使用独立账号。请勿把令牌发给他人。</p>
       <h3>为什么连接失败？</h3>

@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
-import { Check, CircleAlert, Eye, EyeOff, HouseWifi, Link2, LoaderCircle, RefreshCw, Settings2,
+import { Check, CircleAlert, Eye, EyeOff, HouseWifi, LayoutGrid, Link2, LoaderCircle, RefreshCw, Settings2,
   ShieldCheck, Unlink, WifiOff } from 'lucide-react'
 import { Modal } from './Dialogs'
 import { Alert } from './Auth'
 import { ApiError } from './http'
 import { ha, type HAState } from './ha'
 import { Inventory } from './Inventory'
+import { BrandCatalog } from './BrandCatalog'
+import type { Brand } from './brands'
 import { BindingEditor, type BindingTarget } from './BindingEditor'
 import { devicesApi, type Binding } from './devices'
 
@@ -107,6 +109,8 @@ export function DeviceCenter({ onOpenRoom }: { onOpenRoom: (roomId: string) => v
   const [bindingError, setBindingError] = useState('')
   const [target, setTarget] = useState<BindingTarget>()
   const [state, setState] = useState<HAState>()
+  const [catalog, setCatalog] = useState(false)
+  const [selection, setSelection] = useState<{ version: number; brand: Brand }>()
   const [panel, setPanel] = useState<'settings' | 'disconnect' | null>(null)
   const [busy, setBusy] = useState<Action | null>(null)
   const [error, setError] = useState('')
@@ -120,6 +124,8 @@ export function DeviceCenter({ onOpenRoom }: { onOpenRoom: (roomId: string) => v
     setState(undefined)
     setBindings(undefined)
     setTarget(undefined)
+    setCatalog(false)
+    setSelection(undefined)
     setPanel(null)
     setReadError(describe(err))
     if (err.status === 403) window.dispatchEvent(new Event('session-expired'))
@@ -201,13 +207,23 @@ export function DeviceCenter({ onOpenRoom }: { onOpenRoom: (roomId: string) => v
     setNotice('已连接并同步设备')
   }
 
-  function sync() {
+  function sync(onSynced?: () => void) {
     void run('sync', async () => {
       const data = await ha.sync()
+      if (data.config_version !== state?.config_version) setBindings(undefined)
       setState(data)
       setReadError('')
-      if (data.status === 'connected') setNotice('同步完成')
+      if (data.status !== 'connected') return
+      if (onSynced) {
+        if (data.config_version === state?.config_version) onSynced()
+      } else setNotice('同步完成')
     })
+  }
+
+  function showInventory(brand?: Brand) {
+    setCatalog(false)
+    setSelection(brand && state ? { version: state.config_version, brand } : undefined)
+    window.scrollTo(0, 0)
   }
 
   function disconnect() {
@@ -245,13 +261,25 @@ export function DeviceCenter({ onOpenRoom }: { onOpenRoom: (roomId: string) => v
   const form = <ConnectForm key={state?.config_version} hasBindings={bindings?.length !== 0} initial={state?.url ?? undefined} busy={busy}
     run={run} connect={connect} disconnect={() => open('disconnect')} error={error} />
   const stale = state?.status !== 'connected' || !!readError
+  if (catalog && state) return <BrandCatalog key={state.config_version}
+    state={state} stale={stale} busy={!!busy} error={readError || syncError}
+    onSync={sync} onBack={showInventory} clearError={() => setSyncError('')} />
   return <main className="container device-center">
     <div className="device-heading">
       <h1>设备中心</h1>
-      {configured && <div className="ha-tools">
-        <button className="secondary" disabled={!!busy} onClick={() => open('settings')}><Settings2 />连接设置</button>
-        <button className="primary" disabled={!!busy} onClick={sync}>
-          <RefreshCw className={busy === 'sync' ? 'rotating' : ''} />{busy === 'sync' ? '同步中…' : '立即同步'}
+      {state && <div className="ha-tools">
+        {configured && <>
+          <button className="secondary" disabled={!!busy} onClick={() => open('settings')}><Settings2 />连接设置</button>
+          <button className="secondary" disabled={!!busy} onClick={() => sync()}>
+            <RefreshCw className={busy === 'sync' ? 'rotating' : ''} />{busy === 'sync' ? '同步中…' : '立即同步'}
+          </button>
+        </>}
+        <button className="primary" disabled={!!busy} onClick={() => {
+          setCatalog(true)
+          setSyncError('')
+          setNotice('')
+        }}>
+          <LayoutGrid />品牌目录
         </button>
       </div>}
     </div>
@@ -285,6 +313,7 @@ export function DeviceCenter({ onOpenRoom }: { onOpenRoom: (roomId: string) => v
         <button className="secondary" disabled={!!busy} onClick={() => void load()}>重新加载</button>
       </div>}
       <Inventory key={state.config_version} devices={state.devices} entities={state.entities} stale={stale}
+        initialBrand={selection?.version === state.config_version ? selection.brand : undefined}
         bindings={bindings} syncing={busy === 'sync'} onEdit={editBinding} onOpenRoom={onOpenRoom} />
       {target && <BindingEditor target={target} stale={stale} close={() => editBinding()}
         busy={!!busy} error={error} save={saveBinding} />}

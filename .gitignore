@@ -73,6 +73,9 @@
 !/apps/web/src/AccountDialog.tsx
 !/apps/web/src/RoomPermissions.tsx
 !/apps/web/src/DeviceCenter.tsx
+!/apps/web/src/BrandCatalog.tsx
+!/apps/web/src/brands.ts
+!/apps/web/src/brand-catalog.css
 !/apps/web/src/Inventory.tsx
 !/apps/web/src/device-center.css
 !/apps/web/src/ha.ts

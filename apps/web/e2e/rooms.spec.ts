@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { test, expect, type Page } from '@playwright/test'
+import { brands, configLink, deviceBrand, searchBrands, suggestedRoute } from '../src/brands'
 
 const owner = '本地管理员'
 const secret = process.env.SMART_HOME_E2E_PASSWORD!
@@ -430,6 +431,7 @@ test('管理员连接 Home Assistant，检查设备状态、断线恢复与断�
   await member.goto('/')
   await login(member, guest.username, guest.password)
   await expect(member.getByText('设备中心')).toHaveCount(0)
+  await expect(member.getByRole('button', { name: '品牌目录' })).toHaveCount(0)
   expect((await member.request.get('/api/ha')).status()).toBe(403)
   await member.close()
 
@@ -613,4 +615,172 @@ test('房间绑定随改绑即时隔离，获授权成员能开关单灯并看�
   for (const id of [living, study, hidden]) {
     expect((await page.request.delete('/api/rooms/' + id, { headers })).status()).toBe(204)
   }
+})
+
+test('品牌检索区分协议，厂商匹配和配置链接只使用明确的映射', () => {
+  const origin = 'https://homeassistant.local:8123'
+  const domains = brands.flatMap(brand => brand.integrations.map(item => item.domain))
+  expect(new Set(domains).size).toBe(15)
+  for (const domain of domains) {
+    expect(configLink(origin, domain)).toBe(origin + '/config/integrations/dashboard/add?domain=' + domain)
+  }
+  for (const unsafe of [null, 'file:///tmp', 'javascript:void(0)', origin + '/path', origin + '?q=test',
+    origin + '#other', 'https://name@homeassistant.local', '//homeassistant.local']) {
+    expect(configLink(unsafe, 'hue')).toBeUndefined()
+  }
+  expect(configLink(origin, 'hue&extra=1')).toBeUndefined()
+  expect(configLink(origin, 'unlisted')).toBeUndefined()
+  for (const [query, domain] of [['绿米 Zigbee', 'zha'], ['小米 蓝牙', 'xiaomi_ble'],
+    ['宜家 DIRIGERA', 'matter'], ['TRADFRI', 'tradfri'], ['ＴＰ－Ｌｉｎｋ', 'tplink']]) {
+    const results = searchBrands(query)
+    expect(results).toHaveLength(1)
+    expect(suggestedRoute(results[0], query).domain).toBe(domain)
+  }
+  const device = { id: '1', name: 'Philips Hue', model: 'Hue', manufacturer: 'Signify Netherlands B.V.' }
+  expect(deviceBrand(device)?.name).toBe('Philips Hue')
+  expect(deviceBrand({ ...device, manufacturer: null })).toBeUndefined()
+  expect(deviceBrand({ ...device, manufacturer: 'Fake Philips Hue' })).toBeUndefined()
+})
+
+test('品牌目录引导官方集成，取消或离线不新增设备，恢复同步后可绑定房间', async ({ page, context, request }) => {
+  const fixture = 'http://127.0.0.1:18733'
+  const headers = { 'X-Smart-Home': '1' }
+  const mode = async (value: string) => expect((await request.get(fixture + '/mode/' + value)).ok()).toBe(true)
+  const dialog = page.getByRole('dialog')
+  const docs = dialog.getByRole('link', { name: '官方文档' })
+  const configure = dialog.getByRole('link', { name: '在 HA 中配置' })
+  const cards = page.locator('.brand-card')
+  const search = page.getByLabel('搜索品牌或集成')
+  const external: string[] = []
+  await context.route('https://**/*', route => {
+    external.push(route.request().url())
+    return route.abort()
+  })
+
+  await openHome(page)
+  await click(page, '设备中心')
+  await click(page, '品牌目录')
+  await expect(cards).toHaveCount(12)
+  await search.fill('xiaomi_ble')
+  await expect(cards).toHaveCount(1)
+  await click(page, '小米 Xiaomi')
+  await expect(docs).toHaveAttribute('href', 'https://www.home-assistant.io/integrations/xiaomi_ble/')
+  await click(page, '米家 Wi-Fi')
+  await expect(docs).toHaveAttribute('href', 'https://www.home-assistant.io/integrations/xiaomi_miio/')
+  await click(page, '蓝牙 BLE')
+  await expect(docs).toHaveAttribute('href', 'https://www.home-assistant.io/integrations/xiaomi_ble/')
+  await expect(dialog).toContainText('Mesh')
+  await page.keyboard.press('Escape')
+  await click(page, '照明')
+  await expect(cards).toHaveCount(0)
+  await search.fill('飞利浦')
+  await expect(cards).toHaveCount(1)
+  await click(page, 'Philips Hue')
+  await expect(docs).toHaveAttribute('href', 'https://www.home-assistant.io/integrations/hue/')
+  await expect(configure).toHaveCount(0)
+  await dialog.locator('summary').click()
+  await expect(dialog.getByText(/添加集成.*Philips Hue/)).toBeVisible()
+  await click(page, '去连接')
+  await expect(page.getByLabel('实例地址')).toBeVisible()
+
+  // Start without the plug so a later registry change can be distinguished from an existing device.
+  await mode('updated')
+  const connected = await page.request.put('/api/ha', {
+    headers, data: { url: fixture, token: process.env.SMART_HOME_E2E_HA_TOKEN },
+  })
+  expect(connected.status()).toBe(200)
+  const version = (await connected.json()).config_version
+  let roomId: string | undefined
+  try {
+    const room = await page.request.post('/api/rooms', { headers, data: { name: '玄关', kind: 'other' } })
+    expect(room.status()).toBe(201)
+    roomId = (await room.json()).id
+    await page.reload()
+    await click(page, '设备中心')
+    await expect(page.locator('.device-card')).toHaveCount(2)
+    await click(page, '品牌目录')
+    await expect(cards).toHaveCount(12)
+    await page.screenshot({ path: 'test-results/brand-catalog.png', fullPage: true })
+    await page.setViewportSize({ width: 375, height: 812 })
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375)
+    await page.screenshot({ path: 'test-results/brand-mobile.png' })
+    await click(page, 'Philips Hue')
+    await expect(configure).toBeVisible()
+    expect(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)
+    await page.screenshot({ path: 'test-results/brand-guide-mobile.png' })
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await page.screenshot({ path: 'test-results/brand-guide.png' })
+
+    const destination = fixture + '/config/integrations/dashboard/add?domain=hue'
+    await expect(configure).toHaveAttribute('href', destination)
+    await expect(configure).toHaveAttribute('target', '_blank')
+    await expect(configure).toHaveAttribute('rel', /\bnoopener\b/)
+    await expect(configure).toHaveAttribute('rel', /\bnoreferrer\b/)
+    await dialog.locator('summary').click()
+    await expect(dialog.getByRole('link', { name: '打开设备与服务' })).toHaveAttribute('href', fixture + '/config/integrations')
+    await dialog.locator('summary').click()
+    const [popup, navigation] = await Promise.all([
+      context.waitForEvent('page'),
+      context.waitForEvent('request', req => req.url() === destination),
+      configure.click(),
+    ])
+    await expect(popup).toHaveURL(destination)
+    await expect(popup.locator('body')).toContainText('Test integration prompt')
+    expect(await popup.evaluate(() => window.opener === null)).toBe(true)
+    expect(await navigation.headerValue('referer')).toBeNull()
+    expect(await navigation.headerValue('authorization')).toBeNull()
+    expect(await navigation.headerValue('cookie')).toBeNull()
+    await popup.close()
+    await page.bringToFront()
+    await click(page, '同步设备')
+    await expect(dialog).toContainText('未发现新增')
+    expect((await (await page.request.get('/api/ha')).json()).devices).toHaveLength(2)
+    await click(page, '关闭')
+
+    await click(page, 'Shelly')
+    await mode('offline')
+    await click(page, '同步设备')
+    await expect(dialog.getByRole('button', { name: '重新同步' })).toBeEnabled()
+    await expect(configure).toHaveCount(0)
+    await expect(docs).toHaveAttribute('href', 'https://www.home-assistant.io/integrations/shelly/')
+    await expect(dialog).not.toContainText('新增 1 台')
+    await mode('normal')
+    await click(page, '重新同步')
+    await expect(dialog).toContainText('新增 1 台')
+    await click(page, '查看匹配设备')
+    await expect(page.locator('.device-card')).toHaveCount(1)
+    await expect(page.getByRole('radio', { name: /设备\s*1/ })).toBeVisible()
+    await page.getByRole('radio', { name: /实体\s*1/ }).click()
+    await expect(page.getByText('switch.plug', { exact: false })).toBeVisible()
+    await page.getByRole('radio', { name: /设备\s*1/ }).click()
+    await click(page, '绑定房间 · 玄关插座')
+    await dialog.getByRole('radio', { name: '玄关' }).check()
+    await click(page, '保存绑定')
+    await expect(page.getByRole('button', { name: '打开房间 · 玄关' })).toBeVisible()
+    const inventory = await page.request.get('/api/rooms/' + roomId + '/devices')
+    expect((await inventory.json()).devices).toMatchObject([{ name: '玄关插座' }])
+    await click(page, '查看全部设备')
+    await expect(page.locator('.device-card')).toHaveCount(3)
+    await click(page, '切换到深色模式')
+    await click(page, '品牌目录')
+    await page.setViewportSize({ width: 320, height: 720 })
+    await search.fill('绿米 Zigbee')
+    await click(page, 'Aqara')
+    await expect(configure).toHaveAttribute('href', fixture + '/config/integrations/dashboard/add?domain=zha')
+    await click(page, 'Matter 网桥')
+    await expect(configure).toHaveAttribute('href', fixture + '/config/integrations/dashboard/add?domain=matter')
+    expect(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)
+    await page.screenshot({ path: 'test-results/brand-dark.png' })
+    expect(external).toEqual([])
+  } finally {
+    await mode('normal')
+    expect((await page.request.delete('/api/ha?config_version=' + version, { headers })).status()).toBe(204)
+    if (roomId) expect((await page.request.delete('/api/rooms/' + roomId, { headers })).status()).toBe(204)
+  }
+  // A disconnect in another tab must invalidate the open guide and its previous destination.
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect(dialog).toHaveCount(0)
+  await click(page, 'Aqara')
+  await expect(configure).toHaveCount(0)
+  await expect(dialog.getByRole('button', { name: '去连接' })).toBeVisible()
 })

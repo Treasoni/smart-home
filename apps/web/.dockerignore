@@ -35,6 +35,9 @@ src/**
 !src/AccountDialog.tsx
 !src/RoomPermissions.tsx
 !src/DeviceCenter.tsx
+!src/BrandCatalog.tsx
+!src/brands.ts
+!src/brand-catalog.css
 !src/Inventory.tsx
 !src/device-center.css
 !src/ha.ts
