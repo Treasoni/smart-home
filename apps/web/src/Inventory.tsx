@@ -8,6 +8,7 @@ import { stateNames, formatState, type Device, type Entity } from './ha'
 import { BindingActions, type BindingTarget } from './BindingEditor'
 import type { Binding } from './devices'
 import { deviceBrand, type Brand } from './brands'
+import type { InventoryIds } from './marketplace'
 import './inventory.css'
 
 const pageSize = 30
@@ -91,15 +92,18 @@ function DeviceCard({ device, entities, stale, children }: {
   </article>
 }
 
-export function Inventory({ devices, entities, stale, bindings, onEdit, onOpenRoom, syncing, initialBrand }: {
-  initialBrand?: Brand
+export type InventoryScope = { brand: Brand } | { added: InventoryIds }
+
+export function Inventory({ devices, entities, stale, bindings, onEdit, onOpenRoom, syncing, initialScope }: {
+  initialScope?: InventoryScope
   devices: Device[]; entities: Entity[]; stale: boolean; bindings?: Binding[]; syncing: boolean
   onEdit: (target: BindingTarget) => void; onOpenRoom: (roomId: string) => void
 }) {
-  const [tab, setTab] = useState<'devices' | 'entities'>(devices.length ? 'devices' : 'entities')
+  const onlyEntities = initialScope && 'added' in initialScope && !initialScope.added.devices.size
+  const [tab, setTab] = useState<'devices' | 'entities'>(devices.length && !onlyEntities ? 'devices' : 'entities')
   const [term, setTerm] = useState('')
   const [filter, setFilter] = useState('all')
-  const [brand, setBrand] = useState(initialBrand)
+  const [scope, setScope] = useState(initialScope)
   const [limit, setLimit] = useState(pageSize)
   const index = useMemo(() => {
     const byId = new Map(devices.map(d => [d.id, d]))
@@ -134,11 +138,15 @@ export function Inventory({ devices, entities, stale, bindings, onEdit, onOpenRo
     .some(v => v?.toLowerCase().includes(text))
   const entityMatch = (e: Entity) => e.name.toLowerCase().includes(text) || e.entity_id.toLowerCase().includes(text)
   const scoped = useMemo(() => {
-    if (!brand) return { devices, entities }
-    const matches = devices.filter(device => deviceBrand(device) === brand)
+    if (!scope) return { devices, entities }
+    const matches = 'brand' in scope
+      ? devices.filter(device => deviceBrand(device) === scope.brand)
+      : devices.filter(device => scope.added.devices.has(device.id))
     const ids = new Set(matches.map(device => device.id))
-    return { devices: matches, entities: entities.filter(item => item.device_id && ids.has(item.device_id)) }
-  }, [brand, devices, entities])
+    const related = entities.filter(item => item.device_id ? ids.has(item.device_id)
+      : 'added' in scope && item.registry_id && scope.added.independent.has(item.registry_id))
+    return { devices: matches, entities: related }
+  }, [scope, devices, entities])
   const visibleDevices = tab === 'devices' ? scoped.devices.filter(device => {
     const related = index.groups.get(device.id) ?? []
     if (filter === 'unbound' || filter === 'bound') {
@@ -173,11 +181,11 @@ export function Inventory({ devices, entities, stale, bindings, onEdit, onOpenRo
   }
 
   return <section className="inventory" aria-label="同步清单" inert={syncing}>
-    {brand && <div className="inventory-brand">
-      <span>{brand.name} · 按厂商匹配 {count} 项</span>
-      <button onClick={() => { setBrand(undefined); select('devices') }}>查看全部设备 <X size={15} /></button>
+    {scope && <div className="inventory-brand">
+      <span>{'brand' in scope ? scope.brand.name + ' · 按厂商匹配' : '本次同步的新增项'} {count} 项</span>
+      <button onClick={() => { setScope(undefined); select(devices.length ? 'devices' : 'entities') }}>查看全部设备 <X size={15} /></button>
     </div>}
-    {!brand && index.missing.length > 0 && <details className="missing-bindings">
+    {!scope && index.missing.length > 0 && <details className="missing-bindings">
       <summary>已不在清单中 · {index.missing.length}</summary>
       <p>以下绑定暂时不可用。可以等待设备重新出现，或解除绑定。</p>
       {index.missing.map(binding => <div key={binding.id}>
@@ -209,7 +217,7 @@ export function Inventory({ devices, entities, stale, bindings, onEdit, onOpenRo
           <option value="unbound" disabled={!bindings}>未绑定</option>
           <option value="available">有可用状态</option>
           <option value="unavailable">无可用状态</option>
-          {tab === 'entities' && !brand && <option value="orphan">未关联设备</option>}
+          {tab === 'entities' && !(scope && 'brand' in scope) && <option value="orphan">未关联设备</option>}
         </select>
       </div>
     </div>
@@ -225,7 +233,7 @@ export function Inventory({ devices, entities, stale, bindings, onEdit, onOpenRo
         </EntityRow>
       })}
       {!count && <div className="no-results"><CircleHelp size={22} />
-        <p>{text || brand || filter !== 'all' ? '没有符合条件的结果' :
+        <p>{text || scope || filter !== 'all' ? '没有符合条件的结果' :
           tab === 'devices' ? '暂无设备，可切换到实体查看独立条目。' : '暂无实体，添加设备后请重新同步。'}</p>
       </div>}
       {count > limit && <button className="load-more" onClick={() => setLimit(limit + pageSize)}>

@@ -74,6 +74,9 @@
 !/apps/web/src/RoomPermissions.tsx
 !/apps/web/src/DeviceCenter.tsx
 !/apps/web/src/BrandCatalog.tsx
+!/apps/web/src/MarketplaceGuide.tsx
+!/apps/web/src/marketplace.ts
+!/apps/web/src/marketplace.css
 !/apps/web/src/brands.ts
 !/apps/web/src/brand-catalog.css
 !/apps/web/src/Inventory.tsx
@@ -87,6 +90,7 @@
 !/apps/web/src/permissions.css
 !/apps/web/src/accounts.css
 !/apps/web/e2e/rooms.spec.ts
+!/apps/web/e2e/marketplace.spec.ts
 
 # 共享文档
 !/docs/ai/architecture.md

@@ -36,6 +36,9 @@ src/**
 !src/RoomPermissions.tsx
 !src/DeviceCenter.tsx
 !src/BrandCatalog.tsx
+!src/MarketplaceGuide.tsx
+!src/marketplace.ts
+!src/marketplace.css
 !src/brands.ts
 !src/brand-catalog.css
 !src/Inventory.tsx

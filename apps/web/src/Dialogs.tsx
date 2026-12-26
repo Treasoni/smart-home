@@ -158,6 +158,8 @@ export function Help({ close, canEdit, devices }: { close: () => void; canEdit: 
     <div className="guide">
       <h3>怎样按品牌添加设备？</h3>
       <p>先在清单里找已有设备。还没接入时，打开“品牌目录”选择型号对应的方式，在 Home Assistant 中完成配置，再回来同步和绑定房间。</p>
+      <h3>找不到对应的官方集成怎么办？</h3>
+      <p>在“社区集成”里查找示例。Marketplace 需要 HA 2026.11 或更新版本和 HA 管理员账号。请先备份并核对项目来源。安装、更新和授权由你在 HA 中完成。</p>
       <h3>在哪里生成令牌？</h3>
       <p>打开 Home Assistant 的个人资料，在“安全”中创建长期访问令牌。建议使用独立账号。请勿把令牌发给他人。</p>
       <h3>为什么连接失败？</h3>

@@ -1,13 +1,12 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Check, CircleAlert, Eye, EyeOff, HouseWifi, LayoutGrid, Link2, LoaderCircle, RefreshCw, Settings2,
-  ShieldCheck, Unlink, WifiOff } from 'lucide-react'
+  ShieldCheck, Store, Unlink, WifiOff } from 'lucide-react'
 import { Modal } from './Dialogs'
 import { Alert } from './Auth'
 import { ApiError } from './http'
 import { ha, type HAState } from './ha'
-import { Inventory } from './Inventory'
+import { Inventory, type InventoryScope } from './Inventory'
 import { BrandCatalog } from './BrandCatalog'
-import type { Brand } from './brands'
 import { BindingEditor, type BindingTarget } from './BindingEditor'
 import { devicesApi, type Binding } from './devices'
 
@@ -109,8 +108,8 @@ export function DeviceCenter({ onOpenRoom }: { onOpenRoom: (roomId: string) => v
   const [bindingError, setBindingError] = useState('')
   const [target, setTarget] = useState<BindingTarget>()
   const [state, setState] = useState<HAState>()
-  const [catalog, setCatalog] = useState(false)
-  const [selection, setSelection] = useState<{ version: number; brand: Brand }>()
+  const [catalog, setCatalog] = useState<'brands' | 'community'>()
+  const [selection, setSelection] = useState<{ version: number; scope: InventoryScope }>()
   const [panel, setPanel] = useState<'settings' | 'disconnect' | null>(null)
   const [busy, setBusy] = useState<Action | null>(null)
   const [error, setError] = useState('')
@@ -124,7 +123,7 @@ export function DeviceCenter({ onOpenRoom }: { onOpenRoom: (roomId: string) => v
     setState(undefined)
     setBindings(undefined)
     setTarget(undefined)
-    setCatalog(false)
+    setCatalog(undefined)
     setSelection(undefined)
     setPanel(null)
     setReadError(describe(err))
@@ -220,9 +219,16 @@ export function DeviceCenter({ onOpenRoom }: { onOpenRoom: (roomId: string) => v
     })
   }
 
-  function showInventory(brand?: Brand) {
-    setCatalog(false)
-    setSelection(brand && state ? { version: state.config_version, brand } : undefined)
+  function showInventory(scope?: InventoryScope) {
+    setCatalog(undefined)
+    setSelection(scope && state ? { version: state.config_version, scope } : undefined)
+    window.scrollTo(0, 0)
+  }
+
+  function browse(view: 'brands' | 'community') {
+    setCatalog(view)
+    setSyncError('')
+    setNotice('')
     window.scrollTo(0, 0)
   }
 
@@ -261,7 +267,7 @@ export function DeviceCenter({ onOpenRoom }: { onOpenRoom: (roomId: string) => v
   const form = <ConnectForm key={state?.config_version} hasBindings={bindings?.length !== 0} initial={state?.url ?? undefined} busy={busy}
     run={run} connect={connect} disconnect={() => open('disconnect')} error={error} />
   const stale = state?.status !== 'connected' || !!readError
-  if (catalog && state) return <BrandCatalog key={state.config_version}
+  if (catalog && state) return <BrandCatalog key={state.config_version} initialView={catalog}
     state={state} stale={stale} busy={!!busy} error={readError || syncError}
     onSync={sync} onBack={showInventory} clearError={() => setSyncError('')} />
   return <main className="container device-center">
@@ -274,11 +280,10 @@ export function DeviceCenter({ onOpenRoom }: { onOpenRoom: (roomId: string) => v
             <RefreshCw className={busy === 'sync' ? 'rotating' : ''} />{busy === 'sync' ? '同步中…' : '立即同步'}
           </button>
         </>}
-        <button className="primary" disabled={!!busy} onClick={() => {
-          setCatalog(true)
-          setSyncError('')
-          setNotice('')
-        }}>
+        <button className="secondary" disabled={!!busy} onClick={() => browse('community')} aria-label="Marketplace 社区集成">
+          <Store />社区集成
+        </button>
+        <button className="primary" disabled={!!busy} onClick={() => browse('brands')}>
           <LayoutGrid />品牌目录
         </button>
       </div>}
@@ -313,7 +318,7 @@ export function DeviceCenter({ onOpenRoom }: { onOpenRoom: (roomId: string) => v
         <button className="secondary" disabled={!!busy} onClick={() => void load()}>重新加载</button>
       </div>}
       <Inventory key={state.config_version} devices={state.devices} entities={state.entities} stale={stale}
-        initialBrand={selection?.version === state.config_version ? selection.brand : undefined}
+        initialScope={selection?.version === state.config_version ? selection.scope : undefined}
         bindings={bindings} syncing={busy === 'sync'} onEdit={editBinding} onOpenRoom={onOpenRoom} />
       {target && <BindingEditor target={target} stale={stale} close={() => editBinding()}
         busy={!!busy} error={error} save={saveBinding} />}

@@ -1,22 +1,24 @@
 import { useMemo, useState } from 'react'
 import {
   ArrowLeft, ArrowUpRight, BookOpen, ChevronRight, CircleHelp, ExternalLink, Fan, HouseWifi, Lightbulb,
-  Plug, RefreshCw, Search, Speaker, Thermometer, X,
+  LayoutGrid, Plug, RefreshCw, Search, Speaker, Store, Thermometer, X,
 } from 'lucide-react'
 import { Modal } from './Dialogs'
 import { brands, categories, configLink, deviceBrand, searchBrands, suggestedRoute, type Brand, type Category } from './brands'
 import type { HAState } from './ha'
+import type { InventoryScope } from './Inventory'
+import { MarketplaceGuide } from './MarketplaceGuide'
 import './brand-catalog.css'
 
 const icons = { 照明: Lightbulb, 传感器: Thermometer, 开关插座: Plug, 家电: Fan, 影音: Speaker }
 
-type CatalogProps = {
+export type CatalogProps = {
   state: HAState
   stale: boolean
   busy: boolean
   error: string
   onSync: (done: () => void) => void
-  onBack: (brand?: Brand) => void
+  onBack: (scope?: InventoryScope) => void
   clearError: () => void
 }
 
@@ -46,7 +48,7 @@ function IntegrationGuide({ brand, query, count, close, state, stale, error, bus
     <div className="integration-guide">
       {count > 0 && <div className="matched-devices">
         <span>{stale ? '缓存中' : '清单中'}有 {count} 台同厂商设备</span>
-        <button disabled={busy} onClick={() => onBack(brand)}>查看匹配设备 <ChevronRight size={15} /></button>
+        <button disabled={busy} onClick={() => onBack({ brand })}>查看匹配设备 <ChevronRight size={15} /></button>
       </div>}
       {brand.integrations.length > 1 && <div className="catalog-options" role="group" aria-label="接入方式">
         {brand.integrations.map(item => <button key={item.domain} aria-pressed={route === item} disabled={busy}
@@ -92,8 +94,9 @@ function IntegrationGuide({ brand, query, count, close, state, stale, error, bus
   </Modal>
 }
 
-export function BrandCatalog(props: CatalogProps) {
+export function BrandCatalog({ initialView, ...props }: CatalogProps & { initialView: 'brands' | 'community' }) {
   const { state, onBack, stale, clearError } = props
+  const [community, setCommunity] = useState(initialView === 'community')
   const [query, setQuery] = useState('')
   const [category, setCategory] = useState<Category>()
   const [selected, setSelected] = useState<Brand>()
@@ -107,8 +110,28 @@ export function BrandCatalog(props: CatalogProps) {
     return map
   }, [state.devices])
 
+  function switchView() {
+    clearError()
+    setCommunity(!community)
+    window.scrollTo(0, 0)
+  }
+
+  const navigation = <div className="catalog-navigation">
+    <button className="catalog-back" onClick={() => onBack()} disabled={props.busy}>
+      <ArrowLeft size={17} />返回设备中心
+    </button>
+    <button className="catalog-switch" onClick={switchView} disabled={props.busy}>
+      {community ? <><LayoutGrid size={16} />官方集成目录</> : <><Store size={16} />Marketplace 社区集成</>}
+    </button>
+  </div>
+
+  if (community) return <main className="container brand-catalog">
+    {navigation}
+    <MarketplaceGuide {...props} initialQuery={query} />
+  </main>
+
   return <main className="container brand-catalog">
-    <button className="catalog-back" onClick={() => onBack()}><ArrowLeft size={17} />返回设备中心</button>
+    {navigation}
     <section className="catalog-banner">
       <img src="/spaces/hub.webp" alt="" />
       <div>
@@ -146,7 +169,10 @@ export function BrandCatalog(props: CatalogProps) {
     </div>
     {!results.length && <div className="catalog-empty">
       <CircleHelp /><strong>没有匹配的品牌</strong><p>可以试试英文名称或连接协议，例如 Hue 或 Zigbee。</p>
-      <button className="secondary" onClick={() => { setCategory(undefined); setQuery('') }}>清除筛选</button>
+      <div className="catalog-options">
+        <button onClick={() => { setCategory(undefined); setQuery('') }}>清除筛选</button>
+        <button onClick={switchView}>去社区查找</button>
+      </div>
     </div>}
     <div className="catalog-note">
       <span>本地收录 {brands.length} 个品牌。匹配结果仅供参考，请以具体型号的支持情况为准。</span>

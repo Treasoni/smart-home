@@ -65,6 +65,15 @@ docker compose ps
 
 [本地目录](apps/web/src/brands.ts) 首批收录 Philips Hue、小米、Aqara、Yeelight、Tuya、TP-Link、IKEA、Roborock、Shelly、SwitchBot、Sonos 和 Nanoleaf。型号支持情况请查阅每项指南中的官方文档。文档及[完整官方目录](https://www.home-assistant.io/integrations/)需要联网，部分集成依赖厂商云服务。中控不会代填厂商凭据或安装社区扩展。
 
+## 通过 Marketplace 查找社区集成
+
+管理员在“设备中心 → 社区集成”打开指南。品牌目录没有匹配结果时，点击“去社区查找”会沿用本地搜索词。可以在没有公网时查看说明和四个项目示例。实际目录、仓库和官方下载可能需要联网。
+
+1. **先核对来源并备份 HA。** 优先检查内置集成。第三方代码可能读取家庭数据，使用相同集成标识的项目还可能替换内置实现。请核对仓库所有者、维护记录、设备型号和最低 HA 版本。示例仅用于检索，不代表已审核或适用于你的设备。
+2. 在示例中复制项目搜索词，核对页面显示的本机地址，点“打开 Marketplace”。需要 [HA 2026.11 或更新版本](https://www.home-assistant.io/blog/2026/11/04/release-202611/#welcome-to-the-marketplace) 和 **HA 管理员账号**。若入口不可用或容器地址无法在浏览器中访问，手动打开同一台 HA，查找“设置 → Marketplace”。升级前请先查阅[旧版 HACS 迁移说明](https://www.home-assistant.io/integrations/marketplace/#coming-from-hacs)。
+3. 在 HA 阅读风险提示，筛选“集成”并搜索项目。确认信任该项目后再自行决定是否安装。按 HA 提示重启，在“设备与服务”添加集成或按项目文档配置。不要向中控提供社区账号、授权码或设备密钥。安装、更新、卸载和故障处理见 [Marketplace 官方文档](https://www.home-assistant.io/integrations/marketplace/)。
+4. 保持指南页面打开，在 HA 完成配置后回来点“同步设备”。“查看新增项”展示打开指南后新出现的设备和独立注册实体，可能包括其他来源的变化。请核对后再绑定房间。已有设备的新实体可以从“查看全部设备 → 实体”查找。重新进入指南会重算比较起点，安装状态请以 HA 为准。
+
 ## 绑定设备与开关灯
 
 1. 在“房间”添加客厅。打开“设备中心”完成同步，找到灯具，点击“绑定房间”，选择客厅并保存。也可以在“实体”页分配独立注册的实体。设备的所有实体一起分配，只有状态、缺少稳定注册编号的独立条目暂不能绑定。
@@ -92,6 +101,7 @@ Web 接入 [Radix UI](https://www.radix-ui.com/primitives/docs/overview/introduc
 - 登录和房间横幅使用 `public/interior.webp`，房间封面按类型加载 `public/spaces/<类型>.webp`。图像均为随 Web 打包的生成配图，无需外部图片服务。图像不代表真实户型、房间状态或用户照片。
 - [设备卡片](apps/web/src/Inventory.tsx) 展示同步结果。颜色之外还用文字标明可用性或缓存状态。接入新的实体类型时保留单位、缺失值和离线状态。
 - [品牌目录](apps/web/src/BrandCatalog.tsx) 复用本地图片、图标和弹窗。更新目录时核对 HA 官方文档、集成标识、网关要求和配置入口，运行 `npm --prefix apps/web run test:e2e -- -g 品牌`。
+- [社区集成指南](apps/web/src/MarketplaceGuide.tsx) 与官方集成分开展示。维护[本地搜索示例](apps/web/src/marketplace.ts)时，复查 [Marketplace 默认集成目录源](https://github.com/hacs/default/blob/master/integration) 和上游仓库，运行 `npm --prefix apps/web run test:e2e -- -g Marketplace`。
 
 ## 本机开发
 

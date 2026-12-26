@@ -24,6 +24,17 @@ export type HAState = {
 type Credentials = { url: string; token: string }
 type TestResult = { version: string; device_count: number; entity_count: number }
 
+// Only accept the normalized origin from the admin API. Paths are chosen by the UI.
+export function instanceUrl(origin: string | null) {
+  if (!origin) return
+  try {
+    const url = new URL(origin)
+    if (['http:', 'https:'].includes(url.protocol) && url.origin === origin) return url
+  } catch {
+    return
+  }
+}
+
 export const ha = {
   read: () => request<HAState>('ha'),
   test: (data: Credentials) => request<TestResult>('ha/test', 'POST', data, 20000),

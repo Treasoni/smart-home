@@ -42,6 +42,8 @@ async def process_request(connection, request):
     if request.path == "/config/integrations/dashboard/add?domain=hue":
         # A real cross-origin navigation that stops before any configuration.
         return connection.respond(HTTPStatus.OK, "Test integration prompt")
+    if request.path == "/marketplace":
+        return connection.respond(HTTPStatus.OK, "Test Marketplace")
     if request.path == "/calls":
         response = connection.respond(HTTPStatus.OK, json.dumps(calls))
         del response.headers["Content-Type"]

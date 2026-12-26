@@ -1,0 +1,74 @@
+.marketplace { overflow-wrap: anywhere }
+.marketplace .catalog-banner img { object-position: center 55% }
+.community-shortcuts, .community-shortcuts button { display: flex; align-items: center; gap: 6px; color: var(--accent) }
+.community-shortcuts { flex-wrap: wrap; gap: 6px 22px; margin-top: 14px; font-size: 13px; font-weight: 570 }
+.community-shortcuts button:hover, .examples-return:hover { text-decoration: underline }
+.marketplace [tabindex="-1"] { outline: none; scroll-margin-block-start: 18px }
+.examples-return { margin-top: 12px; min-height: 40px }
+.community-warning, .community-instance, .project-heading, .community-project button, .community-search {
+  display: flex; align-items: center; gap: 12px;
+}
+.community-warning {
+  padding: 14px 18px; border-radius: 14px; margin: 18px 0;
+  color: #764816; background: #fff0d8; font-size: 14px; line-height: 1.65;
+}
+[data-theme=dark] .community-warning { color: #ffdb9c; background: #3f301e }
+.community-layout, .community-projects { display: grid; gap: 18px }
+.community-layout { grid-template-columns: minmax(0, 1.85fr) minmax(320px, 1fr); align-items: start }
+.community-steps, .community-access, .community-project, .community-empty {
+  border-radius: 20px; border: 1px solid var(--stroke); background: var(--surface);
+  box-shadow: var(--shadow); padding: clamp(20px, 2vw, 28px); min-width: 0;
+}
+.marketplace h2 { font-size: 20px }
+.community-steps .integration-steps { margin-block: 20px; font-size: 15px }
+.community-steps .integration-steps p { font-size: 14px }
+.community-steps details { border-top: 1px solid var(--stroke); padding-top: 15px; font-size: 14px }
+.community-steps summary { cursor: pointer; font-weight: 550; color: var(--accent) }
+.community-steps details a { width: fit-content; margin-top: 7px }
+.community-steps details p, .community-access p, .community-examples p {
+  font-size: 14px; line-height: 1.65; color: var(--muted); margin-top: 7px;
+}
+.community-access, .community-links, .community-sync { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px }
+.community-access h2 { font-size: 18px }
+.community-access p { margin: 0; font-size: 13px }
+.community-access .stale-note, .community-access .compatibility { color: var(--accent); background: var(--tint); padding: 12px; border-radius: 10px }
+.community-instance .hub-icon { width: 46px; height: 46px; border-radius: 14px }
+.community-instance p { margin-top: 3px }
+.community-access .community-origin { font-variant-numeric: tabular-nums }
+.community-links a { justify-content: center; font-size: 14px; gap: 7px }
+.community-sync { border-top: 1px solid var(--stroke); padding-top: 18px; gap: 10px }
+.community-sync .catalog-all:hover { text-decoration: underline }
+.community-examples { margin-top: 30px }
+.community-search { justify-content: space-between; margin-bottom: 17px }
+.community-search .search { flex-shrink: 0; width: 260px; height: 42px }
+.community-projects { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+.community-project { padding: 20px 22px }
+.project-heading { justify-content: space-between; flex-wrap: wrap; gap: 5px }
+.project-heading h3 { font-size: 17px; font-weight: 630 }
+.community-project button { gap: 5px; font-size: 13px; min-height: 32px; color: var(--muted) }
+.community-project button:hover { color: var(--accent) }
+.community-project a { width: fit-content; font-size: 13px; user-select: text }
+.community-project [role=status] { color: var(--accent); user-select: text }
+.community-empty { text-align: center }
+.community-empty button { margin-top: 14px }
+@media (max-width: 850px) {
+  .community-layout { grid-template-columns: minmax(0, 1fr) }
+  .community-access { grid-row: 1 }
+  .community-search { flex-wrap: wrap }
+  .community-search .search { width: 100% }
+  .community-warning { align-items: flex-start }
+}
+@media (max-width: 700px) {
+  .marketplace .catalog-banner h1 { font-size: clamp(20px, 5.4vw, 26px); max-width: 65%; text-wrap: balance }
+  .community-shortcuts { font-size: 12px; margin-top: 9px; width: 62% }
+  .community-shortcuts > * { min-height: 26px }
+  .marketplace .catalog-banner p { display: none }
+  .marketplace .catalog-banner > div { background: linear-gradient(90deg, var(--paper) 50%, transparent 84%) }
+  .community-projects { grid-template-columns: minmax(0, 1fr); gap: 12px }
+  .community-warning { padding: 13px; font-size: 13px; gap: 9px; margin: 14px 0 }
+  .community-steps, .community-access, .community-project { padding: 17px; border-radius: 16px }
+  .community-steps .integration-steps p, .community-examples p { font-size: 13px }
+  .community-steps .integration-steps { font-size: 14px }
+  .community-steps .integration-steps li { padding-left: 30px }
+  .community-examples { margin-top: 24px }
+}

@@ -432,6 +432,7 @@ test('管理员连接 Home Assistant，检查设备状态、断线恢复与断�
   await login(member, guest.username, guest.password)
   await expect(member.getByText('设备中心')).toHaveCount(0)
   await expect(member.getByRole('button', { name: '品牌目录' })).toHaveCount(0)
+  await expect(member.getByRole('button', { name: 'Marketplace 社区集成' })).toHaveCount(0)
   expect((await member.request.get('/api/ha')).status()).toBe(403)
   await member.close()
 
@@ -783,4 +784,109 @@ test('品牌目录引导官方集成，取消或离线不新增设备，恢复�
   await click(page, 'Aqara')
   await expect(configure).toHaveCount(0)
   await expect(dialog.getByRole('button', { name: '去连接' })).toBeVisible()
+})
+
+test('Marketplace 社区集成只引导到本地 HA，按同步清单查看新增项并在断开后撤销入口', async ({ page, context, request }) => {
+  const fixture = 'http://127.0.0.1:18733'
+  const headers = { 'X-Smart-Home': '1' }
+  const mode = async (value: string) => expect((await request.get(fixture + '/mode/' + value)).ok()).toBe(true)
+  const title = 'Marketplace 社区集成'
+  const search = page.getByLabel('搜索社区项目')
+  const projects = page.locator('article.community-project')
+  const marketplace = page.getByRole('link', { name: '打开 Marketplace' })
+  const integrations = page.getByRole('link', { name: '打开设备与服务' })
+  const additions = page.getByRole('button', { name: '查看新增项' })
+  const external: string[] = []
+  await context.route(url => url.hostname !== '127.0.0.1', route => {
+    external.push(route.request().url())
+    return route.abort()
+  })
+
+  await openHome(page)
+  await click(page, '设备中心')
+  await click(page, '品牌目录')
+  await expect(page.getByRole('button', { name: title })).toBeVisible()
+  await page.getByLabel('搜索品牌或集成').fill('Sonoff')
+  await click(page, '去社区查找')
+  await expect(page.getByRole('heading', { name: title, level: 1 })).toBeVisible()
+  await expect(search).toHaveValue('Sonoff')
+  await expect(projects).toHaveCount(1)
+  await expect(projects).toContainText('AlexxIT/SonoffLAN')
+  await search.fill('xiaomi')
+  await expect(projects).toHaveCount(2)
+  await search.fill('')
+  await expect(projects).toHaveCount(4)
+  for (const repo of ['XiaoMi/ha_xiaomi_home', 'al-one/hass-xiaomi-miot', 'rospogrigio/localtuya']) {
+    await expect(projects.filter({ hasText: repo })).toHaveCount(1)
+  }
+  await expect(marketplace).toHaveCount(0)
+  await expect(integrations).toHaveCount(0)
+  await click(page, '去连接')
+  await expect(page.getByLabel('实例地址')).toBeVisible()
+
+  await mode('updated')
+  const connected = await page.request.put('/api/ha', {
+    headers, data: { url: fixture, token: process.env.SMART_HOME_E2E_HA_TOKEN },
+  })
+  expect(connected.status()).toBe(200)
+  const version = (await connected.json()).config_version
+  try {
+    await page.reload()
+    await click(page, '设备中心')
+    await expect(page.locator('.device-card')).toHaveCount(2)
+    await click(page, title)
+    const destination = fixture + '/marketplace'
+    await expect(marketplace).toHaveAttribute('href', destination)
+    await expect(marketplace).toHaveAttribute('target', '_blank')
+    await expect(marketplace).toHaveAttribute('rel', /\bnoopener\b/)
+    await expect(marketplace).toHaveAttribute('rel', /\bnoreferrer\b/)
+    await expect(integrations).toHaveAttribute('href', fixture + '/config/integrations')
+    await page.screenshot({ path: 'test-results/marketplace.png', fullPage: true })
+    await page.setViewportSize({ width: 375, height: 812 })
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375)
+    await page.screenshot({ path: 'test-results/marketplace-mobile.png' })
+    await page.setViewportSize({ width: 1280, height: 800 })
+
+    await search.fill('localtuya')
+    const [popup, navigation] = await Promise.all([
+      context.waitForEvent('page'),
+      context.waitForEvent('request', req => req.url() === destination),
+      marketplace.click(),
+    ])
+    await expect(popup).toHaveURL(destination)
+    await expect(popup.locator('body')).toContainText('Test Marketplace')
+    expect(await popup.evaluate(() => window.opener === null)).toBe(true)
+    for (const key of ['referer', 'authorization', 'cookie']) expect(await navigation.headerValue(key)).toBeNull()
+    await popup.close()
+    await page.bringToFront()
+    await expect(additions).toHaveCount(0)
+    await click(page, '同步设备')
+    await expect(page.getByText(/未发现新增/)).toBeVisible()
+    await expect(additions).toHaveCount(0)
+
+    await mode('offline')
+    await click(page, '同步设备')
+    await expect(page.getByRole('button', { name: '重新同步' })).toBeEnabled()
+    await expect(marketplace).toHaveCount(0)
+    await expect(additions).toHaveCount(0)
+    await mode('normal')
+    await click(page, '重新同步')
+    await expect(page.getByText(/新增 1 台设备/)).toBeVisible()
+    await page.screenshot({ path: 'test-results/marketplace-sync.png', fullPage: true })
+    await click(page, '查看新增项')
+    await expect(page.locator('.device-card')).toHaveCount(1)
+    await expect(page.locator('.device-card')).toContainText('玄关插座')
+    await click(page, '查看全部设备')
+    await expect(page.locator('.device-card')).toHaveCount(3)
+    await click(page, title)
+    await expect(marketplace).toHaveAttribute('href', destination)
+  } finally {
+    await mode('normal')
+    expect((await page.request.delete('/api/ha?config_version=' + version, { headers })).status()).toBe(204)
+  }
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect(marketplace).toHaveCount(0)
+  await expect(integrations).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '去连接' })).toBeVisible()
+  expect(external).toEqual([])
 })

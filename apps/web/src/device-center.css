@@ -73,3 +73,8 @@
   .hub-icon { width: 42px; height: 42px; border-radius: 13px }
 }
 .replace-bindings { margin-top: 16px; color: var(--accent) }
+@media (max-width: 560px) {
+  .device-heading .ha-tools:has(button:nth-child(4)) {
+    display: grid; width: 100%; grid-template-columns: 1fr 1fr;
+  }
+}

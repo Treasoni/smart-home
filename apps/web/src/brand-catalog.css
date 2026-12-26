@@ -3,9 +3,11 @@
 .inventory-brand, .inventory-brand button {
   display: flex; align-items: center; gap: 7px;
 }
-.catalog-back {
-  font-size: 14px; color: var(--muted); font-weight: 530; min-height: 36px; margin: -6px 0 15px;
-}
+.catalog-navigation, .catalog-switch { display: flex; align-items: center; gap: 7px }
+.catalog-navigation { justify-content: space-between; flex-wrap: wrap; margin: -6px 0 15px }
+.catalog-back, .catalog-switch { font-size: 14px; color: var(--muted); font-weight: 530; min-height: 36px }
+.catalog-switch { color: var(--accent) }
+.catalog-switch:hover { text-decoration: underline }
 .catalog-banner {
   background: #f1e7d8; border-radius: 24px; position: relative; overflow: hidden; isolation: isolate;
   --paper: #f1e7d8;
@@ -94,7 +96,8 @@
   .catalog-banner > div { width: 70% }
 }
 @media (max-width: 700px) {
-  .brand-catalog .catalog-back { margin-bottom: 10px }
+  .catalog-navigation { margin-bottom: 10px }
+  .catalog-back, .catalog-switch { font-size: 13px; gap: 4px }
   .catalog-banner { border-radius: 18px }
   .catalog-banner h1 { font-size: 26px }
   .catalog-banner img { width: 55%; object-position: 51% center }

@@ -1,4 +1,4 @@
-import type { Device } from './ha'
+import { instanceUrl, type Device } from './ha'
 
 export const categories = ['照明', '传感器', '开关插座', '家电', '影音'] as const
 export type Category = typeof categories[number]
@@ -182,14 +182,9 @@ export function searchBrands(query: string, category?: Category) {
 
 // Use only the normalized origin saved by the API and a built-in domain from this directory.
 export function configLink(origin: string | null, domain: string) {
-  if (!origin || !brands.some(brand => brand.integrations.some(item => item.domain === domain))) return
-  try {
-    const url = new URL(origin)
-    if (!['http:', 'https:'].includes(url.protocol) || url.origin !== origin) return
-    url.pathname = '/config/integrations/dashboard/add'
-    url.searchParams.set('domain', domain)
-    return url.href
-  } catch {
-    return
-  }
+  const url = instanceUrl(origin)
+  if (!url || !brands.some(brand => brand.integrations.some(item => item.domain === domain))) return
+  url.pathname = '/config/integrations/dashboard/add'
+  url.searchParams.set('domain', domain)
+  return url.href
 }
