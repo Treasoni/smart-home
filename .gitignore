@@ -101,6 +101,11 @@
 !/apps/web/src/levels.css
 !/apps/web/e2e/spatial-levels.spec.ts
 !/apps/web/src/PlanBoard.tsx
+!/apps/web/src/Reference.tsx
+!/apps/web/src/reference.css
+!/apps/web/src/levelSnap.ts
+!/apps/web/e2e/spatial-reference.spec.ts
+!/apps/web/e2e/level-snap.spec.ts
 !/apps/web/src/PlanPreview.tsx
 !/apps/web/src/LightingControls.tsx
 !/apps/web/src/previewLighting.ts

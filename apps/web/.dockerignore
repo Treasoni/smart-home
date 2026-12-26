@@ -52,6 +52,9 @@ src/**
 !src/LevelBar.tsx
 !src/levels.css
 !src/PlanBoard.tsx
+!src/Reference.tsx
+!src/reference.css
+!src/levelSnap.ts
 !src/PlanPreview.tsx
 !src/LightingControls.tsx
 !src/previewLighting.ts

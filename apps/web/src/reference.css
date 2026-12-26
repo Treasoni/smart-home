@@ -1,0 +1,43 @@
+.fp { --reference: #126f69 }
+.fp-adjustment { overflow-wrap: anywhere }
+[data-theme=dark] .fp { --reference: #74d6c9 }
+.fp-levels:has(+ .fp-reference) { margin-bottom: 0; border-bottom: none; border-radius: 16px 16px 0 0 }
+.fp-reference, .fp-reference label { display: flex; align-items: center; gap: 8px; min-width: 0 }
+.fp-reference {
+  flex-wrap: wrap; margin-bottom: 16px; padding: 9px 16px; border: 1px solid var(--stroke);
+  border-radius: 0 0 16px 16px; background: var(--surface); color: var(--muted); font-size: 13px;
+}
+.fp-reference label:first-child { white-space: nowrap; color: var(--text); font-weight: 550 }
+.fp-reference label svg { color: var(--reference); flex: none }
+.fp-reference select { max-width: 190px; height: 34px; font-weight: 450 }
+.fp-reference .fp-opacity { margin: 0 10px }
+.fp-opacity input { min-width: 62px; width: 98px; accent-color: var(--reference); cursor: pointer }
+.fp-opacity span { width: 34px; font-variant-numeric: tabular-nums }
+.fp-reference > button { padding: 0 12px; min-height: 34px; border-radius: 10px; border: 1px solid var(--stroke); color: var(--text) }
+.fp-reference > button[aria-pressed=true] {
+  color: var(--reference); border-color: transparent; background: color-mix(in srgb, var(--reference) 10%, transparent);
+}
+.fp-reference > button:enabled:hover { border-color: var(--reference) }
+.fp-reference-hint { font-size: 12px; margin-left: 6px }
+.fp-align { display: grid; gap: 16px; font-size: 14px; overflow-wrap: anywhere }
+.fp-align label { display: grid; min-width: 0; gap: 8px }
+.fp-align-preview { display: flex; align-items: center; gap: 12px }
+.fp-align-preview svg { height: 136px; min-width: 0; flex: 1; border-radius: 12px; background: var(--bg) }
+.fp-anchors { display: grid; grid-template-columns: repeat(3, 40px); gap: 4px }
+.fp-anchors button { height: 40px; border-radius: 9px; background: var(--bg); color: var(--soft) }
+.fp-anchors i { width: 9px; height: 9px; background: currentColor; border-radius: 50% }
+.fp-anchors button:hover { color: var(--accent) }
+.fp-anchors button[aria-pressed=true] { background: var(--action); color: white }
+.fp-align p { margin-top: 6px; font-size: 13px }
+.fp-align p:not(.error-text) { color: var(--muted) }
+@media (max-width: 760px) {
+  .fp-reference { padding: 10px; margin-bottom: 12px }
+  .fp-reference label:first-child, .fp-reference .fp-opacity { width: 100%; margin: 0 }
+  .fp-reference select, .fp-opacity input { flex: 1; max-width: none }
+  .fp-reference > button { min-height: 38px; flex: 1; padding: 0 6px }
+  .fp-reference-hint { display: none }
+}
+@media (max-width: 370px) {
+  .fp-anchors { grid-template-columns: repeat(3, 34px) }
+  .fp-anchors button { height: 34px }
+}

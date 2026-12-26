@@ -16,6 +16,7 @@ import { openingHeight, openingWidth, sillHeight } from './swing'
 import PlanBoard from './PlanBoard'
 import PlanLights from './PlanLights'
 import LevelBar from './LevelBar'
+import { ReferenceBar } from './Reference'
 import { LightingControls, presetLighting } from './LightingControls'
 import { FinishFields, ModelLibrary } from './ModelLibrary'
 import { useCustomModels, usesModel, type CustomModel } from './customModels'
@@ -176,6 +177,9 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
   const [saved, setSaved] = useState<LoadedPlan>()
   const [history, setHistory] = useState<Snapshot[]>([{ levels: [ground], changed: ground.id }])
   const [levelId, setLevelId] = useState(ground.id)
+  const [referenceId, setReferenceId] = useState('')
+  const [referenceOpacity, setReferenceOpacity] = useState(45)
+  const [crossSnap, setCrossSnap] = useState(true)
   const [step, setStep] = useState(0)
   const [preview, setPreview] = useState<PlanRoom[]>()
   const [selected, setSelected] = useState('')
@@ -204,6 +208,13 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
   const lit = useMemo(() => Object.values(lights).flat(), [lights])
   const { levels } = history[step]
   const level = levels.find(l => l.id === levelId)!
+  const index = levels.indexOf(level)
+  const adjacent = [levels[index - 1], levels[index + 1]].filter(Boolean)
+  const reference = adjacent.find(l => l.id === referenceId && l.rooms.length)
+  // Editing elevations or undoing a change can invalidate adjacency without switching floors.
+  useEffect(() => {
+    if (referenceId && !reference) setReferenceId('')
+  }, [referenceId, reference])
   const current = level.rooms
   const placed = useMemo(() => allRooms(levels), [levels])
   const textures = useTextures(current)
@@ -274,6 +285,7 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
   }
 
   function switchLevel(next: Level, roomId?: string) {
+    setReferenceId('')
     setLevelId(next.id)
     setPreview(undefined)
     setCandidate('')
@@ -554,6 +566,10 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
       {!saved.legacy && <LevelBar levels={levels} level={level}
         occupied={!!saved.levels.find(l => l.id === level.id)?.rooms.length}
         disabled={!!drawing || !!preview} select={switchLevel} edit={editLevels} />}
+      {adjacent.length > 0 && <ReferenceBar key={levelId} adjacent={adjacent} level={level}
+        reference={reference} select={setReferenceId} opacity={referenceOpacity} setOpacity={setReferenceOpacity}
+        snap={crossSnap} setSnap={setCrossSnap} active={drawing ? undefined : active} names={names}
+        apply={update} disabled={!!preview} />}
       <div className="fp-add">
         <PanelsTopLeft size={19} />
         {drawing ? <><strong>绘制「{names.get(drawing)}」</strong>
@@ -590,13 +606,14 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
           <div className="fp-bar"><h2><Grid2X2 />2D 平面图</h2>
             {!empty && !drawing && <button className="fp-snap" aria-pressed={snapping} aria-label="吸附对齐"
               title="移动和旋转时吸附对齐 · 按住 Alt 暂停" onClick={() => setSnapping(!snapping)}>
-              <Magnet size={14} />吸附
+              <Magnet size={14} />{reference ? '家具吸附' : '吸附'}
             </button>}
             <span>{sketch ? '点击加点 · 拖动平移' : drawing ? '拖动绘制' : empty ? '按实际尺寸绘制' :
               picked ? '拉角调尺寸 · 拖圆柄旋转' : active.vertices ? '拖动顶点 · 点墙选中' : '拖动圆点调整墙体'}</span>
           </div>
           <div className="fp-view">
             <PlanBoard key={levelId} rooms={current} preview={preview} names={names} models={byId} textures={textures.images}
+              reference={reference} referenceOpacity={referenceOpacity} crossSnap={crossSnap}
               selected={active?.room_id ?? ''}
               item={item} snapping={snapping} drawing={drawing} select={select} change={change}
               sketch={sketch} addPoint={addPoint} wall={wall} setWall={(side, index) => {
@@ -604,7 +621,7 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
                 if (targetSurface && index === undefined) decorate('wall')
               }} selectedOpening={custom ? -1 : gapIndex} />
             {dragError && <div className="fp-error">{dragError}</div>}
-            {empty && !drawing && <div className="fp-empty">
+            {empty && !drawing && !reference && <div className="fp-empty">
               <div className="fp-sketch"><PanelsTopLeft /></div>
               <h3>从一个房间开始</h3>
               <p>{target ? '自行绘制，或用带家具的示例开始编辑。' : '添加房间后，就可以在这里布置你的家。'}</p>

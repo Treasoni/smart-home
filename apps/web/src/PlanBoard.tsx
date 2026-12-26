@@ -1,21 +1,24 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from 'react'
 import { Maximize, Minus, Plus } from 'lucide-react'
 import {
-  area, bounds, clamp, itemSize, metres, replaceRoom, resize, roomAt, snap, walls, edges,
-  moveOpening, offsetRange, openingWidth, openingConflicts, polygonRoom, worldPoints, wallName, collisionPairs, footprint, outline,
-  type Item, type Opening, type PlanRoom, type Point, type Wall, type Edge,
+  area, bounds, clamp, itemSize, metres, replaceRoom, roomAt, snap, walls, edges, validate,
+  moveOpening, offsetRange, openingWidth, openingConflicts, wallName, collisionPairs, footprint, outline,
+  type Item, type Level, type Opening, type PlanRoom, type Point, type Wall, type Edge,
 } from './plan'
 import { axes, preset } from './furniture'
 import { FurnitureSymbol } from './FurnitureSymbol'
 import { wallFinish } from './surfaces'
 import { surfacePaint } from './surfacePaint'
-import { labelPoint, twiceArea } from './geometry'
+import { contourError, labelPoint, twiceArea } from './geometry'
 import { sweepPoints, sweeps } from './swing'
 import { adjustItem, adjustmentText, type Grip, type Adjustment } from './alignment'
+import { ReferenceDrawing } from './Reference'
+import { snapLevelPoint, snapLevelRoom, type LevelGuide } from './levelSnap'
 
 type Part = Grip | number | keyof typeof walls | { vertex: number } | { gap: Opening; edge: Edge; index: number; handle?: number }
 type Drag = { start: Point; room?: PlanRoom; part?: Part; origin: Point; dx: number; dy: number }
 type Props = {
+  reference?: Level; referenceOpacity: number; crossSnap: boolean
   textures: ReadonlyMap<string, HTMLImageElement>
   models: ReadonlyMap<string, { name: string }>
   rooms: PlanRoom[]; preview?: PlanRoom[]; names: Map<string, string>; selected: string; item: number; drawing: string
@@ -25,6 +28,7 @@ type Props = {
   change: (next?: PlanRoom[], end?: boolean) => boolean
 }
 const pairs = (points: Point[]) => points.map(p => p.x + ',' + p.y).join(' ')
+const gridPoint = (p: Point) => ({ x: snap(p.x), y: snap(p.y) })
 
 function ItemHandles({ room, index, unit, grab }: {
   room: PlanRoom; index: number; unit: number; grab: (e: PointerEvent, room: PlanRoom, part: Grip | number) => void
@@ -142,7 +146,8 @@ function drawingBounds(rooms: PlanRoom[]) {
 }
 
 export default function PlanBoard({ rooms, preview, names, models, textures, selected, item, drawing, select, change,
-  sketch, addPoint, wall, setWall, selectedOpening, snapping }: Props) {
+  sketch, addPoint, wall, setWall, selectedOpening, snapping, reference, referenceOpacity, crossSnap }: Props) {
+  const [levelGuides, setLevelGuides] = useState<LevelGuide[]>()
   const [feedback, setFeedback] = useState<{ room: PlanRoom; guides: Adjustment['guides']; text: string }>()
   const [cursor, setCursor] = useState<Point>()
   const [blockedGap, setBlockedGap] = useState<{ room: PlanRoom; gap: Opening; edge: Edge }>()
@@ -153,7 +158,7 @@ export default function PlanBoard({ rooms, preview, names, models, textures, sel
   const [size, setSize] = useState({ width: 500, height: 400 })
   const [zoom, setZoom] = useState(1)
   const [pan, setPan] = useState({ x: 0, y: 0 })
-  const extent = useMemo(() => drawingBounds(rooms), [rooms])
+  const extent = useMemo(() => drawingBounds(reference ? [...rooms, ...reference.rooms] : rooms), [rooms, reference])
   const [frame, setFrame] = useState(extent)
   const geometry = [extent.x, extent.y, extent.width, extent.depth].join(':')
   const scale = Math.min((size.width - 88) / frame.width, (size.height - 130) / frame.depth) * zoom
@@ -167,6 +172,13 @@ export default function PlanBoard({ rooms, preview, names, models, textures, sel
     setZoom(1)
     setPan({ x: 0, y: 0 })
   }
+  useLayoutEffect(() => {
+    if (!drag.current) fit()
+  }, [reference?.id])
+  useLayoutEffect(() => {
+    setLevelGuides(undefined)
+    setCursor(undefined)
+  }, [reference, crossSnap, drawing])
   useLayoutEffect(() => {
     if (drag.current) return
     const outside = extent.x < x + 20 * unit || extent.y < y + 24 * unit ||
@@ -183,18 +195,22 @@ export default function PlanBoard({ rooms, preview, names, models, textures, sel
     return () => observer.disconnect()
   }, [])
 
-  function toWorld(e: PointerEvent, precise = false) {
+  function toWorld(e: PointerEvent) {
     const rect = svg.current!.getBoundingClientRect()
-    const point = { x: x + (e.clientX - rect.left) * unit, y: y + (e.clientY - rect.top) * unit }
-    return precise ? point : { x: snap(point.x), y: snap(point.y) }
+    return { x: x + (e.clientX - rect.left) * unit, y: y + (e.clientY - rect.top) * unit }
   }
+  const targets = (e: PointerEvent) => reference && crossSnap && !e.altKey ? reference.rooms : []
+  const pointAt = (raw: Point, e: PointerEvent) => snapLevelPoint(raw, gridPoint(raw), targets(e), unit,
+    p => !sketch || !contourError([...sketch, p], false))
 
   function start(e: PointerEvent, room?: PlanRoom, part?: Part) {
     if (!e.isPrimary || e.button !== 0 || drag.current) return
     e.stopPropagation()
     const node = svg.current!
     node.setPointerCapture(e.pointerId)
-    drag.current = { start: toWorld(e, !drawing), room: drawing ? undefined : room, part, origin: pan, dx: e.clientX, dy: e.clientY }
+    const start = toWorld(e)
+    drag.current = { start, room: drawing ? undefined : room, part, origin: pan, dx: e.clientX, dy: e.clientY }
+    if (drawing && reference) setLevelGuides(pointAt(start, e).guides)
     if (room && !drawing) {
       select(room.room_id, typeof part === 'number' ? part : typeof part === 'object' && 'action' in part ? part.index : -1)
       if (typeof part === 'object') {
@@ -207,11 +223,17 @@ export default function PlanBoard({ rooms, preview, names, models, textures, sel
 
   function move(e: PointerEvent, end = false) {
     const d = drag.current
-    if (sketch && e.isPrimary && !d) setCursor(toWorld(e))
+    if (e.isPrimary && !d && (sketch || (drawing && reference))) {
+      const raw = toWorld(e)
+      const point = pointAt(raw, e)
+      if (sketch) setCursor(point.value)
+      setLevelGuides(point.guides)
+    }
     if (!d || !e.isPrimary) return
     setFeedback(undefined)
     setBlocked(undefined)
     setBlockedGap(undefined)
+    setLevelGuides(undefined)
     if (end) drag.current = null
     const { room, part, start, origin } = d
     const dx = (e.clientX - d.dx) * unit, dy = (e.clientY - d.dy) * unit
@@ -219,8 +241,9 @@ export default function PlanBoard({ rooms, preview, names, models, textures, sel
       if (Math.hypot(dx, dy) > 6 * unit) setPan({ x: origin.x - dx, y: origin.y - dy })
       else if (end) {
         const first = sketch[0]
+        const point = pointAt(start, e)
         const close = first && Math.hypot(start.x - first.x, start.y - first.y) <= Math.max(12 * unit, 8)
-        addPoint(start, !!close)
+        addPoint(point.value, !!close)
       }
       setCursor(undefined)
       return
@@ -263,25 +286,30 @@ export default function PlanBoard({ rooms, preview, names, models, textures, sel
       if (valid && !end) setFeedback({ room, guides, text: adjustmentText(adjustment, part) })
       return
     }
-    const mx = snap(dx), my = snap(dy)
-    if (!mx && !my) return change()
+    const refs = targets(e)
     if (drawing) {
-      const box = roomAt(drawing, start.x + Math.min(0, mx), start.y + Math.min(0, my), Math.abs(mx), Math.abs(my))
-      return change([...rooms, box], end)
+      const mx = snap(dx), my = snap(dy)
+      if (!mx && !my) return change()
+      // Use the original pointer for both corners so Alt can bypass an already snapped start.
+      const gridStart = gridPoint(start)
+      const gridEnd = { x: gridStart.x + mx, y: gridStart.y + my }
+      const a = snapLevelPoint(start, gridStart, refs, unit)
+      const box = (p: Point, q: Point) => roomAt(drawing, Math.min(p.x, q.x), Math.min(p.y, q.y),
+        Math.abs(p.x - q.x), Math.abs(p.y - q.y))
+      const b = snapLevelPoint({ x: start.x + dx, y: start.y + dy }, gridEnd,
+        refs, unit, point => !validate([...rooms, box(a.value, point)], rooms))
+      const next = [...rooms, box(a.value, b.value)]
+      if (a.guides.length && validate(next, rooms)) {
+        return change([...rooms, box(gridStart, gridEnd)], end)
+      }
+      if (change(next, end) && !end) setLevelGuides([...a.guides, ...b.guides])
+      return
     }
     if (!room) return
-    let next = { ...room }
-    if (typeof part === 'object' && 'vertex' in part) {
-      const points = worldPoints(room)
-      const p = points[part.vertex]
-      points[part.vertex] = { x: p.x + mx, y: p.y + my }
-      next = polygonRoom(room, points)
-    } else if (part === 'east') next = resize(room, { width: room.width + mx })
-    else if (part === 'south') next = resize(room, { depth: room.depth + my })
-    else if (part === 'west') next = resize(room, { x: room.x + mx, width: room.width - mx })
-    else if (part === 'north') next = resize(room, { y: room.y + my, depth: room.depth - my })
-    else next = { ...room, x: room.x + mx, y: room.y + my }
-    change(replaceRoom(rooms, next), end)
+    const handle = typeof part === 'string' || (typeof part === 'object' && 'vertex' in part) ? part : undefined
+    const { value, guides } = snapLevelRoom(room, handle, { x: dx, y: dy }, refs, unit, rooms)
+    if (value === room) return change()
+    if (change(replaceRoom(rooms, value), end) && !end) setLevelGuides(guides)
   }
 
   const grid = unit > 4 ? 100 : 50
@@ -300,8 +328,16 @@ export default function PlanBoard({ rooms, preview, names, models, textures, sel
   return <>
     <svg ref={svg} className={'fp-board' + (drawing ? ' drawing' : '')} viewBox={[x, y, width, height].join(' ')}
       aria-label="2D 户型画布" onPointerDown={e => start(e)} onPointerMove={e => move(e)}
-      onPointerUp={e => move(e, true)} onPointerLeave={() => setCursor(undefined)}
-      onPointerCancel={() => { drag.current = null; setFeedback(undefined); setBlocked(undefined); setBlockedGap(undefined); change() }}>
+      onPointerUp={e => move(e, true)} onPointerLeave={() => { setCursor(undefined); if (!drag.current) setLevelGuides(undefined) }}
+      onPointerCancel={() => {
+        drag.current = null
+        setLevelGuides(undefined)
+        setCursor(undefined)
+        setFeedback(undefined)
+        setBlocked(undefined)
+        setBlockedGap(undefined)
+        change()
+      }}>
       <defs>
         <pattern id="fp-grid" width={grid} height={grid} patternUnits="userSpaceOnUse">
           <path d={`M${grid} 0H0V${grid}`} fill="none" stroke="var(--stroke)" style={{ strokeWidth: 1.6 * unit }} />
@@ -309,6 +345,8 @@ export default function PlanBoard({ rooms, preview, names, models, textures, sel
         </pattern>
       </defs>
       <rect x={x} y={y} width={width} height={height} fill="url(#fp-grid)" />
+      {reference && <ReferenceDrawing level={reference} opacity={referenceOpacity}
+        unit={unit} rooms={preview ?? rooms} names={names} />}
       {layers.map(({ room, active, parts, conflicts }, index) => {
         const { depth: h, room_id: id } = room
         const picked = active && room.items[item]
@@ -321,7 +359,7 @@ export default function PlanBoard({ rooms, preview, names, models, textures, sel
         const key = patternKey + '-' + index
         const flooring = room.surfaces?.floor
         const fill = flooring && surfacePaint(key, flooring, textures.get(flooring.texture_id ?? ''))
-        const floor = { fill: fill?.paint ?? 'var(--fp-floor)', fillOpacity: fill ? .68 : 1,
+        const floor = { fill: fill?.paint ?? 'var(--fp-floor)', fillOpacity: reference ? .55 : fill ? .68 : 1,
           stroke: 'var(--fp-line)', style: { strokeWidth: 10 } }
         return <g key={id} data-room={id} transform={`translate(${room.x} ${room.y})`}
           className={'fp-space' + (active ? ' active' : '')} onPointerDown={e => start(e, room)}>
@@ -410,6 +448,10 @@ export default function PlanBoard({ rooms, preview, names, models, textures, sel
               grab={(e, handle) => start(e, room, { gap: o, edge, index, handle })} />
           })}
         </g>)}
+      {!!levelGuides?.length && <g stroke="var(--reference)" strokeWidth={2 * unit} pointerEvents="none">
+        {levelGuides.map(({ a, b }, i) => <line key={i} data-level-guide={i}
+          x1={a.x} y1={a.y} x2={b.x} y2={b.y} strokeDasharray={6 * unit + ' ' + 3 * unit} />)}
+      </g>}
       {feedback?.guides && <g transform={`translate(${feedback.room.x} ${feedback.room.y})`}
         stroke="#128177" strokeDasharray={5 * unit + ' ' + 3 * unit} strokeWidth={1.8 * unit} pointerEvents="none">
         {feedback.guides.map(({ a, b }, i) => <line key={i} data-guide={i} x1={a.x} y1={a.y} x2={b.x} y2={b.y} />)}
@@ -431,7 +473,9 @@ export default function PlanBoard({ rooms, preview, names, models, textures, sel
           fill={i ? 'var(--surface)' : 'var(--accent)'} />)}
       </g>}
     </svg>
-    {feedback ? <span className="fp-adjustment">{feedback.text}</span> :
+    {reference && levelGuides?.length ? <span className="fp-adjustment">
+      吸附到 {reference.name} · {[...new Set(levelGuides.map(g => names.get(g.roomId)))].join('、')}
+    </span> : feedback ? <span className="fp-adjustment">{feedback.text}</span> :
       <span className="fp-grid-label">每格 {grid / 100} m</span>}
     <div className="fp-zoom">
       <button aria-label="缩小平面图" onClick={() => setZoom(clamp(zoom / 1.25, .25, 8))}><Minus /></button>
