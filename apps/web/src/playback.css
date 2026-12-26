@@ -33,15 +33,23 @@
 .drive-folder { color: #c5c9ce }
 .drive-save button { min-height: 32px; padding-inline: 12px; flex-shrink: 0 }
 .drive-state { display: flex; align-items: center; gap: 5px; color: var(--gold) }
+.drive-state svg, .drive-state .rt-Spinner, .drive-play svg { flex: none }
 .drive-state:not(:empty) { margin-top: 4px }
 .drive-save[data-status=saved] > div { display: flex; flex-wrap: wrap; gap: 4px 14px; justify-content: space-between }
 .drive-save[data-status=saved] .drive-state { margin-top: 0 }
 .drive-save[data-status=saved] .drive-state { color: #88dabc }
 .drive-save[data-status=failed] .drive-state { color: #ffbe99 }
+.drive-play { display: flex; flex-wrap: wrap; gap: 7px; padding: 0 14px 14px; background: #ffffff03 }
+.drive-play .rt-Button {
+  max-width: 100%; min-height: 35px; height: auto; padding: 6px 13px;
+  white-space: normal; overflow-wrap: anywhere; text-align: left; line-height: 1.45;
+}
 @media (max-width: 440px) {
   .drive-save { flex-wrap: wrap; padding: 0 10px 12px }
   .drive-save > div { min-width: 115px }
   .drive-save button { min-height: 36px }
+  .drive-play { padding: 0 10px 12px }
+  .drive-play .rt-Button { min-height: 40px; flex-grow: 1 }
   .playback { font-size: 13px }
   .watch-heading, .playback .watch-option { padding: 10px; gap: 7px }
   .watch-go { padding: 5px 9px; font-size: 12px }

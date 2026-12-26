@@ -22,6 +22,8 @@ export default defineConfig({
         TVBOX_API_URL: '', PANSOU_URL: '', PANSOU_TOKEN: '',
         PAN115_COOKIE: '', PAN115_FOLDER_ID: '', QUARK_COOKIE: '', QUARK_FOLDER_ID: '',
         BAIDU_COOKIE: '', BAIDU_FOLDER_PATH: '',
+        CINEMA_DAV_URL: '', CINEMA_DAV_USER: '', CINEMA_DAV_PASSWORD: '', CINEMA_MOUNT_ROOT: '',
+        CINEMA_STREAM_ORIGIN: '', JELLYFIN_CREATE_LIBRARIES: 'false',
       },
     },
     {

@@ -13,10 +13,10 @@ docker compose ps
 
 打开 [本地中控](http://127.0.0.1:8080)。首页会显示服务连接状态。若端口已占用，可将 [端口配置示例](deploy/compose.env.example) 的内容写入根目录的本地 `.env` 文件，调整 `SMART_HOME_PORT` 后重新启动。
 
-- Web 是唯一的宿主机入口，绑定在 `127.0.0.1`，通过 Nginx 转发 `/api`。本阶段没有登录认证，仅供本机使用。
+- 默认只发布 Web 端口，绑定在 `127.0.0.1`，通过 Nginx 转发 `/api`。本阶段没有登录认证，仅供本机使用。可选 Jellyfin 和 OpenList 的管理页面也只绑定本机。
 - API 使用 SQLite，数据存储在 Compose 管理的 `room_data` 卷内。重建时沿用同一 Compose 项目名和数据卷。
 - 用 `docker compose logs --tail=60 web api` 排查错误。检查 [API 健康状态](http://127.0.0.1:8080/api/health) 时，正常结果为 `{"status":"ok"}`。
-- 用 `docker compose down` 停止并移除容器，保留数据卷。添加 `--volumes` 会删除房间数据。
+- 用 `docker compose down` 停止并移除容器，保留数据卷。添加 `--volumes` 会删除中控数据、转存记录、挂载目录和已启用的附加服务数据。
 
 ## 试用家庭影院
 
@@ -47,7 +47,7 @@ docker compose ps
 2. 缺片、没有可播放集数或未启用 Jellyfin 时，自动把片名发给已配置的在线源和网盘索引，两个查询同时进行。片库连接失败或配置不完整时，先提示重试，只有点击“搜索在线与网盘”才会对外查询。打开示例片目不会触发这些请求。
 3. 在线候选支持 MP4、WebM 和 HLS 直链。点击后浏览器才会连接视频服务，需支持跨域访问及当前页面的协议。网盘结果支持 115、夸克、百度和阿里云盘，可打开原分享手动保存。启用下方配置后，前三种网盘还可以一键转存。
 
-Jellyfin 通过同源接口发送原视频，支持拖动进度。浏览器需能解码原文件，暂不转码或同步播放记录。播放地址默认有效 6 小时，服务重启或地址失效时重新打开详情。TMDB、Jellyfin、在线源和 PanSou 均为外接服务，默认 Compose 仅启动本项目的 Web 和 API。数据来源见页面底部“关于与数据来源”和[第三方声明](THIRD_PARTY_NOTICES.md)。
+Jellyfin 通过同源接口发送原视频，支持拖动进度。浏览器需能解码原文件，暂不转码或同步播放记录。播放地址默认有效 6 小时，服务重启或地址失效时重新打开详情。默认 Compose 仅启动 Web 和 API，可选配 Jellyfin 和 OpenList。TMDB、在线源和 PanSou 由用户接入。数据来源见页面底部“关于与数据来源”和[第三方声明](THIRD_PARTY_NOTICES.md)。
 
 ### 启用网盘自动转存
 
@@ -65,7 +65,43 @@ Jellyfin 通过同源接口发送原视频，支持拖动进度。浏览器需�
 2. 点击一条结果的“一键转存”。服务自动读取提取码、检查清单并将**该条分享的全部顶层文件和文件夹**提交到对应网盘。不会将其他搜索结果一起保存。要挑选部分文件，可点击分享标题到原网盘操作。没有配置或不支持的分享保留手动入口。
 3. 关闭弹窗后，任务仍在服务端执行。重新打开同一分享的搜索结果可查看状态。只有网盘确认或目标目录复核通过才显示“已转存”。“已受理”和“结果未确认”时先到网盘核对，服务不会盲目重发。明确失败可按提示重试，遇到验证码、同名冲突或接口变动请改用原分享。
 
-实现使用三家网盘的网页会话接口，可能随服务调整而变化。115 和夸克每份分享最多处理 500 个顶层条目，百度最多 1000 个，仍受账号容量和服务限制。115 和夸克先检查目标目录同名内容，百度提交时指定重名失败。成功状态是历史回执，后续在网盘删改文件不会自动同步到中控。转存不会下载到本机、自动导入 Jellyfin 或发起投屏。
+实现使用三家网盘的网页会话接口，可能随服务调整而变化。115 和夸克每份分享最多处理 500 个顶层条目，百度最多 1000 个，仍受账号容量和服务限制。115 和夸克先检查目标目录同名内容，百度提交时指定重名失败。成功状态是历史回执，后续在网盘删改文件不会自动同步到中控。
+
+### 转存后自动挂载并播放
+
+启用后，选中一条分享并点击“一键转存”，详情依次显示挂载和 Jellyfin 扫描进度。入库后，电影直接点“播放 正片”，剧集可以选集。再次打开同一影片时优先使用家庭片库。视频保留在网盘，中控通过 WebDAV 按需读取，自动在共享目录生成 Jellyfin 的 `.strm` 播放入口和 [NFO 元数据](https://jellyfin.org/docs/general/server/metadata/nfo/)。这种虚拟挂载不需要 FUSE 或系统挂载权限。
+
+#### 新装 Jellyfin 和 OpenList
+
+1. 按前文配置 TMDB、PanSou 和至少一家网盘的转存账号与接收目录。将以下配置合并到本机 `.env`，避免重复设置同一个变量。只保留需要的网盘路径。初次启动前密钥和 WebDAV 登录信息可先留空。
+
+   ```dotenv
+   COMPOSE_PROFILES=jellyfin,openlist
+   JELLYFIN_URL=http://jellyfin:8096
+   JELLYFIN_CREATE_LIBRARIES=true
+   CINEMA_DAV_URL=http://openlist:5244/dav
+   PAN115_DAV_PATH=/115
+   QUARK_DAV_PATH=/夸克
+   BAIDU_DAV_PATH=/百度
+   ```
+
+2. 运行 `docker compose up -d --build --wait`。在 [Jellyfin](http://127.0.0.1:8096) 完成首次设置，创建中控专用 API 密钥并填写 `JELLYFIN_API_KEY`。启用自动建库后，首次导入对应类型时创建“网盘电影”或“网盘剧集”。配置了 `JELLYFIN_USER_ID` 时，确认该用户能访问新片库。
+3. 在 [OpenList](http://127.0.0.1:5244) 完成首次设置，按需授权 [115](https://doc.oplist.org/guide/drivers/115_open)、[夸克](https://doc.oplist.org/guide/drivers/quark) 或 [百度](https://doc.oplist.org/guide/drivers/baidu)。每家分别将**同一账号的转存接收目录**映射到上面填的路径。如挂载了整盘，路径还需包含接收子目录。每个路径必须唯一。网盘转存 Cookie 和 OpenList 的读取授权各自配置。
+4. 新建仅具有 [WebDAV 读取权限](https://doc.oplist.org/guide/advanced/webdav)的账号，限定到这些接收目录。将用户名和密码填入 `CINEMA_DAV_USER` 与 `CINEMA_DAV_PASSWORD`。使用本机代理模式，确保 WebDAV 直接响应视频和 Range 请求，禁止跳转到其他站点。接收目录缓存建议设为 0 至 1 分钟。
+5. 再次运行 `docker compose up -d --build --wait`。先用一份自己有权保存的小视频核对目录与播放。可以关闭详情，任务会继续执行，重新打开后可查询进度。
+
+#### 沿用已有服务
+
+- 已有 WebDAV 时，去掉 `COMPOSE_PROFILES` 中的 `openlist`，将 `CINEMA_DAV_URL` 指向服务的 WebDAV 根地址。跨主机连接建议用 HTTPS。每个 `*_DAV_PATH` 相对于该账号可见的根目录。
+- 已有 Jellyfin 时，去掉 `jellyfin`，按前文配置地址和密钥。两项都已有时无需设置 `COMPOSE_PROFILES`。将 `CINEMA_CATALOG_VOLUME` 改为宿主机专用空目录的绝对路径，确保 API 容器内的 UID 10001 可写。把同一目录只读挂载给 Jellyfin，例如挂到 `/media/cloud`，并将 `JELLYFIN_MOUNT_ROOT` 设成 Jellyfin 看到的绝对路径。手动建库时预先建好 `Movies` 和 `Shows` 两个子目录，分别作为电影和剧集库。自动建库默认关闭，开启时遇到同名但路径不同的片库会停止。
+- Jellyfin 必须能访问 `CINEMA_STREAM_ORIGIN`。同一 Compose 网络使用 `http://api:8000`。既有 Jellyfin 可加入中控的 Docker 网络，或通过受限的私网反向代理仅转发 `/internal/cinema/` 给 Jellyfin。外部服务也要能读取共享目录。Web 入口不会代理此路径。不要将 API、播放地址或管理服务暴露到公网。
+- 直接启动 Python 后端时还需设置 `CINEMA_MOUNT_ROOT` 为 API 可写的专用本机目录和 `CINEMA_STREAM_ORIGIN` 为 Jellyfin 可达的地址。使用单进程运行。
+
+#### 文件识别与恢复
+
+- 仅处理启用配置后的新转存。需要可靠的顶层文件名和匹配的中文或原文片名。电影应只有一个明确的正片版本，剧集建议使用 `片名/Season 01/片名 S01E02.mp4` 或 `片名/第1季/第02集.mp4`。多个版本、同一集重复、仅有预告或无法确认到达时不会猜测播放源。
+- 系统触发 Jellyfin 的全库刷新，绕过旧缓存，按类型、TMDB 编号和本次生成的路径核对，再试读正片或首集。若显示“挂载失败”或“暂未确认入库”，核对共享路径、缓存、WebDAV 权限、Jellyfin 的刷新权限和网络，点击“重试入库”。该操作不会再次提交网盘转存。未确认的写入、信息不完整的回执、旧记录以及手动转存不会自动补录。
+- 备份时一同保留数据库、共享目录和服务配置。启用挂载后 SQLite 会额外保存片目信息、相对路径和文件标识。共享目录内的播放地址可读取对应文件，须仅限授权服务访问。更换网盘账号时同步更换对应 `*_PROFILE`。清空 `*_DAV_PATH` 并重建 API 可停用该盘读取，原有播放入口会随之失效。
 
 ## 试用房间管理
 

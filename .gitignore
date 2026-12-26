@@ -29,6 +29,12 @@
 !/apps/api/app/resolver.py
 !/apps/api/app/transfer_types.py
 !/apps/api/app/transfers.py
+!/apps/api/app/webdav.py
+!/apps/api/app/catalog.py
+!/apps/api/app/ingest.py
+!/apps/api/tests/test_webdav.py
+!/apps/api/tests/test_catalog.py
+!/apps/api/tests/test_ingest.py
 !/apps/api/app/transfer_115.py
 !/apps/api/app/transfer_quark.py
 !/apps/api/app/transfer_baidu.py

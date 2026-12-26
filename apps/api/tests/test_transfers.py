@@ -25,6 +25,7 @@ LINK = "https://115.com/s/fixture115?password=q1x3"
 def setup(tmp_path, monkeypatch):
     db = tmp_path / "qa.sqlite3"
     monkeypatch.setenv("SMART_HOME_DB", str(db))
+    monkeypatch.delenv("CINEMA_DAV_URL", raising=False)
     for name, dest in [("PAN115", "14"), ("QUARK", "0"), ("BAIDU", "/影视/")]:
         monkeypatch.setenv(name + "_PROFILE", "qa")
         monkeypatch.setenv(name + "_COOKIE", "BDUSS=test-only-" + name)

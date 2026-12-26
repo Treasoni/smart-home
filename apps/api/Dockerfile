@@ -3,7 +3,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /srv
 COPY requirements.txt .
 RUN pip install --no-cache-dir --disable-pip-version-check -r requirements.txt \
-    && mkdir -p /data && chown 10001:10001 /data
+    && mkdir -p /data /catalog && chown 10001:10001 /data /catalog
 COPY app/ ./app/
 USER 10001:10001
 EXPOSE 8000

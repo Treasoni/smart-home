@@ -21,8 +21,19 @@ services:
       PAN115_PROFILE: "${PAN115_PROFILE:-home}"
       QUARK_PROFILE: "${QUARK_PROFILE:-home}"
       BAIDU_PROFILE: "${BAIDU_PROFILE:-home}"
+      CINEMA_DAV_URL: "${CINEMA_DAV_URL:-}"
+      CINEMA_DAV_USER: "${CINEMA_DAV_USER:-}"
+      CINEMA_DAV_PASSWORD: "${CINEMA_DAV_PASSWORD:-}"
+      PAN115_DAV_PATH: "${PAN115_DAV_PATH:-}"
+      QUARK_DAV_PATH: "${QUARK_DAV_PATH:-}"
+      BAIDU_DAV_PATH: "${BAIDU_DAV_PATH:-}"
+      CINEMA_MOUNT_ROOT: /catalog
+      CINEMA_STREAM_ORIGIN: "${CINEMA_STREAM_ORIGIN:-http://api:8000}"
+      JELLYFIN_MOUNT_ROOT: "${JELLYFIN_MOUNT_ROOT:-/media/cloud}"
+      JELLYFIN_CREATE_LIBRARIES: "${JELLYFIN_CREATE_LIBRARIES:-false}"
     volumes:
       - room_data:/data
+      - ${CINEMA_CATALOG_VOLUME:-cinema_catalog}:/catalog
     healthcheck:
       test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/api/health', timeout=3)"]
       interval: 5s
@@ -46,5 +57,45 @@ services:
       retries: 8
       start_period: 5s
 
+  openlist-init:
+    profiles: ["openlist"]
+    image: openlistteam/openlist:v4.2.10
+    user: "0:0"
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN]
+    entrypoint: ["chown", "1001:1001", "/opt/openlist/data"]
+    volumes:
+      - openlist_data:/opt/openlist/data
+
+  openlist:
+    profiles: ["openlist"]
+    image: openlistteam/openlist:v4.2.10
+    depends_on:
+      openlist-init:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:${OPENLIST_PORT:-5244}:5244"
+    volumes:
+      - openlist_data:/opt/openlist/data
+
+  jellyfin:
+    profiles: ["jellyfin"]
+    image: "${JELLYFIN_IMAGE:-jellyfin/jellyfin:12.4}"
+    ports:
+      - "127.0.0.1:${JELLYFIN_PORT:-8096}:8096"
+    depends_on:
+      api:
+        condition: service_healthy
+    volumes:
+      - jellyfin_config:/config
+      - jellyfin_cache:/cache
+      - ${CINEMA_CATALOG_VOLUME:-cinema_catalog}:/media/cloud:ro
+
 volumes:
   room_data:
+  cinema_catalog:
+  openlist_data:
+  jellyfin_config:
+  jellyfin_cache:

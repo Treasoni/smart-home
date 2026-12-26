@@ -37,6 +37,8 @@ def run(*replies, share=SHARE, account=ACCOUNT):
             return await transfer(client, share, account)
 
     outcome = asyncio.run(invoke())
+    if outcome.status not in ("saved", "submitted"):
+        assert outcome.roots == ()
     assert len(requests) == len(replies)
     return outcome, requests
 
@@ -48,6 +50,8 @@ def test_protected_share_enumerates_all_roots_then_writes_once():
     outcome, requests = run(AUTH, verified, PAGE, {**LIST, "has_more": 1}, page_two,
                             {"errno": 0, "info": [SAVED, second]}, share=Share(SHARE.share_id, "p4sS"))
     assert outcome == Outcome("saved")
+    assert outcome.roots == ("影片", "花絮")
+    assert "花絮" not in repr(outcome)
     assert [r.url.path for r in requests] == [
         "/api/gettemplatevariable", "/share/verify", "/s/1aBc_d-E",
         "/share/list", "/share/list", "/share/transfer",
@@ -128,3 +132,40 @@ def test_reject_bad_input_before_contact():
     assert run(account=Account("BDUSS=bad\nX-Test: header", "/"))[0] == Outcome("failed", "auth")
     assert run(share=Share("1../file"))[0] == Outcome("failed", "invalid")
     assert run(share=Share(SHARE.share_id, "bad"))[0] == Outcome("failed", "code")
+
+
+def test_async_uses_complete_share_names_if_no_receipt_paths():
+    first = {"errno": 0, "list": [{"fs_id": 1, "server_filename": "影片"}], "has_more": 1}
+    second = {"errno": 0, "list": [{"fs_id": 2, "server_filename": "花絮.mp4"}], "has_more": 0}
+    outcome, _ = run(AUTH, PAGE, first, second, {"errno": 0, "task_id": 123})
+    assert outcome.status == "submitted" and outcome.roots == ("影片", "花絮.mp4")
+
+
+def test_destination_names_override_preflight_even_for_unconfirmed_receipt():
+    listing = {"errno": 0, "list": [{"fs_id": 1, "server_filename": "原始名称"}]}
+    confirmed, _ = run(AUTH, PAGE, listing, {"errno": 0, "info": [SAVED]})
+    pending, _ = run(AUTH, PAGE, listing, {"errno": 0, "info": [{"path": SAVED["path"]}]})
+    assert confirmed.status == "saved" and confirmed.roots == ("影片",)
+    assert pending.status == "submitted" and pending.roots == ("影片",)
+
+
+@pytest.mark.parametrize("name", [None, "", "..", "子/目录", r"a\b", "%2e%2e", "a\nb", "FILE.mkv"])
+def test_never_forward_incomplete_ambiguous_or_unsafe_fallback(name):
+    listing = {"errno": 0, "list": [{"fs_id": 1, "server_filename": "file.mkv"},
+                                     {"fs_id": 2, "server_filename": name}]}
+    outcome, _ = run(AUTH, PAGE, listing, {"errno": 0})
+    assert outcome.status == "submitted" and outcome.roots == ()
+
+
+@pytest.mark.parametrize("info", [
+    [SAVED],
+    [SAVED, {"path": ACCOUNT.destination + "/../非法"}],
+    [{"path": SAVED["path"]}, {"path": "/其他目录/非法"}],
+    [SAVED, {"path": ACCOUNT.destination + "/影片", "fsid": 98}],
+    [SAVED, {"errno": -30}],
+])
+def test_invalid_receipt_never_falls_back_to_preflight(info):
+    listing = {"errno": 0, "list": [{"fs_id": 1, "server_filename": "影片"},
+                                     {"fs_id": 2, "server_filename": "花絮"}]}
+    outcome, _ = run(AUTH, PAGE, listing, {"errno": 0, "task_id": 123, "info": info})
+    assert outcome.roots == ()

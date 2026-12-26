@@ -3,11 +3,11 @@ import { Button, IconButton, Spinner } from '@radix-ui/themes'
 import { ArrowLeft, Cloud, ExternalLink, Library, MonitorPlay, Play, RefreshCw, Search, X } from 'lucide-react'
 import type Hls from 'hls.js'
 import type { Film } from './catalog'
-import { DriveTransfer, type Offer } from './DriveTransfer'
+import { DriveTransfer, isLibraryUrl, type Offer, type WatchItem } from './DriveTransfer'
 import './playback.css'
 
 type Channel = 'library' | 'online' | 'drives'
-type Choice = { label: string; url: string; provider: string; code: string; transfer?: Offer | null }
+type Choice = WatchItem & { transfer?: Offer | null }
 type Source = { status: 'found' | 'empty' | 'unconfigured' | 'error' | 'skipped'; items: Choice[] }
 type Resolution = Record<Channel, Source>
 
@@ -21,10 +21,7 @@ const channels = {
 function destination(channel: Channel, url: string) {
   try {
     if (channel === 'library') {
-      const local = new URL(url, location.origin)
-      if (url.startsWith('/api/cinema/play/') && local.pathname.startsWith('/api/cinema/play/')) {
-        return { host: '', playable: true }
-      }
+      if (isLibraryUrl(url)) return { host: '', playable: true }
     } else {
       const target = new URL(url)
       if (/^https?:$/.test(target.protocol) && !target.username && !target.password) {
@@ -104,7 +101,7 @@ function Options({ channel, source, play }: { channel: Channel; source: Source; 
             {text}{item.code && <span className="watch-code">提取码 {item.code}</span>}<ExternalLink size={16} aria-label="在新窗口打开" />
           </a>
           {channel === 'drives' && item.transfer &&
-            <DriveTransfer key={item.transfer.ticket} offer={item.transfer} provider={item.provider} />}
+            <DriveTransfer key={item.transfer.ticket} offer={item.transfer} provider={item.provider} play={play} />}
         </div>
   }).filter(Boolean)
   return <section className="watch-group" aria-label={title}>

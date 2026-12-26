@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 import httpx2
 
-from .transfer_types import Account, Outcome, Reason, Share, read_json
+from .transfer_types import Account, Outcome, Reason, Share, name_key, read_json, root_names
 
 API = "https://webapi.115.com"
 MAX_SHARE_ITEMS = 500
@@ -129,12 +129,13 @@ async def transfer(client: httpx2.AsyncClient, share: Share, account: Account) -
             entries = await _listing(client, headers, share=share)
             if not entries:
                 return Outcome("failed", "empty")
-            names = {item.name.casefold() for item in entries}
+            names = {name_key(item.name) for item in entries}
             if len(names) != len(entries):
                 return Outcome("failed", "conflict")
             before = await _listing(client, headers, cid=account.destination)
-            if any(item.name.casefold() in names for item in before):
+            if any(name_key(item.name) in names for item in before):
                 return Outcome("failed", "conflict")
+            roots = root_names(item.name for item in entries)
 
         # Never split or retry writes. A lost response can still mean a successful transfer.
         writing = True
@@ -148,20 +149,28 @@ async def transfer(client: httpx2.AsyncClient, share: Share, account: Account) -
         async with asyncio.timeout(12):
             after = await _listing(client, headers, cid=account.destination)
     except _Refused as error:
-        return Outcome("submitted") if accepted else Outcome("failed", error.reason)
+        if accepted:
+            return Outcome("submitted", roots=() if error.reason == "destination" else roots)
+        return Outcome("failed", error.reason)
     except (httpx2.HTTPError, httpx2.InvalidURL, OSError, ValueError) as error:
         if accepted:
-            return Outcome("submitted")
+            return Outcome("submitted", roots=roots)
         reason = "service" if isinstance(error, ValueError) else "network"
         return Outcome("unknown" if writing else "failed", reason)
 
     # The acknowledgment alone does not prove that all top-level entries arrived.
     existing = {item.id for item in before}
-    new = {item.name: item for item in after if item.id not in existing}
+    matches = [item for item in after if name_key(item.name) in names]
+    if not matches:
+        # Accepted but still pending. WebDAV must confirm every expected name.
+        return Outcome("submitted", roots=roots)
+    if len(matches) != len(entries):
+        return Outcome("submitted")
+    new = {item.name: item for item in matches if item.id not in existing}
     for item in entries:
         target = new.get(item.name)
         if not target or target.folder != item.folder:
             return Outcome("submitted")
         if not item.folder and ((item.sha and item.sha != target.sha) or (item.size and item.size != target.size)):
             return Outcome("submitted")
-    return Outcome("saved")
+    return Outcome("saved", roots=roots)

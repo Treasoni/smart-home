@@ -18,7 +18,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from . import providers, transfer_115, transfer_baidu, transfer_quark
 from .database import connect
-from .media_types import Choice, Source, TransferOffer, TransferState
+from .ingest import Mounts
+from .media_types import Choice, Selection, Source, TransferOffer, TransferState
 from .transfer_types import Account, Drive, Outcome, Share
 
 DRIVERS = {"115": transfer_115, "quark": transfer_quark, "baidu": transfer_baidu}
@@ -52,6 +53,7 @@ class Target:
     share: Share
     fingerprint: str
     expires: float
+    film: Selection
 
 
 def _share(item: Choice, drive: Drive) -> Share | None:
@@ -76,11 +78,12 @@ def _share(item: Choice, drive: Drive) -> Share | None:
 class Transfers:
     """One worker per API process. No durable copies of credentials or share links."""
 
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, mounts: Mounts):
         # Provider GET endpoints can put a short-lived access code in the query.
         for name in ("httpx2", "httpcore2"):
             logging.getLogger(name).setLevel(logging.WARNING)
         self.path = path
+        self.mounts = mounts
         self.accounts = _accounts()
         self.profiles = {drive: os.getenv(cookie.replace("_COOKIE", "_PROFILE"), "").strip() or "home"
                          for drive, (cookie, _, _) in CONFIG.items()}
@@ -91,7 +94,7 @@ class Transfers:
             db.execute("UPDATE cinema_transfers SET status='unknown' WHERE status='running'")
             db.execute("DELETE FROM cinema_transfers WHERE status='failed' AND updated < unixepoch() - 30 * 86400")
 
-    def attach(self, source: Source) -> None:
+    def attach(self, source: Source, film: Selection) -> None:
         if not self.accounts or source.status != "found":
             return
         now = monotonic()
@@ -107,29 +110,42 @@ class Transfers:
                     raw = "\0".join((self.profiles[drive], drive, account.destination, share.share_id))
                     key = hashlib.sha256(raw.encode()).hexdigest()
                     ticket = secrets.token_urlsafe(24)
-                    self.offers[ticket] = Target(drive, share, key, now + OFFER_SECONDS)
+                    self.offers[ticket] = Target(drive, share, key, now + OFFER_SECONDS, film)
                     if len(self.offers) > MAX_OFFERS:
                         self.offers.popitem(last=False)
                     folder = account.destination
                     destination = ("根目录" if folder in ("0", "/") else
                                    folder if drive == "baidu" else f"文件夹 ID {folder}")
-                    state = self._state(db, key)
+                    state = self._state(db, key, film)
                     item.transfer = TransferOffer(ticket=ticket, destination=destination, **state.model_dump())
                     break
 
-    def _state(self, db, fingerprint: str) -> TransferState:
+    def _state(self, db, fingerprint: str, film: Selection) -> TransferState:
         row = db.execute("SELECT status, reason FROM cinema_transfers WHERE fingerprint=?",
                          (fingerprint,)).fetchone()
-        if row and row["status"] == "running" and not any(key == fingerprint for key, _ in self.jobs.values()):
+        active = any(key == fingerprint for key, _ in self.jobs.values())
+        if row and row["status"] == "running" and not active:
             return TransferState(status="unknown")
-        return TransferState(**dict(row)) if row else TransferState(status="ready")
+        state = TransferState(**dict(row)) if row else TransferState(status="ready")
+        if state.status in ("saved", "submitted"):
+            state.ingest = self.mounts.stage(db, fingerprint, film)
+            # The worker thread may have committed just before the event loop
+            # hands off the receipt to the mount task.
+            if state.ingest in ("mounting", "scanning") and not active and fingerprint not in self.mounts.jobs:
+                state.ingest = "mount_failed"
+        return state
 
-    def handle(self, ticket: str, *, start: bool, retry: bool = False) -> TransferState:
+    def handle(self, ticket: str, *, start: bool, retry: bool = False, rescan: bool = False) -> TransferState:
         target = self.offers.get(ticket)
         if not target or target.expires <= monotonic():
             raise HTTPException(410, "转存入口已过期，请重新打开影片详情")
         with connect(self.path) as db:
-            current = self._state(db, target.fingerprint)
+            current = self._state(db, target.fingerprint, target.film)
+            if rescan:
+                if current.ingest and current.ingest not in ("mounting", "scanning"):
+                    self.mounts.schedule(target.fingerprint)
+                    current.ingest = "mounting"
+                return current
             if not start or current.status != ("failed" if retry else "ready"):
                 return current
             if target.drive in self.jobs:
@@ -142,19 +158,22 @@ class Transfers:
                 WHERE status='failed' AND ?
             """, (target.fingerprint, retry))
             if not claim.rowcount:
-                return self._state(db, target.fingerprint)
+                return self._state(db, target.fingerprint, target.film)
         self.jobs[target.drive] = (target.fingerprint, asyncio.create_task(self._run(target)))
         return TransferState(status="running")
 
-    def _receipt(self, target: Target, outcome: Outcome):
+    def _receipt(self, target: Target, outcome: Outcome, before: set[str] | None):
         with connect(self.path) as db:
             db.execute("""
                 UPDATE cinema_transfers SET status=?, reason=?, updated=unixepoch() WHERE fingerprint=?
             """, (outcome.status, outcome.reason, target.fingerprint))
+            return self.mounts.record(db, target.fingerprint, target.drive, target.film, outcome, before)
 
     async def _run(self, target: Target):
         outcome = Outcome("unknown")
+        before = None
         try:
+            before = await self.mounts.before(target.drive)
             async with asyncio.timeout(75), httpx2.AsyncClient(
                 timeout=httpx2.Timeout(8, connect=4), follow_redirects=False, trust_env=False,
                 headers={"Accept-Encoding": "identity"},
@@ -166,15 +185,18 @@ class Transfers:
         finally:
             try:
                 # Only retry the local receipt. Never replay an ambiguous cloud write.
+                mount = False
                 for attempt in range(2):
                     try:
-                        await asyncio.to_thread(self._receipt, target, outcome)
+                        mount = await asyncio.to_thread(self._receipt, target, outcome, before)
                         break
                     except sqlite3.Error:
                         if attempt:
                             logging.getLogger(__name__).warning("Failed to persist a drive receipt")
                         else:
                             await asyncio.sleep(0.2)
+                if mount:
+                    self.mounts.schedule(target.fingerprint)
             finally:
                 self.jobs.pop(target.drive, None)
 
@@ -216,4 +238,13 @@ async def start(body: Start, request: Request) -> TransferState:
 
 @router.post("/status")
 async def status(body: Ticket, request: Request) -> TransferState:
-    return request.app.state.transfers.handle(body.ticket, start=False)
+    service = request.app.state.transfers
+    state = service.handle(body.ticket, start=False)
+    target = service.offers[body.ticket]
+    await service.mounts.playback(target.fingerprint, target.film, state)
+    return state
+
+
+@router.post("/rescan")
+async def rescan(body: Ticket, request: Request) -> TransferState:
+    return request.app.state.transfers.handle(body.ticket, start=False, rescan=True)

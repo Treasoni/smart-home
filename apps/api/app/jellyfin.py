@@ -23,6 +23,10 @@ PAGE_BYTES = 4 * 1024 * 1024
 GUID = re.compile(r"[0-9a-fA-F]{32}|[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}")
 
 
+class IndexChanged(ValueError):
+    """An active library scan changed the result set while paging through it."""
+
+
 def _item_id(row: dict) -> str:
     value = row.get("Id")
     if not isinstance(value, str) or not GUID.fullmatch(value):
@@ -101,9 +105,9 @@ class Jellyfin:
             rows = data["Items"]
             total = data.get("TotalRecordCount")
             if type(total) is not int or total < start + len(rows) or (not rows and start < total):
-                raise ValueError("Incomplete Jellyfin page")
+                raise IndexChanged("Incomplete Jellyfin page")
             if data.get("StartIndex", start) != start or (expected is not None and expected != total):
-                raise ValueError("Inconsistent Jellyfin pages")
+                raise IndexChanged("Inconsistent Jellyfin pages")
             expected = total
             for row in rows:
                 if not isinstance(row, dict) or not isinstance(row.get("Type"), str):
@@ -143,18 +147,26 @@ class Jellyfin:
             self._tickets.popitem(last=False)
         return Choice(label=label, url=f"/api/cinema/play/{ticket}", provider="Jellyfin")
 
-    async def _episodes(self, series_id: str) -> list[Choice]:
+    async def _episodes(self, series_id: str, paths: set[str] | None = None) -> list[Choice]:
         episodes = {}
-        async for row in self._rows(f"Shows/{series_id}/Episodes", isMissing=False):
+        seen_paths = set()
+        params = {"fields": "Path"} if paths else {}
+        async for row in self._rows(f"Shows/{series_id}/Episodes", isMissing=False, **params):
             if row["Type"] != "Episode" or not _available(row):
+                continue
+            if paths and row.get("Path") not in paths:
                 continue
             if row.get("SeriesId", series_id) != series_id:
                 continue
             season, index = row.get("ParentIndexNumber"), row.get("IndexNumber")
             if type(season) is not int or type(index) is not int or season < 0 or index < 0:
                 continue
+            if paths:
+                seen_paths.add(row["Path"])
             prefix = f"第 {season} 季" if season else "特别篇"
             episodes.setdefault(_item_id(row), (season, index, f"{prefix} · 第 {index} 集"))
+        if paths and seen_paths != paths:
+            return []
         if len(episodes) > MAX_TICKETS:
             raise ValueError("Too many episodes for a single playback session")
         ordered = sorted(episodes.items(), key=lambda entry: entry[1])
@@ -175,6 +187,54 @@ class Jellyfin:
                 return Source(status="found" if items else "empty", items=items)
         except (httpx2.HTTPError, httpx2.InvalidURL, OSError, ValueError, RecursionError):
             return Source(status="error")
+
+    async def refresh(self, kind: str, location: str) -> None:
+        """Register only explicitly opted-in libraries. Never edit an existing one."""
+        if not self.client:
+            raise ValueError("Missing library")
+        if os.getenv("JELLYFIN_CREATE_LIBRARIES", "").lower() == "true":
+            response = await self.client.get("Library/VirtualFolders")
+            response.raise_for_status()
+            folders = response.json()
+            if not isinstance(folders, list):
+                raise ValueError("Invalid library list")
+            collection = "movies" if kind == "movie" else "tvshows"
+            name = "网盘电影" if kind == "movie" else "网盘剧集"
+            if not any(location in (entry.get("Locations") or []) for entry in folders):
+                if any(entry.get("Name") == name for entry in folders):
+                    raise ValueError("Library name in use")
+                response = await self.client.post("Library/VirtualFolders", params={
+                    "name": name, "collectionType": collection, "paths": location, "refreshLibrary": False,
+                }, json={"LibraryOptions": {"EnableRealtimeMonitor": False, "EnableInternetProviders": False}})
+                if response.status_code != 204:
+                    raise ValueError("Library creation failed")
+        response = await self.client.post("Library/Refresh")
+        if response.status_code != 204:
+            raise ValueError("Library refresh failed")
+        self._index.clear()
+
+    async def mounted(self, selection: Selection, paths: set[str]) -> list[Choice]:
+        """Bypass the normal index and confirm the exact new files in this user's library."""
+        kind = "Movie" if selection.kind == "movie" else "Series"
+        async for row in self._rows("Items", recursive=True, includeItemTypes=kind,
+                                    fields="ProviderIds,Path", hasTmdbId=True, collapseBoxSetItems=False):
+            providers = row.get("ProviderIds") or {}
+            if (row["Type"] != kind or not _available(row)
+                    or not isinstance(providers, dict)
+                    or str(providers.get("Tmdb") or providers.get("TMDB")) != str(selection.tmdb_id)):
+                continue
+            if kind == "Movie":
+                if row.get("Path") not in paths:
+                    continue
+                choices = [self._choice(_item_id(row), "正片")]
+            else:
+                choices = await self._episodes(_item_id(row), paths)
+                if len(choices) != len(paths):
+                    continue
+            async with self._locks[kind]:
+                self._index.pop(kind, None)
+            return choices
+        return []
 
     async def open_stream(self, ticket: str, method: str, byte_range: str | None) -> httpx2.Response:
         entry = self._tickets.get(ticket)
@@ -207,6 +267,10 @@ async def _stream(request: Request, ticket: str) -> AsyncIterator[httpx2.Respons
 @router.get("/{ticket}")
 @router.head("/{ticket}", include_in_schema=False)
 async def play(request: Request, upstream: httpx2.Response = Depends(_stream)) -> Response:
+    return relay(request, upstream)
+
+
+def relay(request: Request, upstream: httpx2.Response) -> Response:
     status = upstream.status_code
     headers = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff", "X-Accel-Buffering": "no"}
     content_range = upstream.headers.get("Content-Range", "")

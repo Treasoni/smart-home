@@ -55,6 +55,8 @@ def run(monkeypatch):
         outcome = asyncio.run(invoke())
         assert not queue
         assert "private" not in repr(outcome)
+        if outcome.status not in ("saved", "submitted"):
+            assert outcome.roots == ()
         assert sum(r.url.path.endswith("/save") for r in requests) <= 1
         return outcome, requests
 
@@ -67,6 +69,7 @@ def test_pagination_token_pairs_and_completion(run):
         {"code": 0, "data": {"status": 1}}, SAVED,
     )
     assert outcome == Outcome("saved")
+    assert outcome.roots == tuple(f"private-title-{i}" for i in range(1, 52))
     assert [(r.method, r.url.path.removeprefix("/1/clouddrive/")) for r in requests] == [
         ("POST", "share/sharepage/token"), ("GET", "share/sharepage/detail"),
         ("GET", "share/sharepage/detail"), ("GET", "file/sort"), ("POST", "share/sharepage/save"),
@@ -154,3 +157,28 @@ def test_never_retry_a_write(run, reply, expected):
 def test_polling_after_acceptance_and_uncertain_completion(run, responses, expected):
     result, _ = run(TOKEN, page(), page(2), ACCEPTED, *responses)
     assert result == expected
+
+
+@pytest.mark.parametrize("responses", [
+    [{"code": 0, "data": {"status": 1}}] * 6,
+    [httpx2.ReadTimeout("private-timeout")],
+    [SAVED],
+])
+def test_completed_or_accepted_share_retains_exact_names(run, responses):
+    source = page()
+    source["data"]["list"][0]["file_name"] = "Cafe\u0301 周末 #1.mkv"
+    result, _ = run(TOKEN, source, page(2), ACCEPTED, *responses)
+    assert result.roots == ("Cafe\u0301 周末 #1.mkv",)
+
+
+@pytest.mark.parametrize("ids", [["a"], ["a", "a"]])
+def test_partial_or_duplicate_receipts_have_no_names(run, ids):
+    reply = {"code": 0, "data": {"status": 2, "save_as": {"save_as_top_fids": ids}}}
+    result, _ = run(TOKEN, page(count=2, total=2), page(3), ACCEPTED, reply)
+    assert result.status == "unknown" and result.roots == ()
+
+
+def test_receipt_for_another_task_has_no_names(run):
+    reply = {"code": 0, "data": {"status": 2, "task_id": "another"}}
+    result, _ = run(TOKEN, page(), page(2), ACCEPTED, reply)
+    assert result.status == "submitted" and result.roots == ()

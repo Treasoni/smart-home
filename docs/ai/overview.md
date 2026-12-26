@@ -4,6 +4,8 @@
 
 smart-home 是本地家庭中控的开发项目。提供房间管理和家庭影院。影视墙默认展示示例，可启用 TMDB 周榜与搜索、Jellyfin 片库播放和缺片时的在线源与网盘查询。配置网盘后可一键转存选中的 115、夸克和百度分享。后续按计划加入用户权限、Home Assistant 接入、2D 编辑、3D 预览和 PWA。
 
+启用只读 WebDAV 后，选中的新转存可虚拟挂载到 Jellyfin。扫描成功后可直接播放电影或选择剧集。Jellyfin 和 OpenList 可通过 Compose 选装，也可复用现有服务。
+
 ## 使用入口
 
 从仓库根目录运行 `docker compose up -d --build --wait`，在本机打开 [Web 入口](http://127.0.0.1:8080)。开发模式和验证方式见[项目说明](../../README.md)。协作前先读[任务表](tasks.md)和[进度](progress.md)。

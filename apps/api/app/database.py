@@ -32,3 +32,22 @@ def initialize(path: Path) -> None:
                 updated INTEGER NOT NULL
             )
         """)
+        # Only opt-in virtual mounts need file names. Keep ordinary receipts anonymous.
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS cinema_mounts (
+                fingerprint TEXT PRIMARY KEY,
+                drive TEXT NOT NULL,
+                identity TEXT NOT NULL,
+                selection TEXT NOT NULL,
+                roots TEXT NOT NULL,
+                stage TEXT NOT NULL
+            )
+        """)
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS cinema_media (
+                token TEXT PRIMARY KEY,
+                fingerprint TEXT NOT NULL,
+                relative_path TEXT NOT NULL,
+                UNIQUE (fingerprint, relative_path)
+            )
+        """)

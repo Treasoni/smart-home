@@ -5,7 +5,7 @@ import re
 
 import httpx2
 
-from .transfer_types import Account, Outcome, Reason, Share, read_json
+from .transfer_types import Account, Outcome, Reason, Share, read_json, root_names
 
 _ORIGIN = "https://pan.baidu.com"
 _WEB = {"app_id": "250528", "channel": "chunlei", "web": "1", "clienttype": "0"}
@@ -105,10 +105,11 @@ async def _metadata(client: httpx2.AsyncClient, share: Share, headers: dict) -> 
     return token, _id(meta.get("shareid")), _id(meta.get("share_uk"))
 
 
-async def _roots(client: httpx2.AsyncClient, share: Share, headers: dict, token: str) -> list[int]:
+async def _roots(client: httpx2.AsyncClient, share: Share, headers: dict, token: str) -> tuple[list[int], tuple[str, ...]]:
     # One request per page, then ONE write for all files and folders. Never split
     # writes to get around transfer quotas or submit an incomplete enumeration.
     ids: list[int] = []
+    names = []
     expected = None
     required = False
     for page in range(1, _MAX_ROOTS // _PAGE_SIZE + 2):
@@ -130,6 +131,7 @@ async def _roots(client: httpx2.AsyncClient, share: Share, headers: dict, token:
                 raise _Refused("limit")
             expected = total
         ids.extend(_id(row.get("fs_id")) for row in rows)
+        names.extend(row.get("server_filename") for row in rows)
         if len(ids) > _MAX_ROOTS:
             raise _Refused("limit")
         if len(ids) != len(set(ids)):
@@ -145,41 +147,48 @@ async def _roots(client: httpx2.AsyncClient, share: Share, headers: dict, token:
                 raise ValueError
             if not ids:
                 raise _Refused("empty")
-            return ids
+            return ids, root_names(names)
         if not rows or (expected is not None and len(ids) >= expected):
             raise ValueError
     raise _Refused("limit")
 
 
-def _outcome(data: dict, destination: str, count: int) -> Outcome:
+def _outcome(data: dict, destination: str, count: int, expected: tuple[str, ...]) -> Outcome:
     info = data.get("info")
     if isinstance(info, list) and info:
         if not all(isinstance(item, dict) for item in info):
             raise ValueError
         if all(item.get("errno") in (-30, -8) for item in info) and len(info) == count:
             return Outcome("failed", "conflict")
-        if any(item.get("errno", 0) != 0 for item in info):
+        if any(type(item.get("errno", 0)) is not int or item.get("errno", 0) != 0 for item in info):
             return Outcome("unknown", "service")
     if data["errno"]:
         return Outcome("unknown", "service")
-    if data.get("task_id") or data.get("taskid") or data.get("show_msg") or not info:
-        return Outcome("submitted")
+    if info is None or info == []:
+        return Outcome("submitted", roots=expected)
     if not isinstance(info, list) or len(info) != count:
         return Outcome("unknown", "service")
     # Require an explicit destination path and a distinct saved id for every root.
     prefix = destination.rstrip("/") + "/"
     saved = set()
+    names = []
     for item in info:
         path = item.get("path")
-        if not isinstance(path, str) or not path.startswith(prefix) or "/" in path[len(prefix):]:
+        if not isinstance(path, str) or not path.startswith(prefix):
             return Outcome("unknown", "service")
-        if path[len(prefix):] in ("", ".", ".."):
-            return Outcome("unknown", "service")
+        names.append(path[len(prefix):])
         file_id = item.get("fsid", item.get("fs_id"))
-        if file_id is None:
-            return Outcome("submitted")
-        saved.add(_id(file_id))
-    return Outcome("saved") if len(saved) == count else Outcome("unknown", "service")
+        if file_id is not None:
+            identifier = _id(file_id)
+            if identifier in saved:
+                return Outcome("unknown", "service")
+            saved.add(identifier)
+    roots = root_names(names)
+    if not roots:
+        return Outcome("unknown", "service")
+    if data.get("task_id") or data.get("taskid") or data.get("show_msg") or len(saved) != count:
+        return Outcome("submitted", roots=roots)
+    return Outcome("saved", roots=roots)
 
 
 async def transfer(client: httpx2.AsyncClient, share: Share, account: Account) -> Outcome:
@@ -196,14 +205,14 @@ async def transfer(client: httpx2.AsyncClient, share: Share, account: Account) -
         headers = {"Cookie": _session(account.credential), "Referer": _ORIGIN + "/s/" + share.share_id}
         async with asyncio.timeout(55):
             token, share_id, owner = await _metadata(client, share, headers)
-            ids = await _roots(client, share, headers, token)
+            ids, names = await _roots(client, share, headers, token)
         writing = True
         result = await _data(await client.post(
             _ORIGIN + "/share/transfer", headers=headers,
             params={**_WEB, "shareid": share_id, "from": owner, "bdstoken": token, "ondup": "fail", "async": 1},
             data={"fsidlist": json.dumps(ids, separators=(",", ":")), "path": path},
         ))
-        return _outcome(result, path, len(ids))
+        return _outcome(result, path, len(ids), names)
     except _Refused as exc:
         return Outcome("failed", exc.reason)
     except (httpx2.HTTPError, OSError):

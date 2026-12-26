@@ -17,9 +17,21 @@ class Selection(BaseModel):
     external_only: bool = False
 
 
+Stage = Literal["mounting", "scanning", "ready", "mount_failed", "no_match", "scan_failed", "timeout"]
+
+
+class PlaybackItem(BaseModel):
+    label: str
+    url: str
+    code: str = ""
+    provider: str = ""
+
+
 class TransferState(BaseModel):
     status: Literal["ready", "running", "saved", "submitted", "unknown", "failed"]
     reason: Reason = "other"
+    ingest: Stage | None = Field(default=None, exclude_if=lambda value: value is None)
+    playback: list[PlaybackItem] | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class TransferOffer(TransferState):
@@ -27,11 +39,7 @@ class TransferOffer(TransferState):
     destination: str
 
 
-class Choice(BaseModel):
-    label: str
-    url: str
-    code: str = ""
-    provider: str = ""
+class Choice(PlaybackItem):
     transfer: TransferOffer | None = Field(default=None, exclude_if=lambda value: value is None)
 
 

@@ -12,6 +12,8 @@ T-MEDIA-02 · 影视墙支持 TMDB 搜片，详情优先匹配 Jellyfin 并提�
 
 T-MEDIA-03 · 影视详情支持将选中的整份分享转存到已配置的 115、夸克或百度网盘。服务端处理提取码、转存和回执去重。所有分享保留原链接。
 
+T-MEDIA-04 · 115、夸克与百度转存可接入只读 WebDAV 虚拟挂载，自动刷新 Jellyfin 并在详情播放电影或选集。可选 Compose 服务支持新装 OpenList 和 Jellyfin，保留既有服务接入方式。
+
 ## 正在进行
 
 暂无。
@@ -30,13 +32,17 @@ T-MEDIA-02 于 2026-12-26 完成 P5 交接。`python3.12 .ai/agent.py verify --r
 
 T-MEDIA-03 于 2026-12-26 完成 P5 交接。`python3.12 .ai/agent.py verify --run development T-MEDIA-03` 通过 180 项 API 测试、TypeScript 和 Vite 构建、15 项 Chrome 场景以及 Compose 构建与重建。修复前端镜像漏打包和开发代理改写 Host 的问题，增加开发与生产入口的同源校验回归测试。另用 TestClient 和 MockTransport 从模拟 PanSou 结果走完三家适配器、查询回执与重启后重复点击，每家只有一次模拟保存请求。`git diff --check` 通过。
 
+T-MEDIA-04 于 2026-12-26 在 P5 交接。`python3.12 .ai/agent.py verify --run development T-MEDIA-04` 通过 313 项 API 测试、TypeScript 与 Vite 生产构建、20 项 Chrome 测试、Compose 构建及重建。`git diff --check` 通过。使用独立项目、随机端口和空卷，设置 `COMPOSE_PROFILES=jellyfin,openlist`，执行 `docker compose config --quiet` 及 `docker compose up -d --wait --no-build`，确认四个服务可用、初始化容器成功退出、API 可写且 Jellyfin 可读共享目录。
+
+使用模拟的 PanSou 与转存响应联调隔离的 Jellyfin 12.4.0。电影与两集剧集均完成挂载、自动建库、刷新和播放检查。HEAD 返回 200，非零起点 Range 返回 206 且内容与合成样片一致。Chrome 在桌面及手机尺寸实播正片和第二集并跳播，API 重启后重新打开仍可直放。另用 OpenList 4.2.10 本机存储模拟百度文件延迟出现，核对挂载、扫描、入库和分段播放。已清理测试容器、临时卷与测试凭据。
+
 ## 当前问题
 
 没有阻塞。容器验收使用临时 Linux ARM64 环境，未覆盖 x86 主机、真实手机或生产部署。重新运行验收前需准备 Docker Compose、Chrome 和本地开发依赖。
 
 T-MEDIA-02 已验证隔离实例直放。尚未连接实际家庭服务，TMDB、CMS 和 PanSou 使用测试响应。浏览器解码能力和在线源跨域配置会影响播放。投屏、转码和进度同步尚未接入。
 
-T-MEDIA-03 仅以模拟网盘响应验收，未使用真实账号或执行实际转存。用户可在网盘确认文件是否已到达，暂不自动导入 Jellyfin。
+T-MEDIA-03、T-MEDIA-04 未接入真实网盘账号。自动挂载仅对配置完成后、回执有可靠文件名且可识别的新转存生效。网盘权限、目录缓存和原文件编码需在家庭环境核对。
 
 ## 下一步
 
@@ -45,3 +51,5 @@ T-MEDIA-03 仅以模拟网盘响应验收，未使用真实账号或执行实际
 影视模块下一步按 README 配置本机服务，核实家庭片库外部编号、授权在线源和网盘结果，再评估原文件不兼容时的转码需求。
 
 T-MEDIA-03 后续在本机使用授权的小型测试分享和空目标目录逐盘检查，核对实际文件、目录、重复点击和登录失效提示。停用时清空对应网盘的登录配置并重建 API。
+
+T-MEDIA-04 后续按 README 配置只读 WebDAV 和 Jellyfin，逐盘验证同一接收目录的可见性、片库权限、实际视频兼容性和入库速度。

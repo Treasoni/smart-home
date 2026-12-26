@@ -44,6 +44,8 @@ def run(*responses, account=ACCOUNT, share=SHARE):
             return await transfer(client, share, account)
 
     result = asyncio.run(call())
+    if result.status not in ("saved", "submitted"):
+        assert result.roots == ()
     assert sum(request.method == "POST" for request in requests) <= 1
     assert next(replies, None) is None
     return result, requests
@@ -57,6 +59,8 @@ def test_top_level_pages_and_both_item_kinds_are_received_once_then_verified():
         folder(other, SAVED, total=3), folder({**FOLDER, "cid": "22"}, total=3),
     )
     assert result == Outcome("saved")
+    assert result.roots == (FILE["n"], FOLDER["n"])
+    assert FILE["n"] not in repr(result)
     assert [(req.method, req.url.path) for req in requests] == [
         ("GET", "/share/snap"), ("GET", "/share/snap"), ("GET", "/files"),
         ("POST", "/share/receive"), ("GET", "/files"), ("GET", "/files"),
@@ -137,3 +141,31 @@ def test_write_failures_do_not_retry_or_expose_remote_errors(reply, expected):
 def test_acceptance_is_not_confirmation(postcheck):
     result, _ = run(snap(FILE), folder(), ACCEPTED, postcheck)
     assert result == Outcome("submitted")
+
+
+@pytest.mark.parametrize("postcheck", [folder(), httpx2.ReadTimeout("private")])
+def test_accepted_pending_share_keeps_original_names_for_independent_check(postcheck):
+    result, _ = run(snap(FOLDER, FILE), folder(), ACCEPTED, postcheck)
+    assert result.status == "submitted"
+    assert result.roots == (FOLDER["n"], FILE["n"])
+
+
+@pytest.mark.parametrize("postcheck", [
+    folder({**SAVED, "sha": "mismatch"}), folder({**SAVED, "s": "999"}),
+    folder({"cid": "99", "n": FILE["n"]}), folder(cid="0"),
+    folder(SAVED, {**SAVED, "fid": "92"}),
+])
+def test_inconsistent_target_never_produces_mount_names(postcheck):
+    result, _ = run(snap(FILE), folder(), ACCEPTED, postcheck)
+    assert result.status == "submitted" and result.roots == ()
+
+
+def test_partial_arrival_is_not_a_mountable_result():
+    result, _ = run(snap(FILE, FOLDER), folder(), ACCEPTED, folder(SAVED))
+    assert result.status == "submitted" and result.roots == ()
+
+
+def test_suspicious_path_cannot_be_passed_to_mount():
+    bad = {**FOLDER, "n": "../其他"}
+    result, _ = run(snap(FILE, bad), folder(), ACCEPTED, folder(SAVED, {**bad, "cid": "24"}))
+    assert result.roots == ()

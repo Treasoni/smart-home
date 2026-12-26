@@ -1,11 +1,10 @@
 """Save one selected Quark share via a locally authorized web session."""
 import asyncio
 import re
-import unicodedata
 
 import httpx2
 
-from .transfer_types import Account, Outcome, Reason, Share, read_json
+from .transfer_types import Account, Outcome, Reason, Share, name_key, read_json, root_names
 
 _BASE = "https://drive-pc.quark.cn/1/clouddrive"
 _PAGE_SIZE = 50
@@ -106,10 +105,10 @@ async def _listing(client: httpx2.AsyncClient, path: str, params: dict) -> dict:
 
 
 def _names(files: dict) -> set[str]:
-    return {unicodedata.normalize("NFC", row["file_name"]).casefold() for row in files.values()}
+    return {name_key(row["file_name"]) for row in files.values()}
 
 
-async def _contents(client: httpx2.AsyncClient, share: Share, destination: str) -> dict:
+async def _contents(client: httpx2.AsyncClient, share: Share, destination: str) -> tuple[dict, tuple[str, ...]]:
     token = await _request(client, "/share/sharepage/token", body={
         "pwd_id": share.share_id, "passcode": share.code,
     })
@@ -130,10 +129,11 @@ async def _contents(client: httpx2.AsyncClient, share: Share, destination: str) 
         raise _Rejected("destination")
     if names & _names(existing):
         raise _Rejected("conflict")
-    return {**source, "fid_list": list(files), "fid_token_list": tokens}
+    body = {**source, "fid_list": list(files), "fid_token_list": tokens}
+    return body, root_names(row["file_name"] for row in files.values())
 
 
-async def _poll(client: httpx2.AsyncClient, task_id: str, expected: int) -> Outcome:
+async def _poll(client: httpx2.AsyncClient, task_id: str, expected: int, roots: tuple[str, ...]) -> Outcome:
     for index in range(_POLLS):
         if index:
             await asyncio.sleep(0.5)
@@ -145,16 +145,18 @@ async def _poll(client: httpx2.AsyncClient, task_id: str, expected: int) -> Outc
         saved = task.get("save_as")
         ids = saved.get("save_as_top_fids") if isinstance(saved, dict) else None
         if status == 2:
-            if ids is not None and (not isinstance(ids, list) or len(ids) != expected):
+            if ids is not None and (not isinstance(ids, list) or len(ids) != expected
+                                    or not all(isinstance(fid, str) and fid for fid in ids)
+                                    or len(set(ids)) != expected):
                 return Outcome("unknown", "service")
-            return Outcome("saved")
+            return Outcome("saved", roots=roots)
         if status == 3:
             if ids:
                 return Outcome("unknown", "service")
             return Outcome("failed", _reason(task))
         if status not in (0, 1):
-            break
-    return Outcome("submitted")
+            return Outcome("submitted")
+    return Outcome("submitted", roots=roots)
 
 
 async def transfer(client: httpx2.AsyncClient, share: Share, account: Account) -> Outcome:
@@ -172,22 +174,24 @@ async def transfer(client: httpx2.AsyncClient, share: Share, account: Account) -
         "Referer": "https://pan.quark.cn/", "Accept": "application/json",
     })
     stage = "failed"
+    roots = ()
     try:
         async with asyncio.timeout(40):
-            body = await _contents(client, share, account.destination)
+            body, names = await _contents(client, share, account.destination)
         stage = "unknown"
         result = await _request(client, "/share/sharepage/save", params={"app": "clouddrive"}, body={
             **body, "to_pdir_fid": account.destination, "scene": "link", "pdir_save_all": False,
         })
         task_id = _identifier(result["data"].get("task_id"))
         stage = "submitted"
+        roots = names
         async with asyncio.timeout(12):
-            return await _poll(client, task_id, len(body["fid_list"]))
+            return await _poll(client, task_id, len(body["fid_list"]), roots)
     except _Rejected as error:
         if stage == "submitted":
-            return Outcome("submitted", error.reason)
+            return Outcome("submitted", error.reason, roots=roots)
         return Outcome("failed", error.reason)
     except (OSError, httpx2.HTTPError, httpx2.InvalidURL):
-        return Outcome(stage, "network")
+        return Outcome(stage, "network", roots=roots)
     except (ValueError, RecursionError):
-        return Outcome(stage, "service")
+        return Outcome(stage, "service", roots=roots)

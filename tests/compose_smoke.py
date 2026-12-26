@@ -32,7 +32,7 @@ def web_client(address):
             response = conn.getresponse()
             payload = response.read()
             check(response.status == status, f"{method} {path} 预期 {status}，实际 {response.status}")
-            if path in ("/", "/cinema"):
+            if path in ("/", "/cinema") or path.startswith("/internal/"):
                 return payload.decode()
             return json.loads(payload) if payload else None
 
@@ -48,6 +48,7 @@ def web_client(address):
             time.sleep(0.25)
     check('id="root"' in page, "首页缺少应用挂载点")
     check(request("GET", "/cinema") == page, "影视墙直达地址应加载应用入口")
+    request("GET", "/internal/cinema/invalid.mp4", status=404)
     check(request("GET", "/api/health")["status"] == "ok", "API 健康检查失败")
     check(request("GET", "/api/cinema/trending") == {"source": "unconfigured", "items": []},
           "未配置 TMDB 时应使用本地示例")
@@ -55,6 +56,7 @@ def web_client(address):
     check(sources == {key: {"status": "unconfigured", "items": []} for key in ("library", "online", "drives")},
           "未启用片源时应明确返回未配置")
     request("POST", "/api/cinema/transfers/start", {"ticket": "a" * 32}, status=403)
+    request("POST", "/api/cinema/transfers/rescan", {"ticket": "a" * 32}, status=403)
     request("POST", "/api/cinema/transfers/start", {"ticket": "a" * 32}, status=410, headers={
         "Origin": "http://" + address, "Sec-Fetch-Site": "same-origin", "X-Cinema-Action": "transfer",
     })
@@ -74,7 +76,10 @@ def main():
                            "JELLYFIN_URL": "", "JELLYFIN_API_KEY": "", "JELLYFIN_USER_ID": "",
                            "TVBOX_API_URL": "", "PANSOU_URL": "", "PANSOU_TOKEN": "",
                            "PAN115_COOKIE": "", "PAN115_FOLDER_ID": "", "QUARK_COOKIE": "",
-                           "QUARK_FOLDER_ID": "", "BAIDU_COOKIE": "", "BAIDU_FOLDER_PATH": ""},
+                           "QUARK_FOLDER_ID": "", "BAIDU_COOKIE": "", "BAIDU_FOLDER_PATH": "",
+                           "COMPOSE_PROFILES": "", "CINEMA_DAV_URL": "", "CINEMA_DAV_USER": "",
+                           "CINEMA_DAV_PASSWORD": "", "CINEMA_CATALOG_VOLUME": "cinema_catalog",
+                           "JELLYFIN_CREATE_LIBRARIES": "false"},
             stdout=subprocess.PIPE if capture else None, text=True, check=True,
         )
         if capture:

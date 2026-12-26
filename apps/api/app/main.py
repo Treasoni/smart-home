@@ -1,3 +1,4 @@
+import logging
 import os
 import sqlite3
 from contextlib import asynccontextmanager
@@ -7,8 +8,13 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from . import cinema, jellyfin, resolver, rooms, transfers
+from . import cinema, ingest, jellyfin, resolver, rooms, transfers
 from .database import connect, initialize
+
+
+def _public_request(record: logging.LogRecord) -> bool:
+    # Internal STRM routes contain a durable, per-file playback token.
+    return "/internal/cinema/" not in record.getMessage()
 
 
 @asynccontextmanager
@@ -16,13 +22,19 @@ async def lifespan(app: FastAPI):
     app.state.db_path = Path(os.getenv("SMART_HOME_DB", "data/smart-home.sqlite3"))
     initialize(app.state.db_path)
     app.state.trending = cinema.TrendingCache()
-    app.state.transfers = transfers.Transfers(app.state.db_path)
     app.state.jellyfin = jellyfin.Jellyfin()
+    app.state.mounts = ingest.Mounts(app.state.db_path, app.state.jellyfin)
+    app.state.transfers = transfers.Transfers(app.state.db_path, app.state.mounts)
+    access = logging.getLogger("uvicorn.access")
+    access.addFilter(_public_request)
     try:
+        app.state.mounts.resume()
         yield
     finally:
-        await app.state.jellyfin.close()
         await app.state.transfers.close()
+        await app.state.mounts.close()
+        await app.state.jellyfin.close()
+        access.removeFilter(_public_request)
 
 
 app = FastAPI(title="Smart Home", lifespan=lifespan)
@@ -31,6 +43,7 @@ app.include_router(cinema.router)
 app.include_router(resolver.router)
 app.include_router(jellyfin.router)
 app.include_router(transfers.router)
+app.include_router(ingest.router)
 
 
 @app.get("/api/health")

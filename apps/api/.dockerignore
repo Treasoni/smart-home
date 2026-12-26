@@ -13,6 +13,9 @@ app/**
 !app/resolver.py
 !app/transfer_types.py
 !app/transfers.py
+!app/webdav.py
+!app/catalog.py
+!app/ingest.py
 !app/transfer_115.py
 !app/transfer_quark.py
 !app/transfer_baidu.py
