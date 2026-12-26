@@ -1,6 +1,6 @@
 # Smart Home
 
-> **飞牛模式研究分支**　[安装飞牛专属影视墙](deploy/fnos.md)。在仓库根目录运行 `docker compose -f deploy/compose.fnos.yaml up -d --build --wait`，打开 `https://主机地址:18621/setup` 完成配对。可接入 TMDB，飞牛查库与详情仍使用模拟数据。下面是原有独立模式说明。
+> **飞牛模式研究分支**　[安装飞牛专属影视墙](deploy/fnos.md)。在仓库根目录运行 `docker compose -f deploy/compose.fnos.yaml up -d --build --wait`，打开 `https://主机地址:18621/setup` 完成配对。在「管理自动找片」选择离线演示、已有 PanSou 服务或手动来源。家人点「想看」后由服务器持续查找。飞牛查库、提交与收录均为模拟。下面是原有独立模式说明。
 
 本地智能家居中控提供房间管理和家庭影院。可以在浏览器中管理房间、记录类型与面积，也可以挑选影片、建立想看列表。新数据库没有预置房间，默认运行无需 Home Assistant 或云端账号。
 

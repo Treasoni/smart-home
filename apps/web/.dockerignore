@@ -23,6 +23,8 @@ src/**
 !src/FnosWizard.tsx
 !src/fnos-wizard.css
 !src/FnosWall.tsx
+!src/FnosRequests.tsx
+!src/FnosSearch.tsx
 !src/fnos-wall.css
 !src/fnos-probe.css
 !src/setup-client.tsx

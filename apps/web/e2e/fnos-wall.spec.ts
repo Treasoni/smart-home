@@ -17,6 +17,10 @@ async function gateway(page: Page, family = false) {
   await page.route('**/api/**', route => {
     throw new Error('飞牛模式不得请求其他接口 ' + new URL(route.request().url()).pathname)
   })
+  await page.route('**/api/cinema/requests', route => {
+    expect(route.request().method()).toBe('GET')
+    return route.fulfill({ json: { items: [] } })
+  })
 }
 
 test('网页向导可改正错误令牌，切换片库并设置独立家庭入口', async ({ page }) => {

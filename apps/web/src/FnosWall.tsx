@@ -7,6 +7,7 @@ import {
 } from 'lucide-react'
 import { type Feed, type Film, loadTrending, offlinePreview, readWatchlist } from './catalog'
 import { Art, useTitleSearch } from './shelf'
+import { FamilyList, Want, useRequests, type Target } from './FnosRequests'
 import '@radix-ui/themes/styles.css'
 import './cinema.css'
 import './fnos-wall.css'
@@ -20,7 +21,6 @@ const states = {
 }
 type Section = keyof typeof sections
 type Episode = { season: number; episode: number }
-type Target = Pick<Film, 'id' | 'kind' | 'title' | 'year'> & Partial<Episode>
 type Result = {
   status: keyof typeof states
   reason: string
@@ -114,16 +114,37 @@ function Preview({ name, home }: { name: string; home: boolean }) {
 // For TMDB titles the only available episode numbers come from the shared library.
 const orbit = [1, 2].flatMap(season => Array.from({ length: 13 }, (_, index) => ({ season, episode: index + 1 })))
 
-function Connection({ film }: { film: Film }) {
+function ReadyPreview({ card }: { card: Target }) {
+  const [open, setOpen] = useState(false)
+  const { id, kind, title, year, season, episode } = card
+  const query = useMemo(() => open ? [{ id, kind, title, year, season, episode }] : [],
+    [open, id, kind, title, year, season, episode])
+  const result = useAvailability(query)?.[0]
+  const name = title + (episode ? ' 第' + season + '季第' + episode + '集' : ' ' + year)
+  return <Dialog.Root open={open} onOpenChange={setOpen}>
+    <Dialog.Trigger><Button radius="full" variant="soft">查看影片</Button></Dialog.Trigger>
+    <Dialog.Content maxWidth="420px">
+      <Dialog.Title>{name}</Dialog.Title>
+      <Dialog.Description color="gray" size="2">{result?.reason ?? '正在重新核对片库…'}</Dialog.Description>
+      <div className="fn-request-actions">
+        <Dialog.Close><Button radius="full" color="gray" variant="soft">返回订阅</Button></Dialog.Close>
+        {result?.status === 'present' && result.entry !== 'none' &&
+          <Preview name={name} home={result.entry === 'home'} />}
+      </div>
+    </Dialog.Content>
+  </Dialog.Root>
+}
+
+function Connection({ film, requests }: Item) {
   const [selected, setSelected] = useState<Episode>()
   const [retry, setRetry] = useState(0)
   // The administrator may have changed which library is shared since this card loaded.
-  const whole = useMemo(() => [target(film)], [film, retry])
+  const whole = useMemo(() => [target(film)], [film, retry, requests.revision])
   const title = useAvailability(whole)?.[0]
   const episodes = film.kind === 'tv' && title?.status === 'present'
     ? film.id === 'sample-orbit' ? orbit : title.episodes : []
   const current = episodes.find(ep => ep.season === selected?.season && ep.episode === selected.episode) ?? episodes[0]
-  const targets = useMemo(() => current ? [target(film, current)] : [], [film, current, retry])
+  const targets = useMemo(() => current ? [target(film, current)] : [], [film, current, retry, requests.revision])
   const episode = useAvailability(targets)?.[0]
   const result = current ? episode : title
   const name = film.title + (current ? ' 第' + current.season + '季第' + current.episode + '集' : ' ' + film.year)
@@ -152,13 +173,15 @@ function Connection({ film }: { film: Film }) {
         <RefreshCw size={15} />重新核对
       </Button>}
     </div>}
+    {result && result.status !== 'present' && <Want requests={requests} target={target(film, current)} />}
   </section>
 }
 
-type Item = { film: Film; result?: Result; saved: boolean; toggle: () => void }
+type Item = { film: Film; result?: Result; saved: boolean; toggle: () => void; requests: ReturnType<typeof useRequests> }
 function Save({ saved, toggle }: Item) {
-  return <Button className="save" radius="full" color="gray" variant="soft" aria-pressed={saved} onClick={toggle}>
-    {saved ? <BookmarkCheck size={18} /> : <Bookmark size={18} />}{saved ? '已加入' : '想看'}
+  return <Button className="save" radius="full" color="gray" variant="soft" aria-pressed={saved}
+    title={saved ? '移出本机收藏' : '仅收藏到本机'} onClick={toggle}>
+    {saved ? <BookmarkCheck size={18} /> : <Bookmark size={18} />}{saved ? '已收藏' : '收藏'}
   </Button>
 }
 
@@ -180,7 +203,7 @@ function Details({ item, children }: { item: Item; children: React.ReactElement 
         </div>
       </div>
       <Dialog.Description className="story">{film.overview || '暂无中文简介'}</Dialog.Description>
-      <Connection film={film} />
+      <Connection {...item} />
     </Dialog.Content>
   </Dialog.Root>
 }
@@ -217,7 +240,8 @@ function Spotlight({ items }: { items: Item[] }) {
 
 function Browse({ feed, reload }: { feed: Feed; reload: () => void }) {
   const demo = feed.source !== 'tmdb'
-  const [section, setSection] = useState<Section>('all')
+  const [section, setSection] = useState<Section>(() => new URLSearchParams(location.search).get('section') === 'saved' ? 'saved' : 'all')
+  const requests = useRequests(section === 'saved')
   const [query, setQuery] = useState('')
   const [genre, setGenre] = useState('all')
   const storageKey = demo ? 'cinema.demo.saved.v1' : 'cinema.tmdb.saved.v1'
@@ -238,11 +262,11 @@ function Browse({ feed, reload }: { feed: Feed; reload: () => void }) {
   const matches = useTitleSearch(searching ? query.trim() : '', section)
   const waiting = searching && matches === undefined
   const pool = matches ?? (section === 'saved' ? saved : feed.items)
-  const targets = useMemo(() => pool.map(film => target(film)), [pool, revision])
+  const targets = useMemo(() => pool.map(film => target(film)), [pool, revision, requests.revision])
   const results = useAvailability(targets)
   const items: Item[] = pool.map((film, i) => {
     const active = saved.some(other => other.id === film.id)
-    return { film, result: results?.[i], saved: active, toggle() {
+    return { film, result: results?.[i], saved: active, requests, toggle() {
       const latest = temporary ? saved : readWatchlist(storageKey)
       const rest = latest.filter(other => other.id !== film.id)
       const next = active ? rest : [film, ...rest]
@@ -263,6 +287,10 @@ function Browse({ feed, reload }: { feed: Feed; reload: () => void }) {
   const visible = candidates.filter(item =>
     (!demo || !hero || item !== featured[0]) && (genre === 'all' || item.film.genres.includes(genre)))
   function navigate(next: Section) {
+    const url = new URL(location.href)
+    if (next === 'saved') url.searchParams.set('section', 'saved')
+    else url.searchParams.delete('section')
+    history.replaceState(null, '', url)
     setSection(next)
     setQuery('')
     setGenre('all')
@@ -293,9 +321,11 @@ function Browse({ feed, reload }: { feed: Feed; reload: () => void }) {
     </header>
     <main>
       {hero && <Spotlight items={featured} />}
+      {section === 'saved' && <FamilyList requests={requests} films={feed.items} term={term}
+        preview={card => <ReadyPreview card={card} />} />}
       <section className="wrap shelf" aria-labelledby="shelf-title">
         <div className="shelf-header">
-          <h2 id="shelf-title">{term ? '搜索结果' : section === 'saved' ? '我的想看'
+          <h2 id="shelf-title">{section === 'saved' ? '本机收藏' : term ? '搜索结果'
             : '本周热门' + (section === 'all' ? '' : sections[section])}</h2>
           <span className="source-note">{demo ? '示例片目' : 'TMDB'}</span>
           <IconButton aria-label="刷新片库" title="刷新片库" ml="auto" radius="full" color="gray" variant="soft"
@@ -314,7 +344,7 @@ function Browse({ feed, reload }: { feed: Feed; reload: () => void }) {
           TMDB 热榜暂不可用，当前显示示例片目。
           <Button variant="ghost" onClick={reload}><RefreshCw size={14} />重新加载</Button>
         </div>}
-        {temporary && <p role="status" className="warning">浏览器存储不可用，想看列表仅本次有效。</p>}
+        {temporary && <p role="status" className="warning">浏览器存储不可用，本机收藏仅本次有效。</p>}
         {matches === null && <p role="status" className="warning">暂时无法搜索 TMDB，当前仅显示热榜内的匹配。</p>}
         {waiting ? <div className="loading" role="status"><Spinner />正在搜索 TMDB</div>
           : visible.length ? <div className="films">
@@ -328,14 +358,14 @@ function Browse({ feed, reload }: { feed: Feed; reload: () => void }) {
                     <span className="meta">{[film.year, sections[film.kind], film.genres[0]].filter(Boolean).join('  ·  ')}</span>
                   </button>
                 </Details>
-                <IconButton className="pin" radius="full" aria-label={(item.saved ? '移出想看 ' : '加入想看 ') + film.title}
+                <IconButton className="pin" radius="full" aria-label={(item.saved ? '移出本机收藏 ' : '加入本机收藏 ') + film.title}
                   aria-pressed={item.saved} onClick={item.toggle}>
                   {item.saved ? <Check size={18} /> : <Bookmark size={17} />}
                 </IconButton>
               </div>
             })}
           </div> : <div className="empty" role="status">
-            <p>{section === 'saved' && !saved.length ? '还没有想看的影片' : '当前列表里没有匹配的影片'}</p>
+            <p>{section === 'saved' && !saved.length ? '还没有本机收藏' : '当前列表里没有匹配的影片'}</p>
             <Button variant="soft" radius="full" onClick={() => navigate(section === 'saved' && !saved.length ? 'all' : section)}>
               <ArrowLeft size={15} />{section === 'saved' && !saved.length ? '去发现' : '清除筛选'}
             </Button>
@@ -343,13 +373,13 @@ function Browse({ feed, reload }: { feed: Feed; reload: () => void }) {
       </section>
     </main>
     <footer className="wrap">
-      <span>{demo ? '示例影片与评分均为虚构' : '影视资料与图片来自 TMDB'}　/　飞牛片库为模拟数据　/　想看仅保存在此浏览器</span>
+      <span>{demo ? '示例影片与评分均为虚构' : '影视资料与图片来自 TMDB'}　/　飞牛片库为模拟数据　/　订阅全家共享，收藏仅在本机</span>
       <Dialog.Root>
         <Dialog.Trigger><button>关于与数据来源</button></Dialog.Trigger>
         <Dialog.Content maxWidth="440px">
           <Dialog.Title>关于影视墙</Dialog.Title>
           <Dialog.Description>{demo ? '当前使用原创示例影片。' : '热榜与片名搜索由 TMDB 提供。'}
-            收录状态和详情来自飞牛模拟片库。加入想看仅收藏影片，不会自动下载或转存。</Dialog.Description>
+            收录状态和详情来自飞牛模拟片库。「想看」会发起家庭订阅，后台持续找片，仅模拟获取。本机收藏不会自动订阅。</Dialog.Description>
           <a href="https://www.themoviedb.org/" target="_blank" rel="noreferrer"><img className="tmdb-logo" src="/tmdb.svg" width="110" alt="TMDB" /></a>
           <p className="credits" lang="en">This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
           <Dialog.Close><Button mt="4">关闭</Button></Dialog.Close>

@@ -34,11 +34,17 @@ T-FNOS-02 · 第一阶段的[模拟片库验证](../../deploy/fnos.md)已完成�
 
 T-FNOS-03 · 第一阶段已提交并推送 `469d176`。第二阶段在飞牛研究分支完成[专属部署和网页向导](../../deploy/fnos.md)，支持示例、TMDB 周榜与搜索、模拟片库范围、逐集查询、详情与故障回退。模拟范围已验收，P5 交接。
 
+T-FNOS-04 · 第二阶段已提交推送 `1fe08ea`。第三阶段已完成[服务器订阅和自动找片](../../deploy/fnos.md#订阅一部影片)，P5 交接。家庭点片按片库和电影或季集去重，关掉页面仍能查找。管理员可选择来源、检查分享并模拟确认。保留本机收藏。
+
 ## 正在进行
 
 暂无。公开分发和真实账号验收由 T-MEDIA-08Q 跟踪。
 
 ## 验证记录
+
+T-FNOS-04 · `CINEMA_TEST_PORT=29561 python3.12 -B .ai/agent.py verify --run development T-FNOS-04` 四项通过。1029 项 API 测试、生产构建、73 项浏览器测试、Compose 冒烟全部通过。原 HLS 包仍有体积提示。`apps/api/.venv/bin/python -B deploy/check.py` 十项通过。`python3.12 -B .ai/agent.py check` 与 `git diff --check` 通过。
+
+隔离执行 `docker compose -f deploy/compose.fnos.yaml up -d --build --wait`，两台 Chrome 会话同时点同一部影片得到 202 和 200，共用一个目标。关闭页面执行 `docker compose -f deploy/compose.fnos.yaml restart api` 后自动恢复。用本地 HTTP 模拟 PanSou 排除过期和错误年份的分享，核对管理员确认、家庭权限、取消订阅和手机预览。另在手动候选模拟提交后再次重启，收录前后同一回执仅一份。临时服务、测试卷与专用凭据已清理。
 
 T-FNOS-03 · `CINEMA_TEST_PORT=29561 python3.12 -B .ai/agent.py verify --run development T-FNOS-03` 四项通过，含 986 项 API 测试、Web 生产构建、68 项浏览器测试和 Compose 冒烟。原 HLS 包仍有体积提示。`apps/api/.venv/bin/python -B deploy/check.py` 十项通过。`git diff --check` 和 `python3.12 -B .ai/agent.py check` 通过。
 
@@ -98,6 +104,8 @@ T-MEDIA-10 于 2026-12-26 进入 P5。`CINEMA_TEST_PORT=28531 python3.12 -B .ai/
 
 ## 当前问题
 
+T-FNOS-04 · 未连接实际 PanSou、真实网盘或飞牛影视。外部分享只筛选并交给管理员核对，入库结果均为模拟。没有自动整季追剧、真实写入或真实播放。
+
 T-FNOS-03 · 未使用真实 TMDB 凭据，未接入真实飞牛影视。NAS 文件管理器、电视客户端、实机查库、实际播放及自动入库尚未验证。请勿把固定模拟命中视为真实收藏。
 
 T-FNOS-02 · 暂按模拟环境验收。没有连接真实飞牛、TMDB 或网盘，未验证真实账号可见性、客户端跳转、播放、实际收录耗时或自动写入。大屏使用浏览器模拟。
@@ -120,7 +128,7 @@ T-MEDIA-07 实体 NAS、amd64、真实手机和新手试用尚未验证。自动
 
 ## 下一步
 
-T-FNOS-03 后续接入实机时按版本复测授权范围、逐集查库、收录耗时和多端入口。停用专属部署时使用 `docker compose -f deploy/compose.fnos.yaml down` 并保留设置目录及卷。T-FNOS-04 计划在服务端保存点片意愿并持续寻找来源，沿用模拟回执，浏览器想看不自动转换为任务。
+T-FNOS-04 后续在真实环境验证 PanSou 返回结构、飞牛授权及逐集查库。T-FNOS-05 计划用一部获授权的影片验证单文件获取、飞牛收录和家人提醒。回退或停机时保留专属数据库卷及配套设置密钥。
 
 T-MEDIA-11 在获准的环境中用本人账号和自有影片核验登录、过期重连、大文件与电视播放。关闭本机扫码可设置 `CINEMA_QUARK_LOCAL=0` 后按原项目重建 API，保留数据卷。撤销旧登录及停止共享需分别操作。
 

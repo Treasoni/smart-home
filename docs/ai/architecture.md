@@ -6,6 +6,10 @@ smart-home 使用 Monorepo、模块化单体后端和 Docker Compose。Web 使�
 
 ## 目录与模块
 
+- T-FNOS-04 的 `fnos_requests.py` 提供家庭订阅和管理员找片接口。家庭端以影视墙已见的标题和编号点片，写操作校验当前入口与请求频率。只有管理端能读候选、配置 PanSou、提供手动来源或确认模拟提交。
+- `fnos_jobs.py` 在飞牛 API 生命周期内运行单进程调度器。`fn_jobs` 按片库、媒体编号和季集去重，使用短事务、代次与限时领取处理恢复。`fn_candidates` 保存加密候选及有效期。`fn_operations` 每个任务最多一张模拟回执，模拟收录有独立可见时间，等待查库确认后才完成。独立模式无这些任务。
+- `fnos_sources.py` 向管理员配置的 PanSou 搜索接口发送片名，解析合并结果并按分享、年份和文件清单筛选，不访问结果链接。`FnosRequests.tsx` 展示家庭进度，`FnosSearch.tsx` 提供管理操作。网关只向家人增加列表、创建、查询和取消路径。
+
 - T-FNOS-03 的 `deploy/compose.fnos.yaml` 仅部署初始化、API 和 Web。网关为管理与家庭入口分别加载 `data-fnos` 和 `data-fnos data-cinema-lan`，后者过滤管理 Cookie，限用影视墙及三个资料和查询接口。`app.fnos_main:app` 复用管理员配对、加密设置与 TMDB 查询，独立注册允许的路由，没有挂载、播放或转存进程。
 - `FnosWizard.tsx` 保存共享范围、资料源和家人访问权限。`FnosWall.tsx` 把当前卡片或单集提交给 `POST /api/cinema/fnos/availability`。`fnos_catalog.py` 根据服务端已选片库生成快照，区分本地样片与 TMDB 编号，按输入顺序返回状态和确认过的季集，不发送内部标识或 URL。
 

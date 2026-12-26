@@ -43,6 +43,15 @@
 !/apps/web/src/FnosWall.tsx
 !/apps/web/src/fnos-wall.css
 !/apps/web/e2e/fnos-wall.spec.ts
+!/apps/api/app/fnos_jobs.py
+!/apps/api/app/fnos_requests.py
+!/apps/api/app/fnos_sources.py
+!/apps/api/tests/test_fnos_jobs.py
+!/apps/api/tests/test_fnos_sources.py
+!/apps/web/src/FnosRequests.tsx
+!/apps/web/src/FnosSearch.tsx
+!/apps/web/e2e/fnos-requests.spec.ts
+!/apps/web/e2e/fnos-search.spec.ts
 !/apps/api/app/cloud.py
 !/apps/api/app/cloud_oauth.py
 !/apps/api/app/baidu_broker.py

@@ -2,9 +2,10 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Button, Spinner } from '@radix-ui/themes'
 import {
   ArrowLeft, ArrowRight, Check, ChevronDown, CircleCheck, Clapperboard, Earth, ExternalLink,
-  LibraryBig, LockKeyhole, MonitorPlay, SlidersHorizontal, Users, type LucideIcon,
+  LibraryBig, LockKeyhole, MonitorPlay, Search, SlidersHorizontal, Users, type LucideIcon,
 } from 'lucide-react'
 import { admin, Alert, Input, RequestError } from './setup-client'
+import { FnosSearch } from './FnosSearch'
 import './fnos-wizard.css'
 
 const scenarios = {
@@ -22,7 +23,7 @@ type WizardProps = { config: FnosConfig; saved: (data: FnosConfig) => void; relo
 const steps = [
   { name: '共享片库', title: '选择共享片库', hint: '影视墙只在选中的片库查找影片。其他片库对家人不可见。' },
   { name: '影视资料', title: '选择影视资料', hint: '先用示例体验选片，也可以接入 TMDB 看热门电影和剧集。' },
-  { name: '家人入口', title: '设置家人入口', hint: '家人只能浏览影视墙、查询入库状态和查看模拟详情。管理设置仅对你开放。' },
+  { name: '家人入口', title: '设置家人入口', hint: '家人可以浏览影视墙、订阅想看和查看模拟详情。找片来源和候选分享仅管理员可见。' },
 ]
 
 function Choice({ title, description, icon: Icon, selected, choose }: {
@@ -35,7 +36,7 @@ function Choice({ title, description, icon: Icon, selected, choose }: {
   </label>
 }
 
-function Ready({ config, edit }: { config: FnosConfig; edit: () => void }) {
+function Ready({ config, edit, search }: { config: FnosConfig; edit: () => void; search: () => void }) {
   const url = 'https://' + location.hostname + ':' + config.family_port + '/cinema'
   const example = config.library_id === 'animation'
     ? (config.tmdb_enabled ? '千与千寻' : '夏日慢车')
@@ -63,6 +64,9 @@ function Ready({ config, edit }: { config: FnosConfig; edit: () => void }) {
         <a href="/cinema">打开影视墙<ArrowRight size={17} /></a>
       </Button>
     </div>
+    <Button variant="ghost" radius="full" className="fn-manage-search" onClick={search}>
+      <Search size={16} />管理自动找片
+    </Button>
   </section>
 }
 
@@ -185,7 +189,11 @@ function WizardForm({ config, saved, reload, cancel }: WizardProps & { cancel: (
 
 export function FnosWizard({ config, saved, reload }: WizardProps) {
   const [editing, setEditing] = useState(!config.configured)
+  const [searching, setSearching] = useState(false)
   function finish() { setEditing(false); window.scrollTo(0, 0) }
+  if (searching) return <FnosSearch revision={config.revision} reload={reload}
+    saved={revision => saved({ ...config, revision })}
+    back={() => { setSearching(false); window.scrollTo(0, 0) }} />
   return <main className="setup-width fn-wizard">
     <aside>
       <div className="kicker"><MonitorPlay size={18} />飞牛影视 · 模拟片库</div>
@@ -193,6 +201,6 @@ export function FnosWizard({ config, saved, reload }: WizardProps) {
       <p>选中影片后，影视墙会核对片名和季集。当前只预览模拟详情，无需连接 NAS，也不会播放真实视频。</p>
     </aside>
     {editing ? <WizardForm config={config} saved={data => { saved(data); finish() }} reload={reload} cancel={finish} />
-      : <Ready config={config} edit={() => setEditing(true)} />}
+      : <Ready config={config} edit={() => setEditing(true)} search={() => setSearching(true)} />}
   </main>
 }

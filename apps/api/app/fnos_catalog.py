@@ -15,6 +15,12 @@ EXAMPLES = {
     "sample-rain": ("tv", 202), "sample-road": ("movie", 104), "sample-bamboo": ("tv", 203),
     "sample-summer": ("movie", 105),
 }
+SAMPLE_TITLES = {
+    "sample-tide": ("潮汐邮局", "2026"), "sample-orbit": ("回声航线", "2026"),
+    "sample-autumn": ("第七个秋天", "2025"), "sample-rain": ("夜雨过站", "2026"),
+    "sample-road": ("落日公路", "2025"), "sample-bamboo": ("竹间客", "2026"),
+    "sample-summer": ("夏日慢车", "2025"),
+}
 
 
 class Selection(fnos.Record):
@@ -30,6 +36,10 @@ class Card(fnos.Record):
     year: str = Field(pattern=r"^(?:[0-9]{4})?$")
     season: fnos.Season | None = None
     episode: fnos.EpisodeNumber | None = None
+
+    @property
+    def number(self) -> int:
+        return EXAMPLES[self.id][1] if self.id in EXAMPLES else int(self.id.split("-")[1])
 
     @model_validator(mode="after")
     def consistent(self) -> Self:
@@ -71,7 +81,30 @@ def _result(match: fnos.Availability, episodes: tuple[fnos.Episode, ...] = ()) -
             "episodes": [{"season": row.season, "episode": row.episode} for row in episodes]}
 
 
-def availability(selection: Selection | None, body: Batch) -> dict:
+def _with_imports(selection: Selection, examples: bool, imports: tuple[Card, ...]) -> tuple[fnos.Item, ...]:
+    """The simulated index can lag behind a receipt. Never count a receipt as a lookup hit."""
+    rows = list(_items(selection, examples))
+    for card in imports:
+        if (card.id in EXAMPLES) != examples:
+            continue
+        index = next((i for i, row in enumerate(rows)
+                      if row.kind == card.kind and row.tmdb_id == card.number), None)
+        if index is None:
+            index = len(rows)
+            rows.append(fnos.Item(guid="demo-" + card.id, kind=card.kind, tmdb_id=card.number, title=card.title,
+                                  year=card.year, readable=True, episodes_complete=card.kind == "tv"))
+        item = rows[index]
+        if card.season is not None and card.episode is not None and not any(
+            (ep.season, ep.episode) == (card.season, card.episode) for ep in item.episodes
+        ):
+            ep = fnos.Episode(guid=f"demo-{card.id}-{card.season}-{card.episode}",
+                              season=card.season, episode=card.episode, readable=True)
+            episodes = tuple(sorted((*item.episodes, ep), key=lambda e: (e.season, e.episode)))
+            rows[index] = item.model_copy(update={"episodes": episodes})
+    return tuple(rows)
+
+
+def availability(selection: Selection | None, body: Batch, imports: tuple[Card, ...] = ()) -> dict:
     snapshots: dict[bool, fnos.Snapshot] = {}
 
     def check(card: Card) -> dict:
@@ -86,10 +119,10 @@ def availability(selection: Selection | None, body: Batch) -> dict:
             snapshots[example] = fnos.Snapshot(
                 library_id=selection.library_id, visible=selection.scenario != "forbidden",
                 complete=selection.scenario != "incomplete", detail_supported=selection.scenario != "no_deeplink",
-                items=_items(selection, example),
+                items=_with_imports(selection, example, imports),
             )
         snapshot = snapshots[example]
-        number = EXAMPLES[card.id][1] if example else int(card.id.split("-")[1])
+        number = card.number
         if card.kind == "tv" and card.season is None:
             series = fnos.Series(kind="tv", tmdb_id=number, title=card.title, year=card.year)
             result = fnos.lookup(snapshot, series)

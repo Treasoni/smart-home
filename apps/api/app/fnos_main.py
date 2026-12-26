@@ -1,25 +1,21 @@
-"""Dedicated fnOS deployment. Only admin pairing, settings and the read-only wall are mounted."""
+"""Dedicated fnOS deployment. The search worker has no transfer or download clients."""
+import asyncio
 import os
 import sqlite3
-from contextlib import asynccontextmanager
+from collections import deque
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from . import cinema, fnos_catalog, lan, setup, setup_checks, setup_fnos
+from . import cinema, fnos_catalog, fnos_jobs, fnos_requests, lan, setup, setup_checks, setup_fnos
 from .database import connect
+from .fnos_jobs import selection as _selection
 from .settings import using
 from .setup_store import SetupStore
-
-
-def _selection(store: SetupStore) -> fnos_catalog.Selection | None:
-    try:
-        return fnos_catalog.Selection.model_validate_json(store.values.get("FNOS_LIBRARY", ""))
-    except ValidationError:
-        return None
 
 
 def _trending(token: str):
@@ -39,8 +35,16 @@ async def lifespan(app: FastAPI):
     app.state.setup_cookie = "fnos_setup_session"
     app.state.active_media = 0
     app.state.trending = _trending(store.values.get("FNOS_TOKEN", "") if _selection(store) else "")
-    yield
-    store.sessions.clear()
+    app.state.jobs = fnos_jobs.Jobs(store)
+    app.state.request_times = deque()
+    worker = asyncio.create_task(app.state.jobs.run(), name="fnos-subscriptions")
+    try:
+        yield
+    finally:
+        worker.cancel()
+        with suppress(asyncio.CancelledError):
+            await worker
+        store.sessions.clear()
 
 
 app = FastAPI(title="飞牛影视墙", lifespan=lifespan, openapi_url=None)
@@ -48,6 +52,7 @@ app.add_middleware(setup.SettingsContext)
 app.include_router(setup.internal)
 admin = APIRouter(prefix="/api/admin", dependencies=[Depends(setup._guard)])
 admin.include_router(setup.auth)
+admin.include_router(fnos_requests.admin)
 
 
 @app.exception_handler(RequestValidationError)
@@ -141,6 +146,7 @@ async def apply(request: Request, edit: Edit):
         _current(request, edit)
         store.save(changes)
         request.app.state.trending = _trending(changes["FNOS_TOKEN"])
+        request.app.state.jobs.changed()
         return _public(store)
 
 
@@ -166,12 +172,23 @@ async def _audience(request: Request):
 
 
 wall = APIRouter(dependencies=[Depends(_audience)])
-wall.include_router(cinema.router)
+wall.include_router(fnos_requests.family)
+
+
+@wall.get("/api/cinema/trending")
+async def trending(request: Request):
+    return request.app.state.jobs.remember(await cinema.trending(request))
+
+
+@wall.post("/api/cinema/search")
+async def search(body: cinema.TitleSearch, request: Request, response: Response):
+    return request.app.state.jobs.remember(await cinema.search(body, request, response))
 
 
 @wall.post("/api/cinema/fnos/availability")
 async def availability(request: Request, body: fnos_catalog.Batch):
-    return fnos_catalog.availability(_selection(request.app.state.setup), body)
+    with connect(request.app.state.setup.database) as db:
+        return request.app.state.jobs.availability(db, body)
 
 
 app.include_router(wall)

@@ -35,6 +35,40 @@
   background: #ffffff0c; border-radius: 12px; overflow-wrap: anywhere;
 }
 .fn-preview p svg { color: var(--gold); flex-shrink: 0 }
+.fn-want, .fn-request-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap }
+.fn-want { padding: 15px 16px; margin-top: 16px; border-radius: 14px; background: #f3d3930d }
+.fn-want p { flex: 1 0 min(230px, 100%); font-size: 14px; line-height: 1.6; overflow-wrap: anywhere }
+.fn-want p span { display: block; color: var(--quiet); font-size: 13px }
+.fn-want p svg { color: var(--gold); margin-right: 5px; vertical-align: text-bottom }
+.fn-want .rt-Button, .fn-request-actions .rt-Button { min-height: 40px; padding-inline: 16px }
+.fn-want .fn-want-action:enabled { color: #231d12; background: var(--gold); font-weight: 600 }
+.fn-want .fn-want-action:enabled:hover { background: #ffe5ac }
+.fn-requests { padding-block: 28px; border-bottom: 1px solid #ffffff1c }
+.fn-requests .shelf-header { margin-bottom: 8px }
+.fn-requests > p { color: var(--quiet); font-size: 14px; line-height: 1.7 }
+.fn-requests > p[role="alert"] { color: var(--gold) }
+.fn-requests ul { margin: 16px 0 0; padding: 0; list-style: none; border-radius: 16px;
+  background: #191c20; border: 1px solid #ffffff12 }
+.fn-requests li { display: grid; align-items: center; grid-template-columns: 58px minmax(120px, .75fr) minmax(220px, 1.5fr) minmax(120px, auto);
+  gap: 16px; padding: 16px 20px; overflow-wrap: anywhere }
+.fn-requests li + li { border-top: 1px solid #ffffff14 }
+.fn-requests .poster { display: grid; place-items: center; border-radius: 8px; color: var(--quiet) }
+.fn-request-info h3 { margin: 0 0 5px; font-size: 17px; font-weight: 590 }
+.fn-request-info span, .fn-request-progress small { font-size: 13px; color: var(--quiet) }
+.fn-requests .fn-request-progress p { font-size: 14px; line-height: 1.55; margin: 6px 0 2px }
+.fn-request-actions { justify-content: flex-end; margin-top: 18px }
+.fn-requests .fn-request-actions { margin-top: 0 }
+@media (max-width: 940px) {
+  .fn-requests li { grid-template-columns: 52px minmax(0, 1fr) minmax(0, 1.5fr); gap: 10px 14px }
+  .fn-requests .fn-request-actions { grid-column: 2 / -1 }
+}
+@media (max-width: 600px) {
+  .fn-requests li { grid-template-columns: 46px minmax(0, 1fr); gap: 12px; padding: 16px }
+  .fn-request-progress, .fn-requests .fn-request-actions { grid-column: 1 / -1 }
+  .fn-requests .fn-request-actions { justify-content: flex-start }
+  .fn-want { padding: 13px }
+  .fn-want .rt-Button { width: 100% }
+}
 @media (max-width: 760px) {
   .fn-wall .bar { display: grid; grid-template-columns: auto minmax(0, 1fr) 32px; gap: 0 12px; padding-block: 9px 0 }
   [data-cinema-lan] .fn-wall .bar { grid-template-columns: auto minmax(0, 1fr) }
