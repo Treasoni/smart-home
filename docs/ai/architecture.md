@@ -6,6 +6,8 @@ smart-home 使用 Monorepo、模块化单体后端和 Docker Compose。Web 使�
 
 ## 目录与模块
 
+- T-FNOS-02 的 `fnos.py` 在单一片库快照中按媒体类型、TMDB 编号、年份与季集核对条目。`setup_fnos.py` 复用管理鉴权，只生成内存示例。`FnosProbe.tsx` 展示状态和本地弹窗，不访问返回的示例路径。演示 Compose 仅启动 Web 和 API。
+
 - `SetupCloud.tsx` 负责网盘连接和选目录。`setup_cloud.py` 把授权草稿绑定管理会话、网盘和配置版本。`cloud_oauth.py` 本地生成设备授权二维码，`setup_openlist.py` 仅管理固定内网地址的随附 OpenList。影院加密保存独立观看配置。已有 WebDAV 账号与转存目录可分开配置。
 - `baidu_broker.py` 是独立的发行方 ASGI 服务。仅加载百度应用与授权封装密钥，不挂载家庭数据库。家庭 API 中的 `baidu_connect.py` 使用发行方指定地址。连接凭证及加密授权按来源保存到 `cinema_baidu`，按同一记录轮换。私网 GET `/internal/baidu/refresh` 只接收本机随机引用，所有网页入口都拦截该路径。
 - `managed_openlist.py` 在影院认领后为全新 OpenList 生成独立管理员，凭据加密保存到 `cinema_openlist`。已初始化实例仍需原管理员验证。创建挂载前保存路径和授权，重试时核对驱动、路径和本机引用。统一授权隐藏挂载前缀，确认共享才创建以选中目录为根的 WebDAV 只读账号。

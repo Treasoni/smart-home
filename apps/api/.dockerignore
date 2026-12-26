@@ -5,6 +5,8 @@ app/**
 !app/__init__.py
 !app/main.py
 !app/setup_jellyfin.py
+!app/fnos.py
+!app/setup_fnos.py
 !app/cloud.py
 !app/cloud_oauth.py
 !app/baidu_broker.py

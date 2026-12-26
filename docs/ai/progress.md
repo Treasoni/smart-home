@@ -30,11 +30,17 @@ T-MEDIA-10 · 影视分支已按要求先提交并推送 T-MEDIA-09 的 `abb8820
 
 T-MEDIA-11 · T-MEDIA-10 已以 `3b7ab8e` 提交推送。新版本在家庭主机的管理页加入夸克本地扫码，登录验证后自动挂载，选目录后显式共享，支持重新选择、同账号原挂载重连及不同账号隔离。保留私有合作配置和已有挂载。详情见[本机登录](../../deploy/drive-auth.md#夸克本机登录)。
 
+T-FNOS-02 · 第一阶段的[模拟片库验证](../../deploy/fnos.md)已完成，进入 P5 交接。管理员可检查同名电影、跨季重号、指定集收录及详情失效时的首页回退。查库失败、权限不足或条目冲突时保留待核实。独立模式停留在原分支。
+
 ## 正在进行
 
 暂无。公开分发和真实账号验收由 T-MEDIA-08Q 跟踪。
 
 ## 验证记录
+
+T-FNOS-02 · `CINEMA_TEST_PORT=29561 python3.12 -B .ai/agent.py verify --run development T-FNOS-02` 四项通过，含 981 项 API 测试、Web 生产构建、65 项浏览器测试与 Compose 冒烟。原 HLS 包仍有体积提示。`apps/api/.venv/bin/python -B deploy/check.py` 八项通过。`python3.12 -B .ai/agent.py check`、`git diff --check` 通过。
+
+另用 `docker compose -f deploy/compose.fnos-demo.yaml up --build --wait -d` 在两个临时项目验证全新空卷。Chrome 通过 Web 代理完成首次配对、拒绝匿名查询、七种场景的查库和回退。390 像素触摸、1280 像素鼠标及 1920 像素键盘模拟均可打开指定剧集预览并返回。测试后已移除临时容器及测试卷。
 
 T-MEDIA-11 于 2026-12-26 进入 P5。`CINEMA_TEST_PORT=28531 python3.12 -B .ai/agent.py verify --run development T-MEDIA-11` 通过，含 966 项 API 测试、生产构建、62 项 Chrome 测试及 Compose 冒烟。仍有 hls 包体积提示。`apps/api/.venv/bin/python -B deploy/check.py` 七项通过。`python3.12 -B .ai/agent.py check` 与 `git diff --check` 通过。使用 `sh deploy/package.sh linux/arm64` 指定新目录制包，文件清单和压缩包校验通过。
 
@@ -86,6 +92,8 @@ T-MEDIA-10 于 2026-12-26 进入 P5。`CINEMA_TEST_PORT=28531 python3.12 -B .ai/
 
 ## 当前问题
 
+T-FNOS-02 · 暂按模拟环境验收。没有连接真实飞牛、TMDB 或网盘，未验证真实账号可见性、客户端跳转、播放、实际收录耗时或自动写入。大屏使用浏览器模拟。
+
 T-MEDIA-11 未接触真实夸克账号、真实扫码设备、会员限速与大文件，也未确认公开分发许可。网页接口和会话可能变化，本机代理占用 NAS 网络带宽。只读共享限制家庭入口，保存会话的 OpenList 可能访问整个账号。
 
 T-MEDIA-10 尚未使用真实 115 应用、夸克合作授权服务、用户网盘或实体 NAS。令牌续期、下载限制、会员与大文件播放需实号确认。夸克的私有协议适配不代表已获得公共接入资格。没有许可及可用端点时保持关闭。
@@ -103,6 +111,8 @@ T-MEDIA-03、T-MEDIA-04 未接入真实网盘账号。自动挂载仅对配置�
 T-MEDIA-07 实体 NAS、amd64、真实手机和新手试用尚未验证。自动转存仍依赖已授权会话，网页只做格式检查。首次设置需能读取安装目录内的证书指纹和配对码。未接入真实第三方账号。
 
 ## 下一步
+
+T-FNOS-02 后续按设备版本复测授权账号与受限账号，记录自有影片从保存到可查询的时间及多端入口。T-FNOS-03 将接入网页向导、指定片库和影视墙。未能核实逐集查询时继续关闭依赖精确匹配的自动写入。演示可用 `docker compose -f deploy/compose.fnos-demo.yaml down` 停止，不影响独立模式。
 
 T-MEDIA-11 在获准的环境中用本人账号和自有影片核验登录、过期重连、大文件与电视播放。关闭本机扫码可设置 `CINEMA_QUARK_LOCAL=0` 后按原项目重建 API，保留数据卷。撤销旧登录及停止共享需分别操作。
 

@@ -19,6 +19,8 @@ src/**
 !src/main.tsx
 !src/entry.ts
 !src/Setup.tsx
+!src/FnosProbe.tsx
+!src/fnos-probe.css
 !src/setup-client.tsx
 !src/SetupCloud.tsx
 !src/setup-cloud.css

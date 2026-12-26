@@ -9,10 +9,12 @@ import {
 import '@radix-ui/themes/styles.css'
 import { admin, Alert, Input, RequestError, type Drive, type Field, type Notice, type Settings, type Values } from './setup-client'
 import { SetupCloud, quickDriveLabels } from './SetupCloud'
+import { FnosProbe } from './FnosProbe'
 import './setup.css'
 
 type Session = { enabled: boolean; claimed: boolean; authenticated: boolean; bundled: boolean }
 type Service = 'builtin' | 'jellyfin' | 'tmdb' | 'tvbox' | 'pansou' | 'webdav' | 'lan' | 'pan115' | 'quark' | 'baidu'
+type Panel = Service | 'cloud' | 'fnos'
 type Guide = {
   name: string; icon: LucideIcon; description: string; help: string; fields: Field[]
   instructions?: string[]; formatOnly?: boolean
@@ -232,7 +234,7 @@ function LibraryCheck({ builtin }: { builtin: boolean }) {
 }
 
 function Overview({ settings, notice, edit }: {
-  settings: Settings; notice?: Notice; edit: (service: Service | 'cloud') => void
+  settings: Settings; notice?: Notice; edit: (service: Panel) => void
 }) {
   const connected = configured(settings, 'jellyfin')
   const builtin = settings.bundled && settings.values.JELLYFIN_URL === builtinUrl
@@ -284,6 +286,11 @@ function Overview({ settings, notice, edit }: {
       <section>
         <h2>发现影片</h2>
         {row('tmdb')}{row('tvbox')}{row('pansou')}
+        <button className="service-row" onClick={() => edit('fnos')} aria-label="飞牛影视 · 模拟片库验证">
+          <Library size={21} />
+          <span><strong>飞牛影视</strong><small>用示例影片体验查库与入库确认</small></span>
+          <span>模拟验证</span><ChevronRight size={16} />
+        </button>
       </section>
       <section>
         <h2>家人与网盘</h2>
@@ -450,14 +457,14 @@ function Editor({ service, settings, back, edit, reload }: {
 function Setup() {
   const [session, setSession] = useState<Session>()
   const [settings, setSettings] = useState<Settings>()
-  const [selected, setSelected] = useState<Service | 'cloud'>()
+  const [selected, setSelected] = useState<Panel>()
   const [initialDrive, setInitialDrive] = useState<Drive>()
   const [notice, setNotice] = useState<Notice>()
   const [revision, setRevision] = useState(0)
   const [error, setError] = useState('')
   const [leaving, setLeaving] = useState(false)
 
-  function edit(service?: Service | 'cloud', drive?: Drive) {
+  function edit(service?: Panel, drive?: Drive) {
     setSelected(service)
     setInitialDrive(drive)
     setNotice(undefined)
@@ -520,6 +527,7 @@ function Setup() {
       </main> : !secureEntry ? <main className="setup-status">
         <ShieldCheck size={32} /><h1>请使用安全管理入口</h1><p>从其他设备管理影院时，请打开安装时提供的 HTTPS 地址。</p>
       </main> : !settings ? <SignIn claim={!session.claimed} bundled={session.bundled} done={() => reload()} /> :
+      selected === 'fnos' ? <FnosProbe back={() => edit()} /> :
       selected === 'cloud' ? <SetupCloud settings={settings} initialDrive={initialDrive} back={() => edit()} reload={reload} /> :
       selected ? <Editor key={selected} service={selected} settings={settings} back={() => edit()} edit={edit} reload={reload} /> :
       <Overview settings={settings} notice={notice} edit={edit} />}

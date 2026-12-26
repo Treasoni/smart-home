@@ -24,6 +24,14 @@
 !/deploy/nginx.setup.conf
 !/deploy/check.py
 !/apps/api/app/setup_jellyfin.py
+!/apps/api/app/fnos.py
+!/apps/api/app/setup_fnos.py
+!/apps/api/tests/test_fnos.py
+!/apps/web/src/FnosProbe.tsx
+!/apps/web/src/fnos-probe.css
+!/apps/web/e2e/fnos-probe.spec.ts
+!/deploy/fnos.md
+!/deploy/compose.fnos-demo.yaml
 !/apps/api/app/cloud.py
 !/apps/api/app/cloud_oauth.py
 !/apps/api/app/baidu_broker.py

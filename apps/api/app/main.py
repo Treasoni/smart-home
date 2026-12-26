@@ -9,7 +9,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from . import baidu_connect, cast, cinema, cloud, drive_connect, ingest, jellyfin, lan, library, native
-from . import resolver, rooms, setup, setup_cloud, transfers
+from . import resolver, rooms, setup, setup_cloud, setup_fnos, transfers
 from .database import connect, initialize
 from .settings import using
 from .setup_store import SetupStore
@@ -59,6 +59,7 @@ app = FastAPI(title="Smart Home", lifespan=lifespan)
 app.add_middleware(setup.SettingsContext)
 app.include_router(setup.router)
 app.include_router(setup_cloud.router)
+app.include_router(setup_fnos.router)
 app.include_router(baidu_connect.router)
 app.include_router(drive_connect.router)
 app.include_router(cloud.router)

@@ -15,6 +15,27 @@ COMPOSE = [os.environ["COMPOSE_BIN"]] if "COMPOSE_BIN" in os.environ else ["dock
 
 
 class Deploy(unittest.TestCase):
+    def test_fnos_demo_is_local_and_has_no_real_library(self):
+        config = subprocess.check_output(
+            [*COMPOSE, "-f", "compose.fnos-demo.yaml", "config", "--format", "json"], cwd=ROOT,
+            env={**os.environ, "FNOS_DEMO_PORT": "18620", "TMDB_API_KEY": "do-not-pass-through",
+                 "QUARK_COOKIE": "do-not-pass-through", "JELLYFIN_API_KEY": "do-not-pass-through"},
+        )
+        self.assertNotIn(b"do-not-pass-through", config)
+        project = json.loads(config)
+        services = project["services"]
+        self.assertEqual(set(services), {"api", "web"})
+        self.assertTrue(project["networks"]["demo"]["internal"])
+        api, web = services["api"], services["web"]
+        self.assertEqual(set(api["networks"]), {"demo"})
+        self.assertFalse(api.get("ports"))
+        self.assertEqual(api["environment"]["CINEMA_SETUP"], "1")
+        self.assertEqual([(v["type"], v["source"], v["target"]) for v in api["volumes"]],
+                         [("volume", "demo_data", "/data")])
+        self.assertFalse(web.get("volumes"))
+        self.assertEqual([(p["host_ip"], str(p["published"]), p["target"]) for p in web["ports"]],
+                         [("127.0.0.1", "18620", 8080)])
+
     def test_drive_secrets_are_opt_in(self):
         env = {**os.environ, "CINEMA_115_APP_ID": "00123456"}
         def services(*files):
