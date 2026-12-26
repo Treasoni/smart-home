@@ -5,7 +5,7 @@ import sqlite3
 from collections import defaultdict
 from itertools import combinations
 from math import dist
-from typing import Literal
+from typing import Literal, NamedTuple
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
@@ -30,7 +30,38 @@ class Opening(PlanModel):
     wall: Literal["north", "east", "south", "west"] | int
     kind: Literal["door", "window"]
     offset: int | None = Field(default=None, ge=0, exclude_if=lambda value: value is None)
+    width: int | None = Field(default=None, ge=20, le=600, exclude_if=lambda value: value is None)
+    height: int | None = Field(default=None, ge=20, le=450, exclude_if=lambda value: value is None)
+    sill: int | None = Field(default=None, ge=0, le=450, exclude_if=lambda value: value is None)
+    door_type: Literal["single", "double", "sliding"] | None = Field(default=None, exclude_if=lambda v: v is None)
     hinge: Literal["start", "end"] | None = Field(default=None, exclude_if=lambda value: value is None)
+    direction: Literal["in", "out"] | None = Field(default=None, exclude_if=lambda value: value is None)
+    slide: Literal["start", "end"] | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    def checked_width(self, wall_height: int) -> int:
+        # Defaults are computed only for validation. Old plans keep their original fields.
+        fields = self.model_fields_set
+        if any(getattr(self, field) is None for field in fields):
+            raise HTTPException(422, "门窗参数不能留空")
+        if self.kind == "window":
+            if fields & {"door_type", "hinge", "direction", "slide"}:
+                raise HTTPException(422, "窗户不能指定门型或开门方向")
+            width = self.width or 120
+            sill = self.sill if self.sill is not None else 90
+            top = sill + (self.height or 120)
+        else:
+            kind = self.door_type or "single"
+            if ("sill" in fields or ("hinge" in fields and kind != "single")
+                    or ("direction" in fields and kind == "sliding")
+                    or ("slide" in fields and kind != "sliding")):
+                raise HTTPException(422, "门窗参数与所选门型不符")
+            width = self.width or geometry.DEFAULT_DOOR_WIDTH
+            top = self.height or 210
+            if width < 50 or top < 100:
+                raise HTTPException(422, "门宽至少 50 厘米，门高至少 100 厘米")
+        if top > wall_height:
+            raise HTTPException(422, "门窗顶部不能超过墙高")
+        return width
 
 
 class Item(Point):
@@ -69,15 +100,17 @@ def _outline(room: PlanRoom) -> geometry.Polygon:
     return points
 
 
-def _validate_openings(
-    room: PlanRoom, outline: geometry.Polygon, footprints: list[geometry.Polygon],
-) -> None:
-    sides = geometry.edges(outline)
+class _Layout(NamedTuple):
+    room: PlanRoom
+    walls: list[geometry.Edge]
+    furniture: list[geometry.Polygon]
+
+
+def _validate_openings(room: PlanRoom, sides: list[geometry.Edge]) -> list[geometry.DoorSweep]:
     spans = defaultdict(list)
     doors = []
     for opening in room.openings:
-        if "hinge" in opening.model_fields_set and (opening.kind != "door" or opening.hinge is None):
-            raise HTTPException(422, "只有门可以指定铰链位置")
+        width = opening.checked_width(room.height)
         if room.vertices is None and isinstance(opening.wall, str):
             index = ("north", "east", "south", "west").index(opening.wall)
         elif room.vertices is not None and isinstance(opening.wall, int) and 0 <= opening.wall < len(sides):
@@ -85,32 +118,53 @@ def _validate_openings(
         else:
             raise HTTPException(422, "请选择房间轮廓上的墙面")
         length = dist(*sides[index])
-        half = (geometry.DOOR_WIDTH if opening.kind == "door" else 120) / 2
-        center = opening.offset if "offset" in opening.model_fields_set else length / 2
-        if center is None or not half + 10 <= center <= length - half - 10:
+        half = width / 2
+        center = opening.offset if opening.offset is not None else length / 2
+        if not half + 10 <= center <= length - half - 10:
             raise HTTPException(422, "门窗两侧须各保留至少 10 厘米墙面")
         start, end = center - half, center + half
         if any(start < right + 10 and left < end + 10 for left, right in spans[index]):
             raise HTTPException(422, "同一墙面上的门窗之间须保留至少 10 厘米")
         spans[index].append((start, end))
-        if opening.kind == "door":
-            doors.append(geometry.door_sweep(sides, index, center, opening.hinge == "end"))
+        if opening.kind == "window" or opening.door_type == "sliding":
+            continue
+        outward = opening.direction == "out"
+        if opening.door_type == "double":
+            # Keep half-centimetre leaf widths. Both hinges sit at the jambs.
+            doors.append(geometry.door_sweep(sides, index, center - half / 2, False, half, outward))
+            doors.append(geometry.door_sweep(sides, index, center + half / 2, True, half, outward))
+        else:
+            doors.append(geometry.door_sweep(sides, index, center, opening.hinge == "end", width, outward))
+    return doors
 
-    for door in doors:
-        if any(door.intersects(wall) for wall in sides):
-            raise HTTPException(422, "门扇开启时与墙体相撞")
-        if any(door.hits_furniture(shape) for shape in footprints):
-            raise HTTPException(422, "门扇开启时与家具相撞")
-    if any(a.hits_door(b) for a, b in combinations(doors, 2)):
-        raise HTTPException(422, "门扇开启范围重叠")
+
+def _validate_sweeps(doors: list[geometry.DoorSweep], layouts: list[_Layout]) -> None:
+    # All geometry uses world coordinates here. An outward door can enter a
+    # neighbour across a shared wall and a concave room can obstruct itself.
+    active: list[geometry.DoorSweep] = []
+    for door in sorted(doors, key=lambda d: d.hinge[0] - d.radius):
+        for room, walls, furniture in layouts:
+            if not door.reaches_box(room.x, room.y, room.x + room.width, room.y + room.depth):
+                continue
+            if any(door.intersects(wall) for wall in walls):
+                raise HTTPException(422, "门扇开启时与墙体相撞")
+            if any(door.hits_furniture(shape) for shape in furniture):
+                raise HTTPException(422, "门扇开启时与家具相撞")
+
+        # Once a disc ends left of this one it cannot reach any later leaf.
+        left = door.hinge[0] - door.radius
+        active = [d for d in active if d.hinge[0] + d.radius > left]
+        if any(other.hits_door(door) for other in active):
+            raise HTTPException(422, "门扇开启范围重叠")
+        active.append(door)
 
 
-def _footprint(item: Item) -> geometry.Polygon:
+def _footprint(room: PlanRoom, item: Item) -> geometry.Polygon:
     width, depth = FOOTPRINTS[item.kind]
     if item.rotation in (90, 270):
         width, depth = depth, width
     # Keep half-centimetres for odd-sized footprints.
-    return geometry.rectangle(item.x - width / 2, item.y - depth / 2, width, depth)
+    return geometry.rectangle(room.x + item.x - width / 2, room.y + item.y - depth / 2, width, depth)
 
 
 def _validate(db: sqlite3.Connection, rooms: list[PlanRoom]) -> None:
@@ -118,13 +172,17 @@ def _validate(db: sqlite3.Connection, rooms: list[PlanRoom]) -> None:
         raise HTTPException(422, "同一房间只能放置一次")
     used = set()
     outlines = []
+    layouts = []
+    doors = []
     for room in rooms:
         if not db.execute("SELECT 1 FROM rooms WHERE id = ?", (room.room_id,)).fetchone():
             raise HTTPException(409, "房间已变更，请重新加载户型")
-        outline = _outline(room)
-        outlines.append([(room.x + x, room.y + y) for x, y in outline])
-        footprints = [_footprint(item) for item in room.items]
-        _validate_openings(room, outline, footprints)
+        outline = [(room.x + x, room.y + y) for x, y in _outline(room)]
+        outlines.append(outline)
+        walls = geometry.edges(outline)
+        footprints = [_footprint(room, item) for item in room.items]
+        layouts.append(_Layout(room, walls, footprints))
+        doors.extend(_validate_openings(room, walls))
         if not all(geometry.contains(outline, shape) for shape in footprints):
             raise HTTPException(422, "请将家具完整放在房间内")
         if any(geometry.overlaps(a, b) for a, b in combinations(footprints, 2)):
@@ -141,6 +199,7 @@ def _validate(db: sqlite3.Connection, rooms: list[PlanRoom]) -> None:
                 raise HTTPException(409, "灯具绑定已变更，请重新加载户型")
     if any(geometry.overlaps(a, b) for a, b in combinations(outlines, 2)):
         raise HTTPException(422, "房间不能重叠")
+    _validate_sweeps(doors, layouts)
 
 
 def _revision(db: sqlite3.Connection) -> int:

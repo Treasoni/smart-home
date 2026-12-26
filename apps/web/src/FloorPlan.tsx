@@ -1,16 +1,17 @@
 import { Component, lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode, type RefObject } from 'react'
 import {
   BedDouble, Box, Check, DoorOpen, Grid2X2, LampFloor, PanelsTopLeft, PenTool, Plus,
-  Redo2, RotateCw, Save, Sofa, SquareDashed, Table2, Trash2, Undo2, X, Pentagon, GitCommitHorizontal,
+  Redo2, RotateCw, Save, Sofa, SquareDashed, Table2, Trash2, Undo2, X, Pentagon, GitCommitHorizontal, SlidersHorizontal,
 } from 'lucide-react'
 import { ApiError } from './http'
 import type { Room } from './rooms'
 import {
-  area, collisionPairs, contain, edges, example, findSpace, furniture, metres, moveOpening, openingConflicts, placeOpening,
+  area, collisionPairs, contain, edges, example, findSpace, furniture, metres, moveOpening, openingConflicts, openingError, placeOpening,
   outline, placeItem, planApi, polygonRoom, replaceRoom, resize, roomAt, squareMetres, validate, wallName, walls,
   type Item, type ItemKind, type Opening, type Plan, type PlanRoom, type Point, type Wall,
 } from './plan'
 import { contourError } from './geometry'
+import { openingHeight, openingWidth, sillHeight } from './swing'
 import PlanBoard from './PlanBoard'
 import PlanLights from './PlanLights'
 import './floor-plan.css'
@@ -54,6 +55,60 @@ function Dimension({ label, value, update, invalid }: {
   </span></label>
 }
 
+const doorNames = { single: '单开门', double: '双开门', sliding: '推拉门' } as const
+
+function OpeningFields({ o, edit, invalid }: {
+  o: Opening; edit: (next: Opening) => void; invalid: (message: string) => void
+}) {
+  const type = o.door_type ?? 'single'
+  const door = o.kind === 'door'
+  const side = type === 'sliding' ? 'slide' : 'hinge'
+  function switchType(next: keyof typeof doorNames) {
+    if (type === next) return
+    // Keep the opening's position and dimensions, discard incompatible hardware.
+    const { wall, width, height, offset } = o
+    const opening: Opening = { wall, kind: 'door', width, height, offset, door_type: next }
+    if (next !== 'sliding' && o.direction) opening.direction = o.direction
+    edit(opening)
+  }
+  return <>
+    <div className="fp-dims fp-gap-size">
+      <Dimension label={door ? '门宽' : '窗宽'} value={openingWidth(o)}
+        update={width => edit({ ...o, width })} invalid={invalid} />
+      <Dimension label={door ? '门高' : '窗高'} value={openingHeight(o)}
+        update={height => edit({ ...o, height })} invalid={invalid} />
+      {!door && <Dimension label="窗台高度" value={sillHeight(o)}
+        update={sill => edit({ ...o, sill })} invalid={invalid} />}
+    </div>
+    {door && <div className="fp-door-settings">
+      <div className="fp-hinge" role="group" aria-label="门型">
+        <span>门型</span>
+        {(Object.keys(doorNames) as (keyof typeof doorNames)[]).map(k =>
+          <button key={k} aria-pressed={type === k} onClick={() => switchType(k)}>{doorNames[k]}</button>)}
+      </div>
+      {type !== 'sliding' && <div className="fp-hinge" role="group" aria-label="开启方向">
+        <span>开启</span>
+        {(['in', 'out'] as const).map(direction =>
+          <button key={direction} aria-pressed={(o.direction ?? 'in') === direction}
+            onClick={() => { if ((o.direction ?? 'in') !== direction) edit({ ...o, direction }) }}>
+            {direction === 'in' ? '向内开' : '向外开'}
+          </button>)}
+      </div>}
+      {type !== 'double' && <div className="fp-hinge" role="group" aria-label={side === 'slide' ? '推拉收拢方向' : '门扇铰链方向'}>
+        <span>{side === 'slide' ? '收拢' : '铰链'}</span>
+        {(['start', 'end'] as const).map(k =>
+          <button key={k} aria-pressed={(o[side] ?? 'start') === k}
+            onClick={() => { if ((o[side] ?? 'start') !== k) edit({ ...o, [side]: k }) }}>
+            {side === 'slide' ? '向' : '靠'}{k === 'start' ? '起点' : '终点'}
+          </button>)}
+      </div>}
+      {type !== 'single' && <span className="fp-leaf-info">
+        {type === 'double' ? '每扇宽 ' : '双轨 · 净开口 '}{openingWidth(o) / 200} m
+      </span>}
+    </div>}
+  </>
+}
+
 type Props = { rooms: Room[]; create: () => void; refresh: () => void; dirty: RefObject<boolean> }
 export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
   const [saved, setSaved] = useState<Plan>()
@@ -64,6 +119,7 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
   const [item, setItem] = useState(-1)
   const [chosenWall, chooseWall] = useState<Wall>('north')
   const [chosenOpening, chooseOpening] = useState(-1)
+  const [custom, setCustom] = useState<Opening>()
   const [sketch, setSketch] = useState<Point[]>()
   const [candidate, setCandidate] = useState('')
   const [drawing, setDrawing] = useState('')
@@ -89,6 +145,7 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
   const onWall = active?.openings.flatMap((o, i) => o.wall === wall ? [i] : []) ?? []
   const gapIndex = onWall.includes(chosenOpening) ? chosenOpening : onWall[0] ?? -1
   const gap = active?.openings[gapIndex]
+  const editing = custom ?? gap
   const modified = !!saved && (saved.rooms !== current || !!sketch?.length)
   const empty = !layout.length
   const total = +layout.reduce((s, r) => s + squareMetres(r), 0).toFixed(2)
@@ -108,6 +165,7 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
   }, [dirty, modified])
 
   function setWall(side: Wall, index = -1) {
+    setCustom(undefined)
     chooseWall(side)
     chooseOpening(index)
     setError('')
@@ -120,6 +178,7 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
   }
 
   function select(id: string, index = -1) {
+    setCustom(undefined)
     setSelected(id)
     setItem(index)
     setDrawing('')
@@ -206,26 +265,32 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
     return change(replaceRoom(current, room), true)
   }
 
-  function opening(kind: Opening['kind']) {
+  function opening(input: Opening['kind'] | Opening) {
     if (active.openings.length >= 32) return setError('每个房间最多放置 32 个门窗')
-    const next = placeOpening(active, edge, kind)
-    if (!next) return setError(kind === 'door'
-      ? '没有能完全打开门的空位，请调整门窗间距或移开家具'
+    const candidate = typeof input === 'string' ? { wall, kind: input } : input
+    const issue = openingError(active, edge, candidate)
+    if (issue) return setError(issue)
+    const next = placeOpening(active, edge, candidate, current)
+    if (!next) return setError(candidate.kind === 'door'
+      ? '没有合适的空位，请调整门宽、门型或开启方向'
       : '没有足够的空位放窗，距墙端和其他门窗至少留 10 厘米')
     if (update({ ...active, openings: [...active.openings, next] })) {
+      setCustom(undefined)
       chooseOpening(active.openings.length)
       setItem(-1)
     }
   }
 
+  function editOpening(next: Opening) {
+    if (custom) {
+      setCustom(next)
+      setError('')
+    } else update({ ...active, openings: active.openings.map((o, i) => i === gapIndex ? next : o) })
+  }
+
   function removeOpening() {
     const openings = active.openings.filter((_, i) => i !== gapIndex)
     if (update({ ...active, openings })) chooseOpening(-1)
-  }
-
-  function setHinge(hinge: 'start' | 'end') {
-    if ((gap.hinge ?? 'start') === hinge) return
-    update({ ...active, openings: active.openings.map((o, i) => i === gapIndex ? { ...o, hinge } : o) })
   }
 
   function editCorners(action: 'convert' | 'split' | 'remove') {
@@ -254,7 +319,7 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
   function add(kind: ItemKind) {
     const x = kind === 'lamp' ? active.width - 45 : Math.round(active.width / 2)
     const y = { sofa: 65, bed: 110, table: Math.round(active.depth * .65), lamp: 50 }[kind]
-    const next = placeItem(active, { x, y, rotation: 0, kind, binding_id: null })
+    const next = placeItem(active, { x, y, rotation: 0, kind, binding_id: null }, current)
     if (!next) return setError('没有找到能放下' + furniture[kind].label + '的空位，请调整布局')
     if (update({ ...active, items: [...active.items, next] })) setItem(active.items.length)
   }
@@ -324,7 +389,7 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
           <div className="fp-view">
             <PlanBoard rooms={current} preview={preview} names={names} selected={active?.room_id ?? ''}
               item={item} drawing={drawing} select={select} change={change}
-              sketch={sketch} addPoint={addPoint} wall={wall} setWall={setWall} selectedOpening={gapIndex} />
+              sketch={sketch} addPoint={addPoint} wall={wall} setWall={setWall} selectedOpening={custom ? -1 : gapIndex} />
             {dragError && <div className="fp-error">{dragError}</div>}
             {empty && !drawing && <div className="fp-empty">
               <div className="fp-sketch"><PanelsTopLeft /></div>
@@ -347,7 +412,7 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
             </div> : <PreviewBoundary>
               <Suspense fallback={<div className="fp-empty">正在加载 3D 预览…</div>}>
                 <Preview rooms={model.length ? model : sample} selected={drawing || active?.room_id || 'sample'} lit={lit}
-                  selectedOpening={drawing || empty ? undefined : gapIndex}
+                  selectedOpening={drawing || empty || custom ? undefined : gapIndex}
                   onLamp={empty || drawing ? undefined : select} />
               </Suspense>
             </PreviewBoundary>}
@@ -399,28 +464,36 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
             <button onClick={() => editCorners('split')} disabled={parts.length >= 32}><GitCommitHorizontal />添加顶点</button>
             <button onClick={() => editCorners('remove')} disabled={parts.length <= 3}><Trash2 />删除起点</button>
           </> : <button onClick={() => editCorners('convert')}><Pentagon />转为异形房间</button>}
-          <span>{gap ? '沿墙拖动把手调整位置' : '可连续添加门窗'} · 间隔至少 10 厘米</span>
-          {gap && <div className="fp-opening">
-            <select aria-label="选择门窗" value={gapIndex} onChange={e => setWall(wall, +e.target.value)}>
-              {onWall.map((i, n) => {
-                const o = active.openings[i]
-                return <option key={i} value={i}>{n + 1} · {o.kind === 'door' ? '门' : '窗'} · {metres(o.offset ?? edge.length / 2)} m</option>
-              })}
-            </select>
-            <div className="fp-dims">
-              <Dimension key={active.room_id + ':' + gapIndex} label={gap.kind === 'door' ? '门中心距起点' : '窗中心距起点'}
-                value={Math.round(gap.offset ?? edge.length / 2)}
-                update={cm => update(moveOpening(active, gapIndex, cm))} invalid={setError} />
-            </div>
-            <button onClick={() => update(moveOpening(active, gapIndex))} disabled={gap.offset == null}>居中</button>
-            {gap.kind === 'door' && <div className="fp-hinge" role="group" aria-label="门扇铰链方向">
-              <span>铰链</span>
-              {(['start', 'end'] as const).map(side =>
-                <button key={side} aria-pressed={(gap.hinge ?? 'start') === side} onClick={() => setHinge(side)}>
-                  {side === 'start' ? '靠起点' : '靠终点'}
-                </button>)}
-            </div>}
-            <button className="fp-remove" onClick={removeOpening}><Trash2 />移除{gap.kind === 'door' ? '门' : '窗'}</button>
+          <button aria-pressed={!!custom} onClick={() => {
+            setCustom(custom ? undefined : { wall, kind: 'door' })
+            setError('')
+          }}><SlidersHorizontal />自定义添加</button>
+          <span>{custom ? '设置好尺寸后放入最近的空位' : gap ? '拖动中心移动 · 拖两端调宽' : '可连续添加门窗'} · 间隔至少 10 厘米</span>
+          {editing && <div className="fp-opening" key={custom ? 'custom' : active.room_id + ':' + gapIndex}>
+            {custom ? <select aria-label="新增门窗类别" value={custom.kind} onChange={e => {
+              setCustom({ wall, kind: e.target.value as Opening['kind'] })
+              setError('')
+            }}>
+              <option value="door">新增门</option><option value="window">新增窗</option>
+            </select> : <>
+              <select aria-label="选择门窗" value={gapIndex} onChange={e => setWall(wall, +e.target.value)}>
+                {onWall.map((i, n) => {
+                  const o = active.openings[i]
+                  return <option key={i} value={i}>{n + 1} · {o.kind === 'door' ? doorNames[o.door_type ?? 'single'] : '窗'} · {metres(o.offset ?? edge.length / 2)} m</option>
+                })}
+              </select>
+              <div className="fp-dims">
+                <Dimension label={gap.kind === 'door' ? '门中心距起点' : '窗中心距起点'}
+                  value={Math.round(gap.offset ?? edge.length / 2)}
+                  update={cm => update(moveOpening(active, gapIndex, cm))} invalid={setError} />
+              </div>
+              <button onClick={() => update(moveOpening(active, gapIndex))} disabled={gap.offset == null}>居中</button>
+            </>}
+            <OpeningFields key={editing.kind} o={editing} edit={editOpening} invalid={setError} />
+            {custom ? <div className="fp-install">
+              <button onClick={() => { setCustom(undefined); setError('') }}>取消</button>
+              <button className="primary" onClick={() => opening(custom)}><Plus />放置{custom.kind === 'door' ? '门' : '窗'}</button>
+            </div> : <button className="fp-remove" onClick={removeOpening}><Trash2 />移除{gap.kind === 'door' ? '门' : '窗'}</button>}
           </div>}
         </div>
         {picked && <div className="fp-picked">

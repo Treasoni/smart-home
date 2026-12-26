@@ -1,26 +1,43 @@
 import type { Edge, Opening, Point } from './plan'
 
-const radius = 90
 const epsilon = 1e-7 // centimetres; touching the boundary is legal
-const innerRadius = radius - epsilon
 const limit = epsilon - 1e-10 // allow roundoff when projecting an inset edge
 
-export const openingWidth = (kind: Opening['kind']) => kind === 'door' ? radius : 120
+export function openingWidth(o: Opening | Opening['kind']) {
+  if (typeof o !== 'string' && o.width !== undefined) return o.width
+  return (typeof o === 'string' ? o : o.kind) === 'door' ? 90 : 120
+}
+export const openingHeight = (o: Opening) => o.height ?? (o.kind === 'door' ? 210 : 120)
+export const sillHeight = (o: Opening) => o.kind === 'window' ? o.sill ?? 90 : 0
 
-// Door-local axes: u along the closed leaf, v along the fully open leaf.
-// The inward normal comes from the polygon winding, independent of the hinge.
-export function swing(edge: Edge, opening: Opening) {
+export type Sector = { origin: Point; u: Point; v: Point; radius: number }
+
+// u points from the hinge to the latch. v follows the fully opened leaf.
+// The wall normal already accounts for either polygon winding.
+export function sweeps(edge: Edge, o: Opening): Sector[] {
+  if (o.kind !== 'door' || o.door_type === 'sliding') return []
   const { a, b, length } = edge
-  const sign = opening.hinge === 'end' ? -1 : 1
+  const width = openingWidth(o)
+  const radius = o.door_type === 'double' ? width / 2 : width
   const x = (b.x - a.x) / length, y = (b.y - a.y) / length
-  const offset = (opening.offset ?? length / 2) - sign * radius / 2
-  return {
-    origin: { x: a.x + offset * x, y: a.y + offset * y },
-    u: { x: sign * x, y: sign * y }, v: { x: -edge.nx, y: -edge.ny },
-  }
+  const direction = o.direction === 'out' ? 1 : -1
+  const v = { x: direction * edge.nx, y: direction * edge.ny }
+  const signs = o.door_type === 'double' ? [1, -1] : [o.hinge === 'end' ? -1 : 1]
+  return signs.map(sign => {
+    const offset = (o.offset ?? length / 2) - sign * width / 2
+    return { origin: { x: a.x + offset * x, y: a.y + offset * y }, u: { x: sign * x, y: sign * y }, v, radius }
+  })
 }
 
-type Sector = ReturnType<typeof swing>
+// Include axis extrema on oblique walls so an exterior arc fits both views.
+export function sweepPoints({ origin, u, v, radius }: Sector): Point[] {
+  const directions = [u, v]
+  for (const sign of [-1, 1]) {
+    if (sign * u.x > 0 && sign * v.x > 0) directions.push({ x: sign, y: 0 })
+    if (sign * u.y > 0 && sign * v.y > 0) directions.push({ x: 0, y: sign })
+  }
+  return [origin, ...directions.map(d => ({ x: origin.x + radius * d.x, y: origin.y + radius * d.y }))]
+}
 
 function local({ origin, u, v }: Sector, p: Point) {
   const x = p.x - origin.x, y = p.y - origin.y
@@ -41,7 +58,7 @@ export function cutsSweep(door: Sector, start: Point, end: Point) {
   if (lo > hi) return false
   const dx = b.x - a.x, dy = b.y - a.y
   const t = Math.min(hi, Math.max(lo, -(a.x * dx + a.y * dy) / (dx * dx + dy * dy || 1)))
-  return (a.x + t * dx) ** 2 + (a.y + t * dy) ** 2 <= (radius - limit) ** 2
+  return (a.x + t * dx) ** 2 + (a.y + t * dy) ** 2 <= (door.radius - limit) ** 2
 }
 
 function interior({ origin, u, v }: Sector, distance: number) {
@@ -49,6 +66,7 @@ function interior({ origin, u, v }: Sector, distance: number) {
 }
 
 export function blocksSweep(door: Sector, center: Point, size: { width: number; depth: number }) {
+  const { radius } = door
   const dx = size.width / 2, dy = size.depth / 2
   const left = center.x - dx, right = center.x + dx, top = center.y - dy, bottom = center.y + dy
   if (Math.abs(door.origin.x - center.x) >= radius + dx ||
@@ -62,11 +80,13 @@ export function blocksSweep(door: Sector, center: Point, size: { width: number; 
 
 export function sweepsOverlap(a: Sector, b: Sector) {
   const dx = a.origin.x - b.origin.x, dy = a.origin.y - b.origin.y
-  if (dx * dx + dy * dy > (2 * (radius - limit)) ** 2) return false
-  // For equal radii the midpoint is in both disks. If it is outside one
-  // quadrant, the path to any overlap crosses a radial edge inside both
-  // disks. Inset these edges slightly to distinguish shared edges from area.
-  const mid = { x: b.origin.x + dx / 2, y: b.origin.y + dy / 2 }
+  const combined = a.radius + b.radius - 2 * limit
+  if (dx * dx + dy * dy > combined ** 2) return false
+  // The point dividing the centre line in proportion to the two radii
+  // lies inside both disks. If a quadrant excludes it, any remaining
+  // overlap must cross a radial edge within both disks.
+  const ratio = (b.radius - limit) / combined
+  const mid = { x: b.origin.x + dx * ratio, y: b.origin.y + dy * ratio }
   if ([a, b].every(door => {
     const p = local(door, mid)
     return p.x >= limit && p.y >= limit
@@ -74,8 +94,8 @@ export function sweepsOverlap(a: Sector, b: Sector) {
   function crosses(from: Sector, to: Sector) {
     const start = interior(from, epsilon)
     return [from.u, from.v].some(axis => cutsSweep(to, start, {
-      x: start.x + (innerRadius - epsilon) * axis.x,
-      y: start.y + (innerRadius - epsilon) * axis.y,
+      x: start.x + (from.radius - 2 * epsilon) * axis.x,
+      y: start.y + (from.radius - 2 * epsilon) * axis.y,
     }))
   }
   return crosses(a, b) || crosses(b, a)

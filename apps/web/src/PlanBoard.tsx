@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from 'react'
 import { Maximize, Minus, Plus } from 'lucide-react'
 import {
   area, bounds, clamp, contain, furniture, metres, replaceRoom, resize, roomAt, snap, walls, edges,
@@ -6,8 +6,9 @@ import {
   type Item, type Opening, type PlanRoom, type Point, type Wall, type Edge,
 } from './plan'
 import { labelPoint, twiceArea } from './geometry'
+import { sweepPoints, sweeps } from './swing'
 
-type Part = number | keyof typeof walls | { vertex: number } | { gap: Opening; edge: Edge; index: number }
+type Part = number | keyof typeof walls | { vertex: number } | { gap: Opening; edge: Edge; index: number; handle?: number }
 type Drag = { start: Point; room?: PlanRoom; part?: Part; origin: Point; dx: number; dy: number }
 type Props = {
   rooms: PlanRoom[]; preview?: PlanRoom[]; names: Map<string, string>; selected: string; item: number; drawing: string
@@ -43,38 +44,77 @@ function Symbol2D({ item }: { item: Item }) {
 }
 
 function Gap({ edge, opening, unit, grab, chosen, conflict, index }: {
-  edge: Edge; opening: Opening; unit: number; grab?: (e: PointerEvent) => void
+  edge: Edge; opening: Opening; unit: number; grab?: (e: PointerEvent, handle?: number) => void
   chosen?: boolean; conflict: boolean; index?: number
 }) {
-  const { a, b, length, nx, ny } = edge
+  const { a, b, length } = edge
   const dx = (b.x - a.x) / length, dy = (b.y - a.y) / length
   const offset = opening.offset ?? length / 2
-  const width = openingWidth(opening.kind)
+  const width = openingWidth(opening), half = width / 2
   const x = a.x + dx * offset, y = a.y + dy * offset
-  const direction = dx * ny - dy * nx < 0 ? 1 : -1
-  const mirror = opening.hinge === 'end' ? -1 : 1
   const color = conflict ? 'var(--red)' : chosen ? 'var(--orange-9)' : 'var(--fp-line)'
-  return <g transform={`translate(${x} ${y}) rotate(${Math.atan2(dy, dx) * 180 / Math.PI}) scale(${mirror} ${direction})`}
-    stroke={color} fill="none" data-gap={grab && opening.wall} data-opening={index} data-selected={chosen}
-    onPointerDown={grab} style={{ cursor: 'grab', strokeWidth: (chosen || conflict ? 2 : 1.4) * unit }}>
-    <title>沿{wallName(edge.wall)}拖动{opening.kind === 'door' ? '门' : '窗'}</title>
-    {opening.kind === 'window' ? <>
-      <rect x="-60" y="-5" width="120" height="10" fill="#d9edf6" />
-      <path d="M-60 0H60" />
-    </> : <>
-      <path d="M-45 0H45" style={{ stroke: 'var(--fp-floor)', strokeWidth: 14 }} />
-      <path d="M-45 0V90A90 90 0 0 0 45 0Z" stroke="none" fill={color}
-        fillOpacity={chosen || conflict ? .19 : .08} pointerEvents="none" />
-      <path d="M-45 0V90" strokeLinecap="round" style={{ strokeWidth: 4 }} />
-      <circle cx="-45" r={4 * unit} fill="var(--surface)" />
-      <path d="M-45 90A90 90 0 0 0 45 0" strokeDasharray="4 4" pointerEvents="none" />
-    </>}
-    <rect x={-width / 2} y={-12 * unit} width={width} height={24 * unit} stroke="none" fill="transparent" />
-    <g transform={`scale(${unit})`} stroke={color} pointerEvents="none" style={{ strokeWidth: chosen ? 2 : 1.5 }}>
-      <rect x="-10" y="-6" width="20" height="12" rx="5" fill={chosen ? color : 'var(--surface)'} />
-      <path d="M-3 -2V2M0 -2V2M3 -2V2" stroke={chosen ? 'white' : color} style={{ strokeWidth: 1.2 }} />
+  const sliding = opening.door_type === 'sliding'
+  const arrow = Math.min(half * .26, 8 * unit)
+  return <g stroke={color} fill="none" data-gap={grab && opening.wall} data-opening={index} data-selected={chosen}
+    data-model={opening.kind === 'window' ? 'window' : opening.door_type ?? 'single'}
+    onPointerDown={e => grab?.(e)} style={{ cursor: 'grab', strokeWidth: (chosen || conflict ? 2 : 1.4) * unit }}>
+    <title>沿{wallName(edge.wall)}拖动{opening.kind === 'door' ? '门' : '窗'} · 宽 {metres(width)} m</title>
+    <g transform={`matrix(${dx} ${dy} ${-dy} ${dx} ${x} ${y})`}>
+      {opening.kind === 'window' ? <>
+        <rect x={-half} y="-5" width={width} height="10" fill="#d9edf6" />
+        <path d={`M${-half} 0H${half}`} />
+      </> : <line x1={-half} x2={half} stroke="var(--fp-floor)" style={{ strokeWidth: 14 }} />}
+      {sliding && <g transform={opening.slide === 'end' ? 'scale(-1 1)' : undefined} data-slide={opening.slide ?? 'start'}>
+        <rect x={-half} y="-6" width={width} height="12" rx="2" fill="var(--fp-floor)" />
+        {[-5, 1].map(y => <rect key={y} x={-half} y={y} width={half} height="4" fill="#a7d2dd" />)}
+        <g transform={`translate(${half / 2} 0)`} strokeLinecap="round" strokeLinejoin="round">
+          <path d={`M${arrow} 0H${-arrow}l${arrow * .55} ${-arrow * .55}M${-arrow} 0l${arrow * .55} ${arrow * .55}`} />
+        </g>
+      </g>}
+    </g>
+    {sweeps(edge, opening).map(({ origin, u, v, radius: r }, i) =>
+      <g key={i} data-leaf={i} transform={`matrix(${u.x} ${u.y} ${v.x} ${v.y} ${origin.x} ${origin.y})`}>
+        <path d={`M0 0V${r}A${r} ${r} 0 0 0 ${r} 0Z`} stroke="none" fill={color}
+          fillOpacity={chosen || conflict ? .19 : .08} pointerEvents="none" />
+        <path d={`M0 0V${r}`} strokeLinecap="round" style={{ strokeWidth: 4 }} />
+        <circle r={3.5 * unit} fill="var(--surface)" />
+        <path d={`M0 ${r}A${r} ${r} 0 0 0 ${r} 0`} strokeDasharray="4 4" pointerEvents="none" />
+      </g>)}
+    <g transform={`matrix(${dx} ${dy} ${-dy} ${dx} ${x} ${y})`}>
+      <rect x={-half} y={-12 * unit} width={width} height={24 * unit} stroke="none" fill="transparent" />
+      <g transform={`scale(${unit})`} pointerEvents="none" style={{ strokeWidth: chosen ? 2 : 1.5 }}>
+        <rect x="-10" y="-6" width="20" height="12" rx="5" fill={chosen ? color : 'var(--surface)'} />
+        <path d="M-3 -2V2M0 -2V2M3 -2V2" stroke={chosen ? 'white' : color} style={{ strokeWidth: 1.2 }} />
+      </g>
+      {chosen && width >= 44 * unit && [-1, 1].map(sign =>
+        <g key={sign} transform={`translate(${sign * half} 0) scale(${unit})`} data-width-handle={sign}
+          onPointerDown={e => grab?.(e, sign)} style={{ cursor: Math.abs(dx) >= Math.abs(dy) ? 'ew-resize' : 'ns-resize' }}>
+          <title>拖动调整宽度，中心保持不变</title>
+          <rect x="-9" y="-11" width="18" height="22" fill="transparent" stroke="none" />
+          <rect x="-4" y="-6" width="8" height="12" rx="2" fill="var(--surface)" style={{ strokeWidth: 2 }} />
+        </g>)}
     </g>
   </g>
+}
+
+function drawingBounds(rooms: PlanRoom[]) {
+  const box = bounds(rooms.length ? rooms : [roomAt('', 0, 0)])
+  let { x, y } = box
+  let right = x + box.width, bottom = y + box.depth
+  for (const room of rooms) {
+    const parts = edges(room)
+    for (const o of room.openings) {
+      if (o.direction !== 'out') continue
+      const edge = parts.find(e => e.wall === o.wall)!
+      for (const p of sweeps(edge, o).flatMap(sweepPoints)) {
+        x = Math.min(x, room.x + p.x)
+        y = Math.min(y, room.y + p.y)
+        right = Math.max(right, room.x + p.x)
+        bottom = Math.max(bottom, room.y + p.y)
+      }
+    }
+  }
+  return { x, y, width: right - x, depth: bottom - y }
 }
 
 export default function PlanBoard({ rooms, preview, names, selected, item, drawing, select, change,
@@ -87,8 +127,9 @@ export default function PlanBoard({ rooms, preview, names, selected, item, drawi
   const [size, setSize] = useState({ width: 500, height: 400 })
   const [zoom, setZoom] = useState(1)
   const [pan, setPan] = useState({ x: 0, y: 0 })
-  const [frame, setFrame] = useState(() => bounds(rooms.length ? rooms : [roomAt('', 0, 0)]))
-  const geometry = rooms.map(r => [r.room_id, r.x, r.y, r.width, r.depth].join(':')).join(',')
+  const extent = useMemo(() => drawingBounds(rooms), [rooms])
+  const [frame, setFrame] = useState(extent)
+  const geometry = [extent.x, extent.y, extent.width, extent.depth].join(':')
   const scale = Math.min((size.width - 88) / frame.width, (size.height - 130) / frame.depth) * zoom
   const width = size.width / scale, height = size.height / scale
   const x = frame.x + (frame.width - width) / 2 + pan.x
@@ -96,14 +137,14 @@ export default function PlanBoard({ rooms, preview, names, selected, item, drawi
   const unit = 1 / scale
 
   function fit() {
-    setFrame(bounds(rooms.length ? rooms : [roomAt('', 0, 0)]))
+    setFrame(extent)
     setZoom(1)
     setPan({ x: 0, y: 0 })
   }
   useLayoutEffect(() => {
     if (drag.current) return
-    const outside = rooms.some(r => r.x < x + 20 * unit || r.y < y + 24 * unit ||
-      r.x + r.width > x + width - 20 * unit || r.y + r.depth > y + height - 44 * unit)
+    const outside = extent.x < x + 20 * unit || extent.y < y + 24 * unit ||
+      extent.x + extent.width > x + width - 20 * unit || extent.y + extent.depth > y + height - 44 * unit
     if (!rooms.length || outside || (zoom === 1 && !pan.x && !pan.y)) fit()
   }, [geometry])
   useLayoutEffect(() => {
@@ -164,9 +205,13 @@ export default function PlanBoard({ rooms, preview, names, selected, item, drawi
       const { gap, edge } = part
       const delta = (dx * (edge.b.x - edge.a.x) + dy * (edge.b.y - edge.a.y)) / edge.length
       if (Math.abs(delta) < 1) return change()
-      const { min, max } = offsetRange(edge, gap.kind)
-      const offset = clamp(Math.round((gap.offset ?? edge.length / 2) + delta), min, max)
-      const next = moveOpening(room, part.index, offset)
+      const { min, max } = offsetRange(edge, gap)
+      if (!part.handle && min > max) return change()
+      const center = gap.offset ?? edge.length / 2
+      const width = Math.max(1, Math.round(openingWidth(gap) + 2 * (part.handle ?? 0) * delta))
+      const next = part.handle
+        ? { ...room, openings: room.openings.map((o, i) => i === part.index ? { ...o, width } : o) }
+        : moveOpening(room, part.index, clamp(Math.round(center + delta), min, max))
       const valid = change(replaceRoom(rooms, next), end)
       if (!valid && !end) setBlockedGap({ room, edge, gap: next.openings[part.index] })
       return
@@ -200,6 +245,17 @@ export default function PlanBoard({ rooms, preview, names, selected, item, drawi
   }
 
   const grid = unit > 4 ? 100 : 50
+  const layers = [...(preview ?? rooms)].sort((a, b) => Number(a.room_id === selected) - Number(b.room_id === selected)).map(room => {
+    const parts = edges(room)
+    const conflicts = new Set(collisionPairs(room).flat())
+    const blockedOpenings = new Set<number>()
+    for (const issue of openingConflicts(room, parts)) {
+      blockedOpenings.add(issue.opening)
+      if (issue.other != null) blockedOpenings.add(issue.other)
+      if (issue.item != null) conflicts.add(issue.item)
+    }
+    return { room, active: room.room_id === selected && !drawing, parts, conflicts, blockedOpenings }
+  })
   return <>
     <svg ref={svg} className={'fp-board' + (drawing ? ' drawing' : '')} viewBox={[x, y, width, height].join(' ')}
       aria-label="2D 户型画布" onPointerDown={e => start(e)} onPointerMove={e => move(e)}
@@ -212,18 +268,9 @@ export default function PlanBoard({ rooms, preview, names, selected, item, drawi
         </pattern>
       </defs>
       <rect x={x} y={y} width={width} height={height} fill="url(#fp-grid)" />
-      {[...(preview ?? rooms)].sort((a, b) => Number(a.room_id === selected) - Number(b.room_id === selected)).map(room => {
+      {layers.map(({ room, active, parts, conflicts }) => {
         const { depth: h, room_id: id } = room
-        const active = id === selected && !drawing
-        const parts = edges(room)
         const label = labelPoint(outline(room), room.items.map(it => ({ ...it, ...footprint(it) })), unit)
-        const conflicts = new Set(collisionPairs(room).flat())
-        const blockedOpenings = new Set<number>()
-        for (const issue of openingConflicts(room, parts)) {
-          blockedOpenings.add(issue.opening)
-          if (issue.other != null) blockedOpenings.add(issue.other)
-          if (issue.item != null) conflicts.add(issue.item)
-        }
         const big = Math.min(label.width, h) > 70 * unit
         const name = names.get(id) ?? '已移除房间'
         const limit = Math.max(1, Math.floor((label.width / unit - 28) / 14))
@@ -257,12 +304,6 @@ export default function PlanBoard({ rooms, preview, names, selected, item, drawi
               onPointerDown={e => start(e, room, i)}>
               <title>{furniture[it.kind].label}</title><Symbol2D item={it} />
             </g>)}
-          {room.openings.map((o, index) => {
-            const edge = parts.find(s => s.wall === o.wall)!
-            return <Gap key={index} opening={o} edge={edge} unit={unit} index={index}
-              chosen={active && index === selectedOpening} conflict={blockedOpenings.has(index)}
-              grab={e => start(e, room, { gap: o, edge, index })} />
-          })}
           {big && <g pointerEvents="none" textAnchor="middle" transform={`translate(${label.x} ${label.y}) scale(${unit})`}>
             <text className="fp-label" y={room.items.length ? 5 : -3}>
               {name.length > limit ? name.slice(0, limit - 1) + '…' : name}
@@ -298,7 +339,18 @@ export default function PlanBoard({ rooms, preview, names, selected, item, drawi
           })}
         </g>
       })}
-      {blockedGap && <g transform={`translate(${blockedGap.room.x} ${blockedGap.room.y})`} opacity=".75" pointerEvents="none">
+      {/* Exterior leaves must stay visible over the neighbouring floor. */}
+      {layers.map(({ room, active, parts, blockedOpenings }) =>
+        <g key={room.room_id} className={'fp-apertures' + (active ? ' active' : '')}
+          transform={`translate(${room.x} ${room.y})`}>
+          {room.openings.map((o, index) => {
+            const edge = parts.find(s => s.wall === o.wall)!
+            return <Gap key={index} opening={o} edge={edge} unit={unit} index={index}
+              chosen={active && index === selectedOpening} conflict={blockedOpenings.has(index)}
+              grab={(e, handle) => start(e, room, { gap: o, edge, index, handle })} />
+          })}
+        </g>)}
+      {blockedGap && <g className="fp-apertures" transform={`translate(${blockedGap.room.x} ${blockedGap.room.y})`} opacity=".75" pointerEvents="none">
         <Gap opening={blockedGap.gap} edge={blockedGap.edge} unit={unit} conflict />
       </g>}
       {blocked && <g transform={`translate(${blocked.room.x + blocked.it.x} ${blocked.room.y + blocked.it.y}) rotate(${blocked.it.rotation})`}

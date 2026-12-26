@@ -235,29 +235,57 @@ def main():
         neighbor = {**fixture, "x": 300, "binding_id": None}
         # The closest corner (216, 72) is exactly 90 cm from the hinge at (270, 0).
         tangent = {**neighbor, "x": 196, "y": 92}
-        window = {"wall": 0, "kind": "window", "offset": 110}
+        window = {"wall": 0, "kind": "window", "offset": 100, "width": 140, "height": 175, "sill": 105}
         door = {"wall": 0, "kind": "door", "offset": 225, "hinge": "end"}
         side_door = {"wall": 1, "kind": "door", "offset": 200}
+        double = {"wall": 2, "kind": "door", "door_type": "double", "direction": "out", "width": 150, "height": 230}
+        slider = {"wall": 3, "kind": "door", "door_type": "sliding", "slide": "end", "width": 100, "height": 200}
+        outward = {"wall": 4, "kind": "door", "door_type": "single", "direction": "out", "width": 135, "height": 225}
+        openings = [window, side_door, door, double, slider, outward]
         layout = {
             "room_id": room_id, "x": 0, "y": 0, "width": 400, "depth": 300, "height": 280,
             "vertices": [{"x": x, "y": y} for x, y in (
                 (0, 0), (400, 0), (400, 300), (220, 300), (220, 180), (0, 180),
             )],
-            "openings": [window, side_door, door],
+            "openings": openings,
             "items": [fixture, neighbor, tangent],
         }
         empty_plan = request("GET", PLAN)
         plan = request("PUT", PLAN, {**empty_plan, "rooms": [layout]})
         check(plan["rooms"] == [layout] and plan["revision"] > empty_plan["revision"], "异形户型保存失败")
-        # The two 40 cm lamp bases touch at x=320. One centimetre further would overlap.
+
+        def replace_opening(original, **changes):
+            return {"openings": [{**gap, **changes} if gap is original else gap for gap in openings]}
+
+        # Both the lamp bases and the opening dimensions are at exact limits.
         for edit, reason in (
             ({"items": [fixture, {**neighbor, "x": 301}, tangent]}, "家具重叠"),
             ({"items": [fixture, neighbor, {**tangent, "x": 197}]}, "灯座进入门扇开启范围"),
-            ({"openings": [window, side_door, {**door, "hinge": "start"}]}, "换铰链后门扇撞灯"),
-            ({"openings": [{**window, "offset": 111}, side_door, door]}, "同墙门窗间距不足"),
+            (replace_opening(door, hinge="start"), "换铰链后门扇撞灯"),
+            (replace_opening(window, offset=101), "同墙门窗间距不足"),
+            (replace_opening(window, sill=106), "窗顶超出墙高"),
+            (replace_opening(slider, width=101), "推拉门距墙端不足"),
+            (replace_opening(slider, direction="out"), "推拉门指定外开"),
+            (replace_opening(double, hinge="start"), "双开门指定单侧铰链"),
+            (replace_opening(double, direction="in"), "双开门内开与侧门相撞"),
+            (replace_opening(outward, height=None), "门高显式传空值"),
         ):
             request("PUT", PLAN, {**plan, "rooms": [{**layout, **edit}]}, 422)
             check(request("GET", PLAN) == plan, f"{reason}应拒绝整次保存并保留原版本")
+
+        # The outward single door on wall 4 opens into the adjoining room.
+        hall_id = request("POST", ROOMS, {"name": "玄关"}, 201)["id"]
+        hall = {
+            "room_id": hall_id, "x": 0, "y": 180, "width": 220, "depth": 150, "height": 280,
+            "openings": [], "items": [],
+        }
+        joined = request("PUT", PLAN, {**plan, "rooms": [layout, hall]})
+        blocked = {**hall, "items": [{**neighbor, "x": 135, "y": 60}]}
+        request("PUT", PLAN, {**joined, "rooms": [layout, blocked]}, 422)
+        check(request("GET", PLAN) == joined, "外开门与邻室家具相撞时应保留原版本")
+        request("DELETE", f"{ROOMS}/{hall_id}", status=204)
+        plan = request("GET", PLAN)
+        check(plan["rooms"] == [layout], "删除邻室后应保留本房间的门窗与灯具")
         as_member("GET", PLAN, status=403)
         as_member("PUT", PLAN, {**plan, "rooms": []}, 403)
         check(lamp_calls() == [], "编辑户型不应触发真实设备操作")
@@ -290,7 +318,7 @@ def main():
         check(as_member("POST", "/api/auth/login", reader) == member, "重建后原成员无法登录")
         check(as_member("GET", ROOMS) == [{**expected, "access": "control"}], "成员权限未持久化")
         check(request("GET", binding_path) == bindings, "重建后房间绑定发生变化")
-        check(request("GET", PLAN) == plan, "重建后异形轮廓、同墙门窗、铰链、灯具位置或绑定发生变化")
+        check(request("GET", PLAN) == plan, "重建后异形轮廓、门窗尺寸、开向、门型、灯具位置或绑定发生变化")
 
         # Wait for the startup refresh before requesting a manual sync.
         deadline = time.monotonic() + 15

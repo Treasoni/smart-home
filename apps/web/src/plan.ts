@@ -1,7 +1,7 @@
 import { request } from './http'
-import { blocksSweep, cutsSweep, openingWidth, swing, sweepsOverlap } from './swing'
-export { openingWidth } from './swing'
+import { blocksSweep, cutsSweep, openingWidth, openingHeight, sillHeight, sweeps, sweepsOverlap, type Sector } from './swing'
 import { twiceArea, contourError, polygonsOverlap, surroundsBox } from './geometry'
+export { openingWidth } from './swing'
 
 export const walls = { north: '北墙', east: '东墙', south: '南墙', west: '西墙' }
 export const furniture = {
@@ -14,7 +14,10 @@ export type ItemKind = keyof typeof furniture
 export type Wall = keyof typeof walls | number
 export type Point = { x: number; y: number }
 export type Item = Point & { kind: ItemKind; rotation: 0 | 90 | 180 | 270; binding_id: string | null }
-export type Opening = { wall: Wall; kind: 'door' | 'window'; offset?: number; hinge?: 'start' | 'end' }
+export type Opening = {
+  wall: Wall; kind: 'door' | 'window'; offset?: number; width?: number; height?: number; sill?: number
+  door_type?: 'single' | 'double' | 'sliding'; direction?: 'in' | 'out'; hinge?: 'start' | 'end'; slide?: 'start' | 'end'
+}
 export type Edge = { wall: Wall; a: Point; b: Point; length: number; nx: number; ny: number }
 // Integer centimetres. Rooms are world-aligned, furniture centres are room-local.
 export type PlanRoom = Point & {
@@ -67,10 +70,32 @@ export function edges(room: PlanRoom): Edge[] {
 
 export const wallName = (wall: Wall) => typeof wall === 'number' ? '墙 ' + (wall + 1) : walls[wall]
 const clearance = 10
-export function offsetRange(edge: Edge, kind: Opening['kind']) {
-  const min = openingWidth(kind) / 2 + clearance
-  return { min, max: Math.floor(edge.length - min) }
+export function offsetRange(edge: Edge, opening: Opening | Opening['kind']) {
+  const min = openingWidth(opening) / 2 + clearance
+  return { min: Math.ceil(min), max: Math.floor(edge.length - min) }
 }
+
+export function openingError(room: PlanRoom, edge: Edge, o: Opening) {
+  const valid = (n: number, min: number, max: number) => Number.isInteger(n) && n >= min && n <= max
+  if (Object.values(o).some(value => value === null)) return '门窗参数不能留空'
+  const door = o.kind === 'door'
+  const type = o.door_type ?? 'single'
+  if (door && (o.sill !== undefined || !['single', 'double', 'sliding'].includes(type))) return '门型或窗台设置无效'
+  if (!door && o.door_type !== undefined) return '窗户不能设置门型'
+  if (o.hinge !== undefined && (!door || type !== 'single' || !['start', 'end'].includes(o.hinge))) return '只有单开门可设置铰链位置'
+  if (o.direction !== undefined && (!door || type === 'sliding' || !['in', 'out'].includes(o.direction))) return '只有平开门可设置内外开'
+  if (o.slide !== undefined && (!door || type !== 'sliding' || !['start', 'end'].includes(o.slide))) return '只有推拉门可设置收拢方向'
+  const width = openingWidth(o), height = openingHeight(o), sill = sillHeight(o)
+  if (!valid(width, door ? 50 : 20, 600)) return door ? '门宽须在 0.5 至 6 米之间' : '窗宽须在 0.2 至 6 米之间'
+  if (!valid(height, door ? 100 : 20, 450)) return door ? '门高须在 1 至 4.5 米之间' : '窗高须在 0.2 至 4.5 米之间'
+  if (!valid(sill, 0, 450)) return '窗台高度须在 0 至 4.5 米之间'
+  if (sill + height > room.height) return door ? '门高不能超过墙高' : '窗台高度与窗高之和不能超过墙高'
+  if (width + 2 * clearance > edge.length) return wallName(edge.wall) + '过短，门窗两侧需各留 10 厘米'
+  const { min, max } = offsetRange(edge, o)
+  if (o.offset !== undefined && !valid(o.offset, min, max)) return wallName(edge.wall) + '的门窗超出范围，请先调整位置'
+  return ''
+}
+
 export function moveOpening(room: PlanRoom, index: number, offset?: number) {
   return { ...room, openings: room.openings.map((o, i) => i === index ? { ...o, offset } : o) }
 }
@@ -78,61 +103,111 @@ export function moveOpening(room: PlanRoom, index: number, offset?: number) {
 type OpeningConflict = { opening: number; other?: number; item?: number; message: string }
 
 function doors(room: PlanRoom, parts: Edge[]) {
-  return room.openings.flatMap((o, i) => o.kind === 'door'
-    ? [{ i, sector: swing(parts.find(e => e.wall === o.wall)!, o) }] : [])
+  return room.openings.flatMap((o, i) =>
+    sweeps(parts.find(e => e.wall === o.wall)!, o).map(sector => ({ i, sector, outward: o.direction === 'out' })))
+}
+
+function roomGeometry(room: PlanRoom) {
+  const parts = edges(room)
+  return { room, parts, leaves: doors(room, parts) }
+}
+
+type RoomGeometry = ReturnType<typeof roomGeometry>
+
+function translated(sector: Sector, from: Point, to: Point) {
+  const { x, y } = sector.origin
+  return { ...sector, origin: { x: x + from.x - to.x, y: y + from.y - to.y } }
+}
+
+function near({ origin: p, radius: r }: Sector, room: PlanRoom) {
+  return p.x + r > 0 && p.y + r > 0 && p.x - r < room.width && p.y - r < room.depth
+}
+
+// Compare in the other room's local coordinates. The coincident wall lies
+// on the closed axis, so an unobstructed shared doorway remains possible.
+function peerConflict(room: PlanRoom, sector: Sector, outward: boolean, peers: RoomGeometry[]) {
+  for (const peer of peers) {
+    if (peer.room.room_id === room.room_id) continue
+    const leaf = translated(sector, room, peer.room)
+    if (outward && near(leaf, peer.room)) {
+      if (peer.parts.some(e => cutsSweep(leaf, e.a, e.b))) return '外开门会碰到相邻房间的墙体'
+      for (const it of peer.room.items) {
+        if (blocksSweep(leaf, it, footprint(it))) return '外开门会碰到相邻房间的' + furniture[it.kind].label
+      }
+    }
+    // Two exterior leaves can meet between rooms, outside both footprints.
+    if (peer.leaves.some(other => (outward || other.outward) && sweepsOverlap(leaf, other.sector))) {
+      return '不同房间的门扇开启范围重叠，请调整门的位置或方向'
+    }
+  }
+  return ''
 }
 
 // Only compare an opening to its predecessors. The same check can be used
 // for an unsaved candidate without changing any existing opening.
 function* checkOpening(room: PlanRoom, parts: Edge[], existing: ReturnType<typeof doors>,
-  edge: Edge, o: Opening, index: number): Generator<OpeningConflict> {
+  edge: Edge, o: Opening, index: number, peers?: RoomGeometry[]): Generator<OpeningConflict> {
   const offset = o.offset ?? edge.length / 2
   for (let j = 0; j < index; j++) {
     const other = room.openings[j]
     if (other.wall !== o.wall) continue
     const distance = Math.abs(offset - (other.offset ?? edge.length / 2))
-    if (distance < (openingWidth(o.kind) + openingWidth(other.kind)) / 2 + clearance) {
+    if (distance < (openingWidth(o) + openingWidth(other)) / 2 + clearance) {
       yield { opening: index, other: j, message: wallName(o.wall) + '相邻门窗之间至少留 10 厘米' }
     }
   }
-  if (o.kind !== 'door') return
-  const sector = swing(edge, o)
-  if (parts.some(e => e.wall !== o.wall && cutsSweep(sector, e.a, e.b))) {
-    yield { opening: index, message: '门扇开启时会碰到墙体，请移动门或切换铰链方向' }
-  }
-  for (const [i, item] of room.items.entries()) {
-    if (blocksSweep(sector, item, footprint(item))) {
-      yield { opening: index, item: i, message: '门扇开启时会碰到' + furniture[item.kind].label + '，请移开家具或调整门' }
+  for (const sector of sweeps(edge, o)) {
+    if (parts.some(e => e.wall !== o.wall && cutsSweep(sector, e.a, e.b))) {
+      yield { opening: index, message: '门扇开启时会碰到墙体，请调整位置、门宽或方向' }
     }
-  }
-  for (const other of existing) {
-    if (other.i < index && room.openings[other.i].wall !== o.wall && sweepsOverlap(sector, other.sector)) {
-      yield { opening: index, other: other.i, message: '两扇门的开启范围重叠，请移动门或切换铰链方向' }
+    for (const [i, item] of room.items.entries()) {
+      if (blocksSweep(sector, item, footprint(item))) {
+        yield { opening: index, item: i, message: '门扇开启时会碰到' + furniture[item.kind].label + '，请移开家具或调整门' }
+      }
+    }
+    for (const other of existing) {
+      if (other.i < index && room.openings[other.i].wall !== o.wall && sweepsOverlap(sector, other.sector)) {
+        yield { opening: index, other: other.i, message: '两扇门的开启范围重叠，请移动门或切换开启方向' }
+      }
+    }
+    if (peers) {
+      const message = peerConflict(room, sector, o.direction === 'out', peers)
+      if (message) yield { opening: index, message }
     }
   }
 }
 
 export function openingConflicts(room: PlanRoom, parts = edges(room)) {
   const existing = doors(room, parts)
-  return room.openings.flatMap((o, i) =>
-    [...checkOpening(room, parts, existing, parts.find(e => e.wall === o.wall)!, o, i)])
+  // A single object can obstruct both leaves of a double door.
+  const issues = new Map<string, OpeningConflict>()
+  room.openings.forEach((o, i) => {
+    const edge = parts.find(e => e.wall === o.wall)!
+    for (const issue of checkOpening(room, parts, existing, edge, o, i)) {
+      issues.set([i, issue.other, issue.item, issue.message].join(':'), issue)
+    }
+  })
+  return [...issues.values()]
 }
 
-export function placeOpening(room: PlanRoom, edge: Edge, kind: Opening['kind']) {
-  const { min, max } = offsetRange(edge, kind)
-  if (min > max || room.openings.length >= 32) return
+export function placeOpening(room: PlanRoom, edge: Edge, input: Opening['kind'] | Opening, rooms: PlanRoom[] = []) {
+  const base: Opening = typeof input === 'string' ? { wall: edge.wall, kind: input } : { ...input, wall: edge.wall }
+  if (openingError(room, edge, base) || room.openings.length >= 32) return
+  const { min, max } = offsetRange(edge, base)
   const parts = edges(room), existing = doors(room, parts)
+  const peers = rooms.filter(p => p.room_id !== room.room_id).map(roomGeometry)
   const middle = edge.length / 2
   function tryAt(offset?: number) {
-    const o: Opening = { wall: edge.wall, kind }
+    const o = { ...base }
     if (offset !== undefined) o.offset = offset
-    const free = () => checkOpening(room, parts, existing, edge, o, room.openings.length).next().done
+    const free = () => checkOpening(room, parts, existing, edge, o, room.openings.length, peers).next().done
     if (free()) return o
-    if (kind === 'door') {
+    if (o.kind === 'door' && (o.door_type ?? 'single') === 'single' && o.hinge === undefined) {
       o.hinge = 'end'
       if (free()) return o
     }
   }
+  if (base.offset !== undefined) return tryAt(base.offset)
   // Keep automatic centering when possible, including on odd or sloped walls.
   const centered = tryAt()
   if (centered) return centered
@@ -219,12 +294,20 @@ export function collisionPairs(room: PlanRoom) {
 
 // Prefer the intended position. Search the 10 cm drawing grid and boundary
 // contacts for the closest free place, trying a quarter turn for narrow rooms.
-export function placeItem(room: PlanRoom, item: Item) {
-  const existing = doors(room, edges(room))
+export function placeItem(room: PlanRoom, item: Item, rooms: PlanRoom[] = []) {
+  const sectors = doors(room, edges(room)).map(d => d.sector)
+  for (const peer of rooms) {
+    if (peer.room_id === room.room_id || !peer.openings.some(o => o.direction === 'out')) continue
+    for (const leaf of doors(peer, edges(peer))) {
+      if (!leaf.outward) continue
+      const sector = translated(leaf.sector, peer, room)
+      if (near(sector, room)) sectors.push(sector)
+    }
+  }
   for (const rotation of [0, 90] as const) {
     const target = contain(room, { ...item, rotation })
     const free = (it: Item) => fits(room, it) && !room.items.some(o => collide(o, it)) &&
-      !existing.some(({ sector }) => blocksSweep(sector, it, footprint(it)))
+      !sectors.some(sector => blocksSweep(sector, it, footprint(it)))
     if (free(target)) return target
     const { width, depth } = footprint(target)
     if (width > room.width || depth > room.depth) continue
@@ -267,12 +350,10 @@ export function validate(rooms: PlanRoom[], previous: PlanRoom[] = []) {
     if (room.openings.length > 32) return '每个房间最多放置 32 个门窗'
     const outlineEdges = edges(room)
     for (const o of room.openings) {
-      if (o.hinge !== undefined && (o.kind !== 'door' || !['start', 'end'].includes(o.hinge))) return '门扇铰链方向无效'
       const e = outlineEdges.find(e => e.wall === o.wall)
       if (!e) return '请选择有效的墙面'
-      const { min, max } = offsetRange(e, o.kind)
-      if (max < min) return wallName(e.wall) + '过短，门窗两侧需各留 10 厘米'
-      if (o.offset != null && (!Number.isInteger(o.offset) || o.offset < min || o.offset > max)) return wallName(e.wall) + '的门窗超出范围，请先调整位置'
+      const issue = openingError(room, e, o)
+      if (issue) return issue
     }
     if (room.items.length > 32) return '每个房间最多放置 32 件家具'
     if (room.items.some(it => !fits(room, it))) return '家具超出房间，请调整位置或尺寸'
@@ -289,6 +370,16 @@ export function validate(rooms: PlanRoom[], previous: PlanRoom[] = []) {
       const a = room.items[i], b = room.items[j]
       if (!prior?.items.includes(a) || !prior.items.includes(b)) {
         return '家具重叠：' + furniture[a.kind].label + '与' + furniture[b.kind].label + '占用了同一位置'
+      }
+    }
+  }
+  if (rooms.length > 1 && rooms.some(r => r.openings.some(o => o.direction === 'out'))) {
+    const scene = rooms.map(roomGeometry)
+    for (const { room, leaves } of scene) {
+      for (const leaf of leaves) {
+        if (!leaf.outward) continue
+        const message = peerConflict(room, leaf.sector, true, scene)
+        if (message) return message
       }
     }
   }

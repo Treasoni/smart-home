@@ -35,8 +35,8 @@
 .fp-bar span, .fp-grid-label { font-size: 12px; color: var(--muted) }
 .fp-view { position: relative; height: clamp(342px, 46vh, 510px); isolation: isolate }
 .fp-board { display: block; width: 100%; height: 100%; touch-action: none; user-select: none; cursor: grab }
-.fp-space { --fp-floor: var(--sand-3); --fp-line: var(--sand-10); cursor: move }
-.fp-space.active { --fp-floor: color-mix(in srgb, var(--tint) 52%, var(--surface)); --fp-line: var(--accent) }
+.fp-space, .fp-apertures { --fp-floor: var(--sand-3); --fp-line: var(--sand-10); cursor: move }
+.fp-space.active, .fp-apertures.active { --fp-floor: color-mix(in srgb, var(--tint) 52%, var(--surface)); --fp-line: var(--accent) }
 .fp-label { font-size: 14px; font-weight: 600; fill: var(--text); stroke: var(--fp-floor); paint-order: stroke; stroke-width: 4 }
 .fp-board.drawing, .fp-board.drawing * { cursor: crosshair !important }
 .fp-grid-label { position: absolute; bottom: 18px; left: 16px; pointer-events: none; user-select: none }
@@ -88,9 +88,15 @@
 .fp-opening { width: 100%; padding-top: 10px; border-top: 1px solid var(--stroke) }
 .fp-opening select { height: 34px; margin-right: 6px }
 .fp-opening .fp-remove { margin-left: auto; color: var(--red) }
-.fp-hinge { margin-left: 6px; color: var(--muted); gap: 4px }
+.fp-wall .fp-gap-size { gap: 12px; flex-wrap: wrap; margin-left: 6px }
+.fp-door-settings { display: flex; align-items: center; flex-wrap: wrap; width: 100%; order: 2; gap: 10px 18px }
+.fp-hinge { color: var(--muted); gap: 4px }
+.fp-hinge button { font-weight: 500 }
+.fp-leaf-info { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums }
+.fp-install { display: flex; margin-left: auto; gap: 8px }
+.fp-install .primary { background: var(--action); border: none; color: white; font-size: 13px }
 .fp-hinge span { margin-right: 4px }
-.fp-hinge button[aria-pressed=true] { background: var(--tint); color: var(--accent); border-color: var(--accent) }
+.fp-hinge button[aria-pressed=true], .fp-wall > button[aria-pressed=true] { background: var(--tint); color: var(--accent); border-color: var(--accent) }
 .fp-picked span, .fp-lights > span { color: var(--muted); font-size: 13px }
 .fp-lights { padding-block: 10px }
 .fp-lights label { min-width: 0; white-space: nowrap }
@@ -115,7 +121,15 @@
   .fp-wall { gap: 8px; padding-inline: 9px }
   .fp-wall b, .fp-opening select { width: 100% }
   .fp-opening select, .fp-opening button, .fp-opening .fp-dims span { height: 38px; margin-right: 0 }
-  .fp-hinge { margin-left: 0 }
+  .fp-wall .fp-gap-size { width: 100%; margin: 0; gap: 8px 12px }
+  .fp-wall .fp-gap-size label { font-size: 13px; gap: 5px }
+  .fp-opening .fp-remove, .fp-install { order: 3 }
+  .fp-install { margin-left: 0; width: 100% }
+  .fp-install button { flex: 1 }
+  .fp-leaf-info { margin-left: 0 }
+  .fp-door-settings { gap: 8px }
+  .fp-hinge { flex-wrap: nowrap; width: 100% }
+  .fp-hinge button { flex: 1 }
   .fp-opening button { padding-inline: 7px }
   .fp-wall > span { width: 100%; margin-left: 0 }
   .fp-view { height: clamp(285px, 42vh, 380px) }

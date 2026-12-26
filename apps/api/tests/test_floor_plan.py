@@ -369,3 +369,134 @@ def test_old_blocked_door_loads_until_hinge_repair(client, rooms, database):
     layout["openings"][0]["hinge"] = "end"
     assert client.put(PLAN, json=old).json() == {**old, "revision": 2}
     assert client.get(PLAN).json() == {**old, "revision": 2}
+
+
+def test_custom_opening_sizes_and_modes_round_trip(client, rooms):
+    window = {"wall": "north", "kind": "window"}
+    door = {"wall": "north", "kind": "door"}
+    openings = [
+        {**window, "width": 20, "height": 20, "sill": 430, "offset": 20},
+        {**window, "width": 600, "height": 450, "sill": 0, "offset": 340},
+        {**door, "door_type": "single", "direction": "out", "hinge": "end",
+         "width": 600, "height": 450, "offset": 950},
+        {**door, "door_type": "double", "direction": "in", "width": 151, "offset": 1400},
+        {**door, "door_type": "sliding", "slide": "end", "width": 200, "offset": 1600},
+        {**door, "width": 50, "height": 100, "offset": 1800},
+        {"wall": "south", "kind": "door"}, {"wall": "west", "kind": "window"},
+    ]
+    layout = {**room(rooms[0]), "width": 2000, "height": 450, "items": [], "openings": openings}
+    saved = {"revision": 1, "rooms": [layout]}
+    assert client.put(PLAN, json={"revision": 0, "rooms": [layout]}).json() == saved
+    assert client.get(PLAN).json() == saved
+    # Changing the second opening's centre by one cm leaves less than 10 cm.
+    invalid = {**layout, "openings": [openings[0], {**openings[1], "offset": 339}]}
+    assert client.put(PLAN, json={"revision": 1, "rooms": [invalid]}).status_code == 422
+    assert client.get(PLAN).json() == saved
+
+
+def test_rejects_incompatible_opening_options_and_above_wall_height(client, rooms):
+    door = {"wall": "north", "kind": "door"}
+    window = {"wall": "north", "kind": "window"}
+    sliding = {**door, "door_type": "sliding"}
+    double = {**door, "door_type": "double"}
+    for opening in (
+        {**door, "width": 49}, {**door, "height": 99}, {**door, "height": 281},
+        {**door, "sill": 0}, {**door, "slide": "start"}, {**door, "door_type": "folding"},
+        {**door, "direction": "up"}, {**double, "hinge": "start"}, {**double, "slide": "start"},
+        {**sliding, "hinge": "end"}, {**sliding, "direction": "out"}, {**sliding, "slide": "both"},
+        {**window, "width": 19}, {**window, "height": 19}, {**window, "width": 601},
+        {**window, "height": 191}, {**window, "sill": 161}, {**window, "sill": -1},
+        {**window, "height": 20, "sill": 261}, {**window, "door_type": "single"},
+        {**window, "direction": "in"}, {**window, "slide": "end"}, {**window, "sill": True},
+        {**door, "width": 90.5}, {**door, "height": "100"}, {**window, "sill": None},
+        {**sliding, "slide": None}, {**door, "width": None}, {**window, "height": None},
+        {**door, "door_type": None}, {**door, "direction": None},
+    ):
+        layout = {**room(rooms[0]), "width": 1000, "items": [], "openings": [opening]}
+        assert client.put(PLAN, json={"revision": 0, "rooms": [layout]}).status_code == 422, opening
+    assert client.get(PLAN).json() == EMPTY
+
+
+def test_double_leaves_keep_half_centimetres_and_sliding_stays_in_opening(client, rooms):
+    door = {"wall": "north", "kind": "door", "width": 151}
+    double = {**door, "door_type": "double"}
+    sliding = {**door, "door_type": "sliding"}
+    revision = 0
+    # The double door has two 75.5 cm leaves at x=124.5 and 275.5.
+    for opening, x, y, expected in (
+        (double, 140, 95, 422), (double, 260, 95, 422), (double, 140, 96, 200),
+        (door, 140, 96, 422), ({**double, "direction": "out"}, 140, 95, 200),
+        (sliding, 140, 20, 200), ({**sliding, "slide": "end"}, 260, 20, 200),
+    ):
+        layout = {**room(rooms[0]), "openings": [opening], "items": [{**LAMP, "x": x, "y": y}]}
+        response = client.put(PLAN, json={"revision": revision, "rooms": [layout]})
+        assert response.status_code == expected, (opening, x, y)
+        if expected == 200:
+            revision += 1
+
+
+def test_outward_sweep_checks_neighbour_walls_furniture_and_inward_leaves(client, rooms):
+    door = {"wall": "north", "kind": "door", "direction": "out", "offset": 145}
+    host = {**room(rooms[0], -50), "y": 250, "openings": [door], "items": []}
+    adjacent = {**room(rooms[1], -50), "y": -50, "openings": [], "items": []}
+    assert client.put(PLAN, json={"revision": 0, "rooms": [host]}).status_code == 200
+    for changes, issue in (
+        ({"y": -51}, "墙体"),  # A 1 cm gap moves the wall into the swept area.
+        ({"items": [{**LAMP, "x": 120, "y": 191}]}, "家具"),
+        ({"openings": [{"kind": "door", "wall": "south", "offset": 255}]}, "门扇开启范围"),
+    ):
+        for layout in ([host, {**adjacent, **changes}], [{**adjacent, **changes}, host]):
+            response = client.put(PLAN, json={"revision": 1, "rooms": layout})
+            assert response.status_code == 422 and issue in response.json()["detail"]
+    # A collinear wall and a lamp touching the open leaf are both permitted.
+    adjacent["items"] = [{**LAMP, "x": 120, "y": 190}]
+    saved = client.put(PLAN, json={"revision": 1, "rooms": [host, adjacent]})
+    assert saved.json() == {"revision": 2, "rooms": [host, adjacent]}
+
+
+def test_different_radius_outward_doors_can_intersect_across_a_gap(client, rooms):
+    first = {"wall": "north", "kind": "door", "width": 120, "offset": 160, "direction": "out"}
+    a = {**room(rooms[0]), "y": 450, "openings": [first], "items": []}
+    b = {**room(rooms[1]), "y": 0, "items": []}
+    # Across the 150 cm gap only the arcs intersect. The hinge midpoint lies
+    # outside the 60 cm leaf. At a horizontal distance of 100 cm they clear.
+    for offset, status in ((231, 422), (230, 200)):
+        b["openings"] = [{"wall": "south", "kind": "door", "width": 60, "offset": offset, "direction": "out"}]
+        response = client.put(PLAN, json={"revision": 0, "rooms": [a, b]})
+        assert response.status_code == status
+
+
+def test_outward_door_can_hit_its_own_concave_wall(client, rooms):
+    for x, expected in ((200, 422), (215, 200)):
+        layout = polygon(rooms[0], (0, 0), (125, 0), (125, 220), (x, 220), (x, 0),
+                         (400, 0), (400, 300), (0, 300))
+        layout["openings"] = [{"kind": "door", "wall": 1, "direction": "out"}]
+        response = client.put(PLAN, json={"revision": 0, "rooms": [layout]})
+        assert response.status_code == expected
+
+
+def test_sloped_shared_wall_outward_sweep_checks_furniture(client, rooms):
+    a = polygon(rooms[0], (0, 0), (400, 0), (0, 300))
+    b = polygon(rooms[1], (400, 0), (400, 300), (0, 300))
+    a["openings"] = [{"wall": 1, "kind": "door", "direction": "out"}]
+    b["items"] = [{**LAMP, "x": 250, "y": 175}]
+    response = client.put(PLAN, json={"revision": 0, "rooms": [a, b]})
+    assert response.status_code == 422 and "家具" in response.json()["detail"]
+    b["items"] = []
+    assert client.put(PLAN, json={"revision": 0, "rooms": [a, b]}).status_code == 200
+
+
+def test_maximum_room_and_double_door_counts(client):
+    openings = [
+        {"wall": wall, "kind": "door", "door_type": "double", "width": 50, "offset": 35 + i * 60}
+        for wall in ("north", "south") for i in range(16)
+    ]
+    layouts = []
+    for i in range(40):
+        room_id = client.post(ROOMS, json={"name": f"房间 {i}"}).json()["id"]
+        layouts.append({
+            **room(room_id), "width": 1000, "x": (i % 10) * 1000 - 5000, "y": (i // 10) * 300,
+            "openings": openings, "items": [],
+        })
+    result = client.put(PLAN, json={"revision": 0, "rooms": layouts})
+    assert result.json() == {"revision": 1, "rooms": layouts}
