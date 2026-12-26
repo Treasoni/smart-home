@@ -153,7 +153,19 @@ export function RoomDialog({ selection, close, onSuccess, onError, canEdit, mana
   </Modal>
 }
 
-export function Help({ close, canEdit, devices }: { close: () => void; canEdit: boolean; devices: boolean }) {
+export function Help({ close, canEdit, devices, plan }: { close: () => void; canEdit: boolean; devices: boolean; plan: boolean }) {
+  if (plan && canEdit) return <Modal title="户型设计帮助" close={close}>
+    <div className="guide">
+      <h3>如何开始绘制？</h3>
+      <p>选择已有房间，按“绘制房间”后在网格上拖出矩形。也可以放入示例，再拖动墙边的圆点或输入尺寸。拖动空白处平移画布。</p>
+      <h3>如何调整布局？</h3>
+      <p>拖动房间内部移动它，房间可以相邻。门窗居中安装在所选墙面。家具可以拖动和旋转，点击 3D 落地灯也可选中它。</p>
+      <h3>如何关联灯光？</h3>
+      <p>先在设备中心把灯绑定到房间，再选中落地灯并选择对应的设备。只有点击开关才会发送控制指令。</p>
+      <h3>保存会改动房间吗？</h3>
+      <p>请在离开前保存户型。图上面积单独计算，移出图纸会同时移除图中的家具，原房间和设备绑定保留。只有管理员可访问整套户型。</p>
+    </div>
+  </Modal>
   if (canEdit && devices) return <Modal title="设备中心帮助" close={close}>
     <div className="guide">
       <h3>怎样按品牌添加设备？</h3>

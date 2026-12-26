@@ -14,6 +14,16 @@ header { background: var(--surface); border-bottom: 1px solid var(--stroke) }
 .topbar { height: 78px }
 .brand { gap: 11px; font-size: 21px; font-weight: 690; letter-spacing: -.85px; white-space: nowrap }
 .home-nav { display: flex; align-items: center; gap: 5px; margin: 0 auto 0 46px }
+.home-nav button { white-space: nowrap }
+@media (min-width:811px) and (max-width:950px) {
+  .topbar:has(.home-nav) .tools :is(.status,.divider) { display: none }
+}
+@media (max-width:480px) {
+  .topbar .home-nav button { padding-inline: 3px; gap: 5px }
+}
+@media (max-width:360px) {
+  .topbar .home-nav svg { display: none }
+}
 .home-nav button {
   display: flex; align-items: center; justify-content: center; gap: 8px;
   padding-inline: 18px; color: var(--muted); height: 40px; border-radius: 22px; font-size: 15px; font-weight: 550;

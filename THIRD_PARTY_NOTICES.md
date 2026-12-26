@@ -27,6 +27,12 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 
+## Three.js
+
+户型实时预览使用 [Three.js](https://github.com/mrdoob/three) 和随库提供的控制器、几何体与 SVG 渲染器。生产构建的 `licenses.md` 包含完整 MIT 许可及版权声明。
+
+Copyright © 2010-2025 three.js authors
+
 ## Radix UI、Radix Colors 与 Floating UI
 
 前端使用 [Radix Primitives](https://github.com/radix-ui/primitives)、[Radix Colors](https://github.com/radix-ui/colors) 和 [Floating UI](https://github.com/floating-ui/floating-ui)。生产构建附带 `licenses.md`，列出打包依赖及许可。

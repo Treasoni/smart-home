@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Provider as TooltipProvider } from '@radix-ui/react-tooltip'
 import { applyTheme, Brand, Hint, RoomView } from './Design'
 import { createRoot } from 'react-dom/client'
 import {
   CalendarDays, Check, ChevronRight, CircleHelp, Cpu, DoorOpen, House, Moon,
-  Plus, RotateCw, Scan, Search, Sun, WifiOff, X,
+  PanelsTopLeft, Plus, RotateCw, Scan, Search, Sun, WifiOff, X,
 } from 'lucide-react'
 import { api, allKinds, kinds, type Kind, type Room } from './rooms'
 import { Help, KindIcon, RoomDialog, type RoomSelection } from './Dialogs'
@@ -19,12 +19,23 @@ import './accounts.css'
 import './permissions.css'
 import './device-center.css'
 
+const FloorPlan = lazy(() => import('./FloorPlan'))
+const pages = { home: '房间管理', devices: '设备中心', plan: '户型设计' }
+
 function Home({ user, signOut }: { user: User; signOut: (message?: string) => void }) {
   const canEdit = user.role === 'admin'
-  const [devices, setDevices] = useState(false)
+  const [page, setPage] = useState<keyof typeof pages>('home')
+  const dirty = useRef(false)
+  function navigate(next: keyof typeof pages) {
+    if (next === page) return
+    if (dirty.current && !window.confirm('户型尚未保存，确定放弃修改并离开吗？')) return
+    dirty.current = false
+    setDialog(null)
+    setPage(next)
+  }
   useEffect(() => {
-    document.title = (devices ? '设备中心' : '房间管理') + ' · Smart Home'
-  }, [devices])
+    document.title = pages[page] + ' · Smart Home'
+  }, [page])
   const [rooms, setRooms] = useState<Room[]>([])
   const [status, setStatus] = useState<'pending' | 'online' | 'offline'>('pending')
   const [dialog, display] = useState<RoomSelection | 'help' | 'account' | null>(null)
@@ -157,11 +168,9 @@ function Home({ user, signOut }: { user: User; signOut: (message?: string) => vo
       <div className="container topbar">
         <Brand />
         {canEdit && <nav className="home-nav" aria-label="家庭管理">
-          <button aria-current={!devices ? 'page' : undefined} onClick={() => setDevices(false)}><House />房间</button>
-          <button aria-current={devices ? 'page' : undefined} onClick={() => {
-            setDialog(null)
-            setDevices(true)
-          }}><Cpu />设备中心</button>
+          <button aria-current={page === 'home' ? 'page' : undefined} onClick={() => navigate('home')}><House />房间</button>
+          <button aria-current={page === 'plan' ? 'page' : undefined} onClick={() => navigate('plan')}><PanelsTopLeft />户型设计</button>
+          <button aria-current={page === 'devices' ? 'page' : undefined} onClick={() => navigate('devices')}><Cpu />设备中心</button>
         </nav>}
         <div className="tools">
           <span className={'status ' + status} role="status"><i />
@@ -186,7 +195,9 @@ function Home({ user, signOut }: { user: User; signOut: (message?: string) => vo
         </div>
       </div>
     </header>
-    {canEdit && devices ? <DeviceCenter onOpenRoom={id => void openDetails(id)} /> : <main className="container">
+    {canEdit && page === 'plan' ? <Suspense fallback={<main className="container">正在打开户型…</main>}>
+      <FloorPlan rooms={rooms} dirty={dirty} create={() => create()} refresh={refresh} />
+    </Suspense> : canEdit && page === 'devices' ? <DeviceCenter onOpenRoom={id => void openDetails(id)} /> : <main className="container">
       <section className="hero" aria-labelledby="home-title">
         <div className="summary">
           <div className="today">
@@ -250,10 +261,10 @@ function Home({ user, signOut }: { user: User; signOut: (message?: string) => vo
       </section>)}
     </main>}
     {dialog === 'account' ? <AccountDialog user={user} signOut={signOut} close={() => setDialog(null)} /> :
-      dialog === 'help' ? <Help devices={devices} canEdit={canEdit} close={() => setDialog(null)} /> : dialog &&
+      dialog === 'help' ? <Help devices={page === 'devices'} plan={page === 'plan'} canEdit={canEdit} close={() => setDialog(null)} /> : dialog &&
       <RoomDialog key={'room' in dialog ? dialog.room.id : 'create'} canEdit={canEdit}
         selection={dialog} close={() => setDialog(null)} onError={handleError}
-        manage={() => { setDialog(null); setDevices(true) }}
+        manage={() => { setDialog(null); navigate('devices') }}
         onSuccess={message => {
           setDialog(null)
           setQuery('')

@@ -8,7 +8,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from . import auth, devices, ha, ha_events, permissions, rooms, users
+from . import auth, devices, floor_plan, ha, ha_events, permissions, rooms, users
 from .database import connect, initialize
 from .security import local_requests
 
@@ -36,6 +36,7 @@ app.include_router(auth.router)
 app.include_router(users.router)
 app.include_router(permissions.router)
 app.include_router(rooms.router)
+app.include_router(floor_plan.router)
 app.include_router(ha.router)
 app.include_router(devices.router)
 
@@ -49,6 +50,8 @@ def health(request: Request) -> dict[str, str]:
 
 @app.exception_handler(RequestValidationError)
 async def invalid_input(request: Request, error: RequestValidationError):
+    if request.url.path == "/api/floor-plan":
+        return JSONResponse({"detail": "请检查户型尺寸、门窗与家具参数"}, status_code=422)
     field = error.errors()[0]["loc"][-1]
     detail = {
         "name": "房间名称需要 1 至 40 个字符",

@@ -11,6 +11,9 @@ smart-home 使用 Monorepo、模块化单体后端和 Docker Compose。Web 使�
 - `apps/api/app/main.py` 负责应用生命周期、错误处理和数据库健康检查。`database.py` 负责建表、事务和连接释放。`rooms.py` 管理房间输入、名称唯一性与 CRUD。
 - `auth.py` 处理首次设置、登录、退出和密码变更。`users.py` 管理角色和账号状态。`security.py` 处理来源、口令哈希和会话验证。房间和成员业务在同一事务中核对登录状态与权限再访问数据。
 - `permissions.py` 管理逐房间授权与冲突校验。`RoomPermissions.tsx` 为管理员提供三档授权与批量保存。
+- `floor_plan.py` 维护本机单层户型。管理员读写使用同一个事务核对身份、版本、房间和灯具绑定。`floor_plan` 保存版本，`floor_rooms` 按房间保存几何与门窗，`floor_items` 保存家具和可空的绑定引用。删除房间会级联删除图中房间，解除或替换设备绑定只会清空引用，涉及户型的操作同步更新版本。
+- `FloorPlan.tsx` 负责草稿、撤销重做和保存。`plan.ts` 用整数厘米表达左上角坐标、宽度、进深、墙高、各面墙的门窗以及相对房间左上角的家具中心点。`PlanBoard.tsx` 用 SVG 和指针事件编辑，`PlanPreview.tsx` 按需加载 Three.js，从相同数据生成可旋转的模型。无 WebGL 2 时使用 SVG 渲染同一场景。家具模型和地板纹理均在浏览器本地生成。
+- `PlanLights.tsx` 复用 `RoomDevices.tsx` 的房间设备读取、控制与确认逻辑。编辑只保存绑定 ID，画布事件和保存不会调用设备控制接口。选中灯具时约每 2 秒刷新相应房间，其他有关联灯具的房间约每 10 秒刷新，隐藏时暂停。
 - `ha.py` 管理管理员接口和后台同步，`ha_client.py` 负责本地 WebSocket 通信与字段筛选，`ha_store.py` 负责凭据和快照。`DeviceCenter.tsx` 与 `Inventory.tsx` 展示连接和清单。
 - `devices.py` 管理设备绑定、按房间读取及单灯控制，`ha_events.py` 处理状态订阅。`BindingEditor.tsx` 负责绑定操作，`RoomDevices.tsx` 在房间详情中展示实体状态与可用开关。
 - `compose.yaml` 编排 Web 和 API。`SMART_HOME_PORT` 选择宿主机端口。`SMART_HOME_DB` 指定数据库文件，容器挂载整个 `/data` 目录，以保留 SQLite 的事务文件和连接密钥。
@@ -28,6 +31,7 @@ smart-home 使用 Monorepo、模块化单体后端和 Docker Compose。Web 使�
 | `/api/users` | GET、POST | 管理员列出或新增账号 |
 | `/api/users/{id}` | PATCH | 管理员调整其他账号的角色、启用状态或密码 |
 | `/api/users/{id}/room-permissions` | GET、PATCH | 管理员查询或按差异批量修改指定成员的房间权限 |
+| `/api/floor-plan` | GET、PUT | 管理员读取或整份保存 `{revision, rooms}`，初始版本为 0。携带旧版本或失效引用返回 409，几何错误返回 422 |
 | `/api/ha` | GET | 管理员读取连接状态、配置版本、上次尝试与成功时间及本地清单 |
 | `/api/ha/test` | POST | 以 `url`、`token` 只读试连，返回版本和设备、实体数量 |
 | `/api/ha` | PUT、DELETE | 管理员提交配置或断开，查询参数 `config_version` 使用 GET 返回的配置版本，首次配置为 0 |

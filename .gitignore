@@ -22,6 +22,8 @@
 !/apps/api/app/main.py
 !/apps/api/app/database.py
 !/apps/api/app/rooms.py
+!/apps/api/app/floor_plan.py
+!/apps/api/tests/test_floor_plan.py
 !/apps/api/app/auth.py
 !/apps/api/app/security.py
 !/apps/api/app/users.py
@@ -61,6 +63,13 @@
 !/apps/web/public/spaces/other.webp
 !/apps/web/public/spaces/hub.webp
 !/apps/web/src/main.tsx
+!/apps/web/src/plan.ts
+!/apps/web/src/FloorPlan.tsx
+!/apps/web/src/PlanBoard.tsx
+!/apps/web/src/PlanPreview.tsx
+!/apps/web/src/PlanLights.tsx
+!/apps/web/src/floor-plan.css
+!/apps/web/e2e/spatial.spec.ts
 !/apps/web/src/theme.css
 !/apps/web/src/Design.tsx
 !/apps/web/src/inventory.css

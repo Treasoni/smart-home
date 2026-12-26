@@ -76,4 +76,37 @@ def initialize(path: Path) -> None:
                 UNIQUE(kind, target_id)
             );
             CREATE INDEX IF NOT EXISTS room_devices ON room_bindings(room_id);
+            CREATE TABLE IF NOT EXISTS floor_plan (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                revision INTEGER NOT NULL DEFAULT 0
+            );
+            INSERT OR IGNORE INTO floor_plan (id) VALUES (1);
+            CREATE TABLE IF NOT EXISTS floor_rooms (
+                room_id TEXT PRIMARY KEY REFERENCES rooms(id) ON DELETE CASCADE,
+                position INTEGER NOT NULL,
+                layout TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS floor_items (
+                room_id TEXT NOT NULL REFERENCES floor_rooms(room_id) ON DELETE CASCADE,
+                position INTEGER NOT NULL,
+                kind TEXT NOT NULL,
+                x INTEGER NOT NULL,
+                y INTEGER NOT NULL,
+                rotation INTEGER NOT NULL,
+                binding_id TEXT UNIQUE REFERENCES room_bindings(id) ON UPDATE SET NULL ON DELETE SET NULL,
+                PRIMARY KEY (room_id, position)
+            );
+            -- Invalidate open editors even when a change came from the room or HA API.
+            CREATE TRIGGER IF NOT EXISTS floor_room_removed
+                BEFORE DELETE ON rooms WHEN EXISTS (SELECT 1 FROM floor_rooms WHERE room_id = OLD.id)
+            BEGIN
+                UPDATE floor_plan SET revision = revision + 1;
+            END;
+            CREATE TRIGGER IF NOT EXISTS floor_lamp_unbound
+                AFTER UPDATE OF binding_id ON floor_items
+                WHEN OLD.binding_id IS NOT NULL AND NEW.binding_id IS NULL
+                    AND EXISTS (SELECT 1 FROM rooms WHERE id = OLD.room_id)
+            BEGIN
+                UPDATE floor_plan SET revision = revision + 1;
+            END;
         """)

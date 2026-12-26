@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 ROOMS = "/api/rooms"
 SESSION = "/api/auth/session"
 BINDINGS = "/api/bindings"
+PLAN = "/api/floor-plan"
 HA = "/api/ha"
 HA_URL = "http://127.0.0.1:18733"
 
@@ -133,12 +134,14 @@ def main():
         check(request("GET", SESSION) == {"setup_required": True, "user": None}, "应先设置管理员")
         request("GET", ROOMS, status=401)
         request("GET", HA, status=401)
+        request("GET", PLAN, status=401)
         owner, reader = credentials(), credentials()
         admin = request("POST", "/api/auth/setup", owner, 201)
         check(admin["role"] == "admin" and admin["enabled"], "首个账户应为可用的管理员")
         check(request("GET", SESSION) == {"setup_required": False, "user": admin}, "管理员会话异常")
         member = request("POST", "/api/users", {**reader, "role": "member"}, 201)
         check(request("GET", ROOMS) == [], "测试数据库应为空")
+        check(request("GET", PLAN) == {"revision": 0, "rooms": []}, "新项目不应预置户型")
         room = {"name": "客厅", "kind": "living", "area": 24.5}
         created = request("POST", ROOMS, room, 201)
         check(isinstance(created["id"], str) and created["id"], "缺少房间标识")
@@ -228,6 +231,19 @@ def main():
         turn_on = {"entity_id": lamp, "state": "on"}
         as_member("PUT", BINDINGS, {**target, "previous_id": binding_id, "room_id": None}, 403)
 
+        fixture = {"kind": "lamp", "x": 340, "y": 60, "rotation": 90, "binding_id": binding_id}
+        layout = {
+            "room_id": room_id, "x": 0, "y": 0, "width": 400, "depth": 300, "height": 280,
+            "openings": [{"wall": "north", "kind": "window"}, {"wall": "east", "kind": "door"}],
+            "items": [fixture],
+        }
+        empty_plan = request("GET", PLAN)
+        plan = request("PUT", PLAN, {**empty_plan, "rooms": [layout]})
+        check(plan["rooms"] == [layout] and plan["revision"] > empty_plan["revision"], "户型保存失败")
+        as_member("GET", PLAN, status=403)
+        as_member("PUT", PLAN, {**plan, "rooms": []}, 403)
+        check(lamp_calls() == [], "编辑户型不应触发真实设备操作")
+
         def check_lamp(state, access="control", stale=False):
             inventory = as_member("GET", devices)
             check(inventory["access"] == access and inventory["stale"] == stale, "设备权限或缓存状态错误")
@@ -256,6 +272,7 @@ def main():
         check(as_member("POST", "/api/auth/login", reader) == member, "重建后原成员无法登录")
         check(as_member("GET", ROOMS) == [{**expected, "access": "control"}], "成员权限未持久化")
         check(request("GET", binding_path) == bindings, "重建后房间绑定发生变化")
+        check(request("GET", PLAN) == plan, "重建后户型、灯具位置或绑定发生变化")
 
         # Wait for the startup refresh before requesting a manual sync.
         deadline = time.monotonic() + 15
@@ -294,11 +311,14 @@ def main():
         request("DELETE", f"{HA}?config_version={version}", status=204)
         check(request("GET", f"{BINDINGS}?config_version=0") == [], "断开后仍有绑定")
         check(request("GET", devices)["devices"] == [], "断开后房间中仍有设备")
+        detached = request("GET", PLAN)
+        check(detached["rooms"] == [{**layout, "items": [{**fixture, "binding_id": None}]}]
+              and detached["revision"] > plan["revision"], "断开 HA 后应保留户型并清除灯具绑定")
         check(request("GET", HA) == initial_ha, "断开 HA 后仍保留连接或设备")
         request("POST", f"{HA}/sync", status=409)
     finally:
         compose("down", "--volumes")
-    print("Web、API、登录、房间授权与撤销、HA 绑定与灯控、断线恢复和容器重建后的持久化验证通过。")
+    print("Web、API、登录、房间授权与撤销、户型、HA 绑定与灯控、断线恢复和容器重建后的持久化验证通过。")
 
 
 if __name__ == "__main__":

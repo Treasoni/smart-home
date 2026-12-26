@@ -1,0 +1,128 @@
+.fp { font-size: 14px }
+.fp-heading, .fp-actions, .fp-add, .fp-bar, .fp-measure, .fp-palette,
+.fp-palette > div, .fp-picked, .fp-lights, .fp-error, .fp-dims, .fp-zoom {
+  display: flex; align-items: center; gap: 12px;
+}
+.fp-heading, .fp-bar { justify-content: space-between }
+.fp-heading { flex-wrap: wrap; margin-bottom: 22px }
+.fp-heading h1 { font-size: 27px; letter-spacing: -.7px }
+.fp-heading p { color: var(--muted); font-size: 13px; margin-top: 5px; font-variant-numeric: tabular-nums }
+.fp-actions { gap: 3px }
+.fp-actions .primary { margin-left: 12px }
+.fp-actions span, .fp button:not(.light-switch), .fp h2 { display: inline-flex; align-items: center; justify-content: center; gap: 6px }
+.fp-actions span { font-size: 13px; color: var(--muted); margin-right: 12px }
+.fp-actions .changed, .fp-create, .fp-add > svg, .fp-bar h2 svg { color: var(--accent) }
+.fp select, .fp-dims span {
+  min-width: 0; max-width: 100%; font: inherit; border: 1px solid var(--stroke); color: var(--text);
+  background: var(--surface); border-radius: 10px; height: 38px; padding-inline: 10px;
+}
+.fp select { text-overflow: ellipsis; cursor: pointer }
+.fp-add, .fp-measure, .fp-palette, .fp-picked, .fp-lights, .fp-error { flex-wrap: wrap }
+.fp-add { margin: 0 0 16px; gap: 10px }
+.fp-add span { color: var(--muted) }
+.fp-add select { width: 160px }
+.fp-add .secondary { min-height: 38px; font-weight: 500; border-radius: 10px; padding-inline: 14px }
+.fp-create { margin-left: auto; padding-inline: 6px; height: 38px; font-weight: 600 }
+.fp-error { background: var(--red-3); color: var(--red); padding: 12px 16px; border-radius: 12px; margin-bottom: 14px }
+.fp-view .fp-error { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); width: max-content; max-width: 95%; font-size: 13px; pointer-events: none; padding: 8px 12px }
+.fp-views { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px }
+.fp-views section, .fp-panel, .fp-lights {
+  background: var(--surface); border: 1px solid var(--stroke); border-radius: 20px; overflow: hidden; box-shadow: var(--shadow);
+}
+.fp-bar { padding: 16px 20px; border-bottom: 1px solid var(--stroke) }
+.fp-bar h2 { font-size: 16px; gap: 9px }
+.fp-bar h2 svg { width: 19px; height: 19px }
+.fp-bar span, .fp-grid-label { font-size: 12px; color: var(--muted) }
+.fp-view { position: relative; height: clamp(342px, 46vh, 510px); isolation: isolate }
+.fp-board { display: block; width: 100%; height: 100%; touch-action: none; user-select: none; cursor: grab }
+.fp-space { --fp-floor: var(--sand-3); --fp-line: var(--sand-10); cursor: move }
+.fp-space.active { --fp-floor: color-mix(in srgb, var(--tint) 52%, var(--surface)); --fp-line: var(--accent) }
+.fp-label { font-size: 14px; font-weight: 600; fill: var(--text); stroke: var(--fp-floor); paint-order: stroke; stroke-width: 4 }
+.fp-board.drawing, .fp-board.drawing * { cursor: crosshair !important }
+.fp-grid-label { position: absolute; bottom: 18px; left: 16px; pointer-events: none; user-select: none }
+.fp-view:has([aria-label="3D 户型预览"]) .fp-grid-label { color: #6c5949 }
+.fp-zoom {
+  position: absolute; bottom: 12px; right: 12px; background: var(--surface); border: 1px solid var(--stroke);
+  border-radius: 12px; gap: 0; box-shadow: 0 3px 12px #4c30150a; overflow: hidden;
+}
+.fp-zoom button { width: 36px; height: 35px; color: var(--muted) }
+.fp-zoom svg, .fp-panel button svg { width: 16px; height: 16px }
+.fp-empty { position: absolute; inset: 0; display: grid; align-content: center; justify-items: center; gap: 10px;
+  padding: 16px; text-align: center; background: radial-gradient(ellipse, var(--surface) 22%, transparent 80%) }
+.fp-sketch { padding: 15px; display: flex; color: var(--accent); background: var(--tint); border-radius: 19px; margin-bottom: 6px }
+.fp-sketch svg { width: 32px; height: 32px }
+.fp-empty h3 { font-size: 19px }
+.fp-empty p { font-size: 13px; color: var(--muted); margin-bottom: 10px }
+.fp-panel, .fp-lights { margin-top: 16px; padding: 16px 20px }
+.fp-measure > select { font-size: 15px; font-weight: 600; max-width: 185px }
+.fp-measure b { color: var(--accent); font-weight: 600; font-size: 14px }
+.fp-dims { margin-left: 12px; gap: 16px }
+.fp-dims label, .fp-lights label { color: var(--muted); display: flex; align-items: center; gap: 8px }
+.fp-dims span { display: flex; align-items: center; color: var(--muted); font-size: 13px; background: var(--bg) }
+.fp-dims input { width: 50px; background: transparent; color: var(--text); border: none; padding: 0; font-size: 15px; font-variant-numeric: tabular-nums }
+.fp-dims span:focus-within { border-color: var(--accent) }
+.fp-dims input:focus-visible { outline: none }
+.fp-measure .fp-remove { margin-left: auto; color: var(--muted); font-size: 13px; height: 36px }
+.fp-palette, .fp-picked { border-top: 1px solid var(--stroke); margin-top: 14px; padding-top: 14px }
+.fp-palette > div { gap: 6px }
+.fp-palette > div + div { border-left: 1px solid var(--stroke); padding-left: 14px }
+.fp-palette > select { margin-left: auto }
+.fp-palette button, .fp-picked button { min-height: 38px; padding: 0 13px; border-radius: 10px; background: var(--bg) }
+.fp-palette button[aria-pressed=true] { background: var(--tint); color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent) }
+.fp-picked span, .fp-lights > span { color: var(--muted); font-size: 13px }
+.fp-lights { padding-block: 10px }
+.fp-lights label { min-width: 0; white-space: nowrap }
+.fp-lights select { max-width: 210px }
+.fp-lights .room-reading { flex: 1; min-width: min(265px, 100%); padding: 0 }
+@media (hover:hover) {
+  .fp-zoom button:hover, .fp button.icon-button:hover, .fp-panel button:hover, .fp-add .secondary:hover {
+    background: var(--tint); color: var(--accent);
+  }
+}
+@media (max-width: 980px) {
+  .fp-dims { margin: 0; gap: 10px }
+  .fp-palette > div + div { border: 0; padding-left: 0 }
+  .fp-bar { padding: 13px 14px }
+  .fp-panel { padding: 14px }
+  .fp-palette button { padding-inline: 10px }
+  .fp-views { gap: 12px }
+  .fp-measure > select { max-width: 140px }
+}
+@media (max-width: 760px) {
+  .fp-view { height: clamp(285px, 42vh, 380px) }
+  .fp-views { grid-template-columns: 1fr }
+  .fp-views section, .fp-panel, .fp-lights { border-radius: 16px }
+  .fp-heading { margin-bottom: 16px; gap: 8px }
+  .fp-heading h1 { font-size: 23px }
+  .fp-heading p { font-size: 12px }
+  .fp-actions span { font-size: 12px; margin-right: 3px }
+  .fp-actions .primary { margin-left: 2px; padding-inline: 12px; min-height: 38px }
+  .fp-actions .icon-button { width: 32px }
+  .fp-add { gap: 8px; font-size: 13px }
+  .fp-add > svg { display: none }
+  .fp-add .secondary { font-size: 13px; padding-inline: 9px }
+  .fp-dims { order: 2; width: 100%; display: grid; grid-template-columns: repeat(3, minmax(0,1fr)) }
+  .fp-dims label { display: grid; gap: 5px; font-size: 13px }
+  .fp-dims input { width: 100%; font-size: 16px }
+  .fp-palette > div { width: 100% }
+  .fp-palette > div button { flex: 1; padding: 4px 6px; font-size: 13px; gap: 4px }
+  .fp-palette > select { width: 100% }
+  .fp-picked { gap: 8px }
+  .fp-picked span { width: 100% }
+  .fp-panel { margin-top: 12px }
+}
+@media (max-width: 520px) {
+  .fp-heading { position: relative; min-height: 61px; align-items: flex-start }
+  .fp-actions span:not(:empty) { position: absolute; right: 0; bottom: 0; margin: 0 }
+  .fp-actions { align-self: flex-start }
+  .fp-actions .primary svg { display: none }
+  .fp-add select { width: calc(100% - 100px); flex-grow: 1 }
+  .fp-add .fp-create { order: -1; margin: 0 }
+  .fp-add .secondary { flex: 1 }
+  .fp-grid-label { font-size: 11px }
+  .fp-palette > div + div button { display: grid; justify-items: center; gap: 6px; padding-block: 8px }
+}
+@media (max-width: 350px) {
+  .fp-actions .primary { padding-inline: 7px }
+  .fp-actions .icon-button { width: 27px }
+}

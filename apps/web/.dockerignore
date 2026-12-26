@@ -23,6 +23,12 @@ public/spaces/**
 !src/
 src/**
 !src/main.tsx
+!src/plan.ts
+!src/FloorPlan.tsx
+!src/PlanBoard.tsx
+!src/PlanPreview.tsx
+!src/PlanLights.tsx
+!src/floor-plan.css
 !src/theme.css
 !src/Design.tsx
 !src/inventory.css

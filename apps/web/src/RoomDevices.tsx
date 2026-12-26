@@ -5,7 +5,7 @@ import { formatState } from './ha'
 import { ApiError } from './http'
 import './room-devices.css'
 
-function Reading({ item, stale, busy, pending, control, change }: {
+export function Reading({ item, stale, busy, pending, control, change }: {
   item: RoomEntity; stale: boolean; busy: boolean; pending: boolean; control: boolean
   change: () => void
 }) {
@@ -23,9 +23,7 @@ function Reading({ item, stale, busy, pending, control, change }: {
   </div>
 }
 
-export function RoomDevices({ roomId, control, manage }: {
-  roomId: string; control: boolean; manage?: () => void
-}) {
+export function useRoomDevices(roomId: string, control: boolean, interval = 2000) {
   const [data, setData] = useState<RoomInventory>()
   const [unreachable, setUnreachable] = useState(false)
   const [pending, setPending] = useState('')
@@ -62,10 +60,10 @@ export function RoomDevices({ roomId, control, manage }: {
     } finally {
       // A slow read must finish before the next poll supersedes it.
       if (id === sequence.current && alive.current && !document.hidden) {
-        timer.current = window.setTimeout(read, 2000)
+        timer.current = window.setTimeout(read, interval)
       }
     }
-  }, [roomId])
+  }, [roomId, interval])
 
   useEffect(() => {
     alive.current = true
@@ -110,6 +108,13 @@ export function RoomDevices({ roomId, control, manage }: {
     }
   }
 
+  return { data, pending, warning, unreachable, read, change }
+}
+
+export function RoomDevices({ roomId, control, manage }: {
+  roomId: string; control: boolean; manage?: () => void
+}) {
+  const { data, pending, warning, unreachable, read, change } = useRoomDevices(roomId, control)
   return <section className="room-devices" aria-label="房间设备">
     <div className="room-devices-head">
       <h3>房间设备{data && <span>{data.devices.length}</span>}</h3>
