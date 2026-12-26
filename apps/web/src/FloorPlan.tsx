@@ -7,14 +7,15 @@ import { flushSync } from 'react-dom'
 import { ApiError } from './http'
 import type { Room } from './rooms'
 import {
-  area, collisionPairs, contain, edges, example, findSpace, furniture, itemSize, metres, moveOpening, openingConflicts, openingError, placeOpening,
+  allRooms, area, collisionPairs, contain, edges, example, findSpace, furniture, ground, itemSize, metres, moveOpening, openingConflicts, openingError, placeOpening,
   outline, placeItem, planApi, polygonRoom, replaceRoom, resize, roomAt, squareMetres, validate, wallName, walls,
-  type Item, type ItemKind, type Opening, type Plan, type PlanRoom, type Point, type Wall,
+  type Item, type ItemKind, type Level, type LoadedPlan, type Opening, type PlanRoom, type Point, type Wall,
 } from './plan'
 import { contourError } from './geometry'
 import { openingHeight, openingWidth, sillHeight } from './swing'
 import PlanBoard from './PlanBoard'
 import PlanLights from './PlanLights'
+import LevelBar from './LevelBar'
 import { LightingControls, presetLighting } from './LightingControls'
 import { FinishFields, ModelLibrary } from './ModelLibrary'
 import { useCustomModels, usesModel, type CustomModel } from './customModels'
@@ -169,9 +170,12 @@ function OpeningFields({ o, edit, invalid }: {
 }
 
 type Props = { rooms: Room[]; create: () => void; refresh: () => void; dirty: RefObject<boolean> }
+type Snapshot = { levels: Level[]; changed: string; moved?: string }
+
 export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
-  const [saved, setSaved] = useState<Plan>()
-  const [history, setHistory] = useState<PlanRoom[][]>([[]])
+  const [saved, setSaved] = useState<LoadedPlan>()
+  const [history, setHistory] = useState<Snapshot[]>([{ levels: [ground], changed: ground.id }])
+  const [levelId, setLevelId] = useState(ground.id)
   const [step, setStep] = useState(0)
   const [preview, setPreview] = useState<PlanRoom[]>()
   const [selected, setSelected] = useState('')
@@ -198,13 +202,16 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
     setLights(prev => prev[id]?.join() === ids.join() ? prev : { ...prev, [id]: ids })
   }, [])
   const lit = useMemo(() => Object.values(lights).flat(), [lights])
-  const current = history[step]
+  const { levels } = history[step]
+  const level = levels.find(l => l.id === levelId)!
+  const current = level.rooms
+  const placed = useMemo(() => allRooms(levels), [levels])
   const textures = useTextures(current)
   const collection = useCustomModels(current, saved?.revision, !!library)
   const byId = new Map(collection.records.map(row => [row.id, row]))
   const layout = preview ?? current
   const names = new Map(rooms.map(r => [r.id, r.name]))
-  const available = rooms.filter(r => !current.some(p => p.room_id === r.id))
+  const available = rooms.filter(r => !placed.some(p => p.room_id === r.id))
   const target = available.find(r => r.id === candidate) ?? available[0]
   const active = layout.find(r => r.room_id === (drawing || selected)) ?? layout[0]
   const picked = active?.items[item]
@@ -215,13 +222,13 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
   const gapIndex = onWall.includes(chosenOpening) ? chosenOpening : onWall[0] ?? -1
   const gap = active?.openings[gapIndex]
   const editing = custom ?? gap
-  const modified = !!saved && (saved.rooms !== current || !!sketch?.length)
+  const modified = !!saved && (saved.levels !== levels || !!sketch?.length)
   const empty = !layout.length
   const total = +layout.reduce((s, r) => s + squareMetres(r), 0).toFixed(2)
-  const collisions = useMemo(() => current.flatMap(r => [
+  const collisions = useMemo(() => placed.flatMap(r => [
     ...collisionPairs(r).map(([item]) => ({ id: r.room_id, item, opening: -1, message: '有家具重叠，请移开或删除后保存' })),
     ...openingConflicts(r).map(({ opening, item, message }) => ({ id: r.room_id, item, opening, message })),
-  ]), [current])
+  ]), [placed])
   const draft = sketch && sketch.length >= 3 ? [...current, polygonRoom(roomAt(drawing, 0, 0), sketch)] : undefined
   const model = draft && !validate(draft, current) ? draft : layout
 
@@ -248,8 +255,10 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
 
   function locateConflict() {
     const { id, item, opening } = collisions[0]
+    const owner = levels.find(l => l.rooms.some(r => r.room_id === id))!
+    if (owner !== level) switchLevel(owner)
     select(id, item)
-    if (opening >= 0) setWall(current.find(r => r.room_id === id)!.openings[opening].wall, opening)
+    if (opening >= 0) setWall(owner.rooms.find(r => r.room_id === id)!.openings[opening].wall, opening)
   }
 
   function select(id: string, index = -1) {
@@ -264,16 +273,26 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
     setDragError('')
   }
 
+  function switchLevel(next: Level, roomId?: string) {
+    setLevelId(next.id)
+    setPreview(undefined)
+    setCandidate('')
+    decorate()
+    setWall('north')
+    select(roomId ?? next.rooms[0]?.room_id ?? '')
+  }
+
   async function load() {
     if (modified && !window.confirm('重新加载会放弃当前的未保存修改，确定继续吗？')) return
     setBusy(true)
     try {
       const next = await planApi.load()
-      setHistory([next.rooms])
+      const initial = next.levels.find(l => l.id === levelId) ?? next.levels.find(l => l.id === ground.id)!
+      setHistory([{ levels: next.levels, changed: initial.id }])
       setStep(0)
       setSaved(next)
       setConflict(false)
-      select(next.rooms[0]?.room_id ?? '')
+      switchLevel(initial)
     } catch (e) {
       setError(e instanceof ApiError ? e.message : '读取户型失败')
     } finally { setBusy(false) }
@@ -282,31 +301,64 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
 
   async function save() {
     if (!saved || !modified || busy || conflict || preview || drawing) return
-    const issue = validate(current)
-    if (issue) return setError(issue)
+    for (const entry of levels) {
+      const issue = validate(entry.rooms)
+      if (issue) {
+        if (entry !== level) switchLevel(entry)
+        return setError(levels.length > 1 ? entry.name + ' · ' + issue : issue)
+      }
+    }
     setBusy(true)
     setError('')
     try {
-      const result = await planApi.save({ revision: saved.revision, rooms: current })
-      setSaved({ revision: result.revision, rooms: current })
+      const result = await planApi.save(saved, levels)
+      setSaved({ ...saved, revision: result.revision, levels })
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) setConflict(true)
       setError(e instanceof ApiError ? e.message : '保存失败，请重试')
     } finally { setBusy(false) }
   }
 
-  function record(next: PlanRoom[], merge = false) {
+  function remember(next: Level[], changed: string, merge = false, moved?: string) {
     // A single drag in the colour picker or texture controls should undo in one step.
-    const keep = merge && step > 0 && current !== saved?.rooms ? step : step + 1
-    const states = [...history.slice(Math.max(0, keep - 49), keep), next]
+    const keep = merge && step > 0 && history[step].changed === changed && levels !== saved?.levels ? step : step + 1
+    const states = [...history.slice(Math.max(0, keep - 49), keep), { levels: next, changed, moved }]
     setHistory(states)
     setStep(states.length - 1)
+  }
+
+  function record(next: PlanRoom[], merge = false) {
+    remember(levels.map(l => l === level ? { ...level, rooms: next } : l), level.id, merge)
+  }
+
+  function editLevels(next: Level[], focus: Level, changed: string) {
+    remember(next, changed)
+    if (focus.id !== level.id) switchLevel(focus)
+    else setError('')
+  }
+
+  function moveRoom(id: string) {
+    const target = levels.find(l => l.id === id)
+    if (!target || target === level || !active || preview || drawing) return
+    // Keep the original coordinates if possible. Move the whole layout in one
+    // history entry, including local geometry, finishes, items and bindings.
+    const fits = (room: PlanRoom) => !validate([...target.rooms, room], target.rooms)
+    let room = active
+    if (!fits(room)) {
+      const alternative = findSpace(target.rooms, room)
+      if (!alternative || !fits(alternative)) return setError('目标楼层没有合适的空位，请先调整布局或门扇方向')
+      room = alternative
+    }
+    const destination = { ...target, rooms: [...target.rooms, room] }
+    const source = { ...level, rooms: current.filter(r => r !== active) }
+    remember(levels.map(l => l === target ? destination : l === level ? source : l), id, false, room.room_id)
+    switchLevel(destination, room.room_id)
   }
 
   function change(next?: PlanRoom[], end = false, merge = false) {
     setDragError('')
     if (!next) { setPreview(undefined); return false }
-    const issue = validate(next, current)
+    const issue = placed.length - current.length + next.length > 40 ? '全屋最多包含 40 个房间' : validate(next, current)
     if (end) setError(issue)
     else if (issue) setDragError(issue)
     setPreview(!end && !issue ? next : undefined)
@@ -317,11 +369,21 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
   }
 
   function travel(offset: number) {
-    setStep(step + offset)
-    const next = history[step + offset]
-    const room = next.find(r => r.room_id === selected)
+    const index = step + offset
+    const next = history[index].levels
+    // Undo/redo must obey the same non-empty level protection as the dialog.
+    if (saved?.levels.some(l => l.rooms.length && !next.some(n => n.id === l.id))) {
+      return setError('请先移空并保存楼层，再撤销到删除该层的步骤')
+    }
+    setStep(index)
+    const { changed, moved } = history[Math.max(step, index)]
+    const destination = moved && next.find(l => l.rooms.some(r => r.room_id === moved))
+    if (destination) return switchLevel(destination, moved)
+    const focus = next.find(l => l.id === changed) ?? next.find(l => l.id === ground.id)!
+    if (focus.id !== level.id) return switchLevel(focus)
+    const room = focus.rooms.find(r => r.room_id === selected)
     const same = room && picked && room.items.length === active.items.length
-    select(room?.room_id ?? next[0]?.room_id ?? '', same ? item : -1)
+    select(room?.room_id ?? focus.rooms[0]?.room_id ?? '', same ? item : -1)
   }
 
   function finish() {
@@ -410,9 +472,9 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
 
   function pruneHistory(references: (rooms: PlanRoom[]) => boolean) {
     // Retire snapshots that could otherwise resurrect a deleted asset.
-    const states = history.filter(rooms => !references(rooms))
+    const states = history.filter(snapshot => !references(allRooms(snapshot.levels)))
     setHistory(states)
-    setStep(states.indexOf(current))
+    setStep(states.indexOf(history[step]))
   }
 
   function chooseModel(choice: ItemKind | CustomModel) {
@@ -455,7 +517,7 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
 
   return <main className="container fp">
     <div className="fp-heading">
-      <div><h1>户型设计</h1><p>单层户型 · {layout.length} 个房间 · {total} m²</p></div>
+      <div><h1>户型设计</h1><p>共 {levels.length} 层 · 本层 {layout.length} 个房间 · {total} m²</p></div>
       <div className="fp-actions">
         <span role="status" className={modified ? 'changed' : ''}>
           {modified ? '未保存' : saved.revision > 0 && <><Check size={15} />已保存</>}
@@ -469,7 +531,7 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
     </div>
     {!!collisions.length && <div className="fp-error" role="alert">
       {names.get(collisions[0].id)} · {collisions[0].message}。还剩 {collisions.length} 处
-      <button className="secondary" onClick={locateConflict}>定位冲突</button>
+      <button className="secondary" disabled={busy || !!drawing || !!preview} onClick={locateConflict}>定位冲突</button>
     </div>}
     {(error || conflict) && <div className="fp-error fp-feedback" role="alert">
       <span>{error || '户型已在其他位置修改，请重新加载'}</span>
@@ -489,6 +551,9 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
     </div>}
     {textures.limited && <div role="status">部分大图使用低分辨率预览，已保存的贴图不受影响。</div>}
     <div inert={busy}>
+      {!saved.legacy && <LevelBar levels={levels} level={level}
+        occupied={!!saved.levels.find(l => l.id === level.id)?.rooms.length}
+        disabled={!!drawing || !!preview} select={switchLevel} edit={editLevels} />}
       <div className="fp-add">
         <PanelsTopLeft size={19} />
         {drawing ? <><strong>绘制「{names.get(drawing)}」</strong>
@@ -531,7 +596,7 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
               picked ? '拉角调尺寸 · 拖圆柄旋转' : active.vertices ? '拖动顶点 · 点墙选中' : '拖动圆点调整墙体'}</span>
           </div>
           <div className="fp-view">
-            <PlanBoard rooms={current} preview={preview} names={names} models={byId} textures={textures.images}
+            <PlanBoard key={levelId} rooms={current} preview={preview} names={names} models={byId} textures={textures.images}
               selected={active?.room_id ?? ''}
               item={item} snapping={snapping} drawing={drawing} select={select} change={change}
               sketch={sketch} addPoint={addPoint} wall={wall} setWall={(side, index) => {
@@ -551,17 +616,20 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
         <section>
           <div className="fp-bar fp-preview-bar"><h2><Box />3D 实时预览</h2>
             <span>{draft && model === draft ? '草稿 · ' + area(draft.at(-1)!) + ' m²' :
-              drawing && !model.length ? '等待绘制' : empty ? '示例 · 4 × 3 m' : !drawing && active?.items.length ? '点选家具可调外观' : '随平面图更新'}</span>
-            <button aria-expanded={showLighting} aria-controls="fp-lighting"
+              drawing && !model.length ? '等待绘制' : empty ? (levels.length > 1 ? '本层暂无房间' : '示例 · 4 × 3 m') : !drawing && active?.items.length ? '点选家具可调外观' : '随平面图更新'}</span>
+            <button aria-expanded={showLighting} aria-controls="fp-lighting" disabled={!model.length && (levels.length > 1 || !!drawing)}
               onClick={() => setShowLighting(!showLighting)}><SlidersHorizontal size={15} />光照设置</button>
           </div>
           <div className="fp-view">
-            {drawing && !model.length ? <div className="fp-empty">
+            {!model.length && !drawing && levels.length > 1 ? <div className="fp-empty">
+              <div className="fp-sketch"><Box /></div>
+              <h3>本层暂无房间</h3><p>在平面图中放入房间，即可预览这一层。</p>
+            </div> : drawing && !model.length ? <div className="fp-empty">
               <div className="fp-sketch"><Pentagon /></div>
               <p>{sketch ? '画出有效轮廓后，这里会显示立体草稿。' : '在平面图中拖出房间，查看实时预览。'}</p>
             </div> : <PreviewBoundary>
               <Suspense fallback={<div className="fp-empty">正在加载 3D 预览…</div>}>
-                <Preview rooms={model.length ? model : sample} selected={drawing || active?.room_id || 'sample'} lit={lit}
+                <Preview levelId={level.id} rooms={model.length ? model : sample} selected={drawing || active?.room_id || 'sample'} lit={lit}
                   lighting={lighting} onLightingChange={setLighting} onRenderer={setWebgl}
                   customModels={collection.models}
                   textures={textures.images} showCeiling={showCeiling} onCeilingChange={setShowCeiling}
@@ -575,7 +643,8 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
         </section>
       </div>
 
-      {showLighting && <LightingControls value={lighting} change={setLighting} webgl={webgl} />}
+      {showLighting && (!!model.length || (!drawing && levels.length === 1)) &&
+        <LightingControls value={lighting} change={setLighting} webgl={webgl} />}
 
       {active && !drawing && <section className="fp-panel" aria-label="房间布局">
         <div className="fp-measure">
@@ -590,11 +659,16 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
               <Dimension key={active.room_id + key} label={dimensions[key]} value={active[key]}
                 update={cm => update(resize(active, { [key]: cm }))} invalid={setError} />)}
           </div>
+          {levels.length > 1 && <select className="fp-move-level" aria-label="移动房间到楼层" value=""
+            disabled={!!preview} onChange={e => moveRoom(e.target.value)}>
+            <option value="" disabled>移动到楼层</option>
+            {levels.filter(l => l !== level).map(l => <option key={l.id} value={l.id}>{l.name}</option>)}
+          </select>}
           <button className="fp-remove" onClick={() => {
             if (change(current.filter(r => r.room_id !== active.room_id), true)) select('')
           }}><Trash2 />移出图纸</button>
         </div>
-        {targetSurface && <SurfaceEditor room={active} rooms={current} wall={wall} pickWall={setWall}
+        {targetSurface && <SurfaceEditor room={active} rooms={placed} wall={wall} pickWall={setWall}
           target={targetSurface} select={decorate} images={textures.images}
           edit={(next, merge) => change(replaceRoom(current, next), true, merge)}
           forget={id => pruneHistory(rooms => textureIds(rooms).has(id))} />}
@@ -670,7 +744,7 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
         </div>
       </section>}
       {library && <ModelLibrary choose={chooseModel} close={() => setLibrary(undefined)}
-        collection={collection} rooms={current} forget={id => {
+        collection={collection} rooms={current} placed={placed} forget={id => {
           collection.deleted(id)
           pruneHistory(rooms => usesModel(rooms, id))
         }}

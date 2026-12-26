@@ -13,6 +13,7 @@ import { LightingPresets, type Lighting } from './LightingControls'
 import { createLightAccents, createPreviewLighting, lampOn, lightLimit, type Bulb } from './previewLighting'
 
 type Props = {
+  levelId: string
   rooms: PlanRoom[]
   selected: string
   selectedOpening?: number
@@ -641,6 +642,7 @@ function createView(host: HTMLDivElement, reportLimit: (limited: boolean) => voi
   return {
     webgl,
     update(props: Props) {
+      if (latest && latest.levelId !== props.levelId) controls.reset()
       if (latest?.lighting !== props.lighting) invalidate()
       latest = props
       const key = JSON.stringify([props.rooms, props.selected, props.selectedOpening, props.selectedItem,

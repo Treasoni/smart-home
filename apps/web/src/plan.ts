@@ -27,9 +27,35 @@ export type PlanRoom = Point & {
   surfaces?: Surfaces
 }
 export type Plan = { revision: number; rooms: PlanRoom[] }
+export type Level = { id: string; name: string; elevation: number; rooms: PlanRoom[] }
+export type HousePlan = { revision: number; levels: Level[] }
+export type LoadedPlan = HousePlan & { legacy?: boolean }
+
+const housePath = 'floor-plan?version=2'
+export const ground: Level = { id: 'ground', name: '1F', elevation: 0, rooms: [] }
+export const allRooms = (levels: Level[]) => levels.flatMap(level => level.rooms)
+
 export const planApi = {
-  load: () => request<Plan>('floor-plan'),
-  save: (plan: Plan) => request<Plan>('floor-plan', 'PUT', plan),
+  async load(): Promise<LoadedPlan> {
+    const data = await request<HousePlan | Plan>(housePath)
+    // A server from before the upgrade ignores the version parameter.
+    if ('levels' in data) return data
+    return { revision: data.revision, levels: [{ ...ground, rooms: data.rooms }], legacy: true }
+  },
+  async save(saved: LoadedPlan, levels: Level[]) {
+    const { revision } = saved
+    if (saved.legacy) {
+      if (levels.length !== 1 || levels[0].id !== ground.id) throw new Error('请升级本地服务')
+      return request<Plan>('floor-plan', 'PUT', { revision, rooms: levels[0].rooms })
+    }
+    // Moving a room between levels retains its ID and isn't a removal.
+    const placed = new Set(allRooms(levels).map(r => r.room_id))
+    return request<HousePlan>(housePath, 'PUT', {
+      revision, levels,
+      removed_level_ids: saved.levels.filter(l => !levels.some(next => next.id === l.id)).map(l => l.id),
+      removed_room_ids: allRooms(saved.levels).filter(r => !placed.has(r.room_id)).map(r => r.room_id),
+    })
+  },
 }
 
 export function roomAt(room_id: string, x: number, y: number, width = 400, depth = 300): PlanRoom {

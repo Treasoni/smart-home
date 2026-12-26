@@ -16,9 +16,9 @@ const swatches = {
 }
 
 const pageSize = 8
-export function ModelLibrary({ replacing, choose, close, collection, rooms, forget }: {
+export function ModelLibrary({ replacing, choose, close, collection, rooms, placed, forget }: {
   replacing?: Item; choose: (kind: ItemKind | CustomModel) => string; close: () => void
-  collection: Collection; rooms: PlanRoom[]; forget: (id: string) => void
+  collection: Collection; rooms: PlanRoom[]; placed: PlanRoom[]; forget: (id: string) => void
 }) {
   const [mine, setMine] = useState(!rooms.length || replacing?.kind === 'custom')
   const [editor, setEditor] = useState<Editor>()
@@ -108,7 +108,7 @@ export function ModelLibrary({ replacing, choose, close, collection, rooms, forg
       <div className="fp-model-grid" ref={shelf}>
         {visible.map(row => {
           const selected = row.id === replacing?.model_id
-          const used = usesModel(rooms, row.id)
+          const used = usesModel(placed, row.id)
           const src = collection.images.get(row.id)
           return <div key={row.id} className="fp-my-card">
             <button data-model-kind="custom" disabled={!rooms.length || selected}

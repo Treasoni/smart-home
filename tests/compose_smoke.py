@@ -20,6 +20,7 @@ ROOMS = "/api/rooms"
 SESSION = "/api/auth/session"
 BINDINGS = "/api/bindings"
 PLAN = "/api/floor-plan"
+LEVELS = PLAN + "?version=2"
 MODELS = "/api/models"
 TEXTURES = "/api/textures"
 HA = "/api/ha"
@@ -433,6 +434,17 @@ def main():
         check(plan["rooms"] == [layout], "删除邻室后应保留本房间的门窗与灯具")
         as_member("GET", PLAN, status=403)
         as_member("PUT", PLAN, {**plan, "rooms": []}, 403)
+        ground = {"id": "ground", "name": "1F", "elevation": 0, "rooms": []}
+        basement = {"id": "basement", "name": "B1", "elevation": -300, "rooms": []}
+        upper = {"id": "upper", "name": "2F", "elevation": 320, "rooms": [layout]}
+        check(request("GET", LEVELS) == {"revision": plan["revision"], "levels": [{**ground, "rooms": [layout]}]},
+              "单层户型应位于 1F")
+        building = request("PUT", LEVELS, {"revision": plan["revision"], "levels": [basement, ground, upper]})
+        check(building == {"revision": plan["revision"] + 1, "levels": [basement, ground, upper]},
+              "迁至二楼时不应更改户型内容")
+        request("PUT", PLAN, {"revision": building["revision"], "rooms": []}, 409)
+        as_member("GET", LEVELS, status=403)
+        as_member("PUT", LEVELS, building, 403)
         check(lamp_calls() == [], "编辑户型不应触发真实设备操作")
 
         def check_lamp(state, access="control", stale=False):
@@ -470,7 +482,13 @@ def main():
         check(request("GET", texture_path + "/file") == image, "重建后贴图内容发生变化")
         check(request("GET", texture_path + "/thumbnail") == thumbnail, "重建后缩略图发生变化")
         as_member("GET", texture_path + "/file", status=403)
-        check(request("GET", PLAN) == plan, "重建后轮廓、门窗、贴图参数、家具型号、外观、尺寸、角度、位置或绑定发生变化")
+        check(request("GET", LEVELS) == building, "重建后楼层、轮廓、门窗、贴图、家具或灯具绑定发生变化")
+        # Move the room back before explicitly removing the two empty levels.
+        first_floor = {**ground, "rooms": [layout]}
+        moved = request("PUT", LEVELS, {**building, "levels": [basement, first_floor, {**upper, "rooms": []}]})
+        single = request("PUT", LEVELS, {**moved, "levels": [first_floor], "removed_level_ids": ["upper", "basement"]})
+        plan = {"revision": single["revision"], "rooms": [layout]}
+        check(request("GET", PLAN) == plan, "移回一楼后单层接口应保留全部户型内容")
 
         # Wait for the startup refresh before requesting a manual sync.
         deadline = time.monotonic() + 15
@@ -537,7 +555,7 @@ def main():
         request("POST", f"{HA}/sync", status=409)
     finally:
         compose("down", "--volumes")
-    print("Web、API、登录、房间授权与撤销、户型、HA 绑定与灯控、断线恢复和容器重建后的持久化验证通过。")
+    print("Web、API、登录、房间授权与撤销、多层户型、HA 绑定与灯控、断线恢复和容器重建后的持久化验证通过。")
 
 
 if __name__ == "__main__":

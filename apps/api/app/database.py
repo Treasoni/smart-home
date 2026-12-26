@@ -82,10 +82,19 @@ def initialize(path: Path) -> None:
                 revision INTEGER NOT NULL DEFAULT 0
             );
             INSERT OR IGNORE INTO floor_plan (id) VALUES (1);
+            CREATE TABLE IF NOT EXISTS floor_levels (
+                id TEXT PRIMARY KEY NOT NULL,
+                name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+                elevation INTEGER NOT NULL UNIQUE CHECK (elevation BETWEEN -30000 AND 30000),
+                CHECK ((id = 'ground') = (elevation = 0))
+            );
+            INSERT INTO floor_levels (id, name, elevation) VALUES ('ground', '1F', 0)
+                ON CONFLICT(id) DO NOTHING;
             CREATE TABLE IF NOT EXISTS floor_rooms (
                 room_id TEXT PRIMARY KEY REFERENCES rooms(id) ON DELETE CASCADE,
                 position INTEGER NOT NULL,
-                layout TEXT NOT NULL
+                layout TEXT NOT NULL,
+                level_id TEXT NOT NULL REFERENCES floor_levels(id) ON DELETE RESTRICT
             );
             CREATE TABLE IF NOT EXISTS surface_textures (
                 id TEXT PRIMARY KEY,
@@ -148,6 +157,20 @@ def initialize(path: Path) -> None:
                 UPDATE floor_plan SET revision = revision + 1;
             END;
         """)
+        if not any(row["name"] == "level_id" for row in db.execute("PRAGMA table_info(floor_rooms)")):
+            # SQLite requires a NULL default when adding a foreign key to a
+            # populated table. Preserve the rows and all cascading dependants
+            # in place, then enforce NOT NULL for future writes on legacy DBs.
+            db.execute("ALTER TABLE floor_rooms ADD COLUMN level_id TEXT REFERENCES floor_levels(id) ON DELETE RESTRICT")
+            db.execute("UPDATE floor_rooms SET level_id = 'ground'")
+            for operation in ("INSERT", "UPDATE"):
+                db.execute(f"""
+                    CREATE TRIGGER floor_room_level_{operation}
+                    BEFORE {operation} ON floor_rooms WHEN NEW.level_id IS NULL
+                    BEGIN
+                        SELECT RAISE(ABORT, 'floor_rooms.level_id is required');
+                    END
+                """)
         # NULL keeps the model defaults. Add only missing overrides and preserve
         # existing dimensions, bindings, order and revision under the write lock.
         columns = {row["name"] for row in db.execute("PRAGMA table_info(floor_items)")}

@@ -1,0 +1,49 @@
+.fp-levels, .fp-level-label, .fp-level-strip, .fp-level-quick { display: flex; align-items: center }
+.fp-levels {
+  min-width: 0; gap: 8px; margin: -5px 0 16px; padding: 8px 12px;
+  border: 1px solid var(--stroke); background: var(--surface); border-radius: 16px; box-shadow: var(--shadow);
+}
+.fp-level-label { gap: 8px; margin: 0 12px 0 4px; font-weight: 600; white-space: nowrap }
+.fp-level-label svg { color: var(--accent) }
+.fp-level-strip {
+  gap: 5px; position: relative; min-width: 0; overflow-x: auto; overscroll-behavior-x: contain;
+  scrollbar-width: thin; scrollbar-color: var(--stroke) transparent;
+}
+.fp-level-strip button, .fp-level-settings, .fp-level-add {
+  min-height: 36px; flex: none; padding: 0 12px; white-space: nowrap; border-radius: 10px; font-size: 13px;
+  color: var(--muted); font-weight: 550;
+}
+.fp-level-strip button:focus-visible { outline-offset: -3px }
+.fp-level-strip button[aria-pressed=true] { background: var(--action); color: white }
+.fp-level-strip strong { max-width: 150px; text-overflow: ellipsis; overflow: hidden; font-size: 14px }
+.fp-level-strip span { font-size: 12px; font-weight: 450; font-variant-numeric: tabular-nums; opacity: .88 }
+.fp-level-add { color: var(--accent); background: var(--tint) }
+.fp-level-settings { margin-left: auto }
+.fp-measure select.fp-move-level { font-size: 13px; font-weight: 500; max-width: 126px; color: var(--accent) }
+.fp-level-form .field { margin-top: 16px }
+.fp-level-form .field input:disabled { background: var(--bg); color: var(--muted) }
+.fp-level-form p { margin: 9px 0 0; font-size: 13px; line-height: 1.55 }
+.fp-level-form p:not(.error-text) { color: var(--muted) }
+.fp-level-quick { border-radius: 12px; background: var(--bg); gap: 3px; padding: 4px }
+.fp-level-quick button { flex: 1; font-size: 13px; min-height: 36px; color: var(--muted); border-radius: 9px }
+.fp-level-quick svg { width: 15px; height: 15px }
+.fp-level-quick button[aria-pressed=true] { background: var(--surface); color: var(--accent); box-shadow: var(--shadow); font-weight: 600 }
+@media (hover: hover) {
+  .fp-level-strip button[aria-pressed=false]:enabled:hover, .fp-level-settings:enabled:hover { background: var(--bg); color: var(--text) }
+  .fp-level-add:enabled:hover { background: var(--orange-4) }
+}
+@media (max-width: 700px) {
+  .fp-levels { padding: 6px; gap: 5px; margin-bottom: 12px; border-radius: 14px }
+  .fp-level-label, .fp-level-settings span, .fp-level-strip button[aria-pressed=false] span { display: none }
+  .fp-level-strip button { padding: 0 10px; min-height: 38px }
+  .fp-level-strip strong { max-width: 20vw }
+  .fp-level-settings { padding: 0; width: 36px }
+  .fp-level-add { padding: 0 9px }
+}
+@media (max-width: 460px) {
+  .fp-levels .fp-level-add { padding: 0; width: 36px; height: 38px }
+  .fp-level-add span { display: none }
+  .fp-level-form .actions { gap: 8px }
+  .fp-level-form .actions button { padding-inline: 10px; font-size: 13px }
+  .fp-level-form .actions .delete-link { padding-inline: 0 }
+}

@@ -8,7 +8,7 @@ from math import dist
 from typing import Annotated, Literal, NamedTuple
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from . import geometry
 from .security import authorized
@@ -143,6 +143,29 @@ class FloorPlan(PlanModel):
     rooms: list[PlanRoom] = Field(max_length=40)
 
 
+Version = Literal["1", "2"]
+LevelId = Annotated[str, Field(pattern=r"^[a-zA-Z0-9_-]{1,64}$")]
+
+
+class Level(PlanModel):
+    id: LevelId
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=20)]
+    elevation: int = Field(ge=-30000, le=30000)
+    rooms: list[PlanRoom] = Field(max_length=40)
+
+
+class Building(PlanModel):
+    revision: int = Field(ge=0)
+    levels: list[Level] = Field(min_length=1, max_length=32)
+
+
+class BuildingUpdate(Building):
+    removed_level_ids: list[LevelId] = Field(default_factory=list, max_length=32)
+    removed_room_ids: list[Annotated[str, Field(min_length=1, max_length=128)]] = Field(
+        default_factory=list, max_length=40,
+    )
+
+
 def _outline(room: PlanRoom) -> geometry.Polygon:
     if room.vertices is None:
         if "vertices" in room.model_fields_set:
@@ -257,11 +280,8 @@ def _footprint(room: PlanRoom, item: Item) -> geometry.Footprint:
     return geometry.footprint((room.x + item.x, room.y + item.y), width, depth, item.rotation)
 
 
-def _validate(db: sqlite3.Connection, rooms: list[PlanRoom]) -> Counter[tuple[str, str]]:
-    if len({room.room_id for room in rooms}) != len(rooms):
-        raise HTTPException(422, "同一房间只能放置一次")
-    used = set()
-    textures = Counter()
+def _validate_level(db: sqlite3.Connection, rooms: list[PlanRoom], used: set[str],
+                    textures: Counter[tuple[str, str]]) -> None:
     outlines = []
     layouts = []
     doors = []
@@ -290,15 +310,28 @@ def _validate(db: sqlite3.Connection, rooms: list[PlanRoom]) -> Counter[tuple[st
                 "SELECT 1 FROM room_bindings WHERE id = ? AND room_id = ?", (item.binding_id, room.room_id)
             ).fetchone():
                 raise HTTPException(409, "灯具绑定已变更，请重新加载户型")
+    if any(geometry.overlaps(a, b) for a, b in combinations(outlines, 2)):
+        raise HTTPException(422, "房间不能重叠")
+    _validate_sweeps(doors, layouts)
+
+
+def _validate(db: sqlite3.Connection, levels: list[Level]) -> Counter[tuple[str, str]]:
+    rooms = [room for level in levels for room in level.rooms]
+    if len(rooms) > 40:
+        raise HTTPException(422, "全屋最多放置 40 个房间")
+    if len({room.room_id for room in rooms}) != len(rooms):
+        raise HTTPException(422, "同一房间只能放置一次")
+    # Geometry is local to each level. Bindings and asset references are shared.
+    used = set()
+    textures = Counter()
+    for level in levels:
+        _validate_level(db, level.rooms, used, textures)
     refs = {item.model_id for room in rooms for item in room.items if item.model_id}
     if refs and not refs.issubset(row[0] for row in db.execute("SELECT id FROM furniture_models")):
         raise HTTPException(409, "模型已删除，请重新加载模型库")
     texture_ids = {texture_id for _, texture_id in textures}
     if texture_ids and not texture_ids.issubset(row[0] for row in db.execute("SELECT id FROM surface_textures")):
         raise HTTPException(409, "贴图已删除，请重新加载贴图库")
-    if any(geometry.overlaps(a, b) for a, b in combinations(outlines, 2)):
-        raise HTTPException(422, "房间不能重叠")
-    _validate_sweeps(doors, layouts)
     return textures
 
 
@@ -306,9 +339,53 @@ def _revision(db: sqlite3.Connection) -> int:
     return db.execute("SELECT revision FROM floor_plan WHERE id = 1").fetchone()[0]
 
 
+def _levels(db: sqlite3.Connection, version: Version) -> list[Level]:
+    levels = [
+        Level(**row, rooms=[])
+        for row in db.execute("SELECT id, name, elevation FROM floor_levels ORDER BY elevation")
+    ]
+    if version == "1" and len(levels) != 1:
+        raise HTTPException(409, "多层户型需要新版编辑器，请刷新页面")
+    return levels
+
+
+def _response(db: sqlite3.Connection, version: Version, levels: list[Level]) -> FloorPlan | Building:
+    if version == "1":
+        return FloorPlan(revision=_revision(db), rooms=levels[0].rooms)
+    return Building(revision=_revision(db), levels=levels)
+
+
+def _validate_update(db: sqlite3.Connection, saved: list[Level], data: BuildingUpdate) -> None:
+    levels = data.levels
+    ids = {level.id for level in levels}
+    if len(ids) != len(levels):
+        raise HTTPException(422, "楼层编号不能重复")
+    if not any(level.id == "ground" and level.elevation == 0 for level in levels):
+        raise HTTPException(422, "请保留标高为 0 的基准层")
+    if len({level.elevation for level in levels}) != len(levels):
+        raise HTTPException(422, "楼层标高不能重复")
+    if any(not level.name.isprintable() for level in levels):
+        raise HTTPException(422, "请检查楼层名称")
+    if len({level.name.casefold() for level in levels}) != len(levels):
+        raise HTTPException(422, "楼层名称不能重复")
+    # A full replacement must explicitly describe every removal, including
+    # rooms dropped from a level that the client did send.
+    removed = {level.id for level in saved} - ids
+    if sorted(removed) != sorted(data.removed_level_ids):
+        raise HTTPException(422, "楼层移除清单与户型不符，请检查所有楼层")
+    existing = dict(db.execute("SELECT room_id, level_id FROM floor_rooms"))
+    if removed.intersection(existing.values()):
+        raise HTTPException(422, "请先移空楼层并保存户型，再删除该楼层")
+    placed = {room.room_id for level in levels for room in level.rooms}
+    if sorted(existing.keys() - placed) != sorted(data.removed_room_ids):
+        raise HTTPException(422, "房间移除清单与户型不符，请检查所有楼层")
+
+
 @router.get("")
-def get_plan(request: Request) -> FloorPlan:
+def get_plan(request: Request, version: Version = "1") -> FloorPlan | Building:
     with authorized(request, admin=True) as (db, _):
+        levels = _levels(db, version)
+        by_id = {level.id: level for level in levels}
         items = defaultdict(list)
         for row in db.execute("SELECT * FROM floor_items ORDER BY room_id, position"):
             items[row["room_id"]].append(Item(
@@ -316,25 +393,44 @@ def get_plan(request: Request) -> FloorPlan:
                 width=row["width"], depth=row["depth"], height=row["height"],
                 material=row["material"], color=row["color"], model_id=row["model_id"],
             ))
-        rooms = [
-            PlanRoom(room_id=row["room_id"], items=items[row["room_id"]], **json.loads(row["layout"]))
-            for row in db.execute("SELECT * FROM floor_rooms ORDER BY position")
-        ]
-        return FloorPlan(revision=_revision(db), rooms=rooms)
+        for row in db.execute("SELECT * FROM floor_rooms ORDER BY level_id, position"):
+            by_id[row["level_id"]].rooms.append(
+                PlanRoom(room_id=row["room_id"], items=items[row["room_id"]], **json.loads(row["layout"]))
+            )
+        return _response(db, version, levels)
 
 
 @router.put("")
-def save_plan(request: Request, data: FloorPlan) -> FloorPlan:
+def save_plan(request: Request, data: FloorPlan | BuildingUpdate, version: Version = "1") -> FloorPlan | Building:
     # The session check, revision check and all writes share one BEGIN IMMEDIATE.
     with authorized(request, admin=True) as (db, _):
+        saved = _levels(db, version)
+        if (version == "1") != isinstance(data, FloorPlan):
+            raise HTTPException(422, "户型数据与接口版本不符")
         if data.revision != _revision(db):
             raise HTTPException(409, "户型已变更，请重新加载后再编辑")
-        textures = _validate(db, data.rooms)
+        if isinstance(data, BuildingUpdate):
+            _validate_update(db, saved, data)
+            levels = sorted(data.levels, key=lambda level: level.elevation)
+        else:
+            levels = saved
+            levels[0].rooms = data.rooms
+        textures = _validate(db, levels)
         db.execute("DELETE FROM floor_rooms")
-        for position, room in enumerate(data.rooms):
+        # Replacing metadata together permits swapping two names or elevations
+        # without transient UNIQUE conflicts. Version 1 never changes metadata.
+        if version == "2":
+            db.execute("DELETE FROM floor_levels")
+            db.executemany(
+                "INSERT INTO floor_levels (id, name, elevation) VALUES (?, ?, ?)",
+                [(level.id, level.name, level.elevation) for level in levels],
+            )
+        # Basement edits must not renumber rooms on any other level.
+        placements = ((level.id, i, room) for level in levels for i, room in enumerate(level.rooms))
+        for level_id, position, room in placements:
             db.execute(
-                "INSERT INTO floor_rooms (room_id, position, layout) VALUES (?, ?, ?)",
-                (room.room_id, position, room.model_dump_json(exclude={"room_id", "items"})),
+                "INSERT INTO floor_rooms (room_id, position, layout, level_id) VALUES (?, ?, ?, ?)",
+                (room.room_id, position, room.model_dump_json(exclude={"room_id", "items"}), level_id),
             )
             db.executemany(
                 """INSERT INTO floor_items
@@ -349,4 +445,4 @@ def save_plan(request: Request, data: FloorPlan) -> FloorPlan:
             [(room_id, texture_id, uses) for (room_id, texture_id), uses in textures.items()],
         )
         db.execute("UPDATE floor_plan SET revision = revision + 1 WHERE id = 1")
-        return FloorPlan(revision=_revision(db), rooms=data.rooms)
+        return _response(db, version, levels)

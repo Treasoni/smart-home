@@ -28,6 +28,7 @@
 !/apps/api/app/model_validation.py
 !/apps/api/app/geometry.py
 !/apps/api/tests/test_floor_plan.py
+!/apps/api/tests/test_levels.py
 !/apps/api/tests/test_models.py
 !/apps/api/tests/test_textures.py
 !/apps/api/tests/test_model_validation.py
@@ -96,6 +97,9 @@
 !/apps/web/src/model-library.css
 !/apps/web/src/alignment.ts
 !/apps/web/src/FloorPlan.tsx
+!/apps/web/src/LevelBar.tsx
+!/apps/web/src/levels.css
+!/apps/web/e2e/spatial-levels.spec.ts
 !/apps/web/src/PlanBoard.tsx
 !/apps/web/src/PlanPreview.tsx
 !/apps/web/src/LightingControls.tsx
