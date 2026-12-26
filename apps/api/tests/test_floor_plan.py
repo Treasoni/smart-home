@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from app import ha, ha_client, ha_events
-from app.database import connect
+from app.database import connect, initialize
 from app.ha_client import Entity, Snapshot
 
 PLAN = "/api/floor-plan"
@@ -99,7 +99,7 @@ def test_invalid_layout_is_atomic(client, rooms):
         {"depth": "300"}, {"x": False}, {"unknown": 0}, {"items": [LAMP] * 33},
         {"openings": [door, {**door, "kind": "window"}]}, {"openings": [{**door, "wall": "outside"}]},
         {"items": [{**sofa, "x": 42}]}, {"items": [{**sofa, "rotation": 0}]},
-        {"items": [{**LAMP, "rotation": 45}]}, {"items": [{**LAMP, "rotation": False}]},
+        {"items": [{**LAMP, "rotation": 360}]}, {"items": [{**LAMP, "rotation": False}]},
         {"items": [{**LAMP, "y": 281}]}, {"items": [{**LAMP, "kind": "unknown"}]},
     ):
         invalid = {**room(rooms[1], 400), **change}
@@ -500,3 +500,114 @@ def test_maximum_room_and_double_door_counts(client):
         })
     result = client.put(PLAN, json={"revision": 0, "rooms": layouts})
     assert result.json() == {"revision": 1, "rooms": layouts}
+
+
+def test_upgrade_preserves_legacy_dimensions_binding_and_revision(browser, owner, database):
+    with browser() as client:
+        client.post("/api/auth/setup", json=owner).raise_for_status()
+        room_id = client.post(ROOMS, json={"name": "书房"}).json()["id"]
+        with connect(database) as db:
+            db.execute("""INSERT INTO room_bindings (id, kind, target_id, name, room_id)
+                          VALUES ('legacy', 'entity', 'desk', '台灯', ?)""", (room_id,))
+        layout = room(room_id)
+        layout["items"][1] = {**LAMP, "binding_id": "legacy"}
+        saved = client.put(PLAN, json={"revision": 0, "rooms": [layout]}).json()
+
+    # Simulate the previous schema on the isolated test database with both rows in place.
+    with connect(database) as db:
+        for column in ("width", "depth", "height"):
+            db.execute(f"ALTER TABLE floor_items DROP COLUMN {column}")
+    with ThreadPoolExecutor(2) as pool:
+        list(pool.map(initialize, [database, database]))
+    with browser() as upgraded:
+        upgraded.post("/api/auth/login", json=owner).raise_for_status()
+        assert upgraded.get(PLAN).json() == saved == {"revision": 1, "rooms": [layout]}
+        light = {**layout["items"][1], "x": 285, "y": 100, "rotation": 37, "width": 39, "depth": 65, "height": 280}
+        layout["items"][1] = light
+        updated = upgraded.put(PLAN, json={"revision": 1, "rooms": [layout]})
+        assert updated.json() == {"revision": 2, "rooms": [layout]}
+        assert upgraded.put(PLAN, json=saved).status_code == 409
+    with browser() as restarted:
+        restarted.post("/api/auth/login", json=owner).raise_for_status()
+        assert restarted.get(PLAN).json() == updated.json()
+        with connect(database) as db:
+            db.execute("DELETE FROM room_bindings WHERE id = 'legacy'")
+        layout["items"][1] = {**light, "binding_id": None}
+        assert restarted.get(PLAN).json() == {"revision": 3, "rooms": [layout]}
+
+
+def test_item_overrides_are_independent_integer_centimetres(client, rooms):
+    layout = {**room(rooms[0]), "openings": [], "items": [
+        {**LAMP, "width": 10, "x": 35, "y": 45, "rotation": 359},
+        {**LAMP, "depth": 10, "x": 125, "y": 45, "rotation": 1},
+        {**LAMP, "height": 10, "x": 220, "y": 45, "rotation": 45},
+    ]}
+    snapshot = {"revision": 1, "rooms": [layout]}
+    assert client.put(PLAN, json={"revision": 0, "rooms": [layout]}).json() == snapshot
+    assert client.get(PLAN).json() == snapshot
+    item = {**LAMP, "x": 200, "y": 150}
+    for change in (
+        {"rotation": -1}, {"rotation": 360}, {"rotation": 25.5}, {"rotation": "30"},
+        {"width": 9}, {"depth": 9}, {"height": 9}, {"width": 2001}, {"depth": 2001},
+        {"height": 451}, {"height": 281}, {"width": True}, {"depth": 61.5}, {"height": "70"},
+        {"width": None}, {"depth": None}, {"height": None}, {"x": 120.5}, {"rotation": None},
+    ):
+        bad = {**layout, "items": [{**item, **change}]}
+        assert client.put(PLAN, json={"revision": 1, "rooms": [bad]}).status_code == 422, change
+    missing = {**layout, "items": [{k: v for k, v in item.items() if k != "rotation"}]}
+    assert client.put(PLAN, json={"revision": 1, "rooms": [missing]}).status_code == 422
+    assert client.get(PLAN).json() == snapshot
+    largest = {**item, "kind": "bed", "x": 1000, "y": 1000, "rotation": 270,
+               "width": 2000, "depth": 2000, "height": 450}
+    full = {**layout, "width": 2000, "depth": 2000, "height": 450, "items": [largest]}
+    assert client.put(PLAN, json={"revision": 1, "rooms": [full]}).json()["rooms"] == [full]
+
+
+def test_rotated_furniture_uses_both_sets_of_axes_and_permits_contact(client, rooms):
+    table = {**LAMP, "kind": "table", "x": 150, "y": 110, "width": 160, "depth": 20}
+    revision = 0
+    for a, b, x, y, expected in (
+        (45, 45, 150, 139, 200), (45, 45, 150, 138, 422),  # overlapping bounds, distinct footprints
+        (45, 315, 150, 110, 422),  # crossing through the middle, no corner inside the other table
+        (30, 210, 190, 110, 200), (30, 210, 189, 110, 422),  # exactly touching, then moved 1 cm
+        (45, 45, 180, 80, 200), (45, 45, 180, 140, 422),  # clockwise in y-down space
+    ):
+        pair = [{**table, "rotation": a}, {**table, "rotation": b, "x": x, "y": y}]
+        layout = {**room(rooms[0], -200), "items": pair, "openings": []}
+        response = client.put(PLAN, json={"revision": revision, "rooms": [layout]})
+        assert response.status_code == expected, (a, b, x, y, response.json())
+        if expected == 200:
+            revision += 1
+        else:
+            assert "家具不能重叠" in response.json()["detail"]
+
+
+def test_rotated_item_fits_sloped_wall_and_cannot_bridge_notch(client, rooms):
+    triangle = polygon(rooms[0], (0, 0), (300, 0), (0, 300))
+    triangle["width"] = 300
+    sofa = {**LAMP, "kind": "sofa", "x": 143, "y": 142, "width": 200, "depth": 20, "rotation": 135}
+    for bad in ({**sofa, "x": 144}, {**sofa, "rotation": 45}):
+        triangle["items"] = [bad]
+        assert client.put(PLAN, json={"revision": 0, "rooms": [triangle]}).status_code == 422
+    triangle["items"] = [sofa]
+    assert client.put(PLAN, json={"revision": 0, "rooms": [triangle]}).json()["rooms"] == [triangle]
+    # The centre and all four corners fit. A notch still crosses the right half.
+    notched = polygon(rooms[0], (0, 0), (400, 0), (400, 300), (220, 300),
+                      (220, 150), (180, 150), (180, 300), (0, 300))
+    notched["items"] = [{**sofa, "x": 140, "y": 220, "rotation": 30}]
+    assert client.put(PLAN, json={"revision": 1, "rooms": [notched]}).status_code == 422
+    notched["items"][0]["width"] = 60
+    assert client.put(PLAN, json={"revision": 1, "rooms": [notched]}).status_code == 200
+
+
+def test_outward_door_uses_neighbour_rotated_edges_not_bounding_box(client, rooms):
+    door = {"wall": "north", "kind": "door", "direction": "out", "offset": 145}
+    host = {**room(rooms[0], -50), "y": 250, "openings": [door], "items": []}
+    adjacent = {**room(rooms[1], -50), "y": -50, "openings": []}
+    table = {**LAMP, "kind": "table", "x": 170, "width": 120, "depth": 20}
+    for y, angle, expected in ((230, 45, 422), (228, 315, 422), (228, 45, 200)):
+        adjacent["items"] = [{**table, "y": y, "rotation": angle}]
+        response = client.put(PLAN, json={"revision": 0, "rooms": [host, adjacent]})
+        assert response.status_code == expected
+        if expected == 422:
+            assert "门扇开启时与家具相撞" in response.json()["detail"]

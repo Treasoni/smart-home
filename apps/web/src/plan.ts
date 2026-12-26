@@ -1,19 +1,18 @@
 import { request } from './http'
 import { blocksSweep, cutsSweep, openingWidth, openingHeight, sillHeight, sweeps, sweepsOverlap, type Sector } from './swing'
-import { twiceArea, contourError, polygonsOverlap, surroundsBox } from './geometry'
+import { twiceArea, contourError, polygonsOverlap } from './geometry'
+import { furniture, collide, fits, footprint, itemError } from './furniture'
+export { furniture, itemSize, collide, fits, footprint } from './furniture'
 export { openingWidth } from './swing'
 
 export const walls = { north: '北墙', east: '东墙', south: '南墙', west: '西墙' }
-export const furniture = {
-  sofa: { label: '沙发', width: 200, depth: 85 },
-  bed: { label: '双人床', width: 160, depth: 200 },
-  table: { label: '木桌', width: 120, depth: 75 },
-  lamp: { label: '落地灯', width: 40, depth: 40 },
-}
 export type ItemKind = keyof typeof furniture
 export type Wall = keyof typeof walls | number
 export type Point = { x: number; y: number }
-export type Item = Point & { kind: ItemKind; rotation: 0 | 90 | 180 | 270; binding_id: string | null }
+export type Item = Point & {
+  kind: ItemKind; rotation: number; binding_id: string | null
+  width?: number; depth?: number; height?: number
+}
 export type Opening = {
   wall: Wall; kind: 'door' | 'window'; offset?: number; width?: number; height?: number; sill?: number
   door_type?: 'single' | 'double' | 'sliding'; direction?: 'in' | 'out'; hinge?: 'start' | 'end'; slide?: 'start' | 'end'
@@ -132,7 +131,7 @@ function peerConflict(room: PlanRoom, sector: Sector, outward: boolean, peers: R
     if (outward && near(leaf, peer.room)) {
       if (peer.parts.some(e => cutsSweep(leaf, e.a, e.b))) return '外开门会碰到相邻房间的墙体'
       for (const it of peer.room.items) {
-        if (blocksSweep(leaf, it, footprint(it))) return '外开门会碰到相邻房间的' + furniture[it.kind].label
+        if (blocksSweep(leaf, it)) return '外开门会碰到相邻房间的' + furniture[it.kind].label
       }
     }
     // Two exterior leaves can meet between rooms, outside both footprints.
@@ -161,7 +160,7 @@ function* checkOpening(room: PlanRoom, parts: Edge[], existing: ReturnType<typeo
       yield { opening: index, message: '门扇开启时会碰到墙体，请调整位置、门宽或方向' }
     }
     for (const [i, item] of room.items.entries()) {
-      if (blocksSweep(sector, item, footprint(item))) {
+      if (blocksSweep(sector, item)) {
         yield { opening: index, item: i, message: '门扇开启时会碰到' + furniture[item.kind].label + '，请移开家具或调整门' }
       }
     }
@@ -258,28 +257,11 @@ export function findSpace(rooms: PlanRoom[], room: PlanRoom) {
   }
 }
 
-export function footprint(item: Item) {
-  const { width, depth } = furniture[item.kind]
-  return item.rotation % 180 === 0 ? { width, depth } : { width: depth, depth: width }
-}
-
 export function contain(room: PlanRoom, item: Item): Item {
   const { width, depth } = footprint(item)
-  const dx = Math.ceil(width / 2)
-  const dy = Math.ceil(depth / 2)
+  const dx = Math.ceil(width / 2 - 1e-7)
+  const dy = Math.ceil(depth / 2 - 1e-7)
   return { ...item, x: clamp(item.x, dx, room.width - dx), y: clamp(item.y, dy, room.depth - dy) }
-}
-
-export function fits(room: PlanRoom, item: Item) {
-  const { width, depth } = footprint(item)
-  return item.x >= width / 2 && item.y >= depth / 2 &&
-    item.x <= room.width - width / 2 && item.y <= room.depth - depth / 2 &&
-    (!room.vertices || surroundsBox(room.vertices, item, width, depth))
-}
-
-export function collide(a: Item, b: Item) {
-  const p = footprint(a), q = footprint(b)
-  return 2 * Math.abs(a.x - b.x) < p.width + q.width && 2 * Math.abs(a.y - b.y) < p.depth + q.depth
 }
 
 export function collisionPairs(room: PlanRoom) {
@@ -292,9 +274,8 @@ export function collisionPairs(room: PlanRoom) {
   return pairs
 }
 
-// Prefer the intended position. Search the 10 cm drawing grid and boundary
-// contacts for the closest free place, trying a quarter turn for narrow rooms.
-export function placeItem(room: PlanRoom, item: Item, rooms: PlanRoom[] = []) {
+// Precompute the leaves that can reach this room once per search or drag step.
+export function itemPlacement(room: PlanRoom, index: number, rooms: PlanRoom[]) {
   const sectors = doors(room, edges(room)).map(d => d.sector)
   for (const peer of rooms) {
     if (peer.room_id === room.room_id || !peer.openings.some(o => o.direction === 'out')) continue
@@ -304,10 +285,16 @@ export function placeItem(room: PlanRoom, item: Item, rooms: PlanRoom[] = []) {
       if (near(sector, room)) sectors.push(sector)
     }
   }
-  for (const rotation of [0, 90] as const) {
+  return (it: Item) => fits(room, it) && !room.items.some((o, i) => i !== index && collide(o, it)) &&
+    !sectors.some(sector => blocksSweep(sector, it))
+}
+
+// Prefer the intended position. Search the 10 cm drawing grid and boundary
+// contacts for the closest free place, trying a quarter turn for narrow rooms.
+export function placeItem(room: PlanRoom, item: Item, rooms: PlanRoom[] = []) {
+  const free = itemPlacement(room, -1, rooms)
+  for (const rotation of [item.rotation, (item.rotation + 90) % 360]) {
     const target = contain(room, { ...item, rotation })
-    const free = (it: Item) => fits(room, it) && !room.items.some(o => collide(o, it)) &&
-      !sectors.some(sector => blocksSweep(sector, it, footprint(it)))
     if (free(target)) return target
     const { width, depth } = footprint(target)
     if (width > room.width || depth > room.depth) continue
@@ -356,7 +343,10 @@ export function validate(rooms: PlanRoom[], previous: PlanRoom[] = []) {
       if (issue) return issue
     }
     if (room.items.length > 32) return '每个房间最多放置 32 件家具'
-    if (room.items.some(it => !fits(room, it))) return '家具超出房间，请调整位置或尺寸'
+    for (const it of room.items) {
+      const issue = itemError(room, it)
+      if (issue) return issue
+    }
     // Pre-upgrade rooms may already contain overlaps. Only untouched pairs
     // can remain while they are being repaired. A save always checks all pairs.
     const prior = previous.find(p => p.room_id === room.room_id)

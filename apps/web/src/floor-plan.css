@@ -30,7 +30,18 @@
   background: var(--surface); border: 1px solid var(--stroke); border-radius: 20px; overflow: hidden; box-shadow: var(--shadow);
 }
 .fp-bar { padding: 16px 20px; border-bottom: 1px solid var(--stroke) }
-.fp-bar h2 { font-size: 16px; gap: 9px }
+.fp-bar h2 { font-size: 16px; gap: 9px; flex: none }
+.fp-bar .fp-snap {
+  flex: none; min-height: 30px; margin: -6px auto -6px 0; font-size: 13px; padding-inline: 10px;
+  color: var(--muted); border: 1px solid var(--stroke); border-radius: 20px;
+}
+.fp-bar .fp-snap[aria-pressed=true] { color: var(--accent); background: var(--tint); border-color: transparent }
+.fp-adjustment {
+  position: absolute; bottom: 15px; left: 12px; max-width: calc(100% - 144px); pointer-events: none;
+  border-radius: 10px; padding: 6px 10px; color: white; background: #226a61; font-size: 12px;
+  line-height: 1.4; font-variant-numeric: tabular-nums;
+}
+.fp-symbol > * { vector-effect: non-scaling-stroke }
 .fp-bar h2 svg { width: 19px; height: 19px }
 .fp-bar span, .fp-grid-label { font-size: 12px; color: var(--muted) }
 .fp-view { position: relative; height: clamp(342px, 46vh, 510px); isolation: isolate }
@@ -97,7 +108,19 @@
 .fp-install .primary { background: var(--action); border: none; color: white; font-size: 13px }
 .fp-hinge span { margin-right: 4px }
 .fp-hinge button[aria-pressed=true], .fp-wall > button[aria-pressed=true] { background: var(--tint); color: var(--accent); border-color: var(--accent) }
-.fp-picked span, .fp-lights > span { color: var(--muted); font-size: 13px }
+.fp-picked { background: color-mix(in srgb, var(--tint) 55%, var(--surface)); border: none; padding: 12px; border-radius: 13px }
+.fp-item-title, .fp-item-title strong { display: flex; align-items: center; gap: 8px }
+.fp-item-title { width: 100% }
+.fp-item-title strong { margin-right: auto; color: var(--accent) }
+.fp-item-title button { background: transparent; font-size: 13px; min-height: 30px; padding-inline: 6px }
+.fp-picked .fp-remove { color: var(--red) }
+.fp-picked .fp-dims { margin: 0; flex: 1; gap: 12px; display: grid; grid-template-columns: repeat(6, minmax(0,1fr)) }
+.fp-picked .fp-dims label { min-width: 0; gap: 6px; font-size: 13px; white-space: nowrap }
+.fp-picked .fp-dims input { width: 100%; min-width: 0 }
+.fp-picked .fp-dims span, .fp-picked .fp-quarter { background: var(--surface); border: 1px solid var(--stroke) }
+.fp-picked .fp-dims span:focus-within { border-color: var(--accent) }
+.fp-picked .fp-quarter { align-self: flex-end; color: var(--accent) }
+.fp-lights > span { color: var(--muted); font-size: 13px }
 .fp-lights { padding-block: 10px }
 .fp-lights label { min-width: 0; white-space: nowrap }
 .fp-lights select { max-width: 210px }
@@ -106,6 +129,9 @@
   .fp-zoom button:hover, .fp button.icon-button:hover, .fp-panel button:hover, .fp-add .secondary:hover {
     background: var(--tint); color: var(--accent);
   }
+}
+@media (max-width: 1140px) {
+  .fp-picked .fp-dims label { display: grid }
 }
 @media (max-width: 980px) {
   .fp-dims { margin: 0; gap: 10px }
@@ -150,8 +176,11 @@
   .fp-palette > div { width: 100% }
   .fp-palette > div button { flex: 1; padding: 4px 6px; font-size: 13px; gap: 4px }
   .fp-palette > select { width: 100% }
-  .fp-picked { gap: 8px }
-  .fp-picked span { width: 100% }
+  .fp-picked { gap: 10px; padding: 10px }
+  .fp-picked .fp-dims { order: initial; flex: auto; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 10px }
+  .fp-picked .fp-quarter { width: 100% }
+  .fp-item-title { gap: 4px; flex-wrap: wrap }
+  .fp-item-title button { padding: 0 3px; font-size: 12px }
   .fp-panel { margin-top: 12px }
 }
 @media (max-width: 520px) {
@@ -165,6 +194,9 @@
   .fp-add .fp-create { order: -1; margin: 0 }
   .fp-add .secondary { flex: 1 }
   .fp-grid-label { font-size: 11px }
+  .fp-bar:has(.fp-snap) { flex-wrap: wrap; row-gap: 9px }
+  .fp-bar:has(.fp-snap) span { font-size: 11px }
+  .fp-adjustment { font-size: 11px; padding: 5px 8px; bottom: 10px }
   .fp-palette > div + div button { display: grid; justify-items: center; gap: 6px; padding-block: 8px }
 }
 @media (max-width: 350px) {

@@ -231,8 +231,19 @@ def main():
         turn_on = {"entity_id": lamp, "state": "on"}
         as_member("PUT", BINDINGS, {**target, "previous_id": binding_id, "room_id": None}, 403)
 
-        fixture = {"kind": "lamp", "x": 340, "y": 60, "rotation": 90, "binding_id": binding_id}
-        neighbor = {**fixture, "x": 300, "binding_id": None}
+        # The bounding boxes overlap. Measured perpendicular to the long edges,
+        # the centres are 36 / sqrt(2) cm apart, just over the 25 cm needed.
+        fixture = {
+            "kind": "lamp", "x": 100, "y": 50, "rotation": 45, "binding_id": binding_id,
+            "width": 50, "depth": 20, "height": 178,
+        }
+        table = {
+            "kind": "table", "x": 100, "y": 86, "rotation": 45, "binding_id": None,
+            "width": 84, "depth": 30, "height": 76,
+        }
+        # Default-size lamp bases still touch at x=320.
+        aligned = {"kind": "lamp", "x": 340, "y": 60, "rotation": 90, "binding_id": None}
+        neighbor = {**aligned, "x": 300}
         # The closest corner (216, 72) is exactly 90 cm from the hinge at (270, 0).
         tangent = {**neighbor, "x": 196, "y": 92}
         window = {"wall": 0, "kind": "window", "offset": 100, "width": 140, "height": 175, "sill": 105}
@@ -248,7 +259,7 @@ def main():
                 (0, 0), (400, 0), (400, 300), (220, 300), (220, 180), (0, 180),
             )],
             "openings": openings,
-            "items": [fixture, neighbor, tangent],
+            "items": [fixture, table, aligned, neighbor, tangent],
         }
         empty_plan = request("GET", PLAN)
         plan = request("PUT", PLAN, {**empty_plan, "rooms": [layout]})
@@ -257,10 +268,18 @@ def main():
         def replace_opening(original, **changes):
             return {"openings": [{**gap, **changes} if gap is original else gap for gap in openings]}
 
-        # Both the lamp bases and the opening dimensions are at exact limits.
+        def replace_item(original, **changes):
+            return {"items": [{**item, **changes} if item is original else item for item in layout["items"]]}
+
         for edit, reason in (
-            ({"items": [fixture, {**neighbor, "x": 301}, tangent]}, "家具重叠"),
-            ({"items": [fixture, neighbor, {**tangent, "x": 197}]}, "灯座进入门扇开启范围"),
+            (replace_item(neighbor, x=301), "家具重叠"),
+            (replace_item(tangent, x=197), "灯座进入门扇开启范围"),
+            (replace_item(table, y=85), "斜放的桌子移动 1 厘米后撞灯"),
+            (replace_item(fixture, rotation=315), "灯座旋转后撞桌"),
+            (replace_item(fixture, depth=22), "灯座加深后撞桌"),
+            (replace_item(fixture, height=281), "灯具高度超过墙高"),
+            (replace_item(table, width=None), "桌宽显式传空值"),
+            (replace_item(table, rotation=360), "旋转角度超出范围"),
             (replace_opening(door, hinge="start"), "换铰链后门扇撞灯"),
             (replace_opening(window, offset=101), "同墙门窗间距不足"),
             (replace_opening(window, sill=106), "窗顶超出墙高"),
@@ -318,7 +337,7 @@ def main():
         check(as_member("POST", "/api/auth/login", reader) == member, "重建后原成员无法登录")
         check(as_member("GET", ROOMS) == [{**expected, "access": "control"}], "成员权限未持久化")
         check(request("GET", binding_path) == bindings, "重建后房间绑定发生变化")
-        check(request("GET", PLAN) == plan, "重建后异形轮廓、门窗尺寸、开向、门型、灯具位置或绑定发生变化")
+        check(request("GET", PLAN) == plan, "重建后轮廓、门窗、家具尺寸、角度、位置或灯具绑定发生变化")
 
         # Wait for the startup refresh before requesting a manual sync.
         deadline = time.monotonic() + 15
@@ -358,7 +377,7 @@ def main():
         check(request("GET", f"{BINDINGS}?config_version=0") == [], "断开后仍有绑定")
         check(request("GET", devices)["devices"] == [], "断开后房间中仍有设备")
         detached = request("GET", PLAN)
-        check(detached["rooms"] == [{**layout, "items": [{**fixture, "binding_id": None}, neighbor, tangent]}]
+        check(detached["rooms"] == [{**layout, **replace_item(fixture, binding_id=None)}]
               and detached["revision"] > plan["revision"], "断开 HA 后应保留户型并清除灯具绑定")
         check(request("GET", HA) == initial_ha, "断开 HA 后仍保留连接或设备")
         request("POST", f"{HA}/sync", status=409)

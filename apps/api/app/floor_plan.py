@@ -14,7 +14,9 @@ from . import geometry
 from .security import authorized
 
 router = APIRouter(prefix="/api/floor-plan", tags=["floor plan"])
-FOOTPRINTS = {"sofa": (200, 85), "bed": (160, 200), "table": (120, 75), "lamp": (40, 40)}
+DEFAULT_DIMENSIONS = {
+    "sofa": (200, 85, 85), "bed": (160, 200, 106), "table": (120, 75, 77), "lamp": (40, 40, 165),
+}
 
 
 class PlanModel(BaseModel):
@@ -66,7 +68,10 @@ class Opening(PlanModel):
 
 class Item(Point):
     kind: Literal["sofa", "bed", "table", "lamp"]
-    rotation: int = Field(ge=0, le=270, multiple_of=90)
+    rotation: int = Field(ge=0, le=359)
+    width: int | None = Field(default=None, ge=10, le=2000, exclude_if=lambda value: value is None)
+    depth: int | None = Field(default=None, ge=10, le=2000, exclude_if=lambda value: value is None)
+    height: int | None = Field(default=None, ge=10, le=450, exclude_if=lambda value: value is None)
     binding_id: str | None = Field(default=None, min_length=1, max_length=128)
 
 
@@ -103,7 +108,7 @@ def _outline(room: PlanRoom) -> geometry.Polygon:
 class _Layout(NamedTuple):
     room: PlanRoom
     walls: list[geometry.Edge]
-    furniture: list[geometry.Polygon]
+    furniture: list[geometry.Footprint]
 
 
 def _validate_openings(room: PlanRoom, sides: list[geometry.Edge]) -> list[geometry.DoorSweep]:
@@ -159,12 +164,15 @@ def _validate_sweeps(doors: list[geometry.DoorSweep], layouts: list[_Layout]) ->
         active.append(door)
 
 
-def _footprint(room: PlanRoom, item: Item) -> geometry.Polygon:
-    width, depth = FOOTPRINTS[item.kind]
-    if item.rotation in (90, 270):
-        width, depth = depth, width
-    # Keep half-centimetres for odd-sized footprints.
-    return geometry.rectangle(room.x + item.x - width / 2, room.y + item.y - depth / 2, width, depth)
+def _footprint(room: PlanRoom, item: Item) -> geometry.Footprint:
+    if any(getattr(item, key) is None for key in item.model_fields_set & {"width", "depth", "height"}):
+        raise HTTPException(422, "家具尺寸不能留空")
+    width, depth, height = DEFAULT_DIMENSIONS[item.kind]
+    if (item.height or height) > room.height:
+        raise HTTPException(422, "家具高度不能超过墙高")
+    return geometry.footprint(
+        (room.x + item.x, room.y + item.y), item.width or width, item.depth or depth, item.rotation,
+    )
 
 
 def _validate(db: sqlite3.Connection, rooms: list[PlanRoom]) -> None:
@@ -183,9 +191,9 @@ def _validate(db: sqlite3.Connection, rooms: list[PlanRoom]) -> None:
         footprints = [_footprint(room, item) for item in room.items]
         layouts.append(_Layout(room, walls, footprints))
         doors.extend(_validate_openings(room, walls))
-        if not all(geometry.contains(outline, shape) for shape in footprints):
+        if not all(shape.fits(walls) for shape in footprints):
             raise HTTPException(422, "请将家具完整放在房间内")
-        if any(geometry.overlaps(a, b) for a, b in combinations(footprints, 2)):
+        if any(a.collides(b) for a, b in combinations(footprints, 2)):
             raise HTTPException(422, "家具不能重叠")
         for item in room.items:
             if item.binding_id is None:
@@ -213,6 +221,7 @@ def get_plan(request: Request) -> FloorPlan:
         for row in db.execute("SELECT * FROM floor_items ORDER BY room_id, position"):
             items[row["room_id"]].append(Item(
                 kind=row["kind"], x=row["x"], y=row["y"], rotation=row["rotation"], binding_id=row["binding_id"],
+                width=row["width"], depth=row["depth"], height=row["height"],
             ))
         rooms = [
             PlanRoom(room_id=row["room_id"], items=items[row["room_id"]], **json.loads(row["layout"]))
@@ -235,9 +244,10 @@ def save_plan(request: Request, data: FloorPlan) -> FloorPlan:
                 (room.room_id, position, room.model_dump_json(exclude={"room_id", "items"})),
             )
             db.executemany(
-                """INSERT INTO floor_items (room_id, position, kind, x, y, rotation, binding_id)
-                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
-                [(room.room_id, i, item.kind, item.x, item.y, item.rotation, item.binding_id)
+                """INSERT INTO floor_items (room_id, position, kind, x, y, rotation, binding_id, width, depth, height)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                [(room.room_id, i, item.kind, item.x, item.y, item.rotation, item.binding_id,
+                  item.width, item.depth, item.height)
                  for i, item in enumerate(room.items)],
             )
         db.execute("UPDATE floor_plan SET revision = revision + 1 WHERE id = 1")

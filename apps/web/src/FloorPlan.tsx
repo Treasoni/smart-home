@@ -1,12 +1,13 @@
 import { Component, lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode, type RefObject } from 'react'
 import {
   BedDouble, Box, Check, DoorOpen, Grid2X2, LampFloor, PanelsTopLeft, PenTool, Plus,
-  Redo2, RotateCw, Save, Sofa, SquareDashed, Table2, Trash2, Undo2, X, Pentagon, GitCommitHorizontal, SlidersHorizontal,
+  Magnet, Redo2, RotateCw, Save, Sofa, SquareDashed, Table2, Trash2, Undo2, X, Pentagon, GitCommitHorizontal, SlidersHorizontal,
 } from 'lucide-react'
+import { flushSync } from 'react-dom'
 import { ApiError } from './http'
 import type { Room } from './rooms'
 import {
-  area, collisionPairs, contain, edges, example, findSpace, furniture, metres, moveOpening, openingConflicts, openingError, placeOpening,
+  area, collisionPairs, contain, edges, example, findSpace, furniture, itemSize, metres, moveOpening, openingConflicts, openingError, placeOpening,
   outline, placeItem, planApi, polygonRoom, replaceRoom, resize, roomAt, squareMetres, validate, wallName, walls,
   type Item, type ItemKind, type Opening, type Plan, type PlanRoom, type Point, type Wall,
 } from './plan'
@@ -53,6 +54,49 @@ function Dimension({ label, value, update, invalid }: {
       }} />
     m
   </span></label>
+}
+
+function FurnitureFields({ room, picked, edit, invalid, remove }: {
+  room: PlanRoom; picked: Item; edit: (next: Item) => void; invalid: (message: string) => void; remove: () => void
+}) {
+  const [angle, setAngle] = useState<string>()
+  const { width, depth, height, ...original } = picked
+  const size = itemSize(picked)
+  const Icon = icons[picked.kind]
+  return <div className="fp-picked" role="group" aria-label="家具属性">
+    <div className="fp-item-title">
+      <strong><Icon size={18} />{furniture[picked.kind].label}</strong>
+      <button disabled={width == null && depth == null && height == null}
+        onClick={() => edit(original)}>恢复默认尺寸</button>
+      <button className="fp-remove" onClick={remove}><Trash2 />移除家具</button>
+    </div>
+    <div className="fp-dims">
+      <Dimension label="家具宽" value={size.width} update={width => edit({ ...picked, width })} invalid={invalid} />
+      <Dimension label="家具深" value={size.depth} update={depth => edit({ ...picked, depth })} invalid={invalid} />
+      <Dimension label="家具高" value={size.height} update={height => edit({ ...picked, height })} invalid={invalid} />
+      <Dimension label="水平位置" value={picked.x} update={x => edit({ ...picked, x })} invalid={invalid} />
+      <Dimension label="垂直位置" value={picked.y} update={y => edit({ ...picked, y })} invalid={invalid} />
+      <label>旋转角度<span>
+        <input inputMode="numeric" aria-label="旋转角度（度）" value={angle ?? picked.rotation}
+          onFocus={e => e.target.select()} onChange={e => setAngle(e.target.value)}
+          onBlur={() => {
+            if (angle === undefined) return
+            setAngle(undefined)
+            if (!/^\d{1,3}$/.test(angle) || +angle > 359) return invalid('旋转角度须为 0 至 359 的整数')
+            if (+angle !== picked.rotation) edit({ ...picked, rotation: +angle })
+          }}
+          onKeyDown={e => {
+            if (e.key === 'Enter') e.currentTarget.blur()
+            if (e.key === 'Escape') setAngle(undefined)
+          }} />
+        °
+      </span></label>
+    </div>
+    <button className="fp-quarter" aria-label={'旋转 ' + picked.rotation + '°'} title="顺时针旋转 90°"
+      onClick={() => edit(contain(room, { ...picked, rotation: (picked.rotation + 90) % 360 }))}>
+      <RotateCw />+90°
+    </button>
+  </div>
 }
 
 const doorNames = { single: '单开门', double: '双开门', sliding: '推拉门' } as const
@@ -117,6 +161,7 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
   const [preview, setPreview] = useState<PlanRoom[]>()
   const [selected, setSelected] = useState('')
   const [item, setItem] = useState(-1)
+  const [snapping, setSnapping] = useState(true)
   const [chosenWall, chooseWall] = useState<Wall>('north')
   const [chosenOpening, chooseOpening] = useState(-1)
   const [custom, setCustom] = useState<Opening>()
@@ -236,7 +281,10 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
 
   function travel(offset: number) {
     setStep(step + offset)
-    select(history[step + offset].find(r => r.room_id === selected)?.room_id ?? history[step + offset][0]?.room_id ?? '')
+    const next = history[step + offset]
+    const room = next.find(r => r.room_id === selected)
+    const same = room && picked && room.items.length === active.items.length && room.items[item]?.kind === picked.kind
+    select(room?.room_id ?? next[0]?.room_id ?? '', same ? item : -1)
   }
 
   function finish() {
@@ -325,7 +373,7 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
   }
 
   function edit(next: Item) {
-    update({ ...active, items: active.items.map((v, i) => i === item ? contain(active, next) : v) })
+    update({ ...active, items: active.items.map((v, i) => i === item ? next : v) })
   }
 
   if (!saved) return <main className="container fp">
@@ -383,12 +431,20 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
       <div className="fp-views">
         <section>
           <div className="fp-bar"><h2><Grid2X2 />2D 平面图</h2>
+            {!empty && !drawing && <button className="fp-snap" aria-pressed={snapping} aria-label="吸附对齐"
+              title="移动和旋转时吸附对齐 · 按住 Alt 暂停" onClick={() => setSnapping(!snapping)}>
+              <Magnet size={14} />吸附
+            </button>}
             <span>{sketch ? '点击加点 · 拖动平移' : drawing ? '拖动绘制' : empty ? '按实际尺寸绘制' :
-              active.vertices ? '拖动顶点 · 点墙选中' : '拖动圆点调整墙体'}</span>
+              picked ? '拉角调尺寸 · 拖圆柄旋转' : active.vertices ? '拖动顶点 · 点墙选中' : '拖动圆点调整墙体'}</span>
           </div>
-          <div className="fp-view">
+          <div className="fp-view" onPointerDownCapture={() => {
+            // Commit a focused measurement before the board reads its drag snapshot.
+            const input = document.activeElement
+            if (input instanceof HTMLInputElement && input.closest('.fp-dims')) flushSync(() => input.blur())
+          }}>
             <PlanBoard rooms={current} preview={preview} names={names} selected={active?.room_id ?? ''}
-              item={item} drawing={drawing} select={select} change={change}
+              item={item} snapping={snapping} drawing={drawing} select={select} change={change}
               sketch={sketch} addPoint={addPoint} wall={wall} setWall={setWall} selectedOpening={custom ? -1 : gapIndex} />
             {dragError && <div className="fp-error">{dragError}</div>}
             {empty && !drawing && <div className="fp-empty">
@@ -412,7 +468,8 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
             </div> : <PreviewBoundary>
               <Suspense fallback={<div className="fp-empty">正在加载 3D 预览…</div>}>
                 <Preview rooms={model.length ? model : sample} selected={drawing || active?.room_id || 'sample'} lit={lit}
-                  selectedOpening={drawing || empty || custom ? undefined : gapIndex}
+                  selectedItem={drawing || empty || !picked ? undefined : item}
+                  selectedOpening={drawing || empty || custom || picked ? undefined : gapIndex}
                   onLamp={empty || drawing ? undefined : select} />
               </Suspense>
             </PreviewBoundary>}
@@ -458,6 +515,10 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
             {active.items.map((v, i) => <option key={i} value={i}>{i + 1} · {furniture[v.kind].label}</option>)}
           </select>}
         </div>
+        {picked && <FurnitureFields key={active.room_id + ':' + item} room={active} picked={picked}
+          edit={edit} invalid={setError} remove={() => {
+            if (update({ ...active, items: active.items.filter((_, i) => i !== item) })) setItem(-1)
+          }} />}
         <div className="fp-wall">
           <b>{wallName(wall)} · {metres(edge.length)} m</b>
           {active.vertices ? <>
@@ -496,17 +557,6 @@ export default function FloorPlan({ rooms, create, refresh, dirty }: Props) {
             </div> : <button className="fp-remove" onClick={removeOpening}><Trash2 />移除{gap.kind === 'door' ? '门' : '窗'}</button>}
           </div>}
         </div>
-        {picked && <div className="fp-picked">
-          <strong>{furniture[picked.kind].label}</strong>
-          <span>水平位置 {metres(picked.x)} m · 垂直位置 {metres(picked.y)} m</span>
-          <button onClick={() => edit({ ...picked, rotation: ((picked.rotation + 90) % 360) as Item['rotation'] })}>
-            <RotateCw />旋转 {picked.rotation}°
-          </button>
-          <button onClick={() => {
-            update({ ...active, items: active.items.filter((_, i) => i !== item) })
-            setItem(-1)
-          }}><Trash2 />移除家具</button>
-        </div>}
       </section>}
       {current.map(r => {
         const lamp = !drawing && active?.room_id === r.room_id && picked?.kind === 'lamp' ? r.items[item] : undefined

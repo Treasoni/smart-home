@@ -3,7 +3,7 @@
 from collections.abc import Iterator
 from dataclasses import dataclass
 from itertools import combinations, pairwise
-from math import dist
+from math import cos, dist, pi, sin
 
 Point = tuple[float, float]
 Polygon = list[Point]
@@ -47,7 +47,7 @@ def valid_outline(points: Polygon, width: int, depth: int) -> bool:
 
 
 def _spans(sides: list[Edge], y: float) -> list[tuple[float, float]]:
-    # y is between vertex levels. Divide only once so coincident sloped walls
+    # Use half-open edges at a vertex. Divide only once so coincident slopes
     # give the same intersection even with a different winding or extra vertices.
     xs = sorted(
         ((y2 - y) * x1 + (y - y1) * x2) / (y2 - y1)
@@ -80,22 +80,73 @@ def overlaps(a: Polygon, b: Polygon) -> bool:
     return False
 
 
-def contains(room: Polygon, item: Polygon) -> bool:
-    """All of the footprint must fit, even if a notch passes between corners."""
-    walls, sides = edges(room), edges(item)
-    if any(_crosses(x, y) for x in walls for y in sides):
-        return False
-    for y in _levels(room, item):
-        for left, right in _spans(sides, y):
-            if not any(start <= left and right <= end for start, end in _spans(walls, y)):
+_INSET = 1e-7  # cm of tolerated boundary contact
+
+
+def _dot(a: Point, b: Point) -> float:
+    return a[0] * b[0] + a[1] * b[1]
+
+
+@dataclass(frozen=True)
+class Footprint:
+    center: Point
+    half: Point
+    axes: tuple[Point, Point]
+    corners: Polygon
+    bounds: tuple[float, float, float, float]
+
+    def _local(self, p: Point) -> Point:
+        delta = (p[0] - self.center[0], p[1] - self.center[1])
+        return _dot(delta, self.axes[0]), _dot(delta, self.axes[1])
+
+    def contains(self, p: Point) -> bool:
+        x, y = self._local(p)
+        return abs(x) < self.half[0] and abs(y) < self.half[1]
+
+    def _cuts_interior(self, a: Point, b: Point) -> bool:
+        # Clip the wall in furniture coordinates. Sliding along an edge or
+        # touching one corner is legal, passing through the open box is not.
+        lo, hi = 0.0, 1.0
+        for p, q, size in zip(self._local(a), self._local(b), self.half):
+            limit = size - _INSET
+            if min(p, q) >= limit or max(p, q) <= -limit:
                 return False
-    return True
+            if p != q:
+                start, end = (-limit - p) / (q - p), (limit - p) / (q - p)
+                lo, hi = max(lo, min(start, end)), min(hi, max(start, end))
+        return lo < hi
+
+    def fits(self, walls: list[Edge]) -> bool:
+        # Corners alone miss a narrow notch in a concave floor plan.
+        x, y = self.center
+        return (any(left < x < right for left, right in _spans(walls, y))
+                and not any(self._cuts_interior(a, b) for a, b in walls))
+
+    def _radius(self, axis: Point) -> float:
+        return (self.half[0] * abs(_dot(self.axes[0], axis))
+                + self.half[1] * abs(_dot(self.axes[1], axis)))
+
+    def collides(self, other: "Footprint") -> bool:
+        # Separating axis test on the two unit axes of each rectangle.
+        delta = (self.center[0] - other.center[0], self.center[1] - other.center[1])
+        return all(abs(_dot(delta, axis)) < self._radius(axis) + other._radius(axis) - _INSET
+                   for axis in self.axes + other.axes)
+
+
+def footprint(center: Point, width: int, depth: int, rotation: int) -> Footprint:
+    # Plan y grows south, so positive angles turn clockwise.
+    angle = rotation * pi / 180
+    c = 0 if rotation % 180 == 90 else cos(angle)
+    s = 0 if rotation % 180 == 0 else sin(angle)
+    w, d = width / 2, depth / 2
+    corners = [(center[0] + (x * c - y * s), center[1] + (x * s + y * c))
+               for x, y in ((-w, -d), (w, -d), (w, d), (-w, d))]
+    xs, ys = zip(*corners)
+    return Footprint(center, (w, d), ((c, s), (-s, c)), corners, (min(xs), min(ys), max(xs), max(ys)))
 
 
 DEFAULT_DOOR_WIDTH = 90
-# Closed tests on an inset quarter disc permit tangency. The much smaller
-# tolerance covers roundoff when projecting an inset edge into another frame.
-_INSET = 1e-7
+# Allow roundoff when projecting the inset edge into another door frame.
 _LIMIT = _INSET - 1e-10
 
 
@@ -138,13 +189,12 @@ class DoorSweep:
         t = min(hi, max(lo, t))
         return (a[0] + t * du) ** 2 + (a[1] + t * dv) ** 2 <= (self.radius - _LIMIT) ** 2
 
-    def hits_furniture(self, shape: Polygon) -> bool:
-        (left, top), (right, bottom) = shape[0], shape[2]
-        if not self.reaches_box(left, top, right, bottom):
+    def hits_furniture(self, shape: Footprint) -> bool:
+        if not self.reaches_box(*shape.bounds):
             return False
         # The box may cover the entire sweep without any edge entering it.
-        x, y = self._world(self.radius / 2, self.radius / 2)
-        return (left < x < right and top < y < bottom) or any(self.intersects(edge) for edge in edges(shape))
+        probe = self._world(self.radius / 2, self.radius / 2)
+        return shape.contains(probe) or any(self.intersects(edge) for edge in edges(shape.corners))
 
     def _radii(self) -> tuple[Edge, Edge]:
         origin = self._world(_INSET, _INSET)

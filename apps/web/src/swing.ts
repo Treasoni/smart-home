@@ -1,4 +1,5 @@
-import type { Edge, Opening, Point } from './plan'
+import type { Edge, Item, Opening, Point } from './plan'
+import { corners, footprint, itemSize, localPoint } from './furniture'
 
 const epsilon = 1e-7 // centimetres; touching the boundary is legal
 const limit = epsilon - 1e-10 // allow roundoff when projecting an inset edge
@@ -65,17 +66,16 @@ function interior({ origin, u, v }: Sector, distance: number) {
   return { x: origin.x + distance * (u.x + v.x), y: origin.y + distance * (u.y + v.y) }
 }
 
-export function blocksSweep(door: Sector, center: Point, size: { width: number; depth: number }) {
-  const { radius } = door
-  const dx = size.width / 2, dy = size.depth / 2
-  const left = center.x - dx, right = center.x + dx, top = center.y - dy, bottom = center.y + dy
-  if (Math.abs(door.origin.x - center.x) >= radius + dx ||
-      Math.abs(door.origin.y - center.y) >= radius + dy) return false
-  // The rectangle can contain the entire sweep without a crossing.
-  const p = interior(door, radius / 2)
-  if (p.x > left && p.x < right && p.y > top && p.y < bottom) return true
-  const corners = [{ x: left, y: top }, { x: right, y: top }, { x: right, y: bottom }, { x: left, y: bottom }]
-  return corners.some((a, i) => cutsSweep(door, a, corners[(i + 1) % 4]))
+export function blocksSweep(door: Sector, item: Item) {
+  const box = footprint(item)
+  if (Math.abs(door.origin.x - item.x) >= door.radius + box.width / 2 ||
+      Math.abs(door.origin.y - item.y) >= door.radius + box.depth / 2) return false
+  // An entire sweep can be inside the furniture without an edge crossing.
+  const p = localPoint(item, interior(door, door.radius / 2))
+  const { width, depth } = itemSize(item)
+  if (Math.abs(p.x) < width / 2 && Math.abs(p.y) < depth / 2) return true
+  const points = corners(item)
+  return points.some((a, i) => cutsSweep(door, a, points[(i + 1) % 4]))
 }
 
 export function sweepsOverlap(a: Sector, b: Sector) {

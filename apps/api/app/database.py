@@ -17,6 +17,7 @@ def initialize(path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with connect(path) as db:
         db.executescript("""
+            BEGIN IMMEDIATE;
             CREATE TABLE IF NOT EXISTS rooms (
                 position INTEGER PRIMARY KEY,
                 id TEXT NOT NULL UNIQUE,
@@ -94,6 +95,9 @@ def initialize(path: Path) -> None:
                 y INTEGER NOT NULL,
                 rotation INTEGER NOT NULL,
                 binding_id TEXT UNIQUE REFERENCES room_bindings(id) ON UPDATE SET NULL ON DELETE SET NULL,
+                width INTEGER,
+                depth INTEGER,
+                height INTEGER,
                 PRIMARY KEY (room_id, position)
             );
             -- Invalidate open editors even when a change came from the room or HA API.
@@ -110,3 +114,9 @@ def initialize(path: Path) -> None:
                 UPDATE floor_plan SET revision = revision + 1;
             END;
         """)
+        # Keep pre-existing row order, bindings and revision. NULL means the
+        # item uses its original dimensions. The write lock serializes upgrades.
+        columns = {row["name"] for row in db.execute("PRAGMA table_info(floor_items)")}
+        for name in ("width", "depth", "height"):
+            if name not in columns:
+                db.execute(f"ALTER TABLE floor_items ADD COLUMN {name} INTEGER")

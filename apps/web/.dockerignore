@@ -26,6 +26,8 @@ src/**
 !src/plan.ts
 !src/geometry.ts
 !src/swing.ts
+!src/furniture.ts
+!src/alignment.ts
 !src/FloorPlan.tsx
 !src/PlanBoard.tsx
 !src/PlanPreview.tsx
