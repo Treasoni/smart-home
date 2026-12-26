@@ -9,6 +9,8 @@ app/**
 !app/cloud_oauth.py
 !app/baidu_broker.py
 !app/baidu_connect.py
+!app/drive_connect.py
+!app/quark_oauth.py
 !app/managed_openlist.py
 !app/setup_cloud.py
 !app/setup_openlist.py

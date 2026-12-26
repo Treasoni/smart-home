@@ -3,6 +3,16 @@
 set -eu
 deploy=$(CDPATH= cd "$(dirname "$0")" && pwd)
 origin=${CINEMA_BAIDU_PUBLIC_ORIGIN:-}
+app115=${CINEMA_115_APP_ID:-}
+if [ -n "$app115" ]; then
+    case "$app115" in
+        *[!0-9]*) echo "115 应用 ID 只能包含数字。" >&2; exit 2 ;;
+    esac
+    if [ "${#app115}" -gt 32 ] || ! printf '%s' "$app115" | grep -q '[1-9]'; then
+        echo "请核对 115 应用 ID。" >&2
+        exit 2
+    fi
+fi
 if [ -n "$origin" ]; then
     # Only a plain HTTPS DNS origin may be substituted into the distribution YAML.
     label='[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?'
@@ -53,9 +63,11 @@ cd "$out"
 for file in compose.yaml nginx.setup.conf init.py install.sh README.md; do
     cp "$deploy/$file" .
 done
-if [ -n "$origin" ]; then
-    sed "s|CINEMA_BAIDU_BROKER:-}|CINEMA_BAIDU_BROKER:-$origin}|" "$deploy/compose.yaml" > compose.yaml
+if [ -n "$origin$app115" ]; then
+    sed -e "s|CINEMA_BAIDU_BROKER:-}|CINEMA_BAIDU_BROKER:-$origin}|" \
+        -e "s|CINEMA_115_APP_ID:-}|CINEMA_115_APP_ID:-$app115}|" "$deploy/compose.yaml" > compose.yaml
     grep -Fq "CINEMA_BAIDU_BROKER:-$origin}" compose.yaml
+    grep -Fq "CINEMA_115_APP_ID:-$app115}" compose.yaml
 fi
 printf '%s\n' "$platform" > platform
 for name in api web jellyfin openlist; do

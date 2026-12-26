@@ -47,6 +47,7 @@ class Challenge:
     sign: str = ""
     timestamp: int = 0
     user_code: str = ""
+    verification_uri: str = ""
 
 
 def _image(text: str) -> str:

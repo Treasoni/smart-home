@@ -22,6 +22,17 @@ GRANT = {
     "api_url_address": "http://api:8000/internal/baidu/refresh",
     "refresh_token": "cinema_" + "x" * 43, "AccessToken": "test-only-token",
 }
+MARKER = "cinema_" + "a" * 43
+OPEN_115 = {
+    "root_folder_id": "0", "limit_rate": 1, "page_size": 200,
+    "access_token": "115-access", "refresh_token": "115-refresh",
+}
+QUARK = {
+    "root_folder_id": "0", "order_by": "none", "order_direction": "asc", "use_online_api": True,
+    "api_url_address": "http://api:8000/internal/quark/refresh", "access_token": "quark-access",
+    "refresh_token": "cinema_" + "b" * 43, "app_id": "test-application", "sign_key": "test-signing-key",
+}
+DRIVES = {"115": ("115 Open", OPEN_115), "quark": ("QuarkOpen", QUARK)}
 
 
 def storage(**changes):
@@ -116,7 +127,9 @@ def reject(task, status):
     with pytest.raises(HTTPException) as error:
         asyncio.run(task)
     assert error.value.status_code == status
-    for field in (*EXTERNAL, ADMIN, GRANT["refresh_token"], GRANT["AccessToken"], "private-server-message"):
+    for field in (*EXTERNAL, ADMIN, GRANT["refresh_token"], GRANT["AccessToken"], "private-server-message",
+                  MARKER, OPEN_115["refresh_token"], OPEN_115["access_token"], QUARK["sign_key"],
+                  QUARK["refresh_token"], QUARK["access_token"]):
         assert field not in error.value.detail
 
 
@@ -303,3 +316,139 @@ def test_guest_access_aborts_before_any_write(server):
     server.users.append({"role": 1, "disabled": False, "base_path": "/"})
     reject(service.ensure_mount(ADMIN, PATH, GRANT), 422)
     assert not server.creates and server.calls == ["admin/user/list"]
+
+
+def drive_path(drive):
+    return f"/cinema-{drive}-0123abcdef"
+
+
+def mount(drive, addition=None, **options):
+    return service.ensure_drive_mount(ADMIN, drive, drive_path(drive), MARKER, addition, **options)
+
+
+@pytest.mark.parametrize("drive", DRIVES)
+def test_new_mount_survives_lost_receipt_and_token_rotation_on_restart(server, home, drive):
+    driver, grant = DRIVES[drive]
+    server.fail = "create-and-read-lost"
+    server.starting = 1
+    asyncio.run(service.login(home))
+    asyncio.run(mount(drive, grant))
+    created, = server.creates
+    assert created["mount_path"] == drive_path(drive) and created["driver"] == driver
+    assert created["remark"] == MARKER and json.loads(created["addition"]) == grant
+    assert created["webdav_policy"] == "native_proxy" and created["web_proxy"] and created["disable_index"]
+    assert server.calls[-4:] == ["admin/storage/create", "admin/storage/list", "admin/storage/list", "admin/storage/list"]
+
+    current = {**grant, "access_token": "new-access"}
+    if drive == "115":
+        current.update(refresh_token="new-refresh", order_by="", order_direction="")
+    server.mounts[0]["addition"] = json.dumps(current)
+    token, *_ = asyncio.run(service.login(SetupStore(home.database)))
+    asyncio.run(service.ensure_drive_mount(token, drive, drive_path(drive), MARKER,
+                                           None if drive == "115" else grant, allow_create=False))
+    asyncio.run(mount(drive, grant))
+    assert len(server.creates) == 1 and len(server.setup) == 1
+    assert json.loads(server.mounts[0]["addition"]) == current
+
+
+@pytest.mark.parametrize("drive", DRIVES)
+def test_check_only_cannot_recreate_a_deleted_mount(server, drive):
+    _, grant = DRIVES[drive]
+    reject(mount(drive), 410)
+    reject(mount(drive, grant, allow_create=False), 410)
+    assert not server.creates
+
+
+@pytest.mark.parametrize("drive", DRIVES)
+def test_legacy_mount_is_never_adopted_or_modified(server, drive):
+    driver, grant = DRIVES[drive]
+    old = storage(mount_path=drive_path(drive), driver=driver, addition=json.dumps(grant))
+    server.mounts = [old]
+    reject(mount(drive, grant), 409)
+    old["mount_path"] = "/other"
+    asyncio.run(mount(drive, grant))
+    assert server.mounts[0] == old and len(server.creates) == 1
+
+
+@pytest.mark.parametrize("drive", DRIVES)
+@pytest.mark.parametrize("changes", [
+    {"remark": "cinema_" + "q" * 43}, {"mount_path": "/another"}, {"driver": "Quark"},
+    {"web_proxy": False}, {"webdav_policy": "302_redirect"}, {"down_proxy_url": "https://invalid.test"},
+    {"disabled": True}, {"disable_index": False}, {"addition": "[]"},
+])
+def test_never_adopt_mismatched_marker_path_or_proxy(server, drive, changes):
+    driver, grant = DRIVES[drive]
+    row = storage(mount_path=drive_path(drive), driver=driver, addition=json.dumps(grant), remark=MARKER)
+    server.mounts = [{**row, **changes}]
+    reject(mount(drive, grant), 409)
+    reject(mount(drive), 409)
+    assert not server.creates
+
+
+@pytest.mark.parametrize("field,value", [
+    ("refresh_token", "cinema_" + "c" * 43), ("app_id", "new-client"), ("sign_key", "changed-secret"),
+])
+def test_check_only_validates_the_original_quark_grant(server, field, value):
+    current = {**QUARK, field: value}
+    server.mounts = [storage(mount_path=drive_path("quark"), driver="QuarkOpen",
+                             addition=json.dumps(current), remark=MARKER)]
+    reject(mount("quark", QUARK, allow_create=False), 409)
+    assert not server.creates
+
+
+@pytest.mark.parametrize("drive,changes", [
+    ("115", {"root_folder_id": "12"}), ("115", {"page_size": 500}), ("115", {"limit_rate": True}),
+    ("115", {"access_token": "wrong\nheader"}), ("115", {"refresh_token": None}),
+    ("115", {"api_url_address": "https://invalid.test"}), ("quark", {"root_folder_id": 0}),
+    ("quark", {"refresh_token": "raw-upstream-grant"}), ("quark", {"refresh_token": MARKER}),
+    ("quark", {"access_token": ""}), ("quark", {"app_id": "x" * 129}), ("quark", {"sign_key": " %"}),
+    ("quark", {"use_online_api": 1}), ("quark", {"order_by": ""}),
+    ("quark", {"api_url_address": "https://invalid.test"}), ("quark", {"client_secret": "unexpected"}),
+])
+def test_bad_settings_fail_before_write_or_adoption(server, drive, changes):
+    driver, grant = DRIVES[drive]
+    invalid = {**grant, **changes}
+    reject(mount(drive, invalid), 422)
+    assert not server.calls
+    server.mounts = [storage(mount_path=drive_path(drive), driver=driver,
+                             addition=json.dumps(invalid), remark=MARKER)]
+    reject(mount(drive), 409)
+    assert not server.creates
+
+
+@pytest.mark.parametrize("drive,path,marker", [
+    ("quark", drive_path("quark"), "cinema_" + "z" * 42), ("quark", drive_path("quark"), None),
+    ("115", drive_path("quark"), MARKER), ("115", "/cinema-115-0123ABCDEF", MARKER),
+    ("115", drive_path("115") + "/", MARKER), ("115", None, MARKER), ("baidu", PATH, MARKER),
+])
+def test_invalid_mount_identifiers_never_sent(server, drive, path, marker):
+    reject(service.ensure_drive_mount(ADMIN, drive, path, marker), 422)
+    assert not server.calls
+
+
+@pytest.mark.parametrize("token", ["", None, "untrusted\r\nheader"])
+def test_invalid_admin_session_never_sent(server, token):
+    reject(service.ensure_drive_mount(token, "115", drive_path("115"), MARKER, OPEN_115), 422)
+    assert not server.calls
+
+
+def test_recheck_after_create_verifies_the_surviving_marker(server, monkeypatch):
+    original = service.oplist._call
+
+    async def replace(path, *args, **kwargs):
+        response = await original(path, *args, **kwargs)
+        if path == "admin/storage/create":
+            server.mounts[0]["remark"] = "cinema_" + "z" * 43
+        return response
+
+    monkeypatch.setattr(service.oplist, "_call", replace)
+    reject(mount("quark", QUARK), 409)
+    assert len(server.creates) == 1
+
+
+@pytest.mark.parametrize("drive", DRIVES)
+def test_creation_and_restart_require_a_safe_openlist(server, drive):
+    server.users.append({"role": 0, "disabled": False, "base_path": "/"})
+    reject(mount(drive, DRIVES[drive][1]), 422)
+    reject(mount(drive), 422)
+    assert server.calls == ["admin/user/list", "admin/user/list"]

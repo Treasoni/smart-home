@@ -17,6 +17,8 @@
 !/deploy/baidu-broker.md
 !/deploy/package.sh
 !/deploy/install.sh
+!/deploy/quark-private.yaml
+!/deploy/drive-auth.md
 !/deploy/README.md
 !/deploy/init.py
 !/deploy/nginx.setup.conf
@@ -26,6 +28,8 @@
 !/apps/api/app/cloud_oauth.py
 !/apps/api/app/baidu_broker.py
 !/apps/api/app/baidu_connect.py
+!/apps/api/app/drive_connect.py
+!/apps/api/app/quark_oauth.py
 !/apps/api/app/managed_openlist.py
 !/apps/api/app/setup_cloud.py
 !/apps/api/app/setup_openlist.py
@@ -33,6 +37,8 @@
 !/apps/api/tests/test_cloud_oauth.py
 !/apps/api/tests/test_baidu_broker.py
 !/apps/api/tests/test_baidu_connect.py
+!/apps/api/tests/test_drive_connect.py
+!/apps/api/tests/test_quark_oauth.py
 !/apps/api/tests/test_managed_openlist.py
 !/apps/api/tests/test_setup_cloud.py
 !/apps/api/tests/test_setup_openlist.py
@@ -44,6 +50,7 @@
 !/apps/web/e2e/cloud.spec.ts
 !/apps/web/e2e/setup-cloud.spec.ts
 !/apps/web/e2e/baidu.spec.ts
+!/apps/web/e2e/unified.spec.ts
 !/apps/api/app/setup.py
 !/apps/api/app/setup_store.py
 !/apps/api/app/setup_checks.py

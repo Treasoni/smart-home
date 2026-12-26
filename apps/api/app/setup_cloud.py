@@ -51,6 +51,7 @@ class Draft:
     admin: str = ""
     mounts: tuple[str, ...] = ()
     root: str = ""
+    unified: bool = False
     challenge: cloud_oauth.Challenge | baidu_connect.Session | None = None
     next_poll: float = 0
     busy: bool = False
@@ -100,6 +101,10 @@ def _keys(drive: Drive):
     return "CLOUD_" + drive.upper() + "_"
 
 
+def _connector(state, drive: Drive):
+    return state.baidu if drive == "baidu" else state.drive_connect[drive]
+
+
 def _dav(url: str, user: str, password: str):
     if not user or not password or not (password + user).isprintable() or ":" in user:
         raise HTTPException(422, "请填写 WebDAV 只读账号和密码")
@@ -132,14 +137,15 @@ async def connect(body: Connect, request: Request):
             raise HTTPException(422, "此部署没有内置 OpenList，请使用已有的 WebDAV")
         if body.method == "qr" and body.drive == "quark":
             raise HTTPException(422, "夸克请连接已授权的 OpenList 或 WebDAV")
-        unified = body.method in ("unified", "resume")
-        if unified:
-            if body.drive != "baidu" or body.client_id or body.client_secret or body.url:
-                raise HTTPException(422, "统一授权仅支持百度网盘，请勿填写应用或服务地址")
-            state.baidu.require()
-            if body.method == "resume" and not state.baidu.status()["resumable"]:
-                raise HTTPException(410, "没有可继续的百度授权，请先扫码")
-        if unified or managed_openlist.managed(store):
+        item.unified = body.method in ("unified", "resume")
+        if item.unified:
+            if body.client_id or body.client_secret or body.url:
+                raise HTTPException(422, "统一授权请勿填写应用或服务地址")
+            connector = _connector(state, body.drive)
+            connector.require()
+            if body.method == "resume" and not connector.status()["resumable"]:
+                raise HTTPException(410, "没有可继续的授权，请先扫码")
+        if item.unified or managed_openlist.managed(store):
             item.admin, user, password = await managed_openlist.login(store, body.username, body.password)
         else:
             user, password = body.username, body.password
@@ -147,18 +153,20 @@ async def connect(body: Connect, request: Request):
         item.credentials = _dav(setup_openlist.DAV, user, password)
         _owner(request, body)
         if body.method == "resume":
-            item.root = await state.baidu.provision(item.admin)
+            item.root = await connector.provision(item.admin)
         elif body.method in ("qr", "unified"):
             await setup_openlist.check_access(item.admin)
-            challenge = (await state.baidu.start() if unified else
+            challenge = (await connector.start() if item.unified else
                          await cloud_oauth.start(body.drive, body.client_id, body.client_secret))
             item.challenge = challenge
             ttl = min(LIFETIME, challenge.expires_in)
             item.expires = monotonic() + ttl
             item.next_poll = monotonic() + challenge.interval
             result.update(status="waiting", image=challenge.image, expires_in=ttl, interval=challenge.interval)
-            if body.drive == "baidu" and challenge.user_code:
+            if body.drive in ("baidu", "quark") and challenge.user_code:
                 result["user_code"] = challenge.user_code
+            if body.drive == "quark" and challenge.verification_uri:
+                result["verification_uri"] = challenge.verification_uri
         else:
             item.mounts = await setup_openlist.mounts(item.admin, item.drive)
     state.cloud_drafts.put(_owner(request, body), item)
@@ -175,15 +183,17 @@ async def poll(body: Step, request: Request):
         return {"status": "waiting"}
     item.busy = True
     try:
-        baidu = request.app.state.baidu
-        unified = isinstance(challenge, baidu_connect.Session)
-        answer = await baidu.poll(challenge) if unified else await cloud_oauth.poll(challenge)
+        if item.unified:
+            connector = _connector(request.app.state, item.drive)
+            answer = await connector.poll(challenge)
+        else:
+            answer = await cloud_oauth.poll(challenge)
         _get(request, body)
         if isinstance(answer, str):
             return {"status": answer, "interval": challenge.interval}
         # A provider grant can be exchanged only once. Never retry a storage creation blindly.
-        if unified:
-            item.root = await baidu.provision(item.admin, challenge, answer)
+        if item.unified:
+            item.root = await connector.provision(item.admin, challenge, answer)
         else:
             item.mounts = (await setup_openlist.mount(item.admin, item.drive, answer),)
         item.challenge = None

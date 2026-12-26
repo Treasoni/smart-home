@@ -1,4 +1,4 @@
-"""Initialize the private OpenList once, and reconcile broker-backed Baidu mounts."""
+"""Initialize the private OpenList once and reconcile its managed cloud mounts."""
 import asyncio
 import json
 import os
@@ -25,6 +25,11 @@ _BAIDU = {
     "root_folder_path": "/", "download_api": "official", "use_online_api": True,
     "api_url_address": "http://api:8000/internal/baidu/refresh",
 }
+_QUARK = {
+    "root_folder_id": "0", "order_by": "none", "order_direction": "asc", "use_online_api": True,
+    "api_url_address": "http://api:8000/internal/quark/refresh",
+}
+_DRIVERS = {"115": "115 Open", "quark": "QuarkOpen", "baidu": "BaiduNetdisk"}
 
 
 def _record(database: Path) -> sqlite3.Row | None:
@@ -100,17 +105,46 @@ async def login(store: SetupStore, username: str = "", password: str = "") -> tu
         return token, user, secret
 
 
-def _valid_addition(value: dict) -> bool:
+def _marker(value: object) -> bool:
+    return isinstance(value, str) and bool(re.fullmatch(r"cinema_[A-Za-z0-9_-]{43}", value))
+
+
+def _token(value: object) -> bool:
+    return isinstance(value, str) and bool(re.fullmatch(r"[A-Za-z0-9._~+/=-]{1,8192}", value))
+
+
+def _valid_baidu(value: dict) -> bool:
     return (isinstance(value, dict) and value.get("use_online_api") is True
             and all(value.get(k) == v for k, v in _BAIDU.items())
-            and isinstance(value.get("refresh_token"), str)
-            and bool(re.fullmatch(r"cinema_[A-Za-z0-9_-]{43}", value["refresh_token"])))
+            and _marker(value.get("refresh_token")))
 
 
-def _existing(rows: list[dict], path: str, handle: str) -> bool | None:
+def _valid_drive(drive: str, remark: str, value: dict, *, stored: bool) -> bool:
+    if (not isinstance(value, dict) or not _token(value.get("access_token"))
+            or remark in (value["access_token"], value.get("refresh_token"))):
+        return False
+    if drive == "115":
+        keys = {"root_folder_id", "access_token", "refresh_token", "limit_rate", "page_size"}
+        if stored:
+            # OpenList serializes both optional sort fields when persisting rotated tokens.
+            keys.update(("order_by", "order_direction"))
+        return (value.keys() <= keys and value.get("root_folder_id") == "0"
+                and _token(value.get("refresh_token"))
+                and type(value.get("limit_rate")) in (int, float) and value["limit_rate"] == 1
+                and type(value.get("page_size")) is int and value["page_size"] == 200)
+    return (drive == "quark" and set(value) == set(_QUARK) | {"access_token", "refresh_token", "app_id", "sign_key"}
+            and value["use_online_api"] is True and all(value[k] == v for k, v in _QUARK.items())
+            and _marker(value["refresh_token"])
+            and all(isinstance(value[k], str) and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", value[k])
+                    for k in ("app_id", "sign_key")))
+
+
+def _existing(rows: list[dict], drive: str, path: str, remark: str, addition: dict | None) -> bool | None:
     """Absent, present but still starting, or ready. An unrelated mount is never adopted."""
     matches = [row for row in rows if row.get("mount_path") == path]
     if len(matches) > 1 or any(str(row.get("mount_path")).startswith(path + "/") for row in rows):
+        raise HTTPException(409, _CONFLICT)
+    if remark and any(row.get("remark") == remark and row.get("mount_path") != path for row in rows):
         raise HTTPException(409, _CONFLICT)
     if not matches:
         return None
@@ -119,32 +153,60 @@ def _existing(rows: list[dict], path: str, handle: str) -> bool | None:
         settings = json.loads(row["addition"])
     except (KeyError, TypeError, ValueError, RecursionError):
         raise HTTPException(409, _CONFLICT) from None
-    # OpenList may already have rotated the access token. The local handle remains stable.
-    if (row.get("driver") != "BaiduNetdisk" or row.get("disabled") is not False
+    if (row.get("driver") != _DRIVERS[drive] or row.get("disabled") is not False
             or row.get("webdav_policy") != "native_proxy" or row.get("web_proxy") is not True
-            or row.get("down_proxy_url") or not _valid_addition(settings)
-            or settings["refresh_token"] != handle or settings.get("client_secret") or settings.get("client_id")):
+            or row.get("down_proxy_url")):
+        raise HTTPException(409, _CONFLICT)
+    # 115 rotates both tokens locally. Baidu and Quark keep a stable local refresh handle.
+    if drive == "baidu":
+        if (addition is None or not _valid_baidu(settings) or settings["refresh_token"] != addition["refresh_token"]
+                or settings.get("client_secret") or settings.get("client_id")):
+            raise HTTPException(409, _CONFLICT)
+    elif (row.get("remark") != remark or row.get("disable_index") is not True
+          or not _valid_drive(drive, remark, settings, stored=True)):
+        raise HTTPException(409, _CONFLICT)
+    elif drive == "quark" and addition is not None and any(
+        settings[k] != addition[k] for k in ("refresh_token", "app_id", "sign_key")
+    ):
         raise HTTPException(409, _CONFLICT)
     return row.get("status") == "work"
 
 
 async def ensure_mount(token: str, path: str, addition: dict) -> None:
     if (not isinstance(path, str) or not re.fullmatch(r"/cinema-baidu-[0-9a-f]{10}", path)
-            or not _valid_addition(addition)
+            or not _valid_baidu(addition)
             or set(addition) != set(_BAIDU) | {"refresh_token", "AccessToken"}
-            or not isinstance(addition["AccessToken"], str)
-            or not re.fullmatch(r"[A-Za-z0-9._~+/=-]{1,8192}", addition["AccessToken"])):
+            or not _token(addition["AccessToken"])):
         raise HTTPException(422, "百度挂载信息不完整，请重新连接")
-    handle = addition["refresh_token"]
+    await _ensure(token, "baidu", path, "", addition.copy())
+
+
+async def ensure_drive_mount(token: str, drive: str, path: str, remark: str, addition: dict | None = None,
+                             *, allow_create: bool = True) -> None:
+    """Never recreate a confirmed mount when allow_create is false or the grant is absent."""
+    if (drive not in ("115", "quark") or not isinstance(path, str) or type(allow_create) is not bool
+            or not re.fullmatch(rf"/cinema-{drive}-[0-9a-f]{{10}}", path) or not _marker(remark)
+            or (addition is not None and not _valid_drive(drive, remark, addition, stored=False))):
+        raise HTTPException(422, "网盘挂载信息不完整，请重新连接")
+    await _ensure(token, drive, path, remark, addition.copy() if addition is not None else None, allow_create)
+
+
+async def _ensure(token: str, drive: str, path: str, remark: str, addition: dict | None,
+                  allow_create: bool = True) -> None:
+    if not isinstance(token, str) or not re.fullmatch(r"[!-~]+", token):
+        raise HTTPException(422, "请重新登录内置 OpenList")
     async with _MOUNT:
-        present = _existing(await oplist.check_access(token), path, handle)
+        present = _existing(await oplist.check_access(token), drive, path, remark, addition)
         if present:
             return
         if present is None:
+            if addition is None or not allow_create:
+                raise HTTPException(410, "未找到原挂载，请重新扫码连接网盘")
             try:
                 await oplist._call("admin/storage/create", token, {
-                    "mount_path": path, "driver": "BaiduNetdisk", "cache_expiration": 1,
+                    "mount_path": path, "driver": _DRIVERS[drive], "cache_expiration": 1,
                     "disable_index": True, "web_proxy": True, "webdav_policy": "native_proxy",
+                    **({"remark": remark} if remark else {}),
                     "addition": json.dumps(addition),
                 }, failure=_PENDING)
             except HTTPException:
@@ -155,7 +217,8 @@ async def ensure_mount(token: str, path: str, addition: dict) -> None:
             if delay:
                 await asyncio.sleep(delay)
             try:
-                async with asyncio.timeout(3):
+                # OpenList may wait 3 seconds for optional mount details before returning rows.
+                async with asyncio.timeout(5):
                     rows = await oplist._list(token, "storage")
             except TimeoutError:
                 continue
@@ -163,7 +226,7 @@ async def ensure_mount(token: str, path: str, addition: dict) -> None:
                 if error.status_code == 502:
                     continue
                 raise
-            if _existing(rows, path, handle):
+            if _existing(rows, drive, path, remark, addition):
                 return
         raise HTTPException(503, _PENDING)
 

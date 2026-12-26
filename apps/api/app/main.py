@@ -8,7 +8,8 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from . import baidu_connect, cast, cinema, cloud, ingest, jellyfin, lan, library, native, resolver, rooms, setup, setup_cloud, transfers
+from . import baidu_connect, cast, cinema, cloud, drive_connect, ingest, jellyfin, lan, library, native
+from . import resolver, rooms, setup, setup_cloud, transfers
 from .database import connect, initialize
 from .settings import using
 from .setup_store import SetupStore
@@ -17,7 +18,8 @@ from .setup_store import SetupStore
 def _public_request(record: logging.LogRecord) -> bool:
     path = record.getMessage()
     return not any(secret in path for secret in (
-        "/internal/cinema/", "/internal/baidu/", "/cinema/receiver/", "/cinema/play/", "/cinema/cloud/play/",
+        "/internal/cinema/", "/internal/baidu/", "/internal/quark/",
+        "/cinema/receiver/", "/cinema/play/", "/cinema/cloud/play/",
     ))
 
 
@@ -27,6 +29,7 @@ async def lifespan(app: FastAPI):
     initialize(app.state.db_path)
     app.state.setup = SetupStore(app.state.db_path)
     app.state.baidu = baidu_connect.BaiduConnect(app.state.setup)
+    app.state.drive_connect = {key: drive_connect.DriveConnect(app.state.setup, key) for key in ("115", "quark")}
     app.state.cloud = cloud.Cloud()
     app.state.cloud_drafts = setup_cloud.Drafts()
     app.state.active_media = 0
@@ -57,6 +60,7 @@ app.add_middleware(setup.SettingsContext)
 app.include_router(setup.router)
 app.include_router(setup_cloud.router)
 app.include_router(baidu_connect.router)
+app.include_router(drive_connect.router)
 app.include_router(cloud.router)
 app.include_router(setup.internal)
 app.include_router(rooms.router)

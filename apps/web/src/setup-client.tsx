@@ -2,16 +2,21 @@ import { useState } from 'react'
 import { CircleAlert, Eye, EyeOff } from 'lucide-react'
 
 export type Values = Record<string, string>
+export type Drive = '115' | 'quark' | 'baidu'
+export type DriveConnection = {
+  available: boolean; host: string; service_host?: string; resumable: boolean; managed: boolean
+}
 export type Settings = {
   cloud?: Record<string, string>; revision: number; values: Values; secrets: string[]; bundled: boolean
   lan_port?: string; openlist_port?: string; inherited?: string[]
-  baidu_connect?: { available: boolean; host: string; resumable: boolean; managed: boolean }
+  baidu_connect?: DriveConnection
+  drive_connect?: Partial<Record<'115' | 'quark', DriveConnection>>
 }
 export type Field = {
   key: string; label: string; hint?: string; example?: string; secret?: boolean; optional?: boolean
   min?: number; max?: number
 }
-export type Notice = { success: boolean; message: string; drive?: '115' | 'quark' | 'baidu' }
+export type Notice = { success: boolean; message: string; drive?: Drive }
 
 export class RequestError extends Error {
   constructor(readonly status: number, message: string) { super(message) }

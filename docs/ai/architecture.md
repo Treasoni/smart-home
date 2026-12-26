@@ -9,6 +9,7 @@ smart-home 使用 Monorepo、模块化单体后端和 Docker Compose。Web 使�
 - `SetupCloud.tsx` 负责网盘连接和选目录。`setup_cloud.py` 把授权草稿绑定管理会话、网盘和配置版本。`cloud_oauth.py` 本地生成设备授权二维码，`setup_openlist.py` 仅管理固定内网地址的随附 OpenList。影院加密保存独立观看配置。已有 WebDAV 账号与转存目录可分开配置。
 - `baidu_broker.py` 是独立的发行方 ASGI 服务。仅加载百度应用与授权封装密钥，不挂载家庭数据库。家庭 API 中的 `baidu_connect.py` 使用发行方指定地址。连接凭证及加密授权按来源保存到 `cinema_baidu`，按同一记录轮换。私网 GET `/internal/baidu/refresh` 只接收本机随机引用，所有网页入口都拦截该路径。
 - `managed_openlist.py` 在影院认领后为全新 OpenList 生成独立管理员，凭据加密保存到 `cinema_openlist`。已初始化实例仍需原管理员验证。创建挂载前保存路径和授权，重试时核对驱动、路径和本机引用。统一授权隐藏挂载前缀，确认共享才创建以选中目录为根的 WebDAV 只读账号。
+- `drive_connect.py` 在随附部署中读取 115 应用 ID 或私有合作配置。按驱动和授权来源区分 `cinema_drive_grants` 的加密记录。确认挂载后 115 仅保留定位信息，令牌续期交给 115 Open。夸克由 `quark_oauth.py` 对接配置的设备授权服务，私网 `/internal/quark/refresh` 以本机随机引用续期。QuarkOpen 的应用签名密钥由运营方在受控设备上提供，保存在 OpenList，不能随包分发。恢复时不重建已确认但被删除的挂载。
 - `Cloud.tsx` 供电脑、手机和电视共用。`cloud.py` 只开放显式共享的目录，按层返回子目录和视频的临时标识。文件按需从 WebDAV 取流，支持 HEAD 和单段 Range。停止共享或变更目录按盘撤销标识，后续请求不能继续使用，已开始传输的响应可完成。
 - `apps/web` 包含页面、房间表单和同源 HTTP 客户端。开发使用 Vite 代理，容器使用 Nginx。根 Compose 的中控只绑定本机。可选 `cinema-lan` 服务复用前端镜像，另设影院专用端口，由 `lan.py` 验证 Nginx 内部认证请求。未设置有效密码则拒绝访问。
 - `Setup.tsx` 负责配对、登录、逐项检查、应用和停用。`setup.py` 校验管理会话、同源请求和配置版本。`setup_store.py` 保存管理员口令验证值及加密后的服务配置。会话在单个 API 进程内，重启后需登录。加密密钥与数据库分开保管。
@@ -36,7 +37,7 @@ smart-home 使用 Monorepo、模块化单体后端和 Docker Compose。Web 使�
 | `/api/admin/session` | GET | 返回向导开关、是否已认领、当前登录状态和随附服务标识 |
 | `/api/admin/claim`、`login`、`logout` | POST | 一次性认领、管理员登录及退出 |
 | `/api/admin/settings` | GET | 返回当前版本、非敏感设置与已保存的凭据字段名 |
-| `/api/admin/cloud/connect`、`poll`、`cancel` | POST | 创建或恢复连接，查询和取消扫码。统一授权只支持内置百度网盘 |
+| `/api/admin/cloud/connect`、`poll`、`cancel` | POST | 创建或恢复连接，查询和取消扫码。快捷授权仅针对已配置的内置网盘，夸克需兼容的私有合作服务 |
 | `/api/admin/cloud/folders`、`publish`、`disable` | POST | 列出目录、确认共享、停止共享。发布前再次校验管理会话和已选目录 |
 | `/api/admin/test`、`/api/admin/apply` | POST | 检测单项草稿、保存生效或停用。转存授权和家庭密码仅做格式检查 |
 | `/api/health` | GET | 检查数据库可读，正常时返回 `status=ok` |

@@ -7,8 +7,8 @@ import {
   LockKeyhole, LogOut, MonitorPlay, Popcorn, Power, RefreshCw, ShieldCheck, Tv, type LucideIcon,
 } from 'lucide-react'
 import '@radix-ui/themes/styles.css'
-import { admin, Alert, Input, RequestError, type Field, type Notice, type Settings, type Values } from './setup-client'
-import { SetupCloud } from './SetupCloud'
+import { admin, Alert, Input, RequestError, type Drive, type Field, type Notice, type Settings, type Values } from './setup-client'
+import { SetupCloud, quickDriveLabels } from './SetupCloud'
 import './setup.css'
 
 type Session = { enabled: boolean; claimed: boolean; authenticated: boolean; bundled: boolean }
@@ -236,6 +236,7 @@ function Overview({ settings, notice, edit }: {
 }) {
   const connected = configured(settings, 'jellyfin')
   const builtin = settings.bundled && settings.values.JELLYFIN_URL === builtinUrl
+  const quick = quickDriveLabels(settings)
   function row(key: Service) {
     const { name, description, icon: Icon } = guides[key]
     const active = configured(settings, key)
@@ -289,8 +290,8 @@ function Overview({ settings, notice, edit }: {
         {row('lan')}<FamilyAddress settings={settings} />
         <button className="service-row" onClick={() => edit('cloud')} aria-label="网盘直放">
           <Cloud size={21} />
-          <span><strong>网盘直放</strong><small>{settings.baidu_connect?.available
-            ? '百度扫码连接，也支持 115 和夸克' : '连接 115、夸克或百度，挑选已有影片'}</small></span>
+          <span><strong>网盘直放</strong><small>{quick
+            ? '扫码连接' + quick + '，选择共享目录' : '连接 115、夸克或百度，挑选已有影片'}</small></span>
           <span>{Object.keys(settings.cloud ?? {}).length} / 3</span><ChevronRight size={16} />
         </button>
         {!!Object.keys(settings.cloud ?? {}).length && <a className="cloud-watch" href="/cinema?section=cloud">
@@ -450,19 +451,21 @@ function Setup() {
   const [session, setSession] = useState<Session>()
   const [settings, setSettings] = useState<Settings>()
   const [selected, setSelected] = useState<Service | 'cloud'>()
+  const [initialDrive, setInitialDrive] = useState<Drive>()
   const [notice, setNotice] = useState<Notice>()
   const [revision, setRevision] = useState(0)
   const [error, setError] = useState('')
   const [leaving, setLeaving] = useState(false)
 
-  function edit(service?: Service | 'cloud') {
+  function edit(service?: Service | 'cloud', drive?: Drive) {
     setSelected(service)
+    setInitialDrive(drive)
     setNotice(undefined)
     window.scrollTo(0, 0)
   }
 
-  function reload(note?: Notice, reopen?: 'cloud') {
-    edit(reopen)
+  function reload(note?: Notice, reopen?: Drive) {
+    edit(reopen ? 'cloud' : undefined, reopen)
     setSettings(undefined)
     setSession(undefined)
     setNotice(note)
@@ -517,7 +520,7 @@ function Setup() {
       </main> : !secureEntry ? <main className="setup-status">
         <ShieldCheck size={32} /><h1>请使用安全管理入口</h1><p>从其他设备管理影院时，请打开安装时提供的 HTTPS 地址。</p>
       </main> : !settings ? <SignIn claim={!session.claimed} bundled={session.bundled} done={() => reload()} /> :
-      selected === 'cloud' ? <SetupCloud settings={settings} back={() => edit()} reload={reload} /> :
+      selected === 'cloud' ? <SetupCloud settings={settings} initialDrive={initialDrive} back={() => edit()} reload={reload} /> :
       selected ? <Editor key={selected} service={selected} settings={settings} back={() => edit()} edit={edit} reload={reload} /> :
       <Overview settings={settings} notice={notice} edit={edit} />}
   </Theme>

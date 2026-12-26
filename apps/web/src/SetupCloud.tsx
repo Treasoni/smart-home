@@ -4,13 +4,30 @@ import {
   ArrowLeft, ArrowRight, Check, ChevronRight, CircleCheck, Cloud, ExternalLink, Folder, FolderOpen,
   ChevronDown, HardDrive, KeyRound, LockKeyhole, MonitorPlay, Power, QrCode, RefreshCw, Server, ShieldCheck, X,
 } from 'lucide-react'
-import { admin, Alert, Input, RequestError, type Field, type Notice, type Settings, type Values } from './setup-client'
+import {
+  admin, Alert, Input, RequestError, type Drive, type DriveConnection, type Field, type Notice, type Settings, type Values,
+} from './setup-client'
 import './setup-cloud.css'
 
 const names = { '115': '115 网盘', quark: '夸克网盘', baidu: '百度网盘' }
-type Drive = keyof typeof names
+const labels = { '115': '115', quark: '夸克', baidu: '百度' }
+const drives = Object.keys(names) as Drive[]
+
+function connection(settings: Settings, drive: Drive) {
+  return drive === 'baidu' ? settings.baidu_connect : settings.drive_connect?.[drive]
+}
+
+export function quickDriveLabels(settings: Settings) {
+  return drives.filter(drive => connection(settings, drive)?.available).map(drive => labels[drive]).join('、')
+}
+
+function canConnect(settings: Settings, drive: Drive) {
+  const option = connection(settings, drive)
+  return Boolean(option?.available || option?.resumable)
+}
+
 const methods = {
-  unified: { title: '百度扫码连接', icon: QrCode },
+  unified: { title: '扫码连接', icon: QrCode },
   resume: { title: '继续使用已有授权', icon: FolderOpen },
   saved: { title: '使用已保存的连接', icon: FolderOpen },
   qr: { title: '扫码授权', icon: QrCode },
@@ -21,15 +38,15 @@ const methods = {
 type Method = keyof typeof methods
 type Connection = {
   id: string; status: 'waiting' | 'ready'; image?: string; interval?: number; expires_in?: number; user_code?: string
+  verification_uri?: string
 }
 type FolderPage = { path: string; selectable: boolean; folders: string[]; videos: number }
-type Props = { settings: Settings; back: () => void; reload: (notice?: Notice, reopen?: 'cloud') => void }
+type Props = { settings: Settings; initialDrive?: Drive; back: () => void; reload: (notice?: Notice, reopen?: Drive) => void }
 
 export function SetupCloud(props: Props) {
   const { settings, back } = props
-  const preferBaidu = settings.baidu_connect?.available || settings.baidu_connect?.resumable
-  const order: Drive[] = preferBaidu ? ['baidu', '115', 'quark'] : ['115', 'quark', 'baidu']
-  const [drive, choose] = useState<Drive>(order[0])
+  const order = [...drives].sort((a, b) => Number(canConnect(settings, b)) - Number(canConnect(settings, a)))
+  const [drive, choose] = useState<Drive>(props.initialDrive ?? order[0])
   const [busy, setBusy] = useState(false)
   return <main className="setup-width editor cloud-setup">
     <button className="return" disabled={busy} onClick={back}><ArrowLeft size={17} />返回影院设置</button>
@@ -47,7 +64,7 @@ export function SetupCloud(props: Props) {
           </button>)}
         </div>
         {settings.cloud?.[drive] && <a href="/cinema?section=cloud"><MonitorPlay size={16} />打开网盘看影片</a>}
-        {settings.bundled && !(drive === 'baidu' && preferBaidu) && location.protocol === 'https:' && /^\d{1,5}$/.test(settings.openlist_port ?? '') &&
+        {settings.bundled && !canConnect(settings, drive) && location.protocol === 'https:' && /^\d{1,5}$/.test(settings.openlist_port ?? '') &&
           <div><a href={'https://' + location.hostname + ':' + settings.openlist_port + '/'} target="_blank" rel="noreferrer">
             打开内置 OpenList <ExternalLink size={14} />
           </a></div>}
@@ -78,20 +95,54 @@ function inputs(method: Method, drive: Drive, managed: boolean, verifyAdmin: boo
   return fields
 }
 
+function verificationPage(drive: Drive, qr: Connection, service?: DriveConnection) {
+  if (drive === 'baidu') return 'https://openapi.baidu.com/device'
+  if (drive !== 'quark' || !qr.verification_uri || !service?.host) return
+  try {
+    const url = new URL(qr.verification_uri)
+    const expected = new URL('https://' + service.host)
+    if (url.protocol === 'https:' && url.origin === expected.origin && !url.username && !url.password &&
+        !expected.username && !expected.password && expected.pathname === '/' && !expected.search && !expected.hash) {
+      return url.href
+    }
+  } catch { /* Never link to an unverified destination. */ }
+}
+
+function AuthorizationGuide({ drive, service, resume }: { drive: Drive; service: DriveConnection; resume: boolean }) {
+  const quark = drive === 'quark'
+  return <div className="authorization-guide">
+    <p>{resume ? '已连接' + names[drive] + '，可直接选择要共享的文件夹。'
+      : drive === '115' ? '请用 115 App 扫码确认，再选择家人能看到的文件夹。'
+      : quark ? '扫码或在这台手机上打开验证页。确认授权后，再选择家人能看到的文件夹。'
+      : '扫码或在这台手机上打开百度授权页。确认后，再选择家人能看到的文件夹。'}</p>
+    <div className="authorization-host">
+      <ShieldCheck size={18} />
+      <div>
+        <strong>授权服务<bdi>{service.service_host || service.host}</bdi></strong>
+        {quark && service.service_host && service.service_host !== service.host &&
+          <strong>验证页面<bdi>{service.host}</bdi></strong>}
+        <p>{drive === '115' ? '影院主机直接向 115 获取和更新授权令牌，并从网盘读取影片。'
+          : quark ? '此连接仅适用于已获许可的夸克合作服务。影院主机会与上方服务交换授权令牌，请核对域名后再继续。'
+          : '该服务会接收、交换和刷新你的百度授权令牌。目录和影片由家里的影院主机直接读取。仅在信任该服务时继续。'}</p>
+      </div>
+    </div>
+  </div>
+}
+
 function ConnectionEditor({ settings, drive, reload, busy, setBusy }: Props & {
   drive: Drive; busy: boolean; setBusy: (busy: boolean) => void
 }) {
   const options: Method[] = []
   const active = settings.cloud?.[drive]
-  const baidu = drive === 'baidu' ? settings.baidu_connect : undefined
-  const simple = baidu?.available || baidu?.resumable
-  const managed = settings.baidu_connect?.managed === true
+  const service = connection(settings, drive)
+  const simple = canConnect(settings, drive)
+  const managed = settings.baidu_connect?.managed === true || service?.managed === true
   if (active) options.push('saved')
   if (settings.bundled && drive !== 'quark') options.push('qr')
   if (settings.bundled) options.push('builtin')
   if (settings.secrets.includes('CINEMA_DAV_PASSWORD')) options.push('reuse')
   options.push('manual')
-  const first: Method = baidu?.resumable ? 'resume' : baidu?.available ? 'unified' : options[0]
+  const first: Method = service?.resumable ? 'resume' : service?.available ? 'unified' : options[0]
   const [method, select] = useState(first)
   const [advanced, expand] = useState(false)
   const [verifyAdmin, askAdmin] = useState(false)
@@ -110,6 +161,7 @@ function ConnectionEditor({ settings, drive, reload, busy, setBusy }: Props & {
   const automatic = method === 'unified' || method === 'resume'
   const entireDrive = automatic && page?.path === '/'
   const required = inputs(method, drive, managed, verifyAdmin)
+  const verifyUrl = qr && verificationPage(drive, qr, service)
 
   function cancel() {
     if (item.current) void admin('cloud/cancel', { ...params, id: item.current }).catch(() => {})
@@ -165,6 +217,10 @@ function ConnectionEditor({ settings, drive, reload, busy, setBusy }: Props & {
     if (!mounted.current) { cancel(); return }
     if (verifyAdmin) update({})
     if (result.status === 'waiting') {
+      if (drive === 'quark' && !verificationPage(drive, result, service)) {
+        cancel()
+        throw new RequestError(422, '夸克验证页与已配置的安全地址不符，请联系管理员核对授权服务。')
+      }
       update({})
       announce('等待扫码确认')
       show(result)
@@ -220,7 +276,8 @@ function ConnectionEditor({ settings, drive, reload, busy, setBusy }: Props & {
     {options.map(key => {
       const Icon = methods[key].icon
       return <button type="button" key={key} aria-pressed={method === key} onClick={() => reset(key)}>
-        <Icon size={15} />{key === 'qr' && simple ? '使用自有百度应用' : methods[key].title}
+        <Icon size={15} />{key === 'qr' && simple ?
+          (drive === '115' ? '使用自有 115 应用' : '使用自有百度应用') : methods[key].title}
       </button>
     })}
   </div>
@@ -261,11 +318,11 @@ function ConnectionEditor({ settings, drive, reload, busy, setBusy }: Props & {
         <AlertDialog.Trigger>
           <Button className={entireDrive ? 'wide' : 'commit wide'} variant={entireDrive ? 'outline' : 'solid'}
             disabled={busy || conflict} radius="full" size="3">
-            <FolderOpen size={17} />{entireDrive ? '共享整个百度网盘' : '共享此文件夹'}
+            <FolderOpen size={17} />{entireDrive ? '共享整个' + names[drive] : '共享此文件夹'}
           </Button>
         </AlertDialog.Trigger>
         <AlertDialog.Content maxWidth="410px">
-          <AlertDialog.Title>{entireDrive ? '确认共享整个百度网盘？'
+          <AlertDialog.Title>{entireDrive ? '确认共享整个' + names[drive] + '？'
             : page.path === '/' ? '共享整个可访问的根目录？' : '确认共享此文件夹？'}</AlertDialog.Title>
           <AlertDialog.Description style={{ overflowWrap: 'anywhere' }}>
             {names[drive]} · {page.path} 下的视频和子文件夹将对所有影院观看者开放。{active && '原共享目录将被替换。'}不会移动或删除文件。
@@ -280,12 +337,15 @@ function ConnectionEditor({ settings, drive, reload, busy, setBusy }: Props & {
     </> : qr ? <div className="scan-area">
       {qr.image?.startsWith('data:image/png;base64,') && <img alt={names[drive] + '授权二维码'} src={qr.image} />}
       <strong role="status">{message}</strong>
-      <p className="safety">{drive === '115' ? '请用 115 App 扫码。' : '用另一台设备扫码，在百度官方页确认。'}请核对应用和权限，勿转发二维码或确认码。</p>
-      {drive === 'baidu' && qr.user_code && <div className="same-phone">
+      <p className="safety">{drive === '115' ? '请用 115 App 扫码。' :
+        drive === 'quark' ? '请扫码，在合作服务的验证页确认。' : '用另一台设备扫码，在百度官方页确认。'}
+        请核对应用和权限，勿转发二维码{qr.user_code ? '或确认码' : ''}。</p>
+      {verifyUrl && qr.user_code && <div className="same-phone">
         <span>在这台手机上授权</span>
         <span>确认码 <strong>{qr.user_code}</strong></span>
-        <a href="https://openapi.baidu.com/device" target="_blank" rel="noreferrer">
-          打开百度授权页 <ExternalLink size={15} />
+        {drive === 'quark' && <bdi>{service?.host}</bdi>}
+        <a href={verifyUrl} target="_blank" rel="noreferrer">
+          {drive === 'quark' ? '打开夸克验证页' : '打开百度授权页'} <ExternalLink size={15} />
         </a>
         <p>输入上面的确认码，授权后回到这里。</p>
       </div>}
@@ -293,16 +353,7 @@ function ConnectionEditor({ settings, drive, reload, busy, setBusy }: Props & {
     </div> : <form onSubmit={e => { e.preventDefault(); void pending(connect) }}>
       <fieldset disabled={busy || conflict}>
         {(!simple || !automatic) && connectionOptions}
-        {automatic && <div className="baidu-guide">
-          <p>{method === 'resume' ? '已连接百度网盘，可直接选择要共享的文件夹。'
-            : '扫码或在这台手机上打开百度授权页。确认后，再选择家人能看到的文件夹。'}</p>
-          <div className="authorization-host">
-            <ShieldCheck size={18} />
-            <div><strong>授权服务　<bdi>{baidu?.host}</bdi></strong>
-              <p>该服务会接收、交换和刷新你的百度授权令牌。目录和影片由家里的影院主机直接读取。仅在信任该服务时继续。</p>
-            </div>
-          </div>
-        </div>}
+        {automatic && service && <AuthorizationGuide drive={drive} service={service} resume={method === 'resume'} />}
         {verifyAdmin && <div className="original-admin" role="status">
           <strong>请验证原 OpenList 账号</strong>
           <p>内置 OpenList 已有管理员。请使用原来的账号和密码，现有配置会保留。</p>
@@ -327,14 +378,14 @@ function ConnectionEditor({ settings, drive, reload, busy, setBusy }: Props & {
         {busy ? '正在连接…' : canScan ? '生成授权二维码' : method === 'resume' ? '选择共享文件夹' : '浏览文件夹'}<ArrowRight size={16} />
       </Button>
       {simple && <fieldset className="more-methods" disabled={busy || conflict}>
-        {automatic && baidu?.resumable && baidu.available &&
+        {automatic && service?.resumable && service.available &&
           <button type="button" className="switch-auth" onClick={() => reset(method === 'resume' ? 'unified' : 'resume')}>
             {method === 'resume' ? '重新扫码授权' : '使用已有授权'}
           </button>}
         <button type="button" className="toggle-advanced" aria-expanded={advanced} onClick={() => {
           if (advanced) reset(first)
           expand(!advanced)
-        }}>{automatic ? '高级选项' : '返回百度快捷连接'}<ChevronDown size={15} /></button>
+        }}>{automatic ? '高级选项' : '返回' + labels[drive] + '快捷连接'}<ChevronDown size={15} /></button>
         {advanced && <>
           {automatic && connectionOptions}
           {settings.bundled && location.protocol === 'https:' && /^\d{1,5}$/.test(settings.openlist_port ?? '') &&
@@ -345,7 +396,7 @@ function ConnectionEditor({ settings, drive, reload, busy, setBusy }: Props & {
       </fieldset>}
     </form>}
     {error && <Alert message={error} />}
-    {conflict && <button className="disconnect" onClick={() => reload(undefined, automatic ? 'cloud' : undefined)}>
+    {conflict && <button className="disconnect" onClick={() => reload(undefined, automatic ? drive : undefined)}>
       <RefreshCw size={15} />重新加载设置
     </button>}
     {active && !page && !qr && <AlertDialog.Root>
