@@ -101,6 +101,7 @@ src/**
 !src/RoomDevices.tsx
 !src/useTap.ts
 !src/devices.ts
+!src/deviceEvents.ts
 !src/room-devices.css
 !src/permissions.css
 !src/accounts.css

@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse
 
 from . import auth, devices, floor_plan, ha, ha_events, models, permissions, rooms, textures, users
 from .database import connect, initialize
+from .device_events import DeviceEvents, router as events_router
 from .ha_lights import LightChannel
 from .security import lan_host, local_requests
 
@@ -21,9 +22,11 @@ async def lifespan(app: FastAPI):
     initialize(app.state.db_path)
     app.state.active_lights = set()
     app.state.light_channel = LightChannel()
+    app.state.device_events = DeviceEvents()
+    notify = app.state.device_events.notify
     tasks = [
-        asyncio.create_task(ha.refresh_loop(app.state.db_path)),
-        asyncio.create_task(ha_events.listen(app.state.db_path, app.state.light_channel)),
+        asyncio.create_task(ha.refresh_loop(app.state.db_path, notify)),
+        asyncio.create_task(ha_events.listen(app.state.db_path, app.state.light_channel, notify)),
     ]
     try:
         yield
@@ -45,6 +48,7 @@ app.include_router(models.router)
 app.include_router(textures.router)
 app.include_router(ha.router)
 app.include_router(devices.router)
+app.include_router(events_router)
 
 
 @app.get("/api/health")

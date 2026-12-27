@@ -9,6 +9,7 @@ import {
 import { api, allKinds, kinds, type Kind, type Room } from './rooms'
 import { Help, KindIcon, RoomDialog, type RoomSelection } from './Dialogs'
 import { ApiError } from './http'
+import { deviceEventsLive } from './deviceEvents'
 import { Auth } from './Auth'
 import { DeviceCenter } from './DeviceCenter'
 import { AccountDialog } from './AccountDialog'
@@ -54,9 +55,11 @@ function Home({ user, signOut }: { user: User; signOut: (message?: string) => vo
   const [query, setQuery] = useState('')
   const [notice, setNotice] = useState('')
   const requestNumber = useRef(0)
+  const currentRooms = useRef<Room[]>([])
 
   // Keep the member dialog in the same authorized snapshot as the list and totals.
   const publish = useCallback((data: Room[]) => {
+    currentRooms.current = data
     setRooms(data)
     if (canEdit) return
     const opening = pendingRoom.current
@@ -91,8 +94,14 @@ function Home({ user, signOut }: { user: User; signOut: (message?: string) => vo
     let timer: number
     let running = true
     async function poll() {
-      if (!document.hidden) await refresh()
+      if (!document.hidden && (canEdit || !deviceEventsLive() || pendingRoom.current)) await refresh()
       if (running) timer = window.setTimeout(poll, canEdit ? 20000 : 2000)
+    }
+    function accessChanged(event: Event) {
+      if (canEdit || document.hidden) return
+      const removed = (event as CustomEvent<string[]>).detail
+      if (removed.length) publish(currentRooms.current.filter(room => !removed.includes(room.id)))
+      void refresh()
     }
     function suspend() {
       ++requestNumber.current
@@ -110,6 +119,7 @@ function Home({ user, signOut }: { user: User; signOut: (message?: string) => vo
     window.addEventListener('pagehide', suspend)
     window.addEventListener('focus', refresh)
     window.addEventListener('online', refresh)
+    window.addEventListener('room-access-change', accessChanged)
     return () => {
       running = false
       window.clearTimeout(timer)
@@ -117,6 +127,7 @@ function Home({ user, signOut }: { user: User; signOut: (message?: string) => vo
       window.removeEventListener('pagehide', suspend)
       window.removeEventListener('focus', refresh)
       window.removeEventListener('online', refresh)
+      window.removeEventListener('room-access-change', accessChanged)
     }
   }, [refresh, canEdit, publish])
 

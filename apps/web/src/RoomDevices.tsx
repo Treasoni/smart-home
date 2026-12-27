@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { CircleAlert, Cpu, Lightbulb, LoaderCircle, RotateCw, Thermometer } from 'lucide-react'
 import { controllableLight, devicesApi, type RoomEntity, type RoomInventory } from './devices'
+import { deviceEventsLive, subscribeDevices } from './deviceEvents'
 import { useTap } from './useTap'
 import { formatState } from './ha'
 import { ApiError } from './http'
@@ -57,81 +58,162 @@ export function useFloorDevices(ids: string[]) {
 }
 
 function useInventory(scope: string, single: boolean, interval: number) {
-  const [data, setData] = useState<Record<string, RoomInventory>>()
+  type Inventories = Record<string, RoomInventory>
+  const [data, setData] = useState<Inventories>()
+  const latest = useRef<Inventories | undefined>(undefined)
   const [unreachable, setUnreachable] = useState(false)
   // Both the scene and panel can activate one entity before React repaints.
   const operations = useRef(new Map<string, Operation>())
   const [pending, setPending] = useState(new Map<string, Operation>())
   const [warning, setWarning] = useState('')
-  const sequence = useRef(0)
+  // Each in-flight GET owns its overlay. A push for B must not cancel a
+  // query for A, and a late GET must not roll B back or restore a lost room.
+  const reading = useRef<Map<string, RoomInventory | undefined> | undefined>(undefined)
+  const ensureSubscription = useRef<(() => void) | undefined>(undefined)
   const timer = useRef<number | undefined>(undefined)
   const alive = useRef(false)
   const publish = useCallback(() => {
     setPending(new Map(Array.from(operations.current, ([id, op]) => [id, { ...op }])))
   }, [])
 
+  const apply = useCallback((next: Inventories, changed?: Set<string>) => {
+    latest.current = next
+    for (const [entity, op] of operations.current) {
+      if (changed && !changed.has(op.roomId)) continue
+      const room = next[op.roomId]
+      const item = room?.devices.find(d => d.binding_id === op.bindingId)?.entities.find(e => e.entity_id === entity)
+      if (!item || room.access !== 'control') {
+        operations.current.delete(entity)
+      } else if (op.phase !== 'sending') {
+        // Only a fresh, permission-filtered snapshot can settle a change.
+        // An explicit query accepts the actual value even when it differs.
+        if (!room.stale && controllableLight(item) && (op.target === item.state || op.phase === 'query')) {
+          operations.current.delete(entity)
+        } else op.phase = 'unknown'
+      }
+    }
+    publish()
+    setData(next)
+    setUnreachable(false)
+  }, [publish])
+
+  const clear = useCallback(() => {
+    reading.current = undefined
+    window.clearTimeout(timer.current)
+    latest.current = undefined
+    setData(undefined)
+    setWarning('')
+  }, [])
+
   const read = useCallback(async () => {
     if (document.hidden || !alive.current || !scope) return
+    // A local server can remain reachable without internet access.
+    ensureSubscription.current?.()
     window.clearTimeout(timer.current)
-    const id = ++sequence.current
+    const overlay = new Map<string, RoomInventory | undefined>()
+    reading.current = overlay
     try {
       const next = single ? { [scope]: await devicesApi.inRoom(scope) } : await devicesApi.overview(scope)
-      if (id !== sequence.current || document.hidden) return
-      for (const [entity, op] of operations.current) {
-        const room = next[op.roomId]
-        const item = room?.devices.find(d => d.binding_id === op.bindingId)?.entities.find(e => e.entity_id === entity)
-        if (!item || room.access !== 'control') {
-          operations.current.delete(entity)
-        } else if (op.phase !== 'sending') {
-          // Only a fresh, permission-filtered snapshot can settle a change.
-          // An explicit query accepts the actual value even when it differs.
-          if (!room.stale && controllableLight(item) && (op.target === item.state || op.phase === 'query')) {
-            operations.current.delete(entity)
-          } else op.phase = 'unknown'
-        }
+      if (reading.current !== overlay || document.hidden) return
+      for (const [id, room] of overlay) {
+        if (room) next[id] = room
+        else delete next[id]
       }
-      publish()
-      setData(next)
-      setUnreachable(false)
+      apply(next)
     } catch {
-      if (id !== sequence.current) return
-      // Never retain device data after access loss or a failed local request.
+      if (reading.current !== overlay) return
+      // Fail closed on access loss. A successful snapshot can restore the view.
+      latest.current = undefined
       setData(undefined)
       setWarning('')
       setUnreachable(true)
     } finally {
-      // A slow read must finish before the next poll supersedes it.
-      if (id === sequence.current && alive.current && !document.hidden) {
-        timer.current = window.setTimeout(read, interval)
+      if (reading.current === overlay) {
+        reading.current = undefined
+        if (alive.current && !document.hidden && (!deviceEventsLive() || !latest.current)) {
+          timer.current = window.setTimeout(read, interval)
+        }
       }
     }
-  }, [scope, single, interval, publish])
+  }, [scope, single, interval, apply])
 
   useEffect(() => {
     alive.current = true
-    setData(undefined)
-    setWarning('')
-    setPending(new Map())
-    function visibility() {
-      if (document.hidden) {
-        ++sequence.current
-        window.clearTimeout(timer.current)
-        setData(undefined)
-        setWarning('')
-      } else void read()
+    const ids = single ? [scope] : new URLSearchParams(scope).getAll('room_id')
+    let unsubscribe: (() => void) | undefined
+
+    function suspend() {
+      unsubscribe?.()
+      unsubscribe = undefined
+      clear()
+      operations.current.clear()
+      publish()
+      setUnreachable(!navigator.onLine)
     }
-    void read()
+    ensureSubscription.current = () => {
+      if (unsubscribe) return
+      unsubscribe = subscribeDevices({
+        ids,
+        receive(frame) {
+          if (frame.type === 'snapshot') {
+            reading.current = undefined
+            window.clearTimeout(timer.current)
+            const next: Inventories = {}
+            for (const id of ids) if (frame.rooms[id]) next[id] = frame.rooms[id]
+            return apply(next)
+          }
+          // Coalesce a missing baseline into one read, even under a steady
+          // stream of changes. Never publish a partial inventory as complete.
+          if (!latest.current && !reading.current) void read()
+          const next = { ...latest.current }
+          const changed = new Set<string>()
+          for (const id of ids) {
+            if (frame.removed.includes(id)) delete next[id]
+            else if (frame.rooms[id]) next[id] = frame.rooms[id]
+            else continue
+            changed.add(id)
+            reading.current?.set(id, next[id])
+          }
+          if (frame.removed.length || frame.accessChanged) setWarning('')
+          if (latest.current) apply(next, changed)
+        },
+        fallback() {
+          clear()
+          void read()
+        },
+      })
+    }
+    function resume() {
+      if (!unsubscribe) void read()
+    }
+    function visibility() {
+      if (document.hidden) suspend()
+      else resume()
+    }
+    suspend()
+    resume()
     document.addEventListener('visibilitychange', visibility)
+    window.addEventListener('pagehide', suspend)
+    window.addEventListener('pageshow', resume)
+    window.addEventListener('offline', suspend)
+    window.addEventListener('online', resume)
     window.addEventListener('focus', read)
     return () => {
       alive.current = false
+      ensureSubscription.current = undefined
+      unsubscribe?.()
       operations.current.clear()
-      ++sequence.current
+      latest.current = undefined
+      reading.current = undefined
       window.clearTimeout(timer.current)
       document.removeEventListener('visibilitychange', visibility)
+      window.removeEventListener('pagehide', suspend)
+      window.removeEventListener('pageshow', resume)
+      window.removeEventListener('offline', suspend)
+      window.removeEventListener('online', resume)
       window.removeEventListener('focus', read)
     }
-  }, [read])
+  }, [read, apply, clear, publish, scope, single])
 
   function query(entity: string) {
     const op = operations.current.get(entity)
@@ -142,7 +224,7 @@ function useInventory(scope: string, single: boolean, interval: number) {
   }
 
   async function change(roomId: string, bindingId: string, item: RoomEntity) {
-    const room = data?.[roomId]
+    const room = latest.current?.[roomId]
     const entity = item.entity_id
     if (!alive.current || document.hidden || operations.current.has(entity) || room?.access !== 'control' ||
         room.stale || !controllableLight(item) || !room.devices.some(d => d.binding_id === bindingId && d.entities.includes(item))) return
@@ -158,7 +240,7 @@ function useInventory(scope: string, single: boolean, interval: number) {
       if (operations.current.get(entity) !== op) return
       if (error instanceof ApiError && error.status >= 400 && error.status < 500 && error.status !== 408) {
         operations.current.delete(entity)
-        setData(undefined)
+        clear()
         setWarning(error.message)
       } else op.phase = 'unknown'
     }

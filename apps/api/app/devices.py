@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from . import ha_client, ha_store
 from .ha_client import Entity, HAError, Snapshot
 from .permissions import Grant
-from .rooms import SharedRoom, require_room_access, visible_rooms
+from .rooms import Room, SharedRoom, require_room_access, visible_rooms
 from .security import authorized
 
 router = APIRouter(prefix="/api", tags=["room devices"])
@@ -218,15 +218,23 @@ def in_room(room_id: str, request: Request) -> RoomInventory:
         return _inventories(db, {room.id: access})[room.id]
 
 
+RoomIds = Annotated[list[str], Query(min_length=1, max_length=40)]
+
+
+def visible_inventories(
+    db: sqlite3.Connection, catalog: list[Room | SharedRoom], requested: set[str],
+) -> dict[str, RoomInventory]:
+    """Use the same authorized room intersection for snapshots and live events."""
+    return _inventories(db, {
+        room.id: room.access if isinstance(room, SharedRoom) else "control"
+        for room in catalog if room.id in requested
+    })
+
+
 @router.get("/room-devices")
-def overview(request: Request, room_id: Annotated[list[str], Query(min_length=1, max_length=40)]) -> dict[str, RoomInventory]:
-    requested = set(room_id)
+def overview(request: Request, room_id: RoomIds) -> dict[str, RoomInventory]:
     with authorized(request) as (db, actor):
-        grants = {
-            room.id: room.access if isinstance(room, SharedRoom) else "control"
-            for room in visible_rooms(db, actor.id) if room.id in requested
-        }
-        return _inventories(db, grants)
+        return visible_inventories(db, visible_rooms(db, actor.id), set(room_id))
 
 
 def _light(

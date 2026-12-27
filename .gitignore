@@ -49,10 +49,13 @@
 !/apps/api/app/ha.py
 !/apps/api/app/devices.py
 !/apps/api/app/ha_events.py
+!/apps/api/app/device_events.py
 !/apps/api/app/ha_client.py
 !/apps/api/app/ha_lights.py
 !/apps/api/app/ha_store.py
 !/apps/api/tests/test_ha.py
+!/apps/api/tests/test_ha_events.py
+!/apps/api/tests/test_device_events.py
 !/apps/api/tests/test_devices.py
 !/apps/api/tests/test_ha_client.py
 !/apps/api/tests/test_light_channel.py
@@ -134,6 +137,7 @@
 !/apps/web/e2e/homeBaseline.ts
 !/apps/web/e2e/home-entry.spec.ts
 !/apps/web/e2e/quick-lights.spec.ts
+!/apps/web/e2e/device-events.spec.ts
 !/apps/web/src/LevelBar.tsx
 !/apps/web/src/levels.css
 !/apps/web/e2e/spatial-levels.spec.ts
@@ -185,6 +189,7 @@
 !/apps/web/src/RoomDevices.tsx
 !/apps/web/src/useTap.ts
 !/apps/web/src/devices.ts
+!/apps/web/src/deviceEvents.ts
 !/apps/web/src/room-devices.css
 !/apps/web/src/permissions.css
 !/apps/web/src/accounts.css

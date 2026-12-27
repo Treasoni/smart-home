@@ -3,9 +3,10 @@
 import asyncio
 import logging
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
@@ -70,7 +71,7 @@ def _config(path: Path, request: Request | None, config_version: int | None = No
 def _finish(
     path: Path, request: Request | None, original: sqlite3.Row,
     result: Snapshot | HAError, candidate: ConnectionInput | None = None,
-) -> HAState | None:
+) -> HAState | Literal[False] | None:
     # Recheck both session and revision under the same write lock. No network I/O here.
     with _access(path, request, write=True) as db:
         current = ha_store.config(db)
@@ -80,7 +81,7 @@ def _finish(
             _require_version(current, original["config_version"])
         elif current["revision"] != original["revision"]:
             if request is None:
-                return None
+                return False  # A concurrent write won. The event listener can re-read.
             raise HTTPException(409, _CHANGED)
         if isinstance(result, HAError):
             ha_store.failed(db, result)
@@ -110,7 +111,7 @@ async def _probe(
     return current, result
 
 
-async def _refresh(path: Path, request: Request | None = None) -> HAState | None:
+async def _refresh(path: Path, request: Request | None = None) -> HAState | Literal[False] | None:
     current = await asyncio.to_thread(_config, path, request)
     if current["url"] is None:
         if request is None:
@@ -126,10 +127,12 @@ async def _refresh(path: Path, request: Request | None = None) -> HAState | None
     return await asyncio.to_thread(_finish, path, request, current, result)
 
 
-async def refresh_loop(path: Path) -> None:
+async def refresh_loop(path: Path, notify: Callable[[], None] | None = None) -> None:
     while True:
         try:
             await _refresh(path)
+            if notify:
+                notify()
         except Exception:
             # Do not log upstream details, or let a failed refresh stop future attempts.
             logging.getLogger(__name__).warning("Home Assistant 后台同步未完成，将稍后重试。")

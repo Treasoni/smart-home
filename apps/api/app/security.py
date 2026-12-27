@@ -80,6 +80,10 @@ async def local_requests(request: Request, call_next):
         ):
             return JSONResponse({"detail": "请求来源无效"}, status_code=403)
     response = await call_next(request)
+    if request.method not in {"GET", "HEAD", "OPTIONS"}:
+        # All local writes have left their DB transactions. A failed device
+        # request can commit a disconnect, so recheck even on error responses.
+        request.app.state.device_events.notify()
     response.headers["Cache-Control"] = "no-store"
     return response
 

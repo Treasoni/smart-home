@@ -200,6 +200,8 @@ test('房间装修、贴图导入与复用、天花板、撤销和真实 API 重
     await library(page)
     await click(page, '删除青叶花砖')
     await click(page, '确认删除')
+    // The confirmation form hides the tile before DELETE has completed.
+    await expect(dialog(page)).toHaveAccessibleName('本地贴图库')
     await expect(button(page, '使用贴图青叶花砖')).toHaveCount(0)
     expect(await textures(page)).toHaveLength(0)
     await dialog(page).getByLabel('关闭', { exact: true }).click()

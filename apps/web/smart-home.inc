@@ -27,6 +27,15 @@ location = /api/textures {
     add_header Cache-Control "no-store" always;
 }
 
+location = /api/device-events {
+    proxy_pass http://$backend;
+    proxy_buffering off;
+    proxy_cache off;
+    gzip off;
+    proxy_read_timeout 35s;
+    add_header Cache-Control "no-store" always;
+}
+
 location /api/ {
     proxy_pass http://$backend;
     add_header Cache-Control "no-store" always;

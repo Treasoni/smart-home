@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { expect, test, type Page } from '@playwright/test'
+import type { RoomInventory } from '../src/devices'
 import { example, findSpace, roomAt, type HousePlan } from '../src/plan'
 import { homeBaseline } from './homeBaseline'
 
@@ -1060,4 +1061,160 @@ test('T-26 沉浸预览在单层手机上隐藏楼层导航，触屏控灯和退
   } finally {
     await phone.close()
   }
+})
+
+// Observe the application's real EventSource without replacing its networking or reconnect logic.
+async function deviceMessages(page: Page) {
+  const session = await page.context().newCDPSession(page)
+  const requests = new Set<string>()
+  const messages: { type: string; version: number; rooms: Record<string, RoomInventory> }[] = []
+  session.on('Network.requestWillBeSent', ({ requestId, request }) => {
+    if (new URL(request.url).pathname === '/api/device-events') requests.add(requestId)
+  })
+  session.on('Network.eventSourceMessageReceived', ({ requestId, eventName, data }) => {
+    if (requests.has(requestId) && (!eventName || eventName === 'message')) messages.push(JSON.parse(data))
+  })
+  await session.send('Network.enable')
+  return messages
+}
+
+async function lampVisible(page: Page, on: boolean) {
+  const ready = await page.waitForFunction(expected => {
+    const lamp = document.querySelector('[aria-label="切换客厅的落地灯1"]')
+    const toggle = document.querySelector('[role="switch"][aria-label="落地灯"]')
+    return lamp?.getClientRects().length && toggle?.getClientRects().length &&
+      lamp.getAttribute('data-state') === (expected ? 'on' : 'linked') &&
+      toggle.getAttribute('aria-checked') === String(expected) && !toggle.hasAttribute('disabled')
+  }, on, { timeout: 5000 })
+  await ready.dispose()
+}
+
+test.describe('T-29 家庭实时同步', () => {
+  test.use({ viewport: { width: 1180, height: 820 }, hasTouch: true, reducedMotion: 'reduce' })
+
+  test('手机、平板和实体按键双向更新，重连补快照，撤权清场且未授权订阅不泄露', async ({ page: tablet, browser, baseURL }) => {
+    test.setTimeout(45000)
+    await withHome(tablet, true, async ({ living, hidden, binding, calls, version }) => {
+      await tablet.request.put('/api/bindings', {
+        ...write, data: { kind: 'device', target_id: 'meter', previous_id: null, room_id: hidden, config_version: version },
+      })
+      const phone = await browser.newPage({ baseURL, viewport: { width: 390, height: 844 }, hasTouch: true })
+      const guest = await browser.newPage({ baseURL })
+      const members: string[] = []
+      async function login(target: Page) {
+        const account = { username: '家人' + randomUUID().slice(0, 6), password: randomUUID() }
+        const user = await tablet.request.post('/api/users', { ...write, data: { ...account, role: 'member' } })
+        const path = '/api/users/' + (await user.json()).id
+        members.push(path)
+        await target.request.post('/api/auth/login', { ...write, data: account })
+        return path
+      }
+      try {
+        const member = await login(phone)
+        await login(guest)
+        const grant = (previous: string, access: string) => tablet.request.patch(member + '/room-permissions', {
+          ...write, data: { changes: [{ room_id: living, previous, access }] },
+        })
+        await grant('none', 'control')
+        const [mobile, wide] = await Promise.all([deviceMessages(phone), deviceMessages(tablet)])
+        await Promise.all([openHome(phone), openHome(tablet), guest.goto('/')])
+        await expect(guest.getByText('暂无可访问的房间')).toBeVisible()
+        // Even an explicit request with two known private IDs must receive an empty projection.
+        const probe = await guest.evaluateHandle(ids => {
+          const source = new EventSource('/api/device-events?' + new URLSearchParams(ids.map(id => ['room_id', id])))
+          const frames: string[] = []
+          source.onmessage = event => frames.push(event.data)
+          return { source, frames }
+        }, [living, hidden])
+        await expect.poll(() => probe.evaluate(p => p.frames.length)).toBe(1)
+        await expect.poll(() => mobile.some(m => m.type === 'snapshot' && m.rooms[living]?.access === 'control')).toBe(true)
+        await expect.poll(() => wide.some(m => m.type === 'snapshot' && m.rooms[hidden]?.devices.length)).toBe(true)
+        await Promise.all([lampVisible(phone, true), lampVisible(tablet, true)])
+
+        // Move the camera away from its initial pose, then compare the projected pin after each update.
+        const pin = lampControl(tablet)
+        const position = () => pin.evaluate(el => {
+          const box = el.getBoundingClientRect()
+          return { x: box.x, y: box.y }
+        })
+        const start = await position()
+        const distance = async (from: typeof start) => {
+          const to = await position()
+          return Math.hypot(to.x - from.x, to.y - from.y)
+        }
+        await button(tablet, '缩小 3D 视图').tap()
+        await expect.poll(() => distance(start)).toBeGreaterThan(3)
+        const zoomed = await position()
+        const external = (state: string) => tablet.request.get(fixture + '/external/' + state, { failOnStatusCode: true })
+        async function change(action: () => Promise<unknown>, on: boolean) {
+          const before = performance.now()
+          await action()
+          await Promise.all([lampVisible(phone, on), lampVisible(tablet, on)])
+          const elapsed = Math.round(performance.now() - before)
+          await expect.poll(() => distance(zoomed)).toBeLessThan(2)
+          return elapsed
+        }
+        const timings = [
+          await change(() => lampControl(phone).tap(), false),
+          await change(() => tablet.getByRole('switch', { name: '落地灯' }).tap(), true),
+          await change(() => external('off'), false),
+        ]
+        console.log('T-29 phone, tablet, external to both views (ms)', timings)
+        expect([...timings].sort((a, b) => a - b)[1]).toBeLessThan(1500)
+        for (const messages of [mobile, wide]) {
+          const updates = messages.filter(m => m.type === 'update')
+          expect(updates.map(m => Object.keys(m.rooms))).toEqual([[living], [living], [living]])
+          expect(updates.map(m => m.rooms[living].devices[0].entities[0].state)).toEqual(['off', 'on', 'off'])
+          expect(updates[1].version).toBeGreaterThan(updates[0].version)
+          expect(updates[2].version).toBeGreaterThan(updates[1].version)
+        }
+
+        await phone.context().setOffline(true)
+        await expect.poll(() => phone.evaluate(() => navigator.onLine)).toBe(false)
+        await external('on')
+        await lampVisible(tablet, true)
+        const lost = mobile.length
+        await phone.context().setOffline(false)
+        await lampVisible(phone, true)
+        await expect.poll(() => mobile[lost]?.type).toBe('snapshot')
+        expect(mobile[lost].rooms[living].devices[0].entities[0].state).toBe('on')
+
+        await grant('control', 'view')
+        await expect(phone.getByRole('switch')).toHaveCount(0)
+        await marker(phone).tap()
+        await expect(button(phone, '返回本层')).toBeVisible()
+        await grant('view', 'none')
+        await expect(phone.getByText('暂无可访问的房间')).toBeVisible()
+        await expect(view(phone)).toHaveCount(0)
+        await expect(phone.getByText(/客厅|落地灯/)).toHaveCount(0)
+        const revokedAt = mobile.length
+        await external('off')
+        await lampVisible(tablet, false)
+        expect(mobile.slice(revokedAt).some(m => m.rooms[living])).toBe(false)
+        for (const secret of [hidden, '私人书房', 'sensor.study_temperature', 'fixture-private-attribute']) {
+          expect(JSON.stringify(mobile)).not.toContain(secret)
+        }
+        const guestFeed = await probe.evaluate(({ source, frames }) => {
+          const open = source.readyState === EventSource.OPEN
+          source.close()
+          return { open, frames }
+        })
+        expect(guestFeed.open).toBe(true)
+        expect(guestFeed.frames).toHaveLength(1)
+        const empty = JSON.parse(guestFeed.frames[0])
+        expect(empty.type).toBe('snapshot')
+        expect(empty.rooms).toEqual({})
+        expect(empty.removed).toEqual([])
+        for (const secret of [living, hidden, binding, command.entity_id, '客厅', '落地灯', '书房']) {
+          expect(guestFeed.frames[0]).not.toContain(secret)
+        }
+        expect(await calls()).toEqual([command, { ...command, service: 'turn_on' }])
+        expect(await phone.pageErrors()).toEqual([])
+        expect(await tablet.pageErrors()).toEqual([])
+      } finally {
+        await Promise.all([phone.close(), guest.close()])
+        for (const path of members) await tablet.request.patch(path, { ...write, data: { enabled: false } })
+      }
+    })
+  })
 })
