@@ -29,7 +29,7 @@ def settings(ip, port, directory):
             "SMART_HOME_TLS_DIR": str(directory / "server")}
 
 
-def certificates(action, ip, directory):
+def certificates(action, ip, directory, *, image="smart-home-api:local"):
     # Run the project's pinned cryptography in a disposable, offline container.
     # This container does not mount room data or publish any ports.
     if directory.is_symlink():
@@ -40,7 +40,7 @@ def certificates(action, ip, directory):
     mount = f"type=bind,source={directory},target=/tls" + (",readonly" if action == "check" else "")
     result = subprocess.run(
         ["docker", "run", "--pull=never", "--network", "none", "--rm", "-i", *user, "--mount", mount,
-         "--entrypoint", "python", "smart-home-api:local", "-", action, ip, "/tls"],
+         "--entrypoint", "python", image, "-", action, ip, "/tls"],
         cwd=ROOT, input=Path(__file__).with_name("lan_cert.py").read_bytes(),
     )
     if result.returncode:

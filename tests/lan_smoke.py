@@ -13,7 +13,7 @@ import tempfile
 from unittest.mock import patch
 from uuid import uuid4
 
-from compose_smoke import HA_URL, ROOT, START_HA, check, credentials, web_client
+from compose_smoke import HA_URL, ROOT, SMOKE_FILES, START_HA, check, credentials, smoke_environment, web_client
 from lan_probe import probe
 
 sys.path.insert(0, str(ROOT / "deploy"))
@@ -25,13 +25,12 @@ def exercise(directory, browser):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
-    certificates("init", ip, directory)
-    certificates("check", ip, directory)
-    env = {**os.environ, "SMART_HOME_PORT": "0", **settings(ip, port, directory)}
+    certificates("init", ip, directory, image="smart-home-api:smoke")
+    certificates("check", ip, directory, image="smart-home-api:smoke")
+    env = {**smoke_environment(), **settings(ip, port, directory)}
     name = "smart-home-lan-test-" + uuid4().hex
-    base = ["-f", "compose.yaml"]
 
-    def compose(*args, files=base, stdin=None):
+    def compose(*args, files=SMOKE_FILES, stdin=None):
         result = subprocess.run(["docker", "compose", "-p", name, *files, *args],
                                 env=env, cwd=ROOT, check=True, text=True, input=stdin, stdout=subprocess.PIPE)
         return result.stdout.strip()
@@ -86,7 +85,7 @@ def exercise(directory, browser):
     original = json.loads(compose("config", "--format", "json"))
     local = ports(original)
     check(set(local) == {8080} and local[8080]["host_ip"] == "127.0.0.1", "默认配置应只在本机发布")
-    config = json.loads(compose("config", "--format", "json", files=[*base, "-f", "compose.lan.yaml"]))
+    config = json.loads(compose("config", "--format", "json", files=[*SMOKE_FILES, "-f", "compose.lan.yaml"]))
     publish = ports(config)
     check(set(publish) == {8080, 8443} and publish[8080] == local[8080]
           and publish[8443]["host_ip"] == ip and int(publish[8443]["published"]) == port, "HTTPS 地址范围错误")
@@ -131,7 +130,7 @@ def exercise(directory, browser):
             check([call["service"] for call in lamp_calls()] == ["turn_off", "turn_on"] * 2,
                   "浏览器应只新增两次授权灯控")
             # Browsers omit the port from Host and Origin on standard HTTPS.
-            certificates("renew", ip, directory)
+            certificates("renew", ip, directory, image="smart-home-api:smoke")
             for service in ("web", "api"):
                 config["services"][service]["environment"]["SMART_HOME_HTTPS_PORT"] = "443"
             compose(*start, "--force-recreate", files=["-f", "-"], stdin=json.dumps(config))
@@ -151,7 +150,8 @@ def exercise(directory, browser):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--browser", action="store_true", help="额外运行 Firefox 触控双端验证，需要 NSS certutil")
-    folder = ROOT / "workspace" / "tls-tests"
+    # Docker Desktop or a VM may share only a specific parent directory.
+    folder = Path(os.environ.get("SMART_HOME_TLS_TEST_ROOT") or ROOT / "workspace" / "tls-tests").resolve()
     folder.mkdir(mode=0o700, exist_ok=True, parents=True)
     with tempfile.TemporaryDirectory(dir=folder) as temporary:
         exercise(Path(temporary), parser.parse_args().browser)

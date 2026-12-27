@@ -1,0 +1,41 @@
+.tmdb-help {
+  min-width: 0;
+  padding: 14px 16px;
+  background: color-mix(in srgb, currentColor 4%, transparent);
+  border-radius: 12px;
+  font-size: 14px;
+}
+.tmdb-help > a, .tmdb-help summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  line-height: 1.5;
+  font-weight: 600;
+  cursor: pointer;
+}
+.tmdb-help a { color: var(--gold) }
+.tmdb-help summary { justify-content: space-between; margin-top: 10px }
+.tmdb-help summary svg { flex-shrink: 0 }
+.tmdb-help details[open] > summary svg { transform: rotate(180deg) }
+.tmdb-help ol { margin: 12px 0 8px; padding-inline-start: 0; list-style: none; counter-reset: tmdb-step }
+.tmdb-help li { position: relative; padding: 0 0 10px 32px; counter-increment: tmdb-step }
+.tmdb-help li::before {
+  content: counter(tmdb-step);
+  position: absolute;
+  left: 0;
+  background: #d3f8ed;
+  color: #006854;
+  border-radius: 50%;
+  text-align: center;
+  width: 23px;
+  line-height: 23px;
+  font-size: 13px;
+  font-weight: 700;
+}
+.tmdb-help p { margin: 3px 0 0; font-size: 13px; overflow-wrap: anywhere }
+.fw-settings .tmdb-help strong { color: var(--navy) }
+.fw-settings .tmdb-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center }
+.fw-settings .tmdb-actions > .rt-Button { margin: 0; width: auto }
+.fw-settings .fw-webdav { min-width: 0 }
+.fw-settings .fw-webdav > summary { min-height: 42px; color: var(--navy) }
+.fw-settings .fw-webdav > div { margin-top: 10px }

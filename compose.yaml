@@ -5,8 +5,41 @@ services:
     pull_policy: never
     environment:
       SMART_HOME_DB: /data/smart-home.sqlite3
+      CINEMA_LAN_PASSWORD: "${CINEMA_LAN_PASSWORD:-}"
+      CINEMA_LAN_IP: "${CINEMA_LAN_IP:-127.0.0.1}"
+      CINEMA_LAN_PORT: "${CINEMA_LAN_PORT:-8090}"
+      CINEMA_DLNA_LOCATIONS: "${CINEMA_DLNA_LOCATIONS:-}"
+      CINEMA_DLNA_ORIGIN: "${CINEMA_DLNA_ORIGIN:-}"
+      TMDB_READ_TOKEN: "${TMDB_READ_TOKEN:-}"
+      JELLYFIN_URL: "${JELLYFIN_URL:-}"
+      JELLYFIN_API_KEY: "${JELLYFIN_API_KEY:-}"
+      JELLYFIN_USER_ID: "${JELLYFIN_USER_ID:-}"
+      TVBOX_API_URL: "${TVBOX_API_URL:-}"
+      PANSOU_URL: "${PANSOU_URL:-}"
+      PANSOU_TOKEN: "${PANSOU_TOKEN:-}"
+      PAN115_COOKIE: "${PAN115_COOKIE:-}"
+      PAN115_FOLDER_ID: "${PAN115_FOLDER_ID:-}"
+      QUARK_COOKIE: "${QUARK_COOKIE:-}"
+      QUARK_FOLDER_ID: "${QUARK_FOLDER_ID:-}"
+      BAIDU_COOKIE: "${BAIDU_COOKIE:-}"
+      BAIDU_FOLDER_PATH: "${BAIDU_FOLDER_PATH:-}"
+      PAN115_PROFILE: "${PAN115_PROFILE:-home}"
+      QUARK_PROFILE: "${QUARK_PROFILE:-home}"
+      BAIDU_PROFILE: "${BAIDU_PROFILE:-home}"
+      CINEMA_DAV_URL: "${CINEMA_DAV_URL:-}"
+      CINEMA_DAV_USER: "${CINEMA_DAV_USER:-}"
+      CINEMA_DAV_PASSWORD: "${CINEMA_DAV_PASSWORD:-}"
+      PAN115_DAV_PATH: "${PAN115_DAV_PATH:-}"
+      QUARK_DAV_PATH: "${QUARK_DAV_PATH:-}"
+      BAIDU_DAV_PATH: "${BAIDU_DAV_PATH:-}"
+      CINEMA_MOUNT_ROOT: /catalog
+      CINEMA_STREAM_ORIGIN: "${CINEMA_STREAM_ORIGIN:-http://api:8000}"
+      JELLYFIN_MOUNT_ROOT: "${JELLYFIN_MOUNT_ROOT:-/media/cloud}"
+      JELLYFIN_CREATE_LIBRARIES: "${JELLYFIN_CREATE_LIBRARIES:-false}"
     volumes:
       - room_data:/data
+      - dlna_socket:/run/dlna:ro
+      - ${CINEMA_CATALOG_VOLUME:-cinema_catalog}:/catalog
     healthcheck:
       test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/api/health', timeout=3)"]
       interval: 5s
@@ -30,5 +63,80 @@ services:
       retries: 8
       start_period: 5s
 
+  cinema-lan:
+    profiles: ["cinema-lan", "dlna"]
+    image: smart-home-web:local
+    pull_policy: never
+    ports:
+      - "${CINEMA_LAN_IP:-127.0.0.1}:${CINEMA_LAN_PORT:-8090}:8081"
+    depends_on:
+      web:
+        condition: service_healthy
+
+  # Only multicast discovery needs host networking. No published TCP service,
+  # secrets, application data or control actions in this process.
+  dlna:
+    profiles: ["dlna"]
+    image: smart-home-api:local
+    pull_policy: never
+    network_mode: host
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      CINEMA_LAN_IP: "${CINEMA_LAN_IP:-127.0.0.1}"
+    command: ["python", "-m", "uvicorn", "app.discovery:app", "--uds", "/run/dlna/discovery.sock", "--no-access-log"]
+    depends_on:
+      api:
+        condition: service_healthy
+    volumes:
+      - dlna_socket:/run/dlna
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; s = socket.socket(socket.AF_UNIX); s.settimeout(2); s.connect('/run/dlna/discovery.sock')"]
+      interval: 5s
+      timeout: 4s
+      retries: 5
+
+  openlist-init:
+    profiles: ["openlist"]
+    image: openlistteam/openlist:v4.2.10
+    user: "0:0"
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN]
+    entrypoint: ["chown", "1001:1001", "/opt/openlist/data"]
+    volumes:
+      - openlist_data:/opt/openlist/data
+
+  openlist:
+    profiles: ["openlist"]
+    image: openlistteam/openlist:v4.2.10
+    depends_on:
+      openlist-init:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:${OPENLIST_PORT:-5244}:5244"
+    volumes:
+      - openlist_data:/opt/openlist/data
+
+  jellyfin:
+    profiles: ["jellyfin"]
+    image: "${JELLYFIN_IMAGE:-jellyfin/jellyfin:12.4}"
+    ports:
+      - "127.0.0.1:${JELLYFIN_PORT:-8096}:8096"
+    depends_on:
+      api:
+        condition: service_healthy
+    volumes:
+      - jellyfin_config:/config
+      - jellyfin_cache:/cache
+      - ${CINEMA_CATALOG_VOLUME:-cinema_catalog}:/media/cloud:ro
+
 volumes:
   room_data:
+  dlna_socket:
+  cinema_catalog:
+  openlist_data:
+  jellyfin_config:
+  jellyfin_cache:

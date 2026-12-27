@@ -1,0 +1,53 @@
+.setup .fnos-probe { max-width: 960px }
+.setup .fnos-probe h1 { margin-top: 19px; font-size: clamp(23px, 3vw, 34px) }
+.fnos-probe .intro { max-width: 42em }
+.fnos-controls, .fnos-controls > div, .fnos-state, .fnos-action {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+}
+.fnos-controls { justify-content: space-between; margin-block: 28px 18px }
+.fnos-controls label { color: var(--muted); font-size: 14px }
+.fnos-controls select {
+  font: inherit; background: #191c20; color: #fff; border-radius: 12px;
+  border: 1px solid #ffffff36; padding: 9px 12px; min-height: 42px; min-width: 166px;
+}
+.fnos-controls select:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px }
+.fnos-probe .rt-Button { min-height: 38px }
+.fnos-summary, .fnos-results p { font-size: 14px; color: var(--muted); line-height: 1.65; overflow-wrap: anywhere }
+.fnos-results small { display: block; margin-top: 3px; font-size: 13px; color: var(--gold) }
+.fnos-results {
+  margin: 10px 0 0; padding: 0; list-style: none;
+  border: 1px solid var(--line); border-radius: 20px; background: #191c20;
+}
+.fnos-results li {
+  display: grid; align-items: center; gap: 10px 20px; padding: 19px 22px;
+  grid-template-columns: 185px 80px minmax(0, 1fr) 144px;
+}
+.fnos-results li + li { border-top: 1px solid var(--line) }
+.fnos-name { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; align-items: center }
+.fnos-name svg { grid-row: span 2; color: var(--gold) }
+.fnos-name strong { font-size: 16px; font-weight: 570 }
+.fnos-name span { font-size: 13px; color: var(--muted) }
+.fnos-state { color: #c1c9d1; font-size: 14px; gap: 6px }
+.fnos-state[data-status=present] { color: #9dddbc }
+.fnos-state[data-status=unverified] { color: var(--gold) }
+.fnos-action { justify-content: flex-end; gap: 8px }
+.fnos-action:empty { display: none }
+.fnos-selection {
+  font-size: 18px; font-weight: 600; padding: 18px; margin-block: 20px;
+  border-radius: 14px; color: #fff;
+  background: linear-gradient(90deg, #06131afb, #0919207d), url('/tide.webp') center / cover;
+}
+@media (max-width: 810px) {
+  .fnos-results li { grid-template-columns: minmax(0, 1fr) auto; padding: 17px }
+  .fnos-state { justify-self: end }
+  .fnos-action { max-width: 148px }
+}
+@media (max-width: 540px) {
+  .fnos-controls { align-items: flex-end; margin-block: 20px 14px }
+  .fnos-controls > div { display: grid; gap: 7px; flex: 1; min-width: 0 }
+  .fnos-controls select { min-width: 0; font-size: 16px; width: 100% }
+  .fnos-controls .rt-Button { min-height: 42px }
+  .fnos-results p, .fnos-action { grid-column: 1 / -1 }
+  .fnos-action { max-width: none; justify-content: flex-start }
+  .fnos-action .rt-Button { min-height: 42px }
+}

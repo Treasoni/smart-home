@@ -1,0 +1,30 @@
+# Publisher only. Never distribute this service or its secrets with a family package.
+services:
+  baidu-broker:
+    image: smart-home-setup-api:0.7.0
+    pull_policy: never
+    restart: unless-stopped
+    command: ["python", "-m", "uvicorn", "app.baidu_broker:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1", "--no-access-log", "--no-server-header", "--forwarded-allow-ips", "${BAIDU_PROXY_IP:-127.0.0.1}"]
+    ports:
+      - "127.0.0.1:${BAIDU_BROKER_PORT:-18080}:8000"
+    environment:
+      BAIDU_CLIENT_ID_FILE: /run/secrets/baidu_client_id
+      BAIDU_CLIENT_SECRET_FILE: /run/secrets/baidu_client_secret
+      BAIDU_GRANT_KEY_FILE: /run/secrets/baidu_grant_key
+    secrets: [baidu_client_id, baidu_client_secret, baidu_grant_key]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 15s
+      timeout: 4s
+      retries: 3
+      start_period: 5s
+secrets:
+  baidu_client_id:
+    file: ./broker-secrets/client-id
+  baidu_client_secret:
+    file: ./broker-secrets/client-secret
+  baidu_grant_key:
+    file: ./broker-secrets/grant-key

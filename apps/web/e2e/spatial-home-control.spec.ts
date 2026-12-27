@@ -3,6 +3,7 @@ import { expect, test, type Page } from '@playwright/test'
 import type { RoomInventory } from '../src/devices'
 import { example, findSpace, roomAt, type HousePlan } from '../src/plan'
 import { homeBaseline } from './homeBaseline'
+import { loginAdmin } from './homeSession'
 
 const fixture = 'http://127.0.0.1:18733'
 const api = '/api/floor-plan?version=2'
@@ -21,14 +22,6 @@ const roomButton = (page: Page, name: string) => roomMarkers(page).and(button(pa
 type Home = {
   living: string; hidden: string; binding: string; calls: () => Promise<unknown>
   create: (name: string, kind: string) => Promise<string>; version: number
-}
-
-async function loginAdmin(page: Page) {
-  const { request } = page
-  const { setup_required } = await (await request.get('/api/auth/session')).json()
-  await request.post('/api/auth/' + (setup_required ? 'setup' : 'login'), {
-    ...write, data: { username: '本地管理员', password: process.env.SMART_HOME_E2E_PASSWORD },
-  })
 }
 
 async function withHome(page: Page, linked: boolean, run: (home: Home) => Promise<void>) {

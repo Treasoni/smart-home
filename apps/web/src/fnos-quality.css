@@ -1,0 +1,34 @@
+.fn-quality-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: .65rem;
+  font-size: 14px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+.fn-quality-picker select {
+  min-height: 40px;
+  padding-inline: 12px;
+  color: inherit;
+  font: inherit;
+  border: 1px solid color-mix(in srgb, currentColor 32%, transparent);
+  border-radius: 20px;
+  background: transparent;
+  cursor: pointer;
+}
+.fn-quality-picker select option { background: Canvas; color: CanvasText }
+.fn-picker .fn-quality-picker { margin: 0 0 14px }
+.fn-want > .fn-quality-picker { margin-right: auto }
+.fn-quality-note { display: block; margin-block: .25rem; color: inherit }
+.fn-quality-result {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  margin-block: .35rem;
+  font-size: 14px;
+  line-height: 1.55;
+}
+.fn-quality-result > strong { width: 100%; font-weight: 600 }
+.fn-quality-result .rt-Button { min-height: 38px }

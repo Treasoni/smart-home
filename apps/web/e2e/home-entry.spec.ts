@@ -139,7 +139,25 @@ for (const hasRoom of [false, true]) {
     await login(page, '家人')
     await expect(page.getByRole('heading', { name: title })).toBeVisible()
     await expect(page.getByRole('button', { name: /户型设计|设备中心|添加房间|一键布置/ })).toHaveCount(0)
+    await expect(page.getByRole('link', { name: '家庭影院' })).toBeVisible()
+    await expect(page.getByRole('link', { name: '影院设置' })).toHaveCount(0)
     expect(home.loads).not.toContain('/api/floor-plan')
     expect(home.writes).toEqual([])
   })
 }
+
+test('家居 HTTPS 入口不访问影院接口，也不出现影院或管理链接', async ({ page }) => {
+  await household(page, 'admin')
+  const media: string[] = []
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname
+    if (/^\/api\/(admin|cinema)\//.test(path)) media.push(path)
+  })
+  await page.route(url => url.pathname === '/', async route => {
+    const response = await route.fetch()
+    await route.fulfill({ response, body: (await response.text()).replace('<html', '<html data-home-lan') })
+  })
+  await login(page, '管理员')
+  await expect(page.getByRole('link', { name: /家庭影院|影院设置/ })).toHaveCount(0)
+  expect(media).toEqual([])
+})

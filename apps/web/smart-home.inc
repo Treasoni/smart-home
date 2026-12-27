@@ -13,6 +13,8 @@ proxy_set_header X-Forwarded-Port "";
 proxy_set_header X-Forwarded-For "";
 proxy_set_header Forwarded "";
 
+location ^~ /internal { return 404; }
+
 location = /api/models {
     client_max_body_size 20m;
     proxy_request_buffering off;

@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import os
 import sqlite3
 from contextlib import asynccontextmanager
@@ -9,10 +10,22 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from . import auth, devices, floor_plan, ha, ha_events, models, permissions, rooms, textures, users
+from . import baidu_connect, cast, cinema, cloud, drive_connect, ingest, jellyfin, lan, library, native
+from . import resolver, setup, setup_cloud, setup_fnos, transfers
 from .database import connect, initialize
 from .device_events import DeviceEvents, router as events_router
 from .ha_lights import LightChannel
 from .security import lan_host, local_requests
+from .settings import using
+from .setup_store import SetupStore
+
+
+def _public_request(record: logging.LogRecord) -> bool:
+    path = record.getMessage()
+    return not any(secret in path for secret in (
+        "/internal/cinema/", "/internal/baidu/", "/internal/quark/",
+        "/cinema/receiver/", "/cinema/play/", "/cinema/cloud/play/",
+    ))
 
 
 @asynccontextmanager
@@ -20,6 +33,22 @@ async def lifespan(app: FastAPI):
     app.state.lan_host = lan_host(os.getenv("SMART_HOME_LAN_IP"), os.getenv("SMART_HOME_HTTPS_PORT"))
     app.state.db_path = Path(os.getenv("SMART_HOME_DB", "data/smart-home.sqlite3"))
     initialize(app.state.db_path)
+    app.state.setup = SetupStore(app.state.db_path)
+    app.state.baidu = baidu_connect.BaiduConnect(app.state.setup)
+    app.state.drive_connect = {key: drive_connect.DriveConnect(app.state.setup, key) for key in ("115", "quark")}
+    app.state.cloud = cloud.Cloud()
+    app.state.cloud_drafts = setup_cloud.Drafts()
+    app.state.active_media = 0
+    with using(app.state.setup.values):
+        app.state.trending = cinema.TrendingCache()
+        app.state.jellyfin = jellyfin.Jellyfin()
+        app.state.casting = cast.Casting()
+        app.state.native = native.Native(app.state.casting, app.state.jellyfin)
+        app.state.library = library.Library(app.state.jellyfin)
+        app.state.mounts = ingest.Mounts(app.state.db_path, app.state.jellyfin)
+        app.state.transfers = transfers.Transfers(app.state.db_path, app.state.mounts)
+    access = logging.getLogger("uvicorn.access")
+    access.addFilter(_public_request)
     app.state.active_lights = set()
     app.state.light_channel = LightChannel()
     app.state.device_events = DeviceEvents()
@@ -29,16 +58,38 @@ async def lifespan(app: FastAPI):
         asyncio.create_task(ha_events.listen(app.state.db_path, app.state.light_channel, notify)),
     ]
     try:
+        with using(app.state.setup.values):
+            app.state.mounts.resume()
         yield
     finally:
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
-        await app.state.light_channel.close()
+        access.removeFilter(_public_request)
+        app.state.cloud_drafts.close()
+        await asyncio.gather(
+            app.state.light_channel.close(),
+            app.state.transfers.close(),
+        )
+        await app.state.mounts.close()
+        await app.state.jellyfin.close()
 
 
 app = FastAPI(title="Smart Home", lifespan=lifespan, docs_url=None, redoc_url=None)
-app.middleware("http")(local_requests)
+app.add_middleware(setup.SettingsContext)
+
+
+@app.middleware("http")
+async def access_boundary(request: Request, call_next):
+    # The dedicated cinema gateways handle viewer/admin authorization and
+    # streaming protocols. The smart-home LAN listener must never expose them.
+    if request.scope["path"].startswith(("/api/cinema/", "/api/admin/", "/internal/")):
+        if request.app.state.lan_host in request.headers.getlist("host"):
+            return JSONResponse({"detail": "此入口未提供影院服务"}, status_code=404)
+        return await call_next(request)
+    return await local_requests(request, call_next)
+
+
 app.include_router(auth.router)
 app.include_router(users.router)
 app.include_router(permissions.router)
@@ -49,6 +100,23 @@ app.include_router(textures.router)
 app.include_router(ha.router)
 app.include_router(devices.router)
 app.include_router(events_router)
+app.include_router(setup.router)
+app.include_router(setup_cloud.router)
+app.include_router(setup_fnos.router)
+app.include_router(baidu_connect.router)
+app.include_router(drive_connect.router)
+app.include_router(cloud.router)
+app.include_router(setup.internal)
+app.include_router(cinema.router)
+app.include_router(cast.router)
+app.include_router(native.router)
+app.include_router(native.media)
+app.include_router(library.router)
+app.include_router(lan.router)
+app.include_router(resolver.router)
+app.include_router(jellyfin.router)
+app.include_router(transfers.router)
+app.include_router(ingest.router)
 
 
 @app.get("/api/health")

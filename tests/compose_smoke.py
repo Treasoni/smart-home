@@ -1,9 +1,13 @@
 """用独立的 Compose 项目验证 Web、API 和 SQLite。"""
 
 import argparse
+from base64 import b64encode
+from contextlib import closing
+from http.client import HTTPConnection
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import struct
 import subprocess
@@ -17,6 +21,7 @@ from uuid import uuid4
 
 
 ROOT = Path(__file__).resolve().parents[1]
+SMOKE_FILES = ["-f", "compose.yaml", "-f", "tests/compose.smoke.yaml"]
 ROOMS = "/api/rooms"
 SESSION = "/api/auth/session"
 BINDINGS = "/api/bindings"
@@ -53,6 +58,17 @@ sys.exit("HA fixture failed to start")
 """
 
 
+def smoke_environment(password=None):
+    # Ignore the operator's .env and media accounts, mounts and extra profiles.
+    prefixes = ("COMPOSE_", "SMART_HOME_", "CINEMA_", "TMDB_", "JELLYFIN_", "TVBOX_",
+                "PANSOU_", "PAN115_", "QUARK_", "BAIDU_", "OPENLIST_")
+    env = {key: value for key, value in os.environ.items() if not key.startswith(prefixes)}
+    return {**env, "COMPOSE_DISABLE_ENV_FILE": "1", "SMART_HOME_PORT": "0",
+            "COMPOSE_PROFILES": "cinema-lan" if password is not None else "",
+            "CINEMA_LAN_IP": "127.0.0.1", "CINEMA_LAN_PORT": "0", "CINEMA_LAN_PASSWORD": password or "",
+            "CINEMA_CATALOG_VOLUME": "cinema_catalog"}
+
+
 def check(condition, message):
     if not condition:
         raise AssertionError(message)
@@ -63,8 +79,9 @@ def web_client(address):
     check(host == "127.0.0.1", "Web 必须只监听本机")
     client = build_opener(ProxyHandler({}), HTTPCookieProcessor())
 
-    def request(method, path, body=None, status=200, *, metadata=None, texture_name=None):
+    def request(method, path, body=None, status=200, *, metadata=None, texture_name=None, extra_headers=None):
         headers = {"X-Smart-Home": "1", "Origin": f"http://{address}"} if method != "GET" else {}
+        headers.update(extra_headers or {})
         if metadata is not None:
             data = body
             headers["Content-Type"] = "application/octet-stream"
@@ -95,7 +112,7 @@ def web_client(address):
             if path.endswith(".webp"):
                 check(payload[:4] == b"RIFF" and payload[8:12] == b"WEBP", f"空间配图缺失 {path}")
                 return
-            if path == "/":
+            if path in ("/", "/cinema") or path.startswith("/internal/"):
                 return payload.decode()
             return json.loads(payload) if payload else None
 
@@ -110,7 +127,21 @@ def web_client(address):
                 raise
             time.sleep(0.25)
     check('id="root"' in page, "首页缺少应用挂载点")
+    check(request("GET", "/cinema") == page, "影视墙直达地址应加载应用入口")
+    check("data-cinema-lan" not in page, "本机入口不应启用局域网模式")
+    request("GET", "/internal/cinema/invalid.mp4", status=404)
+    request("GET", "/internal/cinema-access", status=404)
     check(request("GET", "/api/health")["status"] == "ok", "API 健康检查失败")
+    check(request("GET", "/api/cinema/trending") == {"source": "unconfigured", "items": []},
+          "未配置 TMDB 时应使用本地示例")
+    sources = request("POST", "/api/cinema/resolve", {"kind": "movie", "tmdb_id": 42, "title": "测试"})
+    check(sources == {key: {"status": "unconfigured", "items": []} for key in ("library", "online", "drives")},
+          "未启用片源时应明确返回未配置")
+    request("POST", "/api/cinema/transfers/start", {"ticket": "a" * 32}, status=403)
+    request("POST", "/api/cinema/transfers/rescan", {"ticket": "a" * 32}, status=403)
+    request("POST", "/api/cinema/transfers/start", {"ticket": "a" * 32}, status=410, extra_headers={
+        "Origin": "http://" + address, "Sec-Fetch-Site": "same-origin", "X-Cinema-Action": "transfer",
+    })
     return request
 
 
@@ -167,16 +198,86 @@ def upload_texture(request, as_member):
     return texture, image, thumbnail
 
 
+def check_cinema_lan(address, password):
+    host, port = address.rsplit(":", 1)
+    check(host == "127.0.0.1", "验收用影院入口必须只监听本机")
+
+    def fetch(path, status, *, login=None, data=None, origin=None):
+        headers = {}
+        if login is not None:
+            headers["Authorization"] = "Basic " + b64encode(("cinema:" + login).encode()).decode()
+        if data is not None:
+            headers.update({"Content-Type": "application/json", "X-Cinema-Action": "cast",
+                            "Origin": origin or "http://" + address, "Sec-Fetch-Site": "same-origin"})
+        with closing(HTTPConnection(host, int(port), timeout=5)) as conn:
+            conn.request("GET" if data is None else "POST", path,
+                         None if data is None else json.dumps(data), headers)
+            response = conn.getresponse()
+            payload = response.read()
+            check(response.status == status, f"影院入口 {path} 预期 {status}，实际 {response.status}")
+            if status == 401:
+                check(response.getheader("WWW-Authenticate", "").startswith("Basic "), "缺少 Basic 登录提示")
+            if status != 404:
+                check("no-store" in response.getheader("Cache-Control", ""), "影院入口不应缓存私有响应")
+            return payload
+
+    deadline = time.monotonic() + 15
+    while True:
+        try:
+            fetch("/cinema", 401 if password else 403)
+            break
+        except OSError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.25)
+    if not password:
+        fetch("/api/cinema/trending", 403, login="disabled-test-password")
+        return
+    fetch("/cinema/tv", 401, login="wrong-password")
+    fetch("/api/cinema/trending", 401)
+    fetch("/api/cinema/cast/devices", 401, data={})
+    fetch("/api/cinema/cast/airplay", 401, data={"url": "/api/cinema/play/invalid"})
+    fetch("/api/cinema/play/invalid", 401)
+    # Receiver URLs bypass the Basic challenge, but the API must reject an unknown ticket.
+    receiver = "/api/cinema/receiver/" + "A" * 43 + ".mp4"
+    fetch(receiver, 404)
+    fetch(receiver, 403, data={})
+    fetch("/api/cinema/receiver/invalid.mp4", 404)
+    page = fetch("/cinema", 200, login=password)
+    check(b"<html data-cinema-lan" in page and b'id="root"' in page, "未标记局域网影院页面")
+    check(fetch("/cinema/tv", 200, login=password) == page, "电视入口未加载影院页面")
+    assets = re.findall(r'(?:href|src)="(/assets/[^"]+)"', page.decode())
+    check(assets, "未找到影院入口静态资源")
+    for path in [*assets, "/favicon.svg", "/films.webp"]:
+        fetch(path, 401)
+        check(fetch(path, 200, login=password), "影院静态资源为空")
+    for path in ("/", "/index.html", "/living-room.webp", "/api/rooms", "/api/health",
+                 "/setup", "/api/admin/session", "/api/auth/session", "/api/ha",
+                 "/internal/cinema-access", "/internal/cinema/invalid.mp4", "/api/cinema/../rooms",
+                 "/api/cinema/%2e%2e/rooms", "/api/cinema/%252e%252e/rooms", "/%63inema", "//cinema"):
+        fetch(path, 404, login=password)
+    trending = json.loads(fetch("/api/cinema/trending", 200, login=password))
+    check(trending == {"source": "unconfigured", "items": []}, "局域网影院 API 异常")
+    start = "/api/cinema/cast/open"
+    fetch(start, 401, data={})
+    fetch(start, 403, login=password, data={}, origin="http://other.test")
+    tv = json.loads(fetch(start, 200, login=password, data={}))
+    check(re.fullmatch("[0-9]{6}", tv["code"]), "未生成有效的投屏码")
+    phone = json.loads(fetch("/api/cinema/cast/join", 200, login=password, data={"code": tv["code"]}))
+    fetch("/api/cinema/cast/close", 200, login=password, data=phone)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--no-build", action="store_true", help="使用已构建的镜像")
     args = parser.parse_args()
     project = f"smart-home-test-{uuid4().hex}"
+    password = ""
 
     def compose(*command, capture=False, stdin=None):
         result = subprocess.run(
-            ["docker", "compose", "-f", "compose.yaml", "-p", project, *command],
-            cwd=ROOT, env={**os.environ, "SMART_HOME_PORT": "0"},
+            ["docker", "compose", *SMOKE_FILES, "-p", project, *command],
+            cwd=ROOT, env=smoke_environment(password),
             input=stdin, stdout=subprocess.PIPE if capture else None, text=True, check=True,
         )
         if capture:
@@ -185,6 +286,7 @@ def main():
     def start(option):
         compose("up", "-d", "--wait", "--wait-timeout", "90", option)
         # Re-check the random port and give each user an independent cookie jar.
+        check_cinema_lan(compose("port", "cinema-lan", "8081", capture=True), password)
         address = compose("port", "web", "8080", capture=True)
         return web_client(address), web_client(address)
 
@@ -487,6 +589,7 @@ def main():
         before_restart = request("GET", HA)
         request("POST", "/api/auth/logout", status=204)
         request("GET", ROOMS, status=401)
+        password = uuid4().hex
         request, as_member = start("--force-recreate")
         check(request("GET", SESSION) == {"setup_required": False, "user": None}, "重建后账户状态异常")
         check(request("POST", "/api/auth/login", owner) == admin, "重建后原管理员无法登录")
@@ -594,7 +697,7 @@ def main():
         request("POST", f"{HA}/sync", status=409)
     finally:
         compose("down", "--volumes")
-    print("Web、API、登录、房间授权与撤销、多层户型、HA 绑定与灯控、断线恢复和容器重建后的持久化验证通过。")
+    print("Web、API、登录、房间授权与撤销、多层户型、HA 绑定与灯控、断线恢复、影院隔离与投屏配对、容器重建后的持久化验证通过。")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,145 @@
+.tv {
+  --gutter: 5vw; --ink: #0b0e12;
+  background: var(--ink); color: #f8f8f6; min-height: 100vh;
+  font-size: clamp(16px, 1.4vw, 44px); line-height: 1.5;
+}
+.tv [hidden] { display: none !important }
+.tv :is(h1,h2,h3,p) { margin: 0 }
+.tv button:not(.rt-reset, .watch-option) {
+  display: flex; align-items: center; justify-content: center; gap: .56em;
+  font: inherit; color: inherit; padding: .52em; border: 0; border-radius: .55em;
+  cursor: pointer; background: transparent; white-space: nowrap;
+}
+.tv button:not(.rt-reset):hover { background-color: #ffffff17 }
+.tv :is(button, a, input):focus { outline: .17em solid var(--gold); outline-offset: .23em }
+.tv svg { width: 1.28em; height: 1.28em; flex: none; stroke-width: 1.8 }
+.tv main { position: relative; isolation: isolate; min-height: 100vh; padding: 0 var(--gutter) 1.25vh }
+.tv-still { position: absolute; z-index: -1; inset: 0 0 auto; height: 75vh; overflow: hidden }
+.tv-still .art { object-position: 72% 20% }
+.tv-still[data-wide=false] .art { width: 44vw; margin-left: auto; object-position: center; opacity: .68 }
+.tv-still[data-wide=false]::before {
+  content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, var(--ink) 56%, transparent 85%);
+}
+.tv-still::after {
+  content: ''; position: absolute; inset: 0;
+  background: linear-gradient(90deg, #090e14eb, #0a0f1675 38%, transparent 72%),
+    linear-gradient(180deg, #060911c9, transparent 24%, transparent 55%, var(--ink) 99%);
+}
+.tv-header, .tv-header > div, .tv-header nav, .tv-shelf > div:first-child,
+.tv-facts, .tv-facts b, .tv-grid b, .tv-more, .tv-search, .tv-pair > div, .tv-controls > div {
+  display: flex; align-items: center;
+}
+.tv-header { height: 11vh; min-height: 4.4em; gap: 1.1em }
+.tv-header > div { font-size: 1.25em; font-weight: 640; gap: .5em; letter-spacing: .04em; white-space: nowrap }
+.tv-header > div svg { color: var(--gold); width: 1.52em; height: 1.52em }
+.tv-header nav { margin-inline: 2.8vw auto; gap: 1.35vw; color: #e0e2e5 }
+.tv .tv-header nav button[aria-current] { color: var(--gold); font-weight: 640; position: relative }
+.tv-header nav [aria-current]::after {
+  content: ''; position: absolute; bottom: .05em; width: 1.2em; border-radius: 2px; height: .14em; background: currentColor;
+}
+.tv button.tv-cast, .tv button.tv-pill {
+  background: #ffffff16; border: 1px solid #ffffff30; border-radius: 99px; padding: .58em 1.28em;
+}
+.tv button.tv-cast { font-size: .93em; padding-inline: 1.08em }
+.tv .tv-cast[data-ready=true] { color: #9bedd1 }
+.tv .tv-search { background: #13171ded; padding: .6em 1.2em; border-radius: 99px; gap: .9em; width: min(36em, 100%) }
+.tv-search input { border: none; background: transparent; font: inherit; color: white; width: 100% }
+.tv .tv-search input:focus { outline: 0 }
+.tv-search:focus-within { box-shadow: 0 0 0 .15em var(--gold) }
+.tv-hero { min-height: 41.5vh; display: flex; align-items: flex-start; flex-direction: column; justify-content: center; gap: 1.25vh }
+.tv-kicker { display: flex; align-items: center; color: var(--gold); font-size: .84em; letter-spacing: .2em; gap: 1em }
+.tv-kicker::before { content: ''; background: currentColor; width: 2.2em; height: 1px }
+.tv h1 {
+  font: 700 min(5.15vw, 9.5vh)/1.17 "Songti SC","STSong","Noto Serif CJK SC",serif; letter-spacing: .085em;
+  max-width: 56vw; text-shadow: 0 2px 20px #050a124d; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.tv h1.tv-long { font-size: 3.1vw; letter-spacing: .02em }
+.tv-facts { gap: 1em; font-size: .92em; color: #e2e5e8 }
+.tv-facts b, .tv-grid b { color: var(--gold); gap: .3em; font-weight: 620; font-variant-numeric: tabular-nums }
+.tv b svg { width: 1em; height: 1em }
+.tv-hero p, .tv-detail p {
+  color: #e1e5e9; max-width: 30em; line-height: 1.65; font-size: .96em; display: -webkit-box;
+  -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; text-shadow: 0 1px 12px #0009;
+}
+.tv button.main-action { color: #241b0b; background: var(--gold); font-weight: 650; padding: .55em 1.45em; margin-top: .95vh }
+.tv button.main-action:hover { background: #ffe2ae }
+.tv button.main-action svg { width: 1em; stroke-width: 2.5 }
+.tv-shelf { padding-top: 1.5vh }
+.tv-shelf > div:first-child { gap: .9em; margin-bottom: 2vh }
+.tv h2 { font-size: 1.35em; font-weight: 620; letter-spacing: .045em }
+.tv-shelf > div:first-child span, .tv small { color: #b6bec8; font-size: .84em }
+.tv-shelf small { margin-left: auto }
+.tv-grid { display: grid; grid-template-columns: repeat(6, minmax(0,1fr)); gap: 2.2vw 1.52vw }
+.tv .tv-grid button {
+  flex-direction: column; gap: 1.27vh; padding: 0; width: 100%; border-radius: .72em;
+  scroll-margin-block: 1.25vh; text-align: left;
+}
+.tv .tv-grid button:focus { outline: none; color: var(--gold) }
+.tv-grid button > span {
+  position: relative; border-radius: .65em; overflow: hidden; width: 100%; aspect-ratio: 3/4;
+  background: #262c33; box-shadow: 0 .4em 1em #0005;
+}
+.tv-grid button:focus > span { outline: .19em solid var(--gold); outline-offset: .22em }
+.tv-grid b {
+  position: absolute; top: .68em; right: .64em; color: #ffe3a8; font-size: .82em;
+  background: #0c1016cf; border-radius: .44em; padding: .22em .52em;
+}
+.tv-grid strong { font-weight: 540; font-size: 1.06em; width: 100%; overflow: hidden; text-overflow: ellipsis }
+.tv-more, .tv-pair > div { justify-content: center; gap: 1.5em; margin-top: 2em }
+.tv-empty { display: grid; justify-items: center; align-content: center; min-height: 54vh; gap: 1em }
+.tv-empty p { color: #c3c8ce }
+.tv-detail, .tv-veil, .tv-player { position: fixed; inset: 0; isolation: isolate; background: var(--ink); overflow: auto }
+.tv-detail { padding: 6vh var(--gutter); display: grid; grid-template-columns: 43% 52%; gap: 5%; align-items: start }
+.tv-detail .tv-still { position: fixed; height: 100vh; opacity: .66 }
+.tv-detail > div:nth-child(2) { display: grid; justify-items: start; gap: 1em }
+.tv-detail h1 { font-size: 4vw; max-width: 38vw; white-space: normal; overflow-wrap: anywhere; margin-top: 12vh }
+.tv-detail > div p { -webkit-line-clamp: 7 }
+.tv-detail > p, .tv-detail .playback { margin-top: 11vh; background: #10151af5; padding: 1.6em; border-radius: 1.2em; font-size: 1em }
+.tv-detail .watch-choices { max-height: 48vh }
+.tv-detail .playback { gap: .85em }
+.tv-detail .playback :is(button, a):focus { background: #433723; outline-offset: -.16em }
+.tv-detail .playback :is(.watch-heading, .watch-option) { padding: .85em 1em }
+.tv-detail .playback :is(.rt-Button,small, .watch-heading span, .watch-go, .drive-save div) { font-size: .86em; height: auto }
+.tv-detail .playback .rt-Button { padding: .68em 1em }
+.tv-veil { background: #030609cc; display: grid; place-items: center; backdrop-filter: blur(14px) }
+.tv-pair { text-align: center; padding: 2.5em 4em; background: #161b21; border-radius: 1.5em; border: 1px solid #ffffff20 }
+.tv-pair > svg { width: 2.4em; height: 2.4em; color: var(--gold) }
+.tv-pair h2 { font-size: 1.7em; margin: .3em 0 .65em }
+.tv-pair small { display: block; margin-block: .65em }
+.tv-pair output {
+  display: block; color: var(--gold); font: 600 4em/1.2 ui-monospace, monospace;
+  letter-spacing: .22em; padding-left: .22em; margin-block: .26em;
+}
+.tv-player { background: black; outline: none; overflow: hidden }
+.tv-player video { display: block; width: 100%; height: 100%; object-fit: contain }
+.tv-player [role=status] {
+  position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); padding: 1em 2em;
+  background: #000a; border-radius: 1em; pointer-events: none;
+}
+.tv-controls { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: space-between; pointer-events: none }
+.tv-controls > div { background: linear-gradient(#000c,transparent); padding: 3vh var(--gutter); gap: 1em; pointer-events: auto }
+.tv-controls span { color: #d6dee4; margin-right: auto }
+.tv-controls strong { max-width: 60%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+.tv .cloud-browser { padding: 3vh 0 6vh }
+.tv .cloud-heading h2 { font-size: 1.85em }
+.tv .cloud-browser .cloud-item:focus { background-color: #ffffff17 }
+.tv .cloud-browser .cloud-item:focus .cloud-caption strong { color: var(--gold) }
+.tv-controls > div:last-child { font-variant-numeric: tabular-nums; background: linear-gradient(transparent,#000c) }
+.tv-controls input { flex: 1; min-width: 0; accent-color: var(--gold); cursor: pointer }
+@media (max-width: 1000px) {
+  .tv { font-size: max(14px, 1.52vw); --gutter: 4vw }
+  .tv-header { gap: .5em }
+  .tv-header nav { gap: .35em; margin-left: .7em }
+}
+@media (max-width: 740px) {
+  .tv-header { flex-wrap: wrap; height: auto; padding-block: 1em }
+  .tv-header nav { order: 1; width: 100%; margin: 0; justify-content: space-between }
+  .tv-header > div { margin-right: auto }
+  .tv-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.35em 1em }
+  .tv-shelf small { display: none }
+  .tv h1, .tv h1.tv-long { font-size: 8vw; max-width: 88vw }
+  .tv-detail { display: block }
+  .tv-detail h1, .tv-detail .playback { margin-top: 1.5em }
+  .tv-pair { padding: 1.6em 1em; max-width: 95vw }
+  .tv-pair output { font-size: 3em }
+}

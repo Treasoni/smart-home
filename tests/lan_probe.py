@@ -97,7 +97,11 @@ def probe(ip, port, ca_file, reader, control, calls):
                 raise
             time.sleep(0.25)
     _check(health["status"] == "ok", "HTTPS API 健康检查失败")
-    _check(b'id="root"' in request("GET", "/")[0], "HTTPS 未提供 Web 首页")
+    page, _ = request("GET", "/")
+    _check(b'id="root"' in page and b"<html data-home-lan" in page, "HTTPS 未提供独立的家居首页")
+    for path in ("/cinema", "/cinema/tv", "/setup", "/api/admin/session", "/api/cinema/trending",
+                 "/internal/cinema-access", "/internal/setup-access"):
+        request("GET", path, expected=(404,))
     for name, context in ((ip, ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)), ("192.0.2.1", trusted)):
         with closing(_LoopbackTLS(name, port, context)) as conn:
             try:

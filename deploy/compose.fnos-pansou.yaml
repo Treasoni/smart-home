@@ -1,0 +1,42 @@
+# Optional overlay for compose.fnos.yaml. Search stays off until enabled in the wizard.
+services:
+  api:
+    environment:
+      FNOS_BUNDLED_PANSOU_URL: http://pansou:8888
+    networks: [default, fnos_search]
+
+  pansou:
+    # Upstream API-only build, revision 221665fb2c9279f22af4684ea2d8c0c331eac1cc (amd64 + arm64).
+    image: ghcr.io/fish2018/pansou@sha256:d371fe5caa87794414dd54cda063fcfc456d5013e18b65dbf1f6ca17f6299492
+    restart: unless-stopped
+    networks: [fnos_search]
+    user: "65534:65534"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging:
+      driver: none
+    tmpfs:
+      - /app/cache:rw,noexec,nosuid,nodev,size=128m,uid=65534,gid=65534,mode=0700
+      - /tmp:rw,noexec,nosuid,nodev,size=8m,mode=1777
+    environment:
+      PORT: "8888"
+      CACHE_PATH: /app/cache
+      CACHE_MAX_SIZE: "64"
+      CACHE_TTL: "15"
+      CONCURRENCY: "8"
+      ASYNC_RESPONSE_TIMEOUT: "3"
+      ASYNC_MAX_BACKGROUND_WORKERS: "4"
+      ASYNC_MAX_BACKGROUND_TASKS: "20"
+      ASYNC_LOG_ENABLED: "false"
+      INSECURE_SKIP_TLS_VERIFY: "false"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-T", "3", "-O", "/dev/null", "http://127.0.0.1:8888/api/health"]
+      interval: 10s
+      timeout: 5s
+      start_period: 10s
+      retries: 5
+
+networks:
+  # Only the API and PanSou share this bridge. PanSou needs outbound network access.
+  fnos_search: {}

@@ -1,0 +1,8 @@
+# The smoke project builds and reuses its own tags. Never retag an installed home.
+services:
+  api:
+    image: smart-home-api:smoke
+  web:
+    image: smart-home-web:smoke
+  cinema-lan:
+    image: smart-home-web:smoke
