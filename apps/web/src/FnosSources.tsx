@@ -58,33 +58,57 @@ function Results({ result, run, revision, active }: Controls & { result: Preview
   </div>
 }
 
-function Assistant({ ai, revision, run }: Controls & { ai: Discovery['ai'] }) {
+export function Assistant({ ai, revision, run, request }: Controls & {
+  ai: Discovery['ai']; request: Props['request']
+}) {
   const [url, setUrl] = useState(ai.url)
   const [model, setModel] = useState(ai.model)
   const [key, setKey] = useState('')
   const [disable, setDisable] = useState(false)
+  const [testing, setTesting] = useState(false)
+  const [result, setResult] = useState<{ error?: string }>()
   const retained = ai.has_key && ai.url === url.trim()
+  const body = {
+    revision, enabled: !disable, url: disable ? '' : url.trim(), model: disable ? '' : model.trim(),
+    key: disable ? '' : key.trim(),
+  }
+  async function test() {
+    setResult(undefined)
+    setTesting(true)
+    await request<{ ok: boolean }>('sources/ai/test', body,
+      data => setResult(data.ok === true ? {} : { error: '无法确认连接，请稍后重试。' }),
+      error => setResult({ error }))
+    setTesting(false)
+  }
   function submit(event: FormEvent) {
     event.preventDefault()
-    void run('sources/ai', {
-      revision, enabled: !disable, url: disable ? '' : url.trim(), model: disable ? '' : model.trim(),
-      key: disable ? '' : key.trim(),
-    }, disable ? '已停用个人 AI 并清除设置' : '已保存个人 AI 设置，使用时会尝试连接')
+    setResult(undefined)
+    void run('sources/ai', body, disable ? '已停用个人 AI 并清除设置' : '已保存个人 AI 设置，使用时会尝试连接')
   }
-  return <form className="fs-fields" onSubmit={submit}>
-    <p>个人 AI 可协助识别搜索表单、推荐来源和比较候选。仅向模型提供表单结构和匿名特征，分享链接、提取码和网盘账号不会发给模型。服务不可用时仍按规则找片。</p>
+  return <form className="fs-fields" onSubmit={submit} onChange={() => setResult(undefined)}>
+    <p>可接入自己购买的模型，辅助识别搜索表单、推荐来源和比较候选。找片时只发送表单结构和候选特征，片名、分享链接、提取码和网盘账号不会发给模型。未配置或服务不可用时仍按规则找片。</p>
     {!disable && <>
       <Input field={{ key: 'ai-url', label: 'AI 接口地址', max: 1024, example: 'https://example.com/v1/chat/completions',
         hint: '请填写可信服务的完整公网 HTTPS 地址，需兼容 Chat Completions。' }}
         value={url} change={value => { setUrl(value); setKey('') }} />
-      <Input field={{ key: 'ai-model', label: '模型名称', max: 80 }} value={model} change={setModel} />
+      <Input field={{ key: 'ai-model', label: '模型名称', max: 80, hint: '填写服务商控制台提供的模型 ID。' }}
+        value={model} change={setModel} />
       <Input field={{ key: 'ai-key', label: 'API 密钥', max: 4096, secret: true,
-        hint: ai.has_key && !retained ? '服务地址已更改，请重新填写密钥。' : '保存时不发起调用。使用时服务商可能收费。' }}
+        hint: ai.has_key && !retained ? '服务地址已更改，请重新填写密钥。' : '直接填写密钥，无需 Bearer 前缀。' }}
         value={key} change={setKey} saved={retained} />
+      <p>测试会向当前地址发送一次固定样例，不保存设置。测试和后续使用可能产生费用。</p>
     </>}
     {ai.url && <label className="fs-check"><input type="checkbox" checked={disable}
       onChange={event => { setKey(''); setDisable(event.target.checked) }} />停用并清除个人 AI 设置</label>}
-    <Button radius="full" className="commit" type="submit">{disable ? '确认停用个人 AI' : '保存个人 AI'}</Button>
+    {result && (result.error ? <Alert message={result.error} />
+      : <div role="status" className="setup-alert positive"><CircleCheck size={16} />连接成功，模型能按要求返回结果。测试不会保存更改。</div>)}
+    <div className="fs-row">
+      <Button radius="full" className="commit" type="submit">{disable ? '确认停用个人 AI' : '保存个人 AI'}</Button>
+      {!disable && <Button type="button" radius="full" variant="soft" onClick={test}
+        disabled={testing || !body.url || !body.model || (!body.key && !retained)}>
+        {testing ? <Spinner /> : <Sparkles size={16} />}{testing ? '正在测试…' : '测试连接'}
+      </Button>}
+    </div>
   </form>
 }
 
@@ -182,7 +206,7 @@ export function BackupSources({ discovery, mode, revision, busy, run, request, s
         <button type="button" aria-expanded={panel === 'discover'} onClick={() => open('discover')}><Compass size={17} />找推荐</button>
         <button type="button" aria-expanded={panel === 'ai'} onClick={() => open('ai')}><Sparkles size={17} />个人 AI</button>
       </div>}
-      {panel === 'ai' && <Assistant revision={revision} run={run} ai={discovery.ai} />}
+      {panel === 'ai' && <Assistant revision={revision} run={run} request={request} ai={discovery.ai} />}
       {(panel === 'add' || panel === 'discover') && <form className="fs-fields" onSubmit={submit}>
         <p>仅使用获授权的公开来源。试搜会向所选来源发送测试片名，启用后可用于家庭找片。</p>
         {panel === 'add' ? <>

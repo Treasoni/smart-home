@@ -133,6 +133,7 @@ async def search_settings(request: Request):
     store, jobs = request.app.state.setup, request.app.state.jobs
     bundled = store.values.get("FNOS_PANSOU_BUNDLED") == "1"
     return {**acquire.settings(store), "revision": store.revision, "follows": jobs.follows.listing(admin=True),
+            "player_drives": discovery.preferred_drives(store),
             "discovery": discovery.settings(store),
             "bundles": jobs.bundles.listing(),
             "bundled_pansou": discovery.bundled_available(), "using_bundled": bundled,
@@ -283,17 +284,41 @@ async def change_source(request: Request, edit: Change):
         return await search_settings(request)
 
 
+def _ai_config(store, edit: AISettings):
+    try:
+        return discovery.credentials(store, edit)
+    except ValueError:
+        raise HTTPException(422, "请核对 HTTPS 地址、模型和密钥，更换地址需重新输入密钥") from None
+
+
+@admin.post("/sources/ai/test")
+async def test_ai_connection(request: Request, edit: AISettings):
+    _current(request, edit)
+    store = request.app.state.setup
+    config = _ai_config(store, edit)
+    if not config:
+        raise HTTPException(422, "请先填写要测试的模型设置")
+    try:
+        with settings.using(store.values):
+            await discovery.advisor.check_connection(json.loads(config))
+    except discovery.advisor.DiscoveryError:
+        raise HTTPException(422, "服务已响应，但格式不兼容。请使用能按要求返回 JSON 的 Chat Completions 模型") from None
+    except TimeoutError:
+        raise HTTPException(422, "模型响应超时，请稍后重试或选择响应更快的模型") from None
+    except (ValueError, OSError, RecursionError):
+        raise HTTPException(422, "无法连接或服务拒绝请求，请检查地址、密钥、模型权限和额度") from None
+    finally:
+        _current(request, edit)
+    return {"ok": True}
+
+
 @admin.post("/sources/ai")
 async def ai_settings(request: Request, edit: AISettings):
     store = request.app.state.setup
     async with store.lock:
         _current(request, edit)
-        try:
-            config = discovery.credentials(store, edit)
-        except ValueError:
-            raise HTTPException(422, "请核对 HTTPS 地址、模型和密钥，更换地址需重新输入密钥") from None
-        store.save({discovery.AI: config})
-        request.app.state.jobs.changed(source=True)
+        # The model only advises future searches. Existing offers, transfers and jobs stay intact.
+        store.save({discovery.AI: _ai_config(store, edit)})
         return await search_settings(request)
 
 

@@ -15,6 +15,8 @@ export type Subscription = {
   id: string; target: Target; status: keyof typeof labels; message: string
   attempts: number; next_run: number | null; updated_at: number; managed?: boolean
   qualities?: Quality[]
+  other_providers?: string[]
+  quality_scope?: 'preferred' | 'alternative'
 }
 export type Requests = ReturnType<typeof useRequests>
 const endpoint = '/api/cinema/requests'
@@ -31,6 +33,9 @@ function valid(item: Subscription) {
     && typeof item.target.id === 'string' && Number.isInteger(item.attempts)
     && (item.target.quality == null || isQuality(item.target.quality))
     && (item.qualities === undefined || (Array.isArray(item.qualities) && item.qualities.every(isQuality)))
+    && (item.other_providers === undefined || (Array.isArray(item.other_providers)
+      && item.other_providers.every(name => ['115 网盘', '夸克网盘', '百度网盘', '阿里云盘'].includes(name))))
+    && (item.quality_scope === undefined || item.quality_scope === 'preferred' || item.quality_scope === 'alternative')
     && (item.next_run === null || Number.isFinite(new Date(item.next_run * 1000).getTime()))
     && typeof item.message === 'string' && Object.hasOwn(labels, item.status)
 }

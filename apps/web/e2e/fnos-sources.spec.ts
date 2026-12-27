@@ -7,7 +7,7 @@ const website = { id: 'a', name: '测试网站', url, kind: 'html', parameter: '
 const preview = { ticket: 'one-use', source: website, count: 1, examples: ['夸克网盘 · 第七个秋天 2025'] }
 const endpoint = '**/api/admin/fnos/sources/'
 
-async function setup(page: Page, mode = 'manual', items: object[] = []) {
+async function setup(page: Page, mode = 'manual', items: object[] = [], simple = false) {
   await page.setViewportSize({ width: 320, height: 830 })
   const state = {
     revision: 4, mode, items, url: mode === 'pansou' ? 'https://pan.example.test' : '', has_token: false,
@@ -23,7 +23,8 @@ async function setup(page: Page, mode = 'manual', items: object[] = []) {
     json: { enabled: true, authenticated: true, claimed: true, bundled: false },
   }))
   await page.route('**/api/admin/fnos/config', route => route.fulfill({ json: {
-    mode: 'simulation', configured: true, revision: 4, library_id: 'family', scenario: 'normal', imported: false,
+    mode: 'simulation', configured: !simple, revision: state.revision, library_id: 'family', scenario: 'normal', imported: false,
+    wall_only: simple, player: simple ? 'none' : 'fnos',
     libraries: [{ id: 'family', name: '家庭片库', description: '电影和剧集' }],
     tmdb_enabled: false, family_enabled: false, family_port: '18622',
   } }))
@@ -39,12 +40,69 @@ async function setup(page: Page, mode = 'manual', items: object[] = []) {
     available: true, connected: false, revision: 0, origin: '',
   } }))
   await page.goto('/setup')
+  if (simple) return state
   await page.getByText('高级设置', { exact: true }).click()
   await button(page, '旧版片库设置').click()
   await button(page, '管理自动找片').click()
   await expect(page.getByRole('heading', { name: '补充来源' })).toBeVisible()
   return state
 }
+
+test('首页可单独测试模型，需另行保存，更换地址后不沿用密钥', async ({ page }) => {
+  const state = await setup(page, 'manual', [], true)
+  const address = 'https://assistant.example.test/v1/chat/completions'
+  const model = 'test-model'
+  const panel = page.locator('main.fw-settings > details.fw-setting > summary').filter({ hasText: 'AI 模型 API' })
+  const inputs = { enabled: true, url: address, model, key: 'test-only-key' }
+  let tests = 0
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  await page.route(endpoint + 'ai/test', async route => {
+    const request = route.request()
+    expect(request.headers()['x-smart-home']).toBe('1')
+    expect(request.postDataJSON()).toEqual({ ...inputs, revision: state.revision,
+      key: state.discovery.ai.has_key ? '' : inputs.key })
+    if (++tests === 1) await pending
+    return tests === 2 ? route.fulfill({ status: 422, json: { detail: '服务已响应，但格式不兼容' } })
+      : route.fulfill({ json: { ok: true } })
+  })
+  await page.route(endpoint + 'ai', route => {
+    expect(route.request().postDataJSON()).toEqual({ ...inputs, revision: 4 })
+    state.discovery.ai = { url: address, model, has_key: true }
+    state.revision++
+    return route.fulfill({ json: state })
+  })
+  await panel.click()
+  await expect(page.getByText(/可能产生费用/)).toBeVisible()
+  await expect(button(page, '测试连接')).toBeDisabled()
+  await field(page, 'AI 接口地址').fill(address)
+  await field(page, '模型名称').fill(model)
+  await field(page, 'API 密钥').fill(inputs.key)
+  await button(page, '测试连接').click()
+  await expect(button(page, '保存个人 AI')).toBeDisabled()
+  await expect(field(page, 'AI 接口地址')).toBeDisabled()
+  release()
+  await expect(page.getByRole('status')).toContainText('连接成功')
+  expect(state.revision).toBe(4)
+  await field(page, '模型名称').fill('changed')
+  await expect(page.getByText(/连接成功/)).toHaveCount(0)
+  await field(page, '模型名称').fill(model)
+  await button(page, '保存个人 AI').click()
+  await expect(page.getByRole('status')).toContainText('已保存个人 AI')
+  await expect(field(page, 'API 密钥')).toHaveValue('')
+  await page.reload()
+  await expect(panel).toContainText(model)
+  await panel.click()
+  await expect(field(page, 'API 密钥')).toHaveValue('')
+  await button(page, '测试连接').click()
+  await expect(page.getByRole('alert')).toContainText('格式不兼容')
+  await field(page, 'AI 接口地址').fill('https://other.example.test/v1/chat/completions')
+  await expect(button(page, '测试连接')).toBeDisabled()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  expect(state.revision).toBe(5)
+  expect(tests).toBe(2)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
+})
 
 test('未连接 PanSou 也能预览并启用网站，修改参数使旧试搜无效，启用后可切换为仅网站', async ({ page }) => {
   const state = await setup(page)

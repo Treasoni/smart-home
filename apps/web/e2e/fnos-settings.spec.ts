@@ -159,7 +159,7 @@ test('代理、TMDB、家人入口独立保存，不配置模拟片库，不串�
   await field(page, '清除已保存的 TMDB 凭据').check()
   await button(page, '确认清除').click()
   await expect(field(page, '清除已保存的 TMDB 凭据')).toHaveCount(0)
-  await toggle(page, '自动整理')
+  await toggle(page, 'NAS 本地整理')
   await expect(page.getByText(/movie.nfo/)).toBeVisible()
   await fits(page)
   expect(actions).toHaveLength(0)
@@ -182,9 +182,48 @@ test('选片模式下的管理员能核对任务号和画质，不会进入模�
   await expect(page.getByText(/确认模拟提交|添加模拟合集|检查模拟合集|独立转存/)).toHaveCount(0)
 })
 
+test('网盘偏好保存后更新找片范围，管理员能区分优先候选、其他网盘和手动分享', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 844 })
+  const candidate = { label: '测试影片 2025', reason: '待核对', files: [], expires_at: Date.now() / 1000 + 3600 }
+  const { config, search } = await setup(page, true, [{
+    id: 'task-example', status: 'review', attempts: 1, message: '已选网盘暂未找到符合要求的资源，后台会继续寻找',
+    target: { kind: 'movie', title: '测试影片', year: '2025', quality: '4k' },
+    candidates: [
+      { ...candidate, id: 'manual', provider: '夸克网盘', source: '手动提供', url: 'https://example.test/manual' },
+      { ...candidate, id: 'other', provider: '百度网盘', preference: 'alternative', qualities: ['4k'] },
+      { ...candidate, id: 'mine', provider: '115 网盘', preference: 'preferred', qualities: ['1080p'] },
+    ],
+  }], false, false, 'none')
+  const priority = page.getByText(/优先搜索 115 网盘、夸克网盘/)
+  await expect(page.getByText(/不选则不限网盘/)).toBeVisible()
+  await field(page, '115 网盘').check()
+  await field(page, '夸克网盘').check()
+  await expect(priority).toHaveCount(0)
+  await page.route(api + 'wall', route => {
+    const changes = { player_drives: ['115', 'quark'], player_environment: 'direct' }
+    post(route, { revision: 0, ...changes })
+    Object.assign(config, changes, { revision: 1 })
+    Object.assign(search, { player_drives: changes.player_drives, mode: 'sites' })
+    return route.fulfill({ json: config })
+  })
+  await button(page, '仅保存偏好').click()
+  await expect(priority).toBeVisible()
+  await toggle(page, '高级设置')
+  await button(page, '管理自动找片').click()
+  await expect(priority).toBeVisible()
+  const task = page.locator('.fs-job')
+  await expect(task.locator('h4')).toHaveText(['所选网盘', '其他网盘备选', '手动分享'])
+  await expect(task.locator('summary')).toHaveText(['核对分享 · 115 网盘', '核对分享 · 百度网盘', '核对分享 · 夸克网盘'])
+  await task.getByText('核对分享 · 115 网盘').click()
+  await expect(task.locator('.fs-candidate[open]')).toContainText('未确认达到最低画质 4K')
+  await task.getByText('核对分享 · 夸克网盘').click()
+  await expect(task.getByText('https://example.test/manual')).toBeVisible()
+  await fits(page)
+})
+
 test('已启用整理时按需读取任务记录，未点击时不访问记录', async ({ page }) => {
   await setup(page, true, [], true)
-  await toggle(page, '自动整理')
+  await toggle(page, 'NAS 本地整理')
   let reads = 0
   await page.route(api + 'organizer', route => {
     expect(route.request().method()).toBe('GET')
@@ -241,7 +280,8 @@ test('切换为网盘播放器只保存偏好，不再访问飞牛接口，刷�
     await page.reload()
     await expect(page.locator('.fw-manual summary span')).toHaveText(name)
     await expect(field(page, '飞牛 HTTPS 地址')).toHaveCount(0)
-    await expect(page.locator('summary').filter({ hasText: '自动整理' })).toHaveCount(0)
+    await expect(page.locator('summary').filter({ hasText: 'NAS 本地整理' })).toHaveCount(0)
+    await expect(page.locator('summary').filter({ hasText: '网盘自动整理' })).toBeVisible()
     if (key !== 'none') await expect(page.getByText(/WebDAV 或 SMB/)).toBeVisible()
     await fits(page)
   }

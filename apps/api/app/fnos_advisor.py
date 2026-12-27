@@ -34,8 +34,15 @@ async def _chat(config: dict, prompt: str, data: list) -> dict:
         if not isinstance(result, dict):
             raise ValueError
         return result
-    except (TypeError, KeyError, IndexError, ValueError):
-        raise ValueError("AI 响应不符合约定") from None
+    except (TypeError, KeyError, IndexError, ValueError, RecursionError):
+        raise DiscoveryError("AI 响应不符合约定") from None
+
+
+async def check_connection(config: dict):
+    """Exercise the same JSON response contract as recommendations using a fixed fixture."""
+    result = await _chat(config, "请选择唯一的选项。" + _INDEX, [{"kind": "json"}])
+    if len(result) != 1 or type(result.get("index")) is not int or result["index"] != 0:
+        raise DiscoveryError("AI 响应不符合约定")
 
 
 async def _pick(config: dict, prompt: str, options: list[dict]) -> int | None:

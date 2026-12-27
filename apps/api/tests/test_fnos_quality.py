@@ -4,10 +4,12 @@ import json
 import time
 from types import SimpleNamespace
 
+import httpx2
 import pytest
 from fastapi.testclient import TestClient
 
-from app import fnos_catalog, fnos_discovery, fnos_jobs, fnos_quality, fnos_schedule, fnos_sites, fnos_sources, settings
+from app import fnos_catalog, fnos_discovery, fnos_jobs, fnos_quality, fnos_schedule, fnos_sites, fnos_sources
+from app import providers, settings
 from app.database import connect
 from app.fnos_main import app
 from test_fnos_jobs import ADMIN, BASE, CREDENTIALS, HEADERS, INDEX, MOVIE, ROOT, SEARCH, admin, home, run, subscribe
@@ -17,9 +19,10 @@ TARGET = dict(MOVIE_CARD, quality="4k")
 SITE = dict(name="试搜站点", enabled=True, kind="json", url="https://example.test", parameter="q", plugin="")
 
 
-def offer(card, grade, key="primary"):
+def offer(card, grade, key="primary", drive="quark"):
     name = f"{card.title}.{card.year}.{grade}.mkv"
-    return fnos_sources.manual(card, f"https://pan.quark.cn/s/{key}", name, [name], "xT9R")
+    host = {"115": "115.com", "quark": "pan.quark.cn", "baidu": "pan.baidu.com"}[drive]
+    return fnos_sources.manual(card, f"https://{host}/s/{key}", name, [name], "xT9R")
 
 
 @pytest.fixture
@@ -43,6 +46,213 @@ def configure(client, monkeypatch, primary, site=None):
     result = client.post(SEARCH, json=dict(INDEX, revision=revision))
     result.raise_for_status()
     assert result.json()["wall_only"] is True
+
+
+def select_drives(client, *drives):
+    revision = client.get(SEARCH).json()["revision"]
+    client.post(ADMIN + "/wall", json=dict(revision=revision, player_drives=list(drives))).raise_for_status()
+    assert client.get(SEARCH).json()["player_drives"] == list(drives)
+
+
+@pytest.mark.parametrize("site_needed", [False, True])
+def test_exact_match_only_short_circuits_for_selected_drives(wall, monkeypatch, site_needed):
+    calls = []
+
+    async def primary(card, url, token, *, drives=None):
+        if card.title == "连接测试":
+            return []
+        calls.append(drives)
+        # Simulate an index which ignores cloud_types and returns other accounts first.
+        items = [offer(card, "4k", "outside")]
+        if not site_needed:
+            items.append(offer(card, "4k", "inside", "115"))
+        return items
+
+    async def site(card, row):
+        calls.append(row["name"])
+        return [offer(card, "4k", "inside", "baidu")]
+
+    configure(wall, monkeypatch, primary, site)
+    select_drives(wall, "115", "baidu")
+    subscribe(wall, TARGET)
+    summary = run()
+    assert calls == [("115", "baidu")] + ([SITE["name"]] if site_needed else [])
+    assert summary["quality_scope"] == "preferred" and "other_providers" not in summary
+    candidate, = wall.get(SEARCH).json()["items"][0]["candidates"]
+    assert candidate["drive"] == ("baidu" if site_needed else "115") and candidate["preference"] == "preferred"
+    assert candidate["source"] == (SITE["name"] if site_needed else "PanSou")
+
+
+def test_only_expand_cloud_types_after_site_miss_and_confirm_own_downgrade(wall, monkeypatch):
+    calls = []
+
+    def respond(request):
+        body = json.loads(request.content)
+        assert request.headers["authorization"] == "Bearer " + INDEX["token"]
+        if body["kw"] == "连接测试":
+            return httpx2.Response(200, json={"total": 0})
+        calls.append(body["cloud_types"])
+        own = body["cloud_types"] == ["quark"]
+        name = "盗梦空间.2010." + ("1080p" if own else "4k") + ".mkv"
+        groups = {"quark" if own else "baidu": [{
+            "url": "https://pan.quark.cn/s/ownLink" if own else "https://pan.baidu.com/s/otherLink",
+            "password": "xT9R", "note": name, "files": [name],
+        }]}
+        return httpx2.Response(200, json={"merged_by_type": groups})
+
+    async def site(card, row):
+        calls.append(row["name"])
+        return []
+
+    monkeypatch.setattr(providers, "_client", lambda: httpx2.AsyncClient(transport=httpx2.MockTransport(respond)))
+    configure(wall, monkeypatch, fnos_sources.search, site)
+    select_drives(wall, "quark")
+    job = subscribe(wall, TARGET)
+    summary = run()
+    assert calls == [["quark"], SITE["name"], ["baidu", "aliyun", "115"]]
+    assert summary["target"]["quality"] == "4k" and summary["quality_scope"] == "preferred"
+    assert summary["qualities"] == ["1080p"] and summary["other_providers"] == ["百度网盘"]
+    for path in (BASE, f"{BASE}/{job}"):
+        text = wall.get(path).text
+        assert "百度网盘" in text
+        for private in ("player_drives", "candidates", "trace", "ownLink", "otherLink", "xT9R",
+                        "pan.quark.cn", "pan.baidu.com", ".mkv", INDEX["token"], SITE["name"]):
+            assert private not in text
+    own, other = wall.get(SEARCH).json()["items"][0]["candidates"]
+    assert (own["preference"], own["drive"], own["qualities"]) == ("preferred", "quark", ["1080p"])
+    assert (other["preference"], other["drive"], other["qualities"]) == ("alternative", "baidu", ["4k"])
+    assert fnos_jobs.Jobs(app.state.setup).get(job)["other_providers"] == ["百度网盘"]
+    quality_url = f"{BASE}/{job}/quality"
+    assert wall.post(quality_url, json={"quality": "720p"}).status_code == 409
+    accepted = wall.post(quality_url, json={"quality": "1080p"}).json()
+    assert accepted["target"]["quality"] == "1080p" and "other_providers" not in accepted
+    assert wall.get(SEARCH).json()["items"][0]["candidates"] == [own]
+    assert wall.post(quality_url, json={"quality": "1080p"}).status_code == 409
+
+
+def test_large_preferred_queue_reserves_space_for_site_fallback_without_requery(wall, monkeypatch):
+    calls = []
+
+    async def primary(card, url, token, *, drives=None):
+        if card.title == "连接测试":
+            return []
+        calls.append(drives)
+        return [offer(card, "1080p", f"choice{i}", drive) for drive in drives for i in range(8)]
+
+    async def site(card, row):
+        calls.append(row["name"])
+        return [offer(card, "4k", "fallback", "baidu")]
+
+    configure(wall, monkeypatch, primary, site)
+    select_drives(wall, "115", "quark")
+    subscribe(wall, TARGET)
+    result = run()
+    assert calls == [("115", "quark"), SITE["name"]]
+    assert result["other_providers"] == ["百度网盘"] and result["qualities"] == ["1080p"]
+    offers = wall.get(SEARCH).json()["items"][0]["candidates"]
+    assert len(offers) == fnos_jobs.MAX_CANDIDATES
+    assert {row["drive"] for row in offers[:-1]} == {"115", "quark"}
+    assert offers[-1]["preference"] == "alternative" and offers[-1]["drive"] == "baidu"
+
+
+def test_matching_manual_share_hides_fallback_without_losing_it(wall, monkeypatch):
+    async def primary(card, url, token, **options):
+        return [] if options.get("drives") == ("115",) else [offer(card, "4k")]
+
+    configure(wall, monkeypatch, primary)
+    select_drives(wall, "115")
+    job = subscribe(wall, TARGET)
+    assert run()["other_providers"] == ["夸克网盘"]
+    manual = offer(fnos_catalog.Card(**TARGET), "4k", "added", "115")
+    wall.post(f"{ADMIN}/requests/{job}/manual", json=manual.model_dump(
+        include={"url", "label", "files", "code"})).raise_for_status()
+    item = wall.get(SEARCH).json()["items"][0]
+    assert "other_providers" not in item and [c["drive"] for c in item["candidates"]] == ["115"]
+    with connect(app.state.setup.database) as db:
+        db.execute("UPDATE fn_candidates SET expires_at=1 WHERE origin='manual'")
+    assert wall.get(f"{BASE}/{job}").json()["other_providers"] == ["夸克网盘"]
+
+
+def test_unresponsive_fallback_does_not_block_own_quality_choice(wall, monkeypatch):
+    async def primary(card, url, token, *, drives=None):
+        if not drives or drives == ("quark",):
+            return [offer(card, "1080p")]
+        await asyncio.Event().wait()
+
+    configure(wall, monkeypatch, primary)
+    select_drives(wall, "quark")
+    subscribe(wall, TARGET)
+    monkeypatch.setattr(fnos_discovery, "SITE_SECONDS", 0.01)
+    start = time.monotonic()
+    item = run()
+    assert time.monotonic() - start < 1
+    assert item["qualities"] == ["1080p"] and "other_providers" not in item
+    assert "其他网盘 · 超时" in wall.get(SEARCH).json()["items"][0]["trace"]
+
+
+def test_revoked_or_expired_results_cannot_stop_fallback_or_remain_visible(wall, monkeypatch):
+    calls = []
+
+    async def primary(card, url, token, *, drives=None):
+        if card.title == "连接测试":
+            return []
+        calls.append(drives)
+        if drives == ("quark",):
+            results = fnos_sources.Matches()
+            results.append(offer(card, "4k").model_copy(update={"expires_at": 1}))
+            results.withdrawn.add("115:revoked")
+            return results
+        return [offer(card, "4k", "revoked", "115"), offer(card, "4k", "available", "baidu")]
+
+    configure(wall, monkeypatch, primary)
+    select_drives(wall, "quark")
+    job = subscribe(wall, TARGET)
+    summary = run()
+    assert calls == [("quark",), ("baidu", "aliyun", "115")]
+    assert summary["quality_scope"] == "alternative" and summary["other_providers"] == ["百度网盘"]
+    only, = wall.get(SEARCH).json()["items"][0]["candidates"]
+    assert only["url"].endswith("available")
+    with connect(app.state.setup.database) as db:
+        db.execute("UPDATE fn_candidates SET expires_at=1")
+    summary = wall.get(f"{BASE}/{job}").json()
+    assert summary["status"] == "waiting" and "other_providers" not in summary
+    assert wall.get(SEARCH).json()["items"][0]["candidates"] == []
+
+
+def test_drive_changes_requeue_search_and_discard_old_inflight_response(wall, monkeypatch):
+    calls = []
+
+    async def primary(card, url, token, *, drives=None):
+        if card.title == "连接测试":
+            return []
+        calls.append(drives)
+        if drives == ("quark",):
+            select_drives(wall, "115")
+            return [offer(card, "4k", "outdated")]
+        return [offer(card, "4k", "current", drives[0] if drives else "quark")]
+
+    configure(wall, monkeypatch, primary)
+    select_drives(wall, "quark")
+    job = subscribe(wall, TARGET)
+    assert run()["status"] == "queued"
+    assert wall.get(SEARCH).json()["items"][0]["candidates"] == []
+    assert run()["status"] == "review"
+    item, = wall.get(SEARCH).json()["items"]
+    assert item["id"] == job and item["attempts"] == 1 and item["candidates"][0]["drive"] == "115"
+    assert app.state.jobs.claim() is None
+    select_drives(wall, "115")
+    assert app.state.jobs.claim() is None
+    select_drives(wall, "baidu")
+    assert run()["attempts"] == 2
+    assert wall.get(SEARCH).json()["items"][0]["candidates"][0]["drive"] == "baidu"
+    select_drives(wall)
+    assert run()["attempts"] == 3
+    only, = wall.get(SEARCH).json()["items"][0]["candidates"]
+    assert "preference" not in only and calls == [("quark",), ("115",), ("baidu",), None]
+    with connect(app.state.setup.database) as db:
+        db.execute("UPDATE fn_jobs SET status='submitted', next_run=NULL")
+    select_drives(wall, "115")
+    assert app.state.jobs.claim() is None and app.state.jobs.get(job)["status"] == "submitted"
 
 
 @pytest.mark.parametrize(("name", "grade"), [

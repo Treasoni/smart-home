@@ -13,7 +13,7 @@ from pydantic import ValidationError
 
 from . import fnos_acquire as acquire, fnos_catalog as catalog, fnos_drive, fnos_live, fnos_sources as sources
 from .database import connect
-from . import fnos_bundles, fnos_discovery as discovery, fnos_quality as quality, settings
+from . import fnos_bundles, fnos_discovery as discovery, fnos_quality as quality, providers, settings
 from .fnos_follows import Follows, SCHEMA as FOLLOW_SCHEMA
 from .setup_store import SetupStore
 
@@ -180,10 +180,14 @@ class Jobs:
         with connect(self.store.database) as db:
             return self._summary(db, self._get(db, job))
 
-    @staticmethod
-    def _summary(db, row):
+    def _summary(self, db, row):
         item = public(row)
         if row["status"] == "review":
+            preferred = discovery.preferred_drives(self.store)
+            if preferred and self.mode in ("sites", "pansou"):
+                summary = self._drive_summary(db, row, item, preferred)
+                if summary:
+                    return summary
             # Aggregate only. Family clients never receive file names, links or drive credentials.
             found = db.execute("""SELECT DISTINCT grade FROM fn_candidates c LEFT JOIN fn_resolutions r
                                   ON c.id=r.offer WHERE c.job=? AND expires_at>?""",
@@ -197,11 +201,46 @@ class Jobs:
                     item["message"] = "暂未找到所选画质，仍在继续寻找"
         return item
 
+    def _drive_summary(self, db, row, item, preferred):
+        """Derive a public hint from *current* offers, even after expiry or a quality change."""
+        groups = {"preferred": [], "alternative": []}
+        now = time.time()
+        minimum = item["target"].get("quality")
+        excluded = {self.store.box.decrypt(r[0]).decode() for r in db.execute(
+            "SELECT evidence FROM fn_search_exclusions WHERE job=? AND until>?", (row["id"], now))}
+        matched = False
+        for offer in db.execute("SELECT origin,evidence FROM fn_candidates WHERE job=? AND expires_at>?",
+                                (row["id"], now)):
+            candidate = self._evidence(offer)
+            drive = candidate.key.partition(":")[0]
+            if drive in preferred:
+                groups["preferred"].append((drive, candidate.qualities))
+                if candidate.key not in excluded and (not minimum or any(
+                        quality.accepts(minimum, q) for q in candidate.qualities)):
+                    matched = True
+            elif offer["origin"] == "pansou" and drive in providers.DRIVES:
+                groups["alternative"].append((drive, candidate.qualities))
+        own, other = groups["preferred"], groups["alternative"]
+        if not own and not other:
+            return None
+        # A lower quality on our own drive remains selectable even if a different
+        # account has 4K. Only advertise a downgrade for the group shown.
+        scope = "preferred" if matched or not other or any(grades for _, grades in own) else "alternative"
+        grades = {q for _, choices in groups[scope] for q in choices}
+        item.update(quality_scope=scope, qualities=[q for q in quality.LEVELS if q in grades])
+        if other and not matched:
+            item["other_providers"] = list(dict.fromkeys(providers.DRIVES[drive][0] for drive, _ in other))
+            item["message"] = "已选网盘暂未找到符合要求的资源，后台会继续寻找"
+        elif minimum and not any(quality.accepts(minimum, q) for q in grades):
+            item["message"] = "已选网盘暂无所需画质，后台会继续寻找"
+        return item
+
     def accept_quality(self, job, grade):
         with self.transaction() as db:
             row = self._get(db, job)
             card = catalog.Card.model_validate_json(row["target"])
-            available = self._summary(db, row).get("qualities", [])
+            summary = self._summary(db, row)
+            available = summary.get("qualities", [])
             if (not card.quality or grade not in available or any(quality.accepts(card.quality, q) for q in available)
                     or self._save(db, job) or self._watch(db, job)):
                 raise HTTPException(409, "候选或画质要求已变化，请刷新后重新选择")
@@ -322,6 +361,20 @@ class Jobs:
         if not source:
             self.seen.clear()
 
+    def preferences_changed(self):
+        """Expedite only unfinished discovery, never interrupt saves, watches or imports."""
+        self.batch = sources.SeriesBatch()
+        if self.mode not in ("sites", "pansou"):
+            return
+        with self.transaction() as db:
+            db.execute("""UPDATE fn_jobs SET generation=generation+1, lease_until=0, next_run=?,
+                          status='queued', message='已更新网盘偏好，正在重新寻找'
+                          WHERE library=? AND status IN ('queued','searching','waiting','review')
+                          AND NOT EXISTS (SELECT 1 FROM fn_saves WHERE job=fn_jobs.id)
+                          AND NOT EXISTS (SELECT 1 FROM fn_watches WHERE job=fn_jobs.id)
+                          AND NOT EXISTS (SELECT 1 FROM fn_operations WHERE job=fn_jobs.id)""",
+                       (int(time.time()), self.scope))
+
     def _evidence(self, row):
         return sources.Candidate.model_validate_json(self.store.box.decrypt(row["evidence"]))
 
@@ -339,6 +392,7 @@ class Jobs:
                     item.update(candidates=[], watching=bool(row["watching"]) and row["status"] != "ready")
                 items[row["id"]] = item
             if admin:
+                preferred = discovery.preferred_drives(self.store)
                 positions = {}
                 rank = {}
                 for log in db.execute("""SELECT l.* FROM fn_search_log l JOIN fn_jobs j ON j.id=l.job
@@ -350,16 +404,22 @@ class Jobs:
                                            WHERE j.library=? AND c.expires_at>? AND j.status!='cancelled'
                                            ORDER BY c.origin='manual' DESC, c.rowid""", (self.scope, now)):
                     candidate = self._evidence(offer)
+                    drive = candidate.key.partition(":")[0]
+                    preference = {}
+                    if preferred and offer["origin"] == "pansou":
+                        if drive not in preferred and "other_providers" not in items[offer["job"]]:
+                            continue
+                        preference["preference"] = "preferred" if drive in preferred else "alternative"
                     rank[offer["id"]] = positions.get(offer["job"], {}).get(candidate.key, MAX_CANDIDATES)
                     items[offer["job"]]["candidates"].append({
                         "id": offer["id"], "expires_at": offer["expires_at"],
-                        "drive": candidate.key.split(":", 1)[0],
+                        "drive": drive, **preference,
                         "source": candidate.source or ("手动提供" if offer["origin"] == "manual" else "PanSou"),
                         "recommendation": candidate.recommendation, "qualities": candidate.qualities,
                         **candidate.model_dump(include={"label", "provider", "url", "files", "code", "reason"}),
                     })
                 for item in items.values():
-                    item["candidates"].sort(key=lambda c: rank[c["id"]])
+                    item["candidates"].sort(key=lambda c: (c.get("preference") == "alternative", rank[c["id"]]))
         return list(items.values())
 
     def _add(self, db, job, candidate, origin):
@@ -743,7 +803,15 @@ class Jobs:
                 # A withdrawn or expired share must not stay confirmable after a successful refresh.
                 manual = {self._evidence(r).key for r in db.execute(
                     "SELECT evidence FROM fn_candidates WHERE job=? AND origin='manual'", (row["id"],))}
-                candidates = [c for c in candidates if c.key not in manual][:MAX_CANDIDATES - len(manual)]
+                candidates = [c for c in candidates if c.key not in manual]
+                limit = MAX_CANDIDATES - len(manual)
+                preferred = discovery.preferred_drives(self.store)
+                if preferred and len(candidates) > limit > 1:
+                    # Reserve space for fallback when many below-minimum results fill the queue.
+                    other = [c for c in candidates if c.key.partition(":")[0] not in preferred]
+                    if other and len(candidates) - len(other) >= limit:
+                        candidates = candidates[:limit - min(3, limit // 2, len(other))] + other
+                candidates = candidates[:limit]
                 keys = {c.key for c in candidates}
                 for old in db.execute("SELECT * FROM fn_candidates WHERE job=? AND origin='pansou'",
                                       (row["id"],)).fetchall():

@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { Fragment, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Button, Spinner } from '@radix-ui/themes'
 import {
-  ArrowLeft, Check, ChevronDown, CircleCheck, Cloud, Copy, FlaskConical, FolderSync, Globe, ListPlus, Plus, RefreshCw, Server,
+  ArrowLeft, Check, ChevronDown, CircleCheck, Cloud, Copy, FlaskConical, FolderSync, Globe, ListPlus, Plus, RefreshCw, Search as SearchIcon, Server, Sparkles,
 } from 'lucide-react'
 import { DrivePanel, LibraryPanel, providers, size, Transfer, type DriveConfig, type Library, type Run } from './FnosTransfer'
 import type { Follow } from './FnosFollows'
-import { BackupSources, type Discovery } from './FnosSources'
+import { Assistant, BackupSources, type Discovery } from './FnosSources'
 import { DeploymentHelp } from './FnosOfficial'
 import { qualityName, type Quality } from './FnosQuality'
 import { admin, Alert, type Drive, Input, RequestError } from './setup-client'
@@ -25,6 +25,7 @@ const states = {
 type Candidate = {
   id: string; drive?: string; provider: string; label: string; reason: string; files: string[]; qualities?: Quality[]
   url: string; code: string; expires_at: number; source?: string; recommendation?: string
+  preference?: 'preferred' | 'alternative'
 }
 type Item = {
   id: string; status: keyof typeof states; message: string; attempts: number; next_run: number | null
@@ -42,6 +43,7 @@ type Bundle = {
 }
 type Search = {
   revision: number; mode: Mode; url: string; has_token: boolean; items: Item[]
+  player_drives?: Drive[]
   wall_only?: boolean; bundled_pansou?: boolean; using_bundled?: boolean; search_configured?: boolean
   bundles?: Bundle[]; discovery?: Discovery
   follows?: (Follow & { release?: number })[]
@@ -83,6 +85,8 @@ function Sources({ current, run, busy, simple = false }: { current: Search; run:
   const select = (next: typeof mode) => { setMode(next); setToken(''); setClear(false) }
   return <form className={simple ? 'fw-block' : 'fs-box fs-sources'} onSubmit={save}>
     {!simple && <h2>找片来源</h2>}
+    {!!current.player_drives?.length && <p>自动找片会优先搜索 {current.player_drives.map(key => providers[key]).join('、')}。
+      找不到符合要求的资源时，再提示其他网盘的备选。</p>}
     <fieldset disabled={busy} aria-label="找片来源">
       {simple ? <>
         <strong>已有 PanSou 吗？</strong>
@@ -248,6 +252,12 @@ function Job({ item, context, busy }: { item: Item; context: Context; busy: bool
   const active = !item.watching && ['queued', 'checking', 'searching', 'waiting', 'review'].includes(status)
   const processing = item.watching || ['verifying', 'transferring', 'submitted'].includes(status)
   const canConfirm = !!target.year && (target.kind === 'movie' || target.episode != null)
+  const grouped = item.candidates.some(candidate => candidate.preference)
+  const groups = [
+    { name: '所选网盘', preference: 'preferred' },
+    { name: '其他网盘备选', preference: 'alternative' },
+    { name: '手动分享', preference: undefined },
+  ] as const
   return <article className="fs-job">
     <div className="fs-row">
       <h3>{target.title}{target.episode != null && ' · 第' + target.season + '季第' + target.episode + '集'}</h3>
@@ -264,8 +274,14 @@ function Job({ item, context, busy }: { item: Item; context: Context; busy: bool
     {item.next_run != null && <p>下次复查　{time(item.next_run)}</p>}
     {item.watching && <p>正在跟踪飞牛片库。如果影片迟迟未收录，请核对保存目录和自动扫描设置，或恢复找片。</p>}
     {(processing || active) && <fieldset disabled={busy}>
-      {active && item.candidates.map(candidate => <CandidateReview key={candidate.id}
-        candidate={candidate} canConfirm={canConfirm} context={context} minimum={target.quality} />)}
+      {active && groups.map(({ name, preference }) => {
+        const rows = item.candidates.filter(candidate => candidate.preference === preference)
+        return rows.length > 0 && <Fragment key={name}>
+          {grouped && <h4>{name}</h4>}
+          {rows.map(candidate => <CandidateReview key={candidate.id}
+            candidate={candidate} canConfirm={canConfirm} context={context} minimum={target.quality} />)}
+        </Fragment>
+      })}
       <div className="fs-row">
         <Button variant="soft" radius="full" color="gray" onClick={() => void run('requests/' + encodeURIComponent(item.id)
           + '/retry', {}, '已请求立即复查')}><RefreshCw size={15} />立即复查</Button>
@@ -350,6 +366,7 @@ export function FnosSearch({ revision, saved, reload, back, onBusy, locked = fal
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
   const [offline, setOffline] = useState('')
+  const [modelFeedback, setModelFeedback] = useState(false)
   const feedback = useRef<HTMLDivElement>(null)
   useEffect(() => { if (error) feedback.current?.scrollIntoView({ block: 'nearest' }) }, [error])
   const sequence = useRef(0)
@@ -395,6 +412,7 @@ export function FnosSearch({ revision, saved, reload, back, onBusy, locked = fal
     writing.current = true
     setBusy(true)
     onBusy?.(true)
+    setModelFeedback(path === 'sources/ai')
     setError('')
     setNotice('')
     try {
@@ -434,17 +452,31 @@ export function FnosSearch({ revision, saved, reload, back, onBusy, locked = fal
     {!data && (!offline ? <p className="fs-empty"><Spinner />正在读取找片设置…</p>
       : <Button radius="full" onClick={refresh}>重新加载</Button>)}
   </>
-  if (!back) return <div className="fw-block">
-    {data && <Sources key={data.revision}
-      simple current={data} run={run} busy={busy || locked || data.revision !== revision || !!offline} />}
-    {feedbackArea}
-    {data?.discovery && <details className="fw-help">
-      <summary><Plus size={17} />添加其他网站{data.discovery.sources.length > 0 && '（' + data.discovery.sources.length + '）'}
-        <ChevronDown size={16} /></summary>
-      <BackupSources simple key={data.revision} discovery={data.discovery}
-        revision={data.revision} mode={data.mode} request={request} run={run} busy={busy || locked || data.revision !== revision || !!offline} />
-    </details>}
-  </div>
+  if (!back) {
+    const disabled = busy || locked || data?.revision !== revision || !!offline
+    return <>
+      <section className="fw-setting">
+        <h2><SearchIcon size={21} />自动找片</h2>
+        <div className="fw-block">
+          {data && <Sources key={data.revision} simple current={data} run={run} busy={disabled} />}
+          {!modelFeedback && feedbackArea}
+          {data?.discovery && <details className="fw-help">
+            <summary><Plus size={17} />添加其他网站{data.discovery.sources.length > 0 && '（' + data.discovery.sources.length + '）'}
+              <ChevronDown size={16} /></summary>
+            <BackupSources simple key={data.revision} discovery={data.discovery}
+              revision={data.revision} mode={data.mode} request={request} run={run} busy={disabled} />
+          </details>}
+        </div>
+      </section>
+      {data?.discovery?.ai && <details className="fw-setting">
+        <summary><Sparkles size={21} />AI 模型 API<small>{data.discovery.ai.model || '可选'}</small><ChevronDown size={17} /></summary>
+        <fieldset disabled={disabled}>
+          <Assistant key={data.revision} revision={data.revision} run={run} request={request} ai={data.discovery.ai} />
+          {modelFeedback && feedbackArea}
+        </fieldset>
+      </details>}
+    </>
+  }
 
   const queue = data?.items.filter(item => !item.managed || item.status !== 'ready') ?? []
   return <main className="setup-width fs-page">

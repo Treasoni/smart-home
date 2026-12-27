@@ -2,12 +2,13 @@ import { useState, type FormEvent, type ReactNode } from 'react'
 import { Button, Spinner } from '@radix-ui/themes'
 import {
   ArrowRight, ChevronDown, CircleCheck, Clapperboard, ExternalLink, FolderSync, Globe,
-  Cloud, RefreshCw, Search, Server, SlidersHorizontal, Users, type LucideIcon,
+  Cloud, RefreshCw, Server, SlidersHorizontal, Users, type LucideIcon,
 } from 'lucide-react'
 import { admin, Alert, Input, RequestError } from './setup-client'
 import { PlayerGuide, PlayerPicker } from './PlayerGuide'
 import { FnosOfficial } from './FnosOfficial'
 import { FnosSearch } from './FnosSearch'
+import { FnosCloud } from './FnosCloud'
 import type { FnosConfig, WizardProps } from './FnosWizard'
 
 type Props = WizardProps & { advanced: () => void; search: () => void }
@@ -61,7 +62,9 @@ export function FnosWallSettings({ config, saved, reload, advanced, search }: Pr
   const [family, setFamily] = useState(config.family_enabled)
   const [password, setPassword] = useState('')
   const [confirmMode, setConfirmMode] = useState(false)
-  const [searchBusy, setSearchBusy] = useState(false)
+  const [finding, setFinding] = useState(false)
+  const [cloudBusy, setCloudBusy] = useState(false)
+  const searchBusy = finding || cloudBusy
   const [pending, setPending] = useState<Panel>()
   const [result, setResult] = useState<{ panel: Panel; error?: string; conflict?: boolean }>()
   const familyUrl = 'https://' + location.hostname + ':' + config.family_port + '/cinema'
@@ -121,15 +124,18 @@ export function FnosWallSettings({ config, saved, reload, advanced, search }: Pr
     {player === 'fnos' && <Setting title="飞牛官方授权" icon={Server}>
       <FnosOfficial reload={reload} />
     </Setting>}
-    <Setting title="自动找片" icon={Search}>
-      <FnosSearch key={String(config.wall_only)} revision={config.revision} reload={reload}
-        locked={!!pending} onBusy={setSearchBusy} saved={revision => saved({ ...config, revision })} />
+    <FnosSearch key={String(config.wall_only)} revision={config.revision} reload={reload}
+      locked={!!pending || cloudBusy} onBusy={setFinding} saved={revision => saved({ ...config, revision })} />
+    <Setting title="网盘自动整理" icon={FolderSync} summary="预览后复制">
+      <FnosCloud revision={config.revision} drives={config.player_drives ?? []}
+        locked={!!pending || finding} onBusy={setCloudBusy} reload={reload}
+        saved={revision => saved({ ...config, revision })} />
     </Setting>
     <Setting title="网络代理" icon={Globe} summary={config.proxy || '直连'}>
       <form className="fs-fields" onChange={() => setResult(undefined)}
         onSubmit={event => save(event, 'proxy', { proxy: proxy.trim() })}>
         <Input field={{ key: 'wall-proxy', label: 'HTTP 代理地址', example: '192.168.1.20:7890', optional: true,
-          hint: '填写服务器可访问的 IPv4，可加端口，默认 7890。用于 TMDB 和补充网站，不改变飞牛或 PanSou 的网络。留空保存恢复直连。', max: 128 }}
+          hint: '填写服务器可访问的 IPv4，可加端口，默认 7890。用于 TMDB、补充网站和 AI 模型，不改变飞牛、网盘整理或 PanSou 的网络。留空保存恢复直连。', max: 128 }}
           value={proxy} change={setProxy} />
         {actions('proxy', '保存代理')}
       </form>
@@ -164,7 +170,7 @@ export function FnosWallSettings({ config, saved, reload, advanced, search }: Pr
         </>}
       </form>
     </Setting>
-    {player === 'fnos' && <Setting title="自动整理" icon={FolderSync} summary={config.organizer_enabled ? '已启用' : '未启用'}>
+    {player === 'fnos' && <Setting title="NAS 本地整理" icon={FolderSync} summary={config.organizer_enabled ? '已启用' : '未启用'}>
       <div className="fw-block">
         {!config.organizer_enabled && <>
           <p>准备两个独立目录，已有的专用收件目录 FNOS_INBOX_DIR（只读）和片库目录 FNOS_MEDIA_DIR（可写）。</p>

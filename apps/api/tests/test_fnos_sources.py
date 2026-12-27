@@ -1,6 +1,7 @@
 import asyncio
 import json
 import time
+from types import SimpleNamespace
 
 import httpx2 as httpx
 import pytest
@@ -66,6 +67,70 @@ def test_search_bounded_and_deduplicated_by_provider_and_share_id(index):
     assert request.headers["authorization"] == "Bearer " + TOKEN
     assert json.loads(request.content) == {"kw": MOVIE.title, "res": "merge",
                                            "cloud_types": ["baidu", "quark", "aliyun", "115"]}
+
+
+def test_drive_filter_sent_to_index_and_plugin_without_dropping_revocations(index):
+    requests, replies = index
+    batch = sources.SeriesBatch()
+    drives = ("115", "baidu")
+    replies.extend([{"merged_by_type": {
+        "115": [{"url": "https://115.com/s/abcdef", "note": MOVIE.title}],
+        "quark": [{"url": SHARE, "note": MOVIE.title}, {"url": SHARE + "old", "expired": True}],
+    }}, {"total": 0}])
+    found = asyncio.run(sources.search(MOVIE, SERVICE, TOKEN, drives=drives, batch=batch))
+    assert {c.key for c in found} == {"115:abcdef", "quark:abcdef"}
+    assert found.withdrawn == {"quark:abcdefold"}
+    assert asyncio.run(sources.search(MOVIE, SERVICE, TOKEN, drives=drives, batch=batch, plugin="test_site")) == []
+    assert asyncio.run(sources.search(MOVIE, SERVICE, TOKEN, drives=drives, batch=batch)) == found
+    primary, plugin = [json.loads(request.content) for request in requests]
+    assert primary == {"kw": MOVIE.title, "res": "merge", "cloud_types": list(drives)}
+    assert plugin == primary | {"src": "plugin", "plugins": ["test_site"]}
+
+
+@pytest.mark.parametrize("drives", [(), ("unknown",), ("115", "115"), ("baidu", "invalid"), (115,)])
+def test_invalid_drive_groups_do_not_send_a_request(index, drives):
+    with pytest.raises(ValueError, match="网盘类型"):
+        asyncio.run(sources.search(MOVIE, SERVICE, TOKEN, drives=drives))
+    assert not index[0]
+
+
+def test_series_batch_reuses_raw_responses_per_drive_group_with_separate_deadlines(index, monkeypatch):
+    requests, replies = index
+    clock = 100
+    monkeypatch.setattr(sources, "time", SimpleNamespace(monotonic=lambda: clock, time=time.time))
+    batch = sources.SeriesBatch()
+    earlier = EPISODE.model_copy(update={"episode": 12})
+    preferred = ("115", "baidu")
+    fallback = ("quark", "aliyun")
+    replies.extend([{"merged_by_type": {"115": [
+        {"url": "https://115.com/s/season", "note": "回声航线 S02E12"},
+    ]}}, {"merged_by_type": {"quark": [{"url": SHARE, "note": "回声航线 S02E13"}]}}, {"total": 0}])
+
+    def search(card, drives):
+        return asyncio.run(sources.search(card, SERVICE, TOKEN, drives=drives, batch=batch))
+
+    assert search(EPISODE, preferred) == []
+    clock += 5
+    assert search(EPISODE, fallback)[0].url == SHARE
+    assert search(earlier, preferred[::-1])[0].key == "115:season"
+    assert search(earlier, fallback) == []
+    assert len(requests) == 2
+    clock += 25
+    assert search(earlier, preferred) == []
+    assert search(EPISODE, fallback)[0].url == SHARE
+    assert [json.loads(req.content)["cloud_types"] for req in requests] == [
+        list(preferred), list(fallback), list(preferred),
+    ]
+
+
+def test_series_batch_limits_drive_groups_and_does_not_mix_series_or_empty_results(index):
+    requests, replies = index
+    batch = sources.SeriesBatch()
+    replies.extend([{"total": 0}] * 6)
+    for card, drives in [(EPISODE, None), (EPISODE, None), (EPISODE, ("115",)), (EPISODE, ("quark",)),
+                         (EPISODE, None), (MOVIE, None), (EPISODE, None)]:
+        assert asyncio.run(sources.search(card, SERVICE, TOKEN, batch=batch, drives=drives)) == []
+    assert len(requests) == 6
 
 
 def test_ignore_expired_invalid_and_echoed_credentials(index):

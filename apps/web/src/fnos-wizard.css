@@ -423,3 +423,11 @@ section.fw-setting {
   .fw-recommend .fs-row { gap: 8px }
   .fw-settings .fw-player button { padding-inline: 12px }
 }
+.fw-settings .fs-drive-tabs { margin-top: 0 }
+.fw-settings .fs-drive-tabs button[aria-pressed=true] { background: #e0fff4; border-color: var(--gold) }
+.fw-settings .fc-plan {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px;
+  border-radius: 12px; padding: 14px; background: #f0f6f8;
+}
+.fc-plan bdi { color: var(--navy); overflow-wrap: anywhere }
+.fw-settings .fc-plan .rt-Button { justify-self: start; background: white }

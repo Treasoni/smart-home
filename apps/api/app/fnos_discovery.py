@@ -12,7 +12,7 @@ from uuid import uuid4
 from . import fnos_acquire as acquire, fnos_advisor as advisor, fnos_sites as sites, fnos_sources as sources
 from .fnos_catalog import Card
 from .fnos_drive import File
-from . import fnos_quality as quality
+from . import fnos_quality as quality, providers
 
 MAX_SOURCES = 6
 PRIMARY_SECONDS = 5
@@ -39,6 +39,10 @@ def entries(store):
 
 def personal(store):
     return json.loads(store.values.get(AI) or "null")
+
+
+def preferred_drives(store):
+    return tuple(d for d in store.values.get("FNOS_PLAYER_DRIVES", "").split() if d in acquire.DRIVES)
 
 
 def settings(store):
@@ -176,34 +180,47 @@ async def find(store, card, batch, expired, unmatched, *, active):
                  else set(acquire.DRIVES))
     result = Result()
     withdrawn = set(expired)
+    preferred = preferred_drives(store)
+    others = tuple(d for d in providers.DRIVES if d not in preferred)
+    retry_sources = []
+
+    def owned(item):
+        return not preferred or item.key.partition(":")[0] in preferred
+
+    def meets(item):
+        return item.key not in unmatched and quality.accepts(card.quality, item.qualities[0] if item.qualities else None)
 
     def precise(item):
         return item.key not in unmatched and _strong(card, item, available)
 
-    async def one(row=None):
+    async def one(row=None, *, fallback=False):
         name = label(row) if row else "PanSou"
-        if store.revision != revision or (row and not active()):
+        if store.revision != revision or ((row or preferred) and not active()):
             return [], "", False
+        pan = not row or row["kind"] == "plugin"
+        phase = ("其他网盘 · " if fallback else "已选网盘 · ") if preferred and pan else ""
         try:
             async with asyncio.timeout(SITE_SECONDS if row else PRIMARY_SECONDS):
-                if not row:
-                    options = {"batch": batch} if batch else {}
+                if pan:
+                    options = {"plugin": row["plugin"]} if row else ({"batch": batch} if batch else {})
+                    if preferred:
+                        options["drives"] = others if fallback else preferred
                     items = await sources.search(card, url, token, **options)
-                elif row["kind"] == "plugin":
-                    items = await sources.search(card, url, token, plugin=row["plugin"])
                 else:
                     items = await sites.search(card, row)
         except TimeoutError:
-            return [], f"{name} · 超时", False
+            return [], f"{name} · {phase}超时", False
         except (ValueError, OSError, RecursionError):
-            return [], f"{name} · 连接或解析失败", False
+            return [], f"{name} · {phase}连接或解析失败", False
+        if preferred and pan and not fallback:
+            retry_sources.append(row)
         if isinstance(items, sources.Matches):
             withdrawn.update(items.withdrawn)
         valid = [c.model_copy(update={"source": name}) for c in items
                  if c.verdict != "invalid" and c.key not in expired and
                  (c.expires_at is None or c.expires_at > time.time())]
         status = f"{len(valid)} 条待核对" if valid else "无匹配"
-        return valid, f"{name} · {status}", True
+        return valid, f"{name} · {phase}{status}", True
 
     def collect(response):
         items, trace, success = response
@@ -217,14 +234,43 @@ async def find(store, card, batch, expired, unmatched, *, active):
         collect(await one())
     else:
         enabled = [r for r in enabled if r["kind"] != "plugin"]
-    if not any(map(precise, result.candidates)):
+    def hit():
+        return any(owned(c) and precise(c) for c in result.candidates)
+
+    if not hit():
         # Each batch has its own deadline, so a hung site cannot starve the next one.
         for offset in range(0, len(enabled), 3):
             responses = await asyncio.gather(*(one(row) for row in enabled[offset:offset + 3]))
             for response in responses:
                 collect(response)
-            if any(map(precise, result.candidates)):
+            if hit():
                 break
+    # Plain sites return mixed drives. Reuse their results, even when a PanSou
+    # instance ignored cloud_types. Never query a plain site twice in one pass.
+    def merged():
+        return _merge(card, [c for c in result.candidates if c.expires_at is None or c.expires_at > time.time()],
+                      available)
+
+    items = merged()
+    if preferred and not any(map(meets, items)) and retry_sources and store.revision == revision and active():
+        # A second request to an already timed-out endpoint would stall the queue.
+        # Limit the entire alternative phase, including plugins, to one site deadline.
+        async def alternatives(row):
+            async with slots:
+                return await one(row, fallback=True)
+
+        slots = asyncio.Semaphore(3)
+        tasks = [asyncio.create_task(alternatives(row)) for row in retry_sources]
+        try:
+            await asyncio.wait(tasks, timeout=SITE_SECONDS)
+        finally:
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+        for task in tasks:
+            collect(([], "其他网盘 · 超时", False) if task.cancelled() else task.result())
+        items = merged()
     if not result.trace:
         result.trace.append("暂无可用网站，请试搜并启用来源")
         result.refreshed = True
@@ -232,13 +278,19 @@ async def find(store, card, batch, expired, unmatched, *, active):
         result.trace.append("已排除标记失效的分享")
     if unmatched:
         result.trace.append("有分享未通过单文件核对，已继续查找")
-    items = acquire.prioritize(store, _merge(card, result.candidates, available))
+    if preferred:
+        if any(owned(c) and meets(c) for c in items):
+            items = [c for c in items if owned(c)]
+            result.trace.append("已选网盘有符合要求的候选，仅展示这些网盘")
+        elif any(not owned(c) for c in items):
+            result.trace.append("已选网盘暂无合适候选，另列其他网盘供核对")
+    items = acquire.prioritize(store, items)
     def priority(item):
         best = item.qualities[0] if item.qualities else None
-        return (not precise(item), quality.rank(best) if card.quality else 0)
+        return (not owned(item), not precise(item), quality.rank(best) if card.quality else 0)
 
     items.sort(key=priority)
-    eligible = [c for c in items[:12] if precise(c)]
+    eligible = [c for c in items[:12] if precise(c) and owned(c)]
     if config and eligible and store.revision == revision and active():
         try:
             async with asyncio.timeout(ADVISOR_SECONDS):

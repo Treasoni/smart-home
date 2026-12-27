@@ -27,13 +27,16 @@ export function QualityResult({ item, requests }: { item: Subscription; requests
   const found = item.qualities ?? []
   const summary = found.map(qualityName).join('、')
   const choice = minimum && found.length && found.every(q => options.indexOf(q) > options.indexOf(minimum))
-  const state = item.id + desired + summary
+  const scope = item.quality_scope === 'preferred' ? '所选网盘' : item.quality_scope === 'alternative' ? '其他网盘' : ''
+  const others = item.other_providers?.join('、')
+  const state = item.id + desired + summary + scope
   if (item.status !== 'review') {
     return minimum && item.status !== 'ready' ? <small className="fn-quality-note">最低画质 {desired}</small> : null
   }
   return <div className="fn-quality-result" aria-live="polite">
+    {others && <strong>{others}有备选，可请管理员核对。</strong>}
     {choice ? <>
-      <strong>暂时没找到 {desired}，只找到标注为 {summary} 的资源。</strong>
+      <strong>{scope}暂时没找到 {desired}，只找到标注为 {summary} 的资源。</strong>
       {waiting === state ? <>
         <span>仍在等 {desired}，不会自动降低画质。</span>
         <Button variant="soft" radius="full" onClick={() => setWaiting('')}>重新选择</Button>
@@ -43,7 +46,7 @@ export function QualityResult({ item, requests }: { item: Subscription; requests
         <Button variant="outline" radius="full" disabled={requests.busy}
           onClick={() => setWaiting(state)}>继续等 {desired}</Button>
       </>}
-    </> : found.length ? <span>找到标注为 {summary} 的资源{minimum && ' · 最低画质 ' + desired}</span>
-      : <span>资源未标明画质{minimum && '，继续找 ' + desired}</span>}
+    </> : found.length ? <span>{scope}找到标注为 {summary} 的资源{minimum && ' · 最低画质 ' + desired}</span>
+      : <span>{scope}资源未标明画质{minimum && '，继续找 ' + desired}</span>}
   </div>
 }

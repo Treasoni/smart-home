@@ -213,23 +213,33 @@ def _collect(card: Card, groups: dict, token: str) -> Matches:
 
 
 class SeriesBatch:
-    """One short-lived response per worker and configuration, never filtered candidates."""
+    """Keep primary and fallback responses for one series, never filtered candidates."""
     def __init__(self):
-        self.groups = {}
+        self._responses: dict[frozenset[str], tuple[float, dict]] = {}
         self.series = None
         self.until = 0
 
-    def store(self, card, groups):
-        self.series = (card.id, card.title, card.year)
-        self.groups = groups
+    def store(self, card, drives, groups):
+        series = (card.id, card.title, card.year)
+        if self.series != series:
+            self._responses.clear()
+            self.series = series
         self.until = time.monotonic() + 30
+        self._responses[frozenset(drives)] = (self.until, groups)
+        if len(self._responses) > 2:
+            oldest = min(self._responses, key=lambda key: self._responses[key][0])
+            del self._responses[oldest]
 
-    def matches(self, card):
-        return self.series == (card.id, card.title, card.year) and time.monotonic() < self.until
+    def lookup(self, card, drives):
+        if self.series == (card.id, card.title, card.year):
+            response = self._responses.get(frozenset(drives))
+            if response and time.monotonic() < response[0]:
+                return response[1]
+        return None
 
 
 async def search(card: Card, url: str, token: str, *, batch: SeriesBatch | None = None,
-                 plugin: str = "") -> list[Candidate]:
+                 plugin: str = "", drives: tuple[str, ...] | None = None) -> list[Candidate]:
     """Use the existing bounded, no-redirect client. Empty results differ from service failure."""
     base = providers._link(url.strip().rstrip("/"))
     if not base or base.query or base.fragment or "?" in url or "#" in url:
@@ -245,15 +255,20 @@ async def search(card: Card, url: str, token: str, *, batch: SeriesBatch | None 
     if token and (not token.isascii() or not token.isprintable() or len(token) > 4096):
         raise ValueError("请核对 PanSou 令牌")
     headers = {"Authorization": f"Bearer {token}"} if token else {}
-    query = {"kw": card.title, "res": "merge", "cloud_types": list(providers.DRIVES)}
+    if drives is None:
+        drives = tuple(providers.DRIVES)
+    if (not drives or any(not isinstance(key, str) or key not in providers.DRIVES for key in drives)
+            or len(set(drives)) != len(drives)):
+        raise ValueError("请核对搜索网盘类型")
+    query = {"kw": card.title, "res": "merge", "cloud_types": list(drives)}
     if plugin:
         if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}", plugin):
             raise ValueError("请核对插件名")
         query.update(src="plugin", plugins=[plugin])
         batch = None  # A result from the combined index cannot certify a specific plugin.
     try:
-        if batch and batch.matches(card):
-            return _collect(card, batch.groups, token)
+        if batch and (cached := batch.lookup(card, drives)) is not None:
+            return _collect(card, cached, token)
         endpoint = providers._endpoint(base.geturl() + "/api/search")
         async with asyncio.timeout(7), providers._client() as client:
             payload = await providers._json(client, "POST", endpoint, headers=headers, json=query)
@@ -263,9 +278,10 @@ async def search(card: Card, url: str, token: str, *, batch: SeriesBatch | None 
         groups = data.get("merged_by_type", {} if data.get("total") == 0 else None)
         if not isinstance(groups, dict):
             raise ValueError
+        # Some indexes ignore cloud_types. Discovery needs all revocations before grouping offers.
         results = _collect(card, groups, token)
         if batch:
-            batch.store(card, groups)
+            batch.store(card, drives, groups)
         return results
     except (TimeoutError, providers.httpx.TimeoutException):
         raise TimeoutError("PanSou 搜索超时") from None

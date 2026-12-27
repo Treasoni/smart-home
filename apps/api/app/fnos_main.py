@@ -18,7 +18,7 @@ from . import cinema, fnos_catalog, fnos_jobs, fnos_requests, lan, setup, setup_
 from .database import connect
 from .fnos_jobs import selection as _selection
 from .fnos_discovery import BUNDLED_URL, bundled_available
-from . import fnos_cli, fnos_official, fnos_organize, fnos_picks, fnos_proxy
+from . import fnos_cli, fnos_cloud, fnos_official, fnos_organize, fnos_picks, fnos_proxy
 from .settings import using
 from .setup_store import SetupStore
 
@@ -47,6 +47,7 @@ async def lifespan(app: FastAPI):
     _refresh(app.state)
     app.state.jobs = fnos_jobs.Jobs(store)
     app.state.organizer = fnos_organize.Organizer(app.state.jobs)
+    app.state.cloud_plans = fnos_cloud.Tickets()
     # Preserve the preferred player of pre-existing installations without querying the NAS.
     with connect(store.database) as db:
         linked = db.execute("SELECT profile IS NOT NULL FROM fn_official WHERE id=1").fetchone()[0]
@@ -74,6 +75,7 @@ admin = APIRouter(prefix="/api/admin", dependencies=[Depends(setup._guard)])
 admin.include_router(setup.auth)
 admin.include_router(fnos_requests.admin)
 admin.include_router(fnos_official.router)
+admin.include_router(fnos_cloud.router)
 
 
 @app.exception_handler(RequestValidationError)
@@ -264,6 +266,9 @@ async def configure_wall(request: Request, edit: WallEdit):
         _current(request, edit)
         if changes:
             store.save(changes)
+            if ("FNOS_PLAYER_DRIVES" in changes and
+                    set(changes["FNOS_PLAYER_DRIVES"].split()) != set(saved.get("FNOS_PLAYER_DRIVES", "").split())):
+                state.jobs.preferences_changed()
             if "FNOS_WALL_ONLY" in changes:
                 state.jobs.seen.clear()
                 state.jobs.wake.set()

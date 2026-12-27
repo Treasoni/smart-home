@@ -355,3 +355,11 @@ data/
 !/apps/web/e2e/fnos-quality.spec.ts
 !/deploy/players.md
 !/apps/web/src/PlayerGuide.tsx
+!/apps/api/app/fnos_cloud_files.py
+!/apps/api/app/fnos_cloud.py
+!/apps/api/app/skills/cloud-media-review/SKILL.md
+!/apps/api/tests/test_fnos_cloud_files.py
+!/apps/api/tests/test_fnos_cloud.py
+!/apps/web/src/FnosCloud.tsx
+!/apps/web/e2e/fnos-cloud.spec.ts
+!/deploy/fnos-cloud.md

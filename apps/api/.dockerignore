@@ -8,6 +8,11 @@ app/**
 !app/fnos_proxy.py
 !app/fnos_picks.py
 !app/fnos_organize.py
+!app/fnos_cloud.py
+!app/fnos_cloud_files.py
+!app/skills/
+!app/skills/cloud-media-review/
+!app/skills/cloud-media-review/SKILL.md
 !app/fnos_quality.py
 !app/fnos.py
 !app/fnos_main.py

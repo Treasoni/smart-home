@@ -83,7 +83,7 @@ def test_probe_requires_admin_positive_preview_current_session_and_revision(admi
     confirm = dict(revision=1, ticket=preview["ticket"])
     assert admin.post(S + "enable", json=confirm | {"url": SITE}).status_code == 422
     admin.post("/api/admin/logout", json={}).raise_for_status()
-    for path in ("test", "enable", "discover", "change", "ai"):
+    for path in ("test", "enable", "discover", "change", "ai", "ai/test"):
         assert admin.post(S + path, auth=AUTH, json=confirm).status_code == 401
     admin.post("/api/admin/login", json=CREDENTIALS).raise_for_status()
     assert admin.post(S + "enable", json=confirm).status_code == 409
@@ -196,6 +196,66 @@ def test_catalog_opt_in_limited_tests_and_individual_confirmation(admin, monkeyp
     enabled, = edit(admin, "enable", ticket=result[0]["preview"]["ticket"])["discovery"]["sources"]
     assert enabled["name"] == "s0.example.org" and enabled["parameter"] == "kw"
     assert admin.post(S + "enable", json=dict(revision=2, ticket=result[2]["preview"]["ticket"])).status_code == 409
+
+
+def test_model_probe_is_private_does_not_save_and_settings_keep_existing_offers(admin, monkeypatch):
+    primary(monkeypatch, admin, [{"url": SHARE["url"], "note": SHARE["label"], "files": SHARE["files"]}])
+    subscribe(admin)
+    assert run()["status"] == "review"
+    before = admin.get(SEARCH).json()
+    assert before["items"][0]["candidates"]
+    requests = []
+
+    async def fetch(url, *, payload, token):
+        assert (url, token, payload["model"]) == (AI["url"], AI["key"], AI["model"])
+        requests.append(payload["messages"])
+        return b'{"choices":[{"message":{"content":"{\\"index\\":0}"}}]}'
+
+    monkeypatch.setattr(fnos_sites, "fetch", fetch)
+    assert edit(admin, "ai/test", **AI) == {"ok": True}
+    assert before == admin.get(SEARCH).json()
+    assert len(requests) == 1
+    saved = edit(admin, "ai", **AI)
+    assert saved["items"] == before["items"] and len(requests) == 1
+    assert saved["discovery"]["ai"] == {"url": AI["url"], "model": AI["model"], "has_key": True}
+    assert edit(admin, "ai/test", **(AI | {"key": ""})) == {"ok": True}
+    assert len(requests) == 2 and requests[0] == requests[1]
+    for secret in (AI["key"], SHARE["url"], SHARE["code"], MOVIE["title"], INDEX["token"]):
+        assert secret not in json.dumps(requests, ensure_ascii=False)
+    version = saved["revision"]
+    for invalid in ({"key": "", "url": "https://changed.example.org/"}, {"enabled": False},
+                    {"url": "https://127.0.0.1/"}, {"model": AI["key"]}, {"key": AI["key"] * 500}):
+        response = admin.post(S + "ai/test", json=dict(AI, revision=version) | invalid)
+        assert response.status_code == 422 and AI["key"] not in response.text
+    assert admin.post(S + "ai/test", json=dict(AI, revision=version - 1)).status_code == 409
+    assert edit(admin, "ai", enabled=False)["items"] == before["items"] and len(requests) == 2
+    assert AI["key"] not in admin.get(SEARCH).text and AI["key"].encode() not in app.state.setup.database.read_bytes()
+
+
+@pytest.mark.parametrize("reply, expected", [
+    (TimeoutError(AI["key"]), "超时"), (ValueError(AI["key"]), "拒绝请求"),
+    (AI["key"].encode(), "格式不兼容"), (payload({"choices": [{"message": {"content": '{"index":false}'}}]}), "格式不兼容"),
+])
+def test_model_probe_sanitizes_remote_failures(admin, monkeypatch, reply, expected):
+    async def fetch(*args, **kwargs):
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    monkeypatch.setattr(fnos_sites, "fetch", fetch)
+    response = admin.post(S + "ai/test", json=dict(AI, revision=1))
+    assert response.status_code == 422 and expected in response.text and AI["key"] not in response.text
+    assert admin.get(SEARCH).json()["revision"] == 1
+
+
+def test_model_probe_rejects_concurrent_configuration_edit(admin, monkeypatch):
+    async def fetch(*args, **kwargs):
+        app.state.setup.save({"FNOS_PLAYER": "none"})
+        return payload({"choices": [{"message": {"content": '{"index":0}'}}]})
+
+    monkeypatch.setattr(fnos_sites, "fetch", fetch)
+    assert admin.post(S + "ai/test", json=dict(AI, revision=1)).status_code == 409
+    assert not admin.get(SEARCH).json()["discovery"]["ai"]["has_key"]
 
 
 def test_slow_primary_dedupe_ranking_and_optional_ai_safety(admin, monkeypatch):

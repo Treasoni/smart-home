@@ -6,6 +6,8 @@ smart-home 使用 Monorepo、模块化单体后端和 Docker Compose。Web 使�
 
 ## 目录与模块
 
+- T-FNOS-14 由 `fnos_sources` 分网盘请求 PanSou，`fnos_discovery` 控制补充来源和其他网盘的搜索时机，`fnos_jobs` 更新未完成的找片任务和家庭摘要。`FnosCloud.tsx` 和 `fnos_cloud` 负责三盘独立配置、匹配和逐项确认，`fnos_cloud_files` 校验并执行同源 WebDAV 复制。内置 `cloud-media-review` 指引仅作用于匿名排序，第三方工具在外部助手中使用。
+
 - T-FNOS-13 在 `PlayerGuide.tsx` 保留未确认的多选草稿，`FnosWallSettings.tsx` 经 `/api/admin/fnos/wall` 与配置版本号一起保存。网盘枚举与观看方式由 `fnos_main.py` 校验并存入加密配置，可单独清空。家庭订阅接口只返回已选播放器标识，不提供网盘列表或观看方式。
 
 - T-FNOS-12 的家庭入口由 `FnosWall.tsx` 展示横向片单和预告片入口，`FnosWallSettings.tsx` 与 `PlayerGuide.tsx` 按管理员保存的播放器显示教程。无片库的订阅使用独立的 `wall` 范围。固定片单与 TMDB 热榜、片名搜索都通过服务端登记影片信息。旧模拟与兼容片库仍按原范围隔离。

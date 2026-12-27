@@ -49,7 +49,7 @@ export function PlayerPicker({ player, preferences, legacy, disabled, save }: Pi
   }
 
   return <fieldset disabled={disabled}>
-    <p>可多选，马上查看推荐。这里无需登录网盘。</p>
+    <p>可多选，无需登录网盘。保存后优先在所选网盘找片，不选则不限网盘。</p>
     <div className="fw-options fw-drives" role="group" aria-label="已有网盘">
       {(Object.keys(drives) as Drive[]).map(key =>
         <label key={key} data-selected={selected.includes(key)}>
