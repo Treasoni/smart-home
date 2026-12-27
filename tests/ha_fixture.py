@@ -49,8 +49,8 @@ async def process_request(connection, request):
         del response.headers["Content-Type"]
         response.headers["Content-Type"] = "application/json"
         return response
-    if request.path == "/external/off":
-        await change_lamp("off")
+    if request.path in {"/external/on", "/external/off"}:
+        await change_lamp(request.path.rsplit("/", 1)[1])
         return connection.respond(HTTPStatus.OK, lamp_state)
     if request.path in {"/mode/normal", "/mode/updated", "/mode/offline"}:
         mode = request.path.split("/")[-1]

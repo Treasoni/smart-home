@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { expect, test, type Page } from '@playwright/test'
 import { example, findSpace, roomAt, type HousePlan } from '../src/plan'
+import { homeBaseline } from './homeBaseline'
 
 const fixture = 'http://127.0.0.1:18733'
 const api = '/api/floor-plan?version=2'
@@ -90,6 +91,62 @@ async function saveLink(page: Page) {
   await button(page, '关联并保存').click()
   return (await result).status()
 }
+
+for (const viewport of [{ width: 390, height: 844 }, { width: 1180, height: 820 }]) {
+  test.describe('T-24 ' + viewport.width, () => {
+    test.use({ viewport, hasTouch: true })
+    test('模拟家庭的冷启动、热启动、灯控与外部回报基线', async ({ page, browser }, info) => {
+      test.setTimeout(process.env.SMART_HOME_BASELINE === '1' ? 240000 : 45000)
+      await withHome(page, true, async () => {
+        const before = await read(page)
+        await homeBaseline(page, browser, info)
+        expect(await read(page)).toEqual(before)
+      })
+    })
+  })
+}
+
+test('T-24 两层户型重开后保留三类跨层结构和原有单灯绑定', async ({ page }) => {
+  await withHome(page, true, async home => {
+    const original = await read(page)
+    const plan = structuredClone(original)
+    const ground = plan.levels.find(l => l.id === 'ground')!
+    const lower = ground.rooms.find(r => r.room_id === home.hidden)!
+    const upper = await home.create('二层走廊', 'other')
+    const { x, y } = lower
+    lower.width = lower.depth = 600
+    const endpoints = { lower_room_id: home.hidden, upper_room_id: upper, upper_level_id: 'upper' }
+    ground.structures = [
+      { ...endpoints, id: 'stairs', kind: 'stairs', direction: 'east', x: x + 100, y: y + 100, width: 300, depth: 100 },
+      { ...endpoints, id: 'hole', kind: 'opening', x: x + 460, y: y + 100, width: 30, depth: 30 },
+      { ...endpoints, id: 'void', kind: 'void', x: x + 100, y: y + 210, width: 360, depth: 320 },
+    ]
+    plan.levels.push({ id: 'upper', name: '2F', elevation: 320, rooms: [roomAt(upper, x, y, 600, 600)] })
+    await page.request.put(api, { ...write, data: plan })
+    try {
+      const saved = await read(page)
+      expect(saved.levels).toEqual(plan.levels)
+      for (const mode of ['实际标高', '分层展开']) {
+        await openControl(page)
+        await button(page, '立体分层').click()
+        await button(page, mode).click()
+        await expect(view(page).locator('canvas, svg')).toBeVisible()
+        await expect(roomMarkers(page)).toHaveCount(3)
+        await expect(marker(page)).toHaveAttribute('data-state', 'on')
+        await expect(page.getByRole('switch')).toBeChecked()
+      }
+      expect(await home.calls()).toEqual([])
+      expect(await read(page)).toEqual(saved)
+    } finally {
+      // Drop only our links before withHome deletes the two connected rooms.
+      const current = await read(page)
+      const floor = current.levels.find(l => l.id === 'ground')!
+      const removed = ground.structures.map(s => s.id)
+      floor.structures = floor.structures?.filter(s => !removed.includes(s.id))
+      await page.request.put(api, { ...write, data: { ...current, removed_structure_ids: removed } })
+    }
+  })
+})
 
 test('3D 家庭可直接关联模型，只有明确点击开关才会发出灯控指令', async ({ page }) => {
   await page.setViewportSize({ width: 1420, height: 950 })

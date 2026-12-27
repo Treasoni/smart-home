@@ -47,6 +47,8 @@
 !/apps/api/tests/test_devices.py
 !/apps/api/tests/test_ha_client.py
 !/tests/ha_fixture.py
+!/tests/timing_api.py
+!/apps/api/tests/test_baseline.py
 !/apps/api/tests/test_permissions.py
 !/apps/api/tests/conftest.py
 !/apps/api/tests/test_auth.py
@@ -116,6 +118,7 @@
 !/apps/web/e2e/building.spec.ts
 !/apps/web/src/home-control.css
 !/apps/web/e2e/spatial-home-control.spec.ts
+!/apps/web/e2e/homeBaseline.ts
 !/apps/web/src/LevelBar.tsx
 !/apps/web/src/levels.css
 !/apps/web/e2e/spatial-levels.spec.ts
