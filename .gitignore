@@ -336,3 +336,22 @@ data/
 /.mcp.json
 /rulesync.local.jsonc
 /CLAUDE.local.md
+
+# fnOS family wall, search quality and import
+!/apps/api/app/fnos_quality.py
+!/apps/api/tests/test_fnos_quality.py
+!/apps/web/src/FnosQuality.tsx
+!/apps/web/src/fnos-quality.css
+!/apps/api/app/fnos_organize.py
+!/apps/api/tests/test_fnos_organize.py
+!/deploy/compose.fnos-organize.yaml
+!/deploy/compose.fnos-easy.yaml
+!/apps/web/src/FnosWallSettings.tsx
+!/apps/web/e2e/fnos-settings.spec.ts
+!/apps/web/e2e/fnos-discover.spec.ts
+!/apps/api/app/fnos_picks.py
+!/apps/api/app/fnos_proxy.py
+!/apps/web/src/fnos-discover.css
+!/apps/web/e2e/fnos-quality.spec.ts
+!/deploy/players.md
+!/apps/web/src/PlayerGuide.tsx

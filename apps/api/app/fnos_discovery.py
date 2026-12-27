@@ -12,8 +12,12 @@ from uuid import uuid4
 from . import fnos_acquire as acquire, fnos_advisor as advisor, fnos_sites as sites, fnos_sources as sources
 from .fnos_catalog import Card
 from .fnos_drive import File
+from . import fnos_quality as quality
 
 MAX_SOURCES = 6
+PRIMARY_SECONDS = 5
+SITE_SECONDS = 3
+ADVISOR_SECONDS = 2
 BUNDLED_URL = "http://pansou:8888"
 SITES = "FNOS_SOURCES"
 AI = "FNOS_ADVISOR"
@@ -141,7 +145,12 @@ def _strong(card, item, available):
     """
     if item.key.partition(":")[0] not in available:
         return False
-    return any(acquire.match(card, File("", PurePosixPath(path).name, 1, path)) for path in item.files)
+    for path in item.files:
+        name = PurePosixPath(path).name
+        if (quality.accepts(card.quality, quality.resolution(name.replace(card.title, "")))
+                and acquire.match(card, File("", name, 1, path))):
+            return True
+    return False
 
 
 def _merge(card, items, available):
@@ -163,7 +172,8 @@ async def find(store, card, batch, expired, unmatched, *, active):
     config = personal(store)
     url, token = _pan(store)
     enabled = [r for r in entries(store) if r["enabled"]]
-    available = acquire.configured(store) if acquire.live(store) else set(acquire.DRIVES)
+    available = (acquire.configured(store) if acquire.live(store) and store.values.get("FNOS_WALL_ONLY") != "1"
+                 else set(acquire.DRIVES))
     result = Result()
     withdrawn = set(expired)
 
@@ -175,7 +185,7 @@ async def find(store, card, batch, expired, unmatched, *, active):
         if store.revision != revision or (row and not active()):
             return [], "", False
         try:
-            async with asyncio.timeout(5 if row else 8):
+            async with asyncio.timeout(SITE_SECONDS if row else PRIMARY_SECONDS):
                 if not row:
                     options = {"batch": batch} if batch else {}
                     items = await sources.search(card, url, token, **options)
@@ -223,11 +233,15 @@ async def find(store, card, batch, expired, unmatched, *, active):
     if unmatched:
         result.trace.append("有分享未通过单文件核对，已继续查找")
     items = acquire.prioritize(store, _merge(card, result.candidates, available))
-    items.sort(key=lambda c: not precise(c))
+    def priority(item):
+        best = item.qualities[0] if item.qualities else None
+        return (not precise(item), quality.rank(best) if card.quality else 0)
+
+    items.sort(key=priority)
     eligible = [c for c in items[:12] if precise(c)]
     if config and eligible and store.revision == revision and active():
         try:
-            async with asyncio.timeout(5):
+            async with asyncio.timeout(ADVISOR_SECONDS):
                 advice = await advisor.recommend(config, card, eligible)
         except (ValueError, TimeoutError, OSError):
             advice = None

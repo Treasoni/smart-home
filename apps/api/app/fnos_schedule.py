@@ -7,7 +7,9 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from time import monotonic
 
-from . import fnos_catalog, providers
+import httpx2 as httpx
+
+from . import fnos_catalog, fnos_proxy, providers
 
 MAX_SEASONS = 50
 MAX_EPISODES = 2000
@@ -113,14 +115,20 @@ def _episodes(card, season, expected, data):
 
 
 def _client():
+    if proxy := fnos_proxy.proxy():
+        return httpx.AsyncClient(proxy=proxy, trust_env=False, follow_redirects=False,
+                                 timeout=5, headers={"Accept-Encoding": "identity"})
     return providers._client()
 
 
 async def _fetch(card, token):
     async with asyncio.timeout(12), _client() as client:
         async def get(path):
-            return await providers._json(client, "GET", f"{_ORIGIN}/{card.number}{path}?language=zh-CN",
-                                         headers={"Authorization": f"Bearer {token}"}, follow_redirects=False)
+            url = f"{_ORIGIN}/{card.number}{path}?language=zh-CN"
+            if re.fullmatch(r"[0-9a-fA-F]{32}", token):
+                return await providers._json(client, "GET", url + "&api_key=" + token, follow_redirects=False)
+            return await providers._json(client, "GET", url, headers={"Authorization": f"Bearer {token}"},
+                                         follow_redirects=False)
 
         seasons = _seasons(card, await get(""))
         numbers = sorted(seasons)

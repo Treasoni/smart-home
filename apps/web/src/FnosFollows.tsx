@@ -4,6 +4,7 @@ import { BellPlus, Check, ChevronDown, ChevronUp, CircleCheck, Clock3, RefreshCw
 import type { Film } from './catalog'
 import type { Requests, Target } from './FnosRequests'
 import { Art } from './shelf'
+import { QualityPicker, QualityResult, qualityName, type Quality } from './FnosQuality'
 
 const modes = { season: '按季', all: '全集', episodes: '指定集数' }
 const states = { checking: '待核实', tracking: '追更中', caught_up: '已追平', complete: '已完成' }
@@ -76,6 +77,7 @@ function Picker({ requests, film, preferred }: Show) {
   const [rows, setRows] = useState<Episode[]>()
   const [season, setSeason] = useState(0)
   const [mode, setMode] = useState<Mode>('season')
+  const [quality, setQuality] = useState<Quality>()
   const [picks, setPicks] = useState(new Set<string>())
   const [retry, setRetry] = useState(0)
   const [error, setError] = useState('')
@@ -100,7 +102,7 @@ function Picker({ requests, film, preferred }: Show) {
     : <span role="status"><Spinner /> 正在核对剧集和片库…</span>}</div>
   if (saved) return <div className="fn-follow-state">
     <strong role="status"><CircleCheck />已加入家庭追剧</strong>
-    <p>可在「想看」查看每集的进度。收录后，影视墙会提醒家人。</p>
+    <p>可在「想看」查看每集的进度。{!requests.wallOnly && '收录后，影视墙会提醒家人。'}</p>
     <Dialog.Close><Button radius="full" className="fn-follow-submit">完成</Button></Dialog.Close>
   </div>
   const chosen = rows.filter(ep => mode === 'all' || (mode === 'season' ? ep.season === season : picks.has(key(ep))))
@@ -120,7 +122,7 @@ function Picker({ requests, film, preferred }: Show) {
     const selection = mode === 'season' ? { season } : mode === 'episodes'
       ? { episodes: chosen.map(ep => ({ season: ep.season, episode: ep.episode })) } : {}
     try {
-      await requests.follow('', { target, mode, ...selection })
+      await requests.follow('', { target: { ...target, quality }, mode, ...selection })
       setSaved(true)
     } catch (cause) { setError((cause as Error).message) }
   }
@@ -144,6 +146,7 @@ function Picker({ requests, film, preferred }: Show) {
         upcoming && upcoming + ' 集待播'].filter(Boolean).join(' · ') || '已全部入库'}</span>}
       {mode === 'episodes' && !!picks.size && <Button variant="ghost" onClick={() => { setPicks(new Set()); setError('') }}>清空</Button>}
     </div>
+    <QualityPicker value={quality} set={setQuality} disabled={requests.busy || !!followed} />
     {requests.error ? <div className="fn-follow-state">
       <p role="alert">{requests.error}</p>
       <Button radius="full" variant="soft" onClick={requests.refresh}>刷新订阅</Button>
@@ -153,7 +156,8 @@ function Picker({ requests, film, preferred }: Show) {
       {requests.busy ? <Spinner /> : followed ? <Check size={17} /> : <BellPlus size={17} />}
       {followed ? '已订阅此范围' : mode === 'all' ? '追全集' : mode === 'season' ? '追这季' : '订阅已选集数'}
     </Button>
-    <p className="fn-scope">{requests.live ? '全家共享。已有的集数会跳过，转存需管理员确认。' : '全家共享。模拟片库不会转存真实文件。'}</p>
+    <p className="fn-scope">{requests.wallOnly ? '全家共享，找不到所选画质时可逐集选择其他版本。'
+      : requests.live ? '全家共享。已有的集数会跳过，转存需管理员确认。' : '全家共享。模拟片库不会转存真实文件。'}</p>
   </fieldset>
 }
 
@@ -191,6 +195,7 @@ function FollowDetails({ rule, requests, preview }: {
       <div><strong>{episodeName(selected)} · {labels[selected.status]}</strong>
         <p>{selected.status === 'upcoming' ? (selected.air_date ? selected.air_date + ' 预计播出' : '播出日期待定')
           : selected.status !== 'present' && item ? item.message : ''}</p>
+        {item && <QualityResult item={item} requests={requests} />}
       </div>
       {selected.status === 'present' && <div key={key(selected)}>
         {preview({ ...rule.target, season: selected.season, episode: selected.episode })}
@@ -227,7 +232,7 @@ export function FollowProgress({ rule, requests, preview, film }: {
       <div className="poster">{film ? <Art film={film} /> : <Tv />}</div>
       <div className="fn-request-info">
         <h3>{rule.target.title}</h3>
-        <span>智能追剧 · {name(rule)}</span>
+        <span>智能追剧 · {name(rule)}{rule.target.quality && ' · ' + qualityName(rule.target.quality)}</span>
       </div>
       <span className="fn-state" data-status={caughtUp && aired ? 'present' : 'unverified'}>
         {!aired && rule.status === 'caught_up' ? '待播' : states[rule.status]}

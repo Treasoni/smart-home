@@ -12,6 +12,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from .settings import setting
+from . import fnos_proxy
 
 router = APIRouter(prefix="/api/cinema", tags=["cinema"])
 Kind = Literal["movie", "tv"]
@@ -34,6 +35,7 @@ class Film(BaseModel):
     title: str
     original: str
     year: str
+    released: str = Field(default="", exclude=True)
     genres: list[str]
     overview: str
     rating: float | None
@@ -84,6 +86,7 @@ def _films(rows: list, kind: Kind) -> list[Film]:
             id=f"{kind}-{number}", kind=kind, title=title,
             original=_text(row.get(f"original_{name}")) or title,
             year=released[:4] if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", released) else "",
+            released=released if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", released) else "",
             genres=genres, overview=_text(row.get("overview")),
             rating=round(score, 1) if rated else None,
             poster=_image(row.get("poster_path"), "w500"),
@@ -94,12 +97,14 @@ def _films(rows: list, kind: Kind) -> list[Film]:
 
 def _request(path: str, token: str) -> list:
     # A fixed HTTPS origin and no automatic redirects keep the bearer token on TMDB.
-    connection = http.client.HTTPSConnection("api.themoviedb.org", timeout=4)
+    connection = fnos_proxy.https("api.themoviedb.org")
+    headers = {"Accept": "application/json"}
+    if re.fullmatch(r"[0-9a-fA-F]{32}", token):
+        path += ("&" if "?" in path else "?") + "api_key=" + token
+    else:
+        headers["Authorization"] = f"Bearer {token}"
     try:
-        connection.request(
-            "GET", path,
-            headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
-        )
+        connection.request("GET", path, headers=headers)
         response = connection.getresponse()
         if response.status != 200:
             raise ValueError("TMDB request failed")
@@ -151,8 +156,13 @@ async def search(body: TitleSearch, request: Request, response: Response) -> Tre
     return Trending(source="tmdb", items=list(items.values()))
 
 
+def _today(kind: Kind, token: str) -> list[Film]:
+    return _films(_request(f"/3/trending/{kind}/day?language=zh-CN", token), kind)
+
+
 class TrendingCache:
-    def __init__(self):
+    def __init__(self, *, daily: bool = False):
+        self.daily = daily
         self.token = setting("TMDB_READ_TOKEN").strip()
         self.lock = asyncio.Lock()
         self.expires = 0.0
@@ -165,9 +175,10 @@ class TrendingCache:
             if monotonic() >= self.expires:
                 try:
                     async with asyncio.timeout(6):
+                        fetch = _today if self.daily else _fetch
                         movies, shows = await asyncio.gather(
-                            asyncio.to_thread(_fetch, "movie", self.token),
-                            asyncio.to_thread(_fetch, "tv", self.token),
+                            asyncio.to_thread(fetch, "movie", self.token),
+                            asyncio.to_thread(fetch, "tv", self.token),
                         )
                     items = [item for pair in zip_longest(movies, shows) for item in pair if item]
                     self.result = Trending(source="tmdb", items=items) if items else None

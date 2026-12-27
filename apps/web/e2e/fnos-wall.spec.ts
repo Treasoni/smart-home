@@ -47,7 +47,15 @@ test('网页向导可改正错误令牌，切换片库并设置独立家庭入�
     return route.fulfill({ json: { ...config, configured: true, library_id: 'animation',
       revision: 1, family_enabled: true, tmdb_enabled: true } })
   })
+  await page.route('**/api/admin/fnos/official', route => route.fulfill({ json: {
+    available: true, connected: false, revision: 0, origin: '',
+  } }))
+  await page.route('**/api/admin/fnos/search', route => route.fulfill({ json: {
+    revision: 0, mode: 'manual', url: '', has_token: false, items: [],
+  } }))
   await page.goto('/setup')
+  await page.getByText('高级设置', { exact: true }).click()
+  await button(page, '旧版片库设置').click()
   await field(page, '动画片库').check()
   await button(page, '下一步').click()
   await field(page, 'TMDB').check()

@@ -6,6 +6,10 @@ smart-home 使用 Monorepo、模块化单体后端和 Docker Compose。Web 使�
 
 ## 目录与模块
 
+- T-FNOS-12 的家庭入口由 `FnosWall.tsx` 展示横向片单和预告片入口，`FnosWallSettings.tsx` 与 `PlayerGuide.tsx` 按管理员保存的播放器显示教程。无片库的订阅使用独立的 `wall` 范围。固定片单与 TMDB 热榜、片名搜索都通过服务端登记影片信息。旧模拟与兼容片库仍按原范围隔离。
+- `fnos_proxy.py` 只为 TMDB 与公开补充网站设置出站代理，海报转发限服务端已经返回的图片。主源未满足画质要求时分批并行补搜，家庭接口仅返回分辨率和任务进度。管理员查看具体候选。
+- `compose.fnos-easy.yaml` 合并基础配置、飞牛 CLI 与同版本 Skill、私有 PanSou。只需网盘播放器时可省去 CLI。可选的 `compose.fnos-organize.yaml` 挂载独立的只读收件目录和可写片库。`fnos_organize.py` 核对任务、片名、年份、季集和画质，复制后排他发布，电影生成 movie.nfo，剧集生成剧和集的 NFO，保留原文件。
+
 - T-FNOS-10 的 `compose.fnos-cli.yaml` 为飞牛 API 单独选择 Docker 构建阶段，按架构下载和核验官方 CLI，在容器内提供仅 API 用户可用的内存工作区。`fnos_cli.py` 只允许登录、百度授权状态、容量与目录查询。不会传入宿主机登录态、代理或跳过 TLS 的选项。
 - `fnos_official.py` 挂在管理路由 `/api/admin/fnos/official`。一次性请求绑定管理会话与连接版本，内存保留五分钟。连接成功后在 `fn_official` 表中加密保存独立配置，查询完成后记录 CLI 更新的会话。连接更改不会重置媒体订阅或转存任务。管理页 `FnosOfficial.tsx` 独立于 TMDB 和片库向导，不向家庭端返回网盘数据。
 

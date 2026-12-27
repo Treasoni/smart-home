@@ -13,7 +13,7 @@ from pydantic import ValidationError
 
 from . import fnos_acquire as acquire, fnos_catalog as catalog, fnos_drive, fnos_live, fnos_sources as sources
 from .database import connect
-from . import fnos_bundles, fnos_discovery as discovery
+from . import fnos_bundles, fnos_discovery as discovery, fnos_quality as quality, settings
 from .fnos_follows import Follows, SCHEMA as FOLLOW_SCHEMA
 from .setup_store import SetupStore
 
@@ -40,6 +40,14 @@ CREATE TABLE IF NOT EXISTS fn_candidates (
     origin TEXT NOT NULL, evidence BLOB NOT NULL, expires_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS fn_offers ON fn_candidates(job);
+CREATE TABLE IF NOT EXISTS fn_resolutions (
+    offer TEXT NOT NULL, grade TEXT NOT NULL,
+    PRIMARY KEY (offer, grade)
+);
+CREATE TRIGGER IF NOT EXISTS fn_drop_resolutions AFTER DELETE ON fn_candidates
+BEGIN
+    DELETE FROM fn_resolutions WHERE offer=OLD.id;
+END;
 CREATE TABLE IF NOT EXISTS fn_operations (
     job TEXT PRIMARY KEY REFERENCES fn_jobs(id), receipt TEXT UNIQUE NOT NULL,
     submitted_at INTEGER NOT NULL, visible_at INTEGER NOT NULL, confirmed_offer TEXT UNIQUE
@@ -68,9 +76,11 @@ def _update(db, row, status, message, due):
                   generation=generation+1 WHERE id=?""", (status, message, due, int(time.time()), row["id"]))
 
 
-def _later(attempts: int, failure: bool = False) -> int:
+def _later(attempts: int, failure: bool = False, *, wall_search: bool = False) -> int:
     # Back off on errors and empty searches. Spread requests after a NAS restart.
-    delay = min(21600, (90 if failure else 900) * 2 ** min(8, max(0, attempts - 1)))
+    # A wall-only search needs neither a slow library scan nor an indexing grace period.
+    initial = 90 if failure else (60 if wall_search else 900)
+    delay = min(600 if wall_search else 21600, initial * 2 ** min(8, max(0, attempts - 1)))
     return int(time.time()) + random.randint(delay, delay + delay // 5)
 
 
@@ -95,7 +105,13 @@ class Jobs:
         self.wake.set()
 
     @property
+    def wall_only(self):
+        return self.store.values.get("FNOS_WALL_ONLY") == "1" or not self.store.values.get("FNOS_LIBRARY")
+
+    @property
     def scope(self):
+        if self.wall_only:
+            return "wall"
         config = acquire.live(self.store)
         if config:
             return acquire.scope(config)
@@ -106,7 +122,8 @@ class Jobs:
 
     @property
     def mode(self):
-        return self.store.values.get("FNOS_SEARCH_MODE", "demo")
+        mode = self.store.values.get("FNOS_SEARCH_MODE", "demo")
+        return "manual" if self.wall_only and mode == "demo" else mode
 
     def remember(self, feed):
         # A family request may not turn a fabricated title into a PanSou query.
@@ -119,6 +136,10 @@ class Jobs:
 
     def availability(self, db, batch):
         # Never satisfy live checks with a simulated item or elapsed time.
+        if self.wall_only:
+            return {"mode": "wall", "configured": True, "results": [
+                {"status": "missing", "entry": "none", "reason": "仅找片，不检查飞牛片库", "episodes": []}
+                for _ in batch.targets]}
         if acquire.live(self.store):
             return catalog.availability(None, batch)
         current = selection(self.store)
@@ -133,7 +154,7 @@ class Jobs:
 
     async def lookup(self, batch):
         config = acquire.live(self.store)
-        if not config:
+        if self.wall_only or not config:
             with connect(self.store.database) as db:
                 return self.availability(db, batch)
         revision = self.store.revision
@@ -157,7 +178,38 @@ class Jobs:
 
     def get(self, job):
         with connect(self.store.database) as db:
-            return public(self._get(db, job))
+            return self._summary(db, self._get(db, job))
+
+    @staticmethod
+    def _summary(db, row):
+        item = public(row)
+        if row["status"] == "review":
+            # Aggregate only. Family clients never receive file names, links or drive credentials.
+            found = db.execute("""SELECT DISTINCT grade FROM fn_candidates c LEFT JOIN fn_resolutions r
+                                  ON c.id=r.offer WHERE c.job=? AND expires_at>?""",
+                               (row["id"], time.time()))
+            grades = {r["grade"] for r in found}
+            item["qualities"] = [q for q in quality.LEVELS if q in grades]
+            if not grades and db.execute("SELECT 1 FROM fn_candidates WHERE job=?", (row["id"],)).fetchone():
+                item.update(status="waiting", message="上次找到的资源已过期，继续寻找")
+            elif minimum := item["target"].get("quality"):
+                if not any(quality.accepts(minimum, q) for q in grades):
+                    item["message"] = "暂未找到所选画质，仍在继续寻找"
+        return item
+
+    def accept_quality(self, job, grade):
+        with self.transaction() as db:
+            row = self._get(db, job)
+            card = catalog.Card.model_validate_json(row["target"])
+            available = self._summary(db, row).get("qualities", [])
+            if (not card.quality or grade not in available or any(quality.accepts(card.quality, q) for q in available)
+                    or self._save(db, job) or self._watch(db, job)):
+                raise HTTPException(409, "候选或画质要求已变化，请刷新后重新选择")
+            updated = card.model_copy(update={"quality": grade})
+            db.execute("UPDATE fn_jobs SET target=? WHERE id=?", (updated.model_dump_json(), job))
+            _update(db, row, "review", "已接受较低画质，等待管理员核对", row["next_run"])
+            managed = db.execute("SELECT 1 FROM fn_managed WHERE job=?", (job,)).fetchone()
+            return {**self._summary(db, self._get(db, job)), "managed": bool(managed)}
 
     def room(self, db):
         # Completed auto-episodes belong to their rule and do not consume the
@@ -179,14 +231,16 @@ class Jobs:
             if not managed:
                 db.execute("DELETE FROM fn_managed WHERE job=?", (row["id"],))
             if row["status"] != "cancelled":
-                return public(row), False
+                if known.quality != card.quality:
+                    raise HTTPException(409, "家人已为这部影片选过画质，请先查看现有订阅")
+                return self._summary(db, row), False
         elif not managed and (catalog.SAMPLE_TITLES.get(card.id) or self.seen.get(card.id)) != (card.title, card.year):
             raise HTTPException(422, "请先在影视墙搜索并核对这部影片")
         if not managed and not self.room(db):
             raise HTTPException(429, "家庭订阅已满，请先整理想看列表")
         job = row["id"] if row else uuid4().hex
         if row:
-            db.execute("UPDATE fn_jobs SET attempts=0 WHERE id=?", (job,))
+            db.execute("UPDATE fn_jobs SET attempts=0, target=? WHERE id=?", (card.model_dump_json(), job))
         else:
             db.execute("""INSERT INTO fn_jobs(id,library,film,season,episode,target,status,message,updated_at)
                           VALUES(?,?,?,?,?,?,'queued','',?)""", (job, *key, card.model_dump_json(), now))
@@ -196,14 +250,14 @@ class Jobs:
         if not managed and self._state(db, card) == "present":
             self.mark_ready(db, row)
         else:
-            _update(db, row, "queued", "已保存想看，等待后台查库", now)
+            _update(db, row, "queued", "已保存想看，正在找片" if self.wall_only else "已保存想看，等待后台查库", now)
         return public(self._get(db, job)), True
 
     def add_episode(self, db, card):
         self._start(db, card, managed=True)
 
     def subscribe(self, card):
-        if acquire.live(self.store) and card.id in catalog.EXAMPLES:
+        if (self.wall_only or acquire.live(self.store)) and card.id in catalog.EXAMPLES:
             raise HTTPException(422, "真实片库请使用 TMDB 条目")
         with self.transaction() as db:
             return self._start(db, card, managed=False)
@@ -242,7 +296,7 @@ class Jobs:
     def retry(self, job):
         with self.transaction() as db:
             row = self._get(db, job)
-            if row["status"] in ("cancelled", "ready"):
+            if row["status"] in ("cancelled", "ready") or (self.wall_only and row["status"] == "submitted"):
                 raise HTTPException(409, "订阅已结束")
             self.recheck(db, row)
 
@@ -263,7 +317,8 @@ class Jobs:
                               AND NOT EXISTS (SELECT 1 FROM fn_operations WHERE job=fn_jobs.id)""")
             db.execute("""UPDATE fn_jobs SET generation=generation+1, lease_until=0, next_run=?,
                           status='queued', message='设置有变化，正在重新核对'
-                          WHERE status!='cancelled'""", (int(time.time()),))
+                          WHERE status!='cancelled' AND NOT
+                          (library='wall' AND status='submitted' AND next_run IS NULL)""", (int(time.time()),))
         if not source:
             self.seen.clear()
 
@@ -279,7 +334,7 @@ class Jobs:
                                  ORDER BY updated_at DESC, j.rowid DESC""", (self.scope,))
             items = {}
             for row in rows:
-                item = {**public(row), "managed": bool(row["managed"])}
+                item = {**self._summary(db, row), "managed": bool(row["managed"])}
                 if admin:
                     item.update(candidates=[], watching=bool(row["watching"]) and row["status"] != "ready")
                 items[row["id"]] = item
@@ -300,7 +355,7 @@ class Jobs:
                         "id": offer["id"], "expires_at": offer["expires_at"],
                         "drive": candidate.key.split(":", 1)[0],
                         "source": candidate.source or ("手动提供" if offer["origin"] == "manual" else "PanSou"),
-                        "recommendation": candidate.recommendation,
+                        "recommendation": candidate.recommendation, "qualities": candidate.qualities,
                         **candidate.model_dump(include={"label", "provider", "url", "files", "code", "reason"}),
                     })
                 for item in items.values():
@@ -331,7 +386,9 @@ class Jobs:
                     raise HTTPException(409, "候选已满，请稍后再添加")
                 return
         evidence = self.store.box.encrypt(candidate.model_dump_json().encode())
-        db.execute("INSERT INTO fn_candidates VALUES(?,?,?,?,?)", (uuid4().hex, job, origin, evidence, expires))
+        offer = uuid4().hex
+        db.execute("INSERT INTO fn_candidates VALUES(?,?,?,?,?)", (offer, job, origin, evidence, expires))
+        db.executemany("INSERT INTO fn_resolutions VALUES(?,?)", [(offer, q) for q in candidate.qualities])
 
     def manual(self, job, body):
         with self.transaction() as db:
@@ -348,10 +405,11 @@ class Jobs:
                 raise HTTPException(422, "该分享无效或与目标影片不符")
             db.execute("DELETE FROM fn_candidates WHERE expires_at<=?", (int(time.time()),))
             self._add(db, job, candidate, "manual")
-            _update(db, row, "review", "有候选待管理员核对，后台会继续寻找", _later(1))
+            _update(db, row, "review", "有候选待管理员核对，后台会继续寻找",
+                    _later(1, wall_search=self.wall_only and self.mode in ("sites", "pansou")))
 
     def _submit(self, db, row, confirmed_offer=None):
-        if acquire.live(self.store):
+        if self.wall_only or acquire.live(self.store):
             raise HTTPException(409, "真实片库不接受模拟回执")
         now = int(time.time())
         db.execute("INSERT OR IGNORE INTO fn_operations VALUES(?,?,?,?,?)",
@@ -360,7 +418,7 @@ class Jobs:
         db.execute("DELETE FROM fn_candidates WHERE job=?", (row["id"],))
 
     def confirm(self, candidate_id):
-        if acquire.live(self.store):
+        if self.wall_only or acquire.live(self.store):
             raise HTTPException(409, "请先读取分享并确认单个文件")
         with self.transaction() as db:
             previous = db.execute("SELECT job FROM fn_operations WHERE confirmed_offer=?", (candidate_id,)).fetchone()
@@ -379,6 +437,8 @@ class Jobs:
             candidate = self._evidence(offer)
             if candidate.verdict == "invalid":
                 raise HTTPException(409, "候选已失效")
+            if card.quality and not any(quality.accepts(card.quality, q) for q in candidate.qualities):
+                raise HTTPException(409, "画质不符或无法确认，请先让家人核对画质")
             self._submit(db, row, candidate_id)
 
     @staticmethod
@@ -419,6 +479,8 @@ class Jobs:
                 self.recheck(db, row)
 
     def _offer(self, db, candidate_id):
+        if self.wall_only:
+            raise HTTPException(409, "选片模式请在飞牛中保存资源")
         offer = db.execute("SELECT * FROM fn_candidates WHERE id=?", (candidate_id,)).fetchone()
         if not offer or offer["expires_at"] <= time.time():
             raise HTTPException(409, "分享已变化或过期，请重新核对")
@@ -467,6 +529,10 @@ class Jobs:
             raise HTTPException(409, "设置已变化，请重新读取")
         with connect(self.store.database) as db:
             self._offer(db, candidate_id)
+        plans = [p for p in plans if quality.accepts(card.quality, quality.resolution(
+            (p.target.path.rsplit("/", 1)[-1] if bundle else p.file.name).replace(card.title, "")))]
+        if not plans:
+            raise HTTPException(409, "没有符合画质要求的文件，请继续等待或由家人选择较低画质")
         if bundle:
             first = plans[0]
             return {"demo": first.demo, "provider": candidate.provider, "destination": first.destination,
@@ -488,6 +554,9 @@ class Jobs:
             offer, card = self._offer(db, candidate_id)
             binding = (session, edit.revision, candidate_id)
             plan = self.tickets.take(edit.ticket, binding + ("bundle",) if edit.bundle else binding)
+            name = plan.target.path.rsplit("/", 1)[-1] if edit.bundle else plan.file.name
+            if not quality.accepts(card.quality, quality.resolution(name.replace(card.title, ""))):
+                raise HTTPException(409, "文件画质与订阅要求不一致")
             row = self._get(db, offer["job"])
             if plan.demo and self._state(db, card) != "missing":
                 raise HTTPException(409, "模拟片库已变化，请复查")
@@ -582,18 +651,20 @@ class Jobs:
         now = int(time.time())
         if self.batch.series and time.monotonic() >= self.batch.until:
             self.batch = sources.SeriesBatch()
-        if not selection(self.store):
+        if not self.wall_only and not selection(self.store):
             return None
         with connect(self.store.database) as db:
             db.execute("BEGIN IMMEDIATE")
             db.execute("DELETE FROM fn_candidates WHERE expires_at<=?", (now,))
             db.execute("DELETE FROM fn_search_exclusions WHERE until<=?", (now,))
             row = db.execute("""SELECT * FROM fn_jobs WHERE library=? AND next_run<=? AND lease_until<=?
-                                ORDER BY next_run, rowid LIMIT 1""", (self.scope, now, now)).fetchone()
+                                ORDER BY (attempts=0 AND status='queued' AND NOT EXISTS (
+                                  SELECT 1 FROM fn_managed WHERE job=fn_jobs.id)) DESC, next_run, rowid LIMIT 1""",
+                             (self.scope, now, now)).fetchone()
             if not row:
                 return None
             status, message = ("checking", "正在核对飞牛片库") if self._watch(db, row["id"]) else (
-                "searching", "正在核对片库和来源")
+                "searching", "正在寻找资源" if self.wall_only else "正在核对片库和来源")
             db.execute("""UPDATE fn_jobs SET generation=generation+1,lease_until=?,
                           status=?,message=? WHERE id=?""", (now + LEASE, status, message, row["id"]))
             return self._get(db, row["id"])
@@ -626,7 +697,7 @@ class Jobs:
         card = catalog.Card.model_validate_json(row["target"])
         mode = self.mode
         revision = self.store.revision
-        live_state = await self.library_status(card) if acquire.live(self.store) else None
+        live_state = await self.library_status(card) if not self.wall_only and acquire.live(self.store) else None
         with connect(self.store.database) as db:
             db.execute("BEGIN IMMEDIATE")
             if not self._owns(db, row) or self._check(db, row, card, live_state):
@@ -656,8 +727,9 @@ class Jobs:
                 with connect(self.store.database) as db:
                     return self._owns(db, row)
 
-            result = await discovery.find(self.store, card, self.batch if bundled else None,
-                                          expired, unmatched, active=active)
+            with settings.using(self.store.values):
+                result = await discovery.find(self.store, card, self.batch if bundled else None,
+                                              expired, unmatched, active=active)
         elif mode == "demo" and row["attempts"] > 0:
             result.candidates = [sources.simulated(card)]
         candidates, failure = result.candidates, result.failure and not result.candidates
@@ -683,17 +755,18 @@ class Jobs:
                 db.execute("INSERT OR REPLACE INTO fn_search_log VALUES(?,?)", (row["id"], trace))
             for candidate in candidates:
                 if mode == "demo":
-                    if candidate.verdict == "exact" and card.year and (card.kind == "movie" or card.episode):
+                    if (candidate.verdict == "exact" and card.year and (card.kind == "movie" or card.episode)
+                            and not card.quality):
                         self._submit(db, row)
                         return
                 else:
                     self._add(db, row["id"], candidate, "pansou")
-            due = _later(attempts, failure)
+            due = _later(attempts, failure, wall_search=self.wall_only and mode in ("sites", "pansou"))
             state = "waiting"
             if failure:
                 message = "搜索暂时失败，稍后自动重试"
             elif mode == "manual":
-                message = "等待管理员提供分享，后台会继续查库"
+                message = ("等待管理员配置自动找片或提供分享" if self.wall_only else "等待管理员提供分享，后台会继续查库")
             elif card.kind == "tv" and card.episode is None:
                 message = "已登记整剧，等待核对具体季集"
             elif mode == "demo":
@@ -707,7 +780,7 @@ class Jobs:
             _update(db, row, state, message, due)
 
     def _owns(self, db, row):
-        return bool(selection(self.store) and row["library"] == self.scope and db.execute(
+        return bool((self.wall_only or selection(self.store)) and row["library"] == self.scope and db.execute(
             "SELECT 1 FROM fn_jobs WHERE id=? AND generation=? AND lease_until>?",
             (row["id"], row["generation"], time.time())).fetchone())
 
@@ -716,8 +789,9 @@ class Jobs:
             self.wake.clear()
             row = None
             try:
-                if selection(self.store):
+                if self.wall_only or selection(self.store):
                     await self.follows.tick()
+                if not self.wall_only and selection(self.store):
                     await self.bundles.tick()
                 row = self.claim()
                 if row:

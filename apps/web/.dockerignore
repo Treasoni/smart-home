@@ -19,6 +19,11 @@ src/**
 !src/main.tsx
 !src/entry.ts
 !src/Setup.tsx
+!src/FnosWallSettings.tsx
+!src/FnosQuality.tsx
+!src/PlayerGuide.tsx
+!src/fnos-quality.css
+!src/fnos-discover.css
 !src/FnosProbe.tsx
 !src/FnosWizard.tsx
 !src/FnosOfficial.tsx

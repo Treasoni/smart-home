@@ -35,7 +35,12 @@ async function setup(page: Page, mode = 'manual', items: object[] = []) {
     }
     return route.fulfill({ json: state })
   })
+  await page.route('**/api/admin/fnos/official', route => route.fulfill({ json: {
+    available: true, connected: false, revision: 0, origin: '',
+  } }))
   await page.goto('/setup')
+  await page.getByText('高级设置', { exact: true }).click()
+  await button(page, '旧版片库设置').click()
   await button(page, '管理自动找片').click()
   await expect(page.getByRole('heading', { name: '补充来源' })).toBeVisible()
   return state

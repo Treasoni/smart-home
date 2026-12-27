@@ -34,6 +34,7 @@ class Ticket(Edit):
 
 
 class Finish(Ticket):
+    skip_baidu: bool = False
     code: str = Field(min_length=1, max_length=2048, repr=False)
 
 
@@ -230,6 +231,8 @@ async def _inspect(request, edit):
                     path = cli.folder_path(edit.path)
                     listing = await cli.run(directory, origin, "folders", path=path, page=edit.page)
                     data = _folders(listing, path, edit.page)
+                elif pairing and edit.skip_baidu:
+                    data = {}
                 else:
                     data = {"baidu": await _baidu(directory, origin)}
             finally:

@@ -115,12 +115,32 @@ class Deploy(unittest.TestCase):
                 api["tmpfs"] = ["/run/fnos-cli:rw,noexec,nosuid,nodev,size=16m,uid=10001,gid=10001,mode=0700"]
                 self.assertEqual(project(*options, "-f", "compose.fnos-cli.yaml"), expected)
 
+    def test_family_wall_install_options(self):
+        def services(*files):
+            command = [*COMPOSE, *(arg for name in files for arg in ("-f", name)), "config", "--format", "json"]
+            output = subprocess.check_output(command, cwd=ROOT, env={**os.environ, "FNOS_INBOX_DIR": "./inbox",
+                                                                      "FNOS_MEDIA_DIR": "./media"})
+            self.assertNotIn(b"docker.sock", output)
+            return json.loads(output)["services"]
+
+        base, cli, search = "compose.fnos.yaml", "compose.fnos-cli.yaml", "compose.fnos-pansou.yaml"
+        self.assertNotIn("FNOS_CLI_BIN", services(base, search)["api"]["environment"])
+        full = services("compose.fnos-easy.yaml")
+        self.assertEqual(full, services(base, cli, search))
+        self.assertNotIn("ports", full["pansou"])
+        organized = services(base, cli, search, "compose.fnos-organize.yaml")
+        mounts = {v["target"]: v for v in organized["api"]["volumes"]}
+        self.assertTrue(mounts["/organize/inbox"]["read_only"])
+        self.assertFalse(mounts["/organize/media"].get("read_only"))
+        for key in ("/organize/inbox", "/organize/media"):
+            self.assertFalse(mounts[key]["bind"].get("create_host_path"))
+
     def test_fnos_wall_gateway(self):
         nginx = (ROOT / "nginx.fnos.conf").read_text()
         shared, admin, family = nginx.split("server {")
         self.assertIn("ssl_certificate_key /tls/server.key;", shared)
         for listener in (admin, family):
-            self.assertIn("location ~ ^/api/cinema/(?:trending|search|fnos/availability|requests(?:/[a-f0-9]+(?:/cancel)?|/episodes|/follows(?:/[a-f0-9]+/(?:refresh|cancel))?)?)$", listener)
+            self.assertIn("location ~ ^/api/cinema/(?:trending|search|art/(?:w500|w1280)/[A-Za-z0-9_-]+[.](?:jpg|jpeg|png|webp)|fnos/availability|requests(?:/[a-f0-9]+(?:/(?:cancel|quality))?|/episodes|/follows(?:/[a-f0-9]+/(?:refresh|cancel))?)?)$", listener)
             self.assertIn("location / { return 404; }", listener)
             self.assertIn("internal;", listener)
             self.assertIn("access_log off;", listener)

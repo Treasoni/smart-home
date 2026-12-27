@@ -5,6 +5,10 @@ app/**
 !app/__init__.py
 !app/main.py
 !app/setup_jellyfin.py
+!app/fnos_proxy.py
+!app/fnos_picks.py
+!app/fnos_organize.py
+!app/fnos_quality.py
 !app/fnos.py
 !app/fnos_main.py
 !app/fnos_official.py

@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from . import fnos_acquire as acquire, fnos_catalog as catalog, fnos_live, fnos_sources, providers, setup
-from . import fnos_discovery as discovery
+from . import fnos_discovery as discovery, fnos_quality, settings
 from .transfer_types import Drive
 from .fnos_follows import Preview, Rule
 
@@ -39,6 +39,10 @@ class Manual(Body):
 
 class Revision(Body):
     revision: int = Field(ge=0)
+
+
+class LowerQuality(Body):
+    quality: fnos_quality.Quality
 
 
 class Probe(Revision):
@@ -133,6 +137,7 @@ async def search_settings(request: Request):
             "bundles": jobs.bundles.listing(),
             "bundled_pansou": discovery.bundled_available(), "using_bundled": bundled,
             "search_configured": "FNOS_SEARCH_MODE" in store.values,
+            "wall_only": jobs.wall_only,
             "mode": jobs.mode, "url": "" if bundled else store.values.get("FNOS_PANSOU_URL", ""),
             "has_token": bool(store.values.get("FNOS_PANSOU_TOKEN")), "items": jobs.listing(admin=True)}
 
@@ -153,9 +158,7 @@ async def check_bundled():
 async def configure(request: Request, edit: SourceConfig):
     _current(request, edit)
     store, jobs = request.app.state.setup, request.app.state.jobs
-    if not store.values.get("FNOS_LIBRARY"):
-        raise HTTPException(409, "请先配置片库")
-    if edit.mode == "demo" and acquire.live(store):
+    if edit.mode == "demo" and (jobs.wall_only or acquire.live(store)):
         raise HTTPException(409, "请先切回模拟片库再使用离线演示")
     if edit.mode == "sites" and not any(r["enabled"] and r["kind"] != "plugin" for r in discovery.entries(store)):
         raise HTTPException(409, "请先试搜并启用至少一个网站")
@@ -176,8 +179,9 @@ async def configure(request: Request, edit: SourceConfig):
             raise HTTPException(422, "请填写独立的 PanSou 地址和可选令牌")
         try:
             # Use a fixed synthetic query, not a family member's search history.
-            await fnos_sources.search(catalog.Card(id="sample-tide", kind="movie", title="连接测试", year="2026"),
-                                      url, token)
+            with settings.using(store.values):
+                await fnos_sources.search(catalog.Card(id="sample-tide", kind="movie", title="连接测试", year="2026"),
+                                          url, token)
         except (TimeoutError, ValueError, OSError):
             raise HTTPException(422, "PanSou 检查失败，请核对服务地址、令牌和网络") from None
     async with store.lock:
@@ -194,8 +198,9 @@ async def probe_source(request: Request, edit: Probe):
     _current(request, edit)
     store, jobs = request.app.state.setup, request.app.state.jobs
     try:
-        async with asyncio.timeout(18):
-            entry, results = await discovery.test(store, edit)
+        with settings.using(store.values):
+            async with asyncio.timeout(18):
+                entry, results = await discovery.test(store, edit)
     except LookupError:
         raise HTTPException(422, "没有找到可核对的分享，请更换试搜片名或检查网站格式") from None
     except TimeoutError:
@@ -217,8 +222,9 @@ async def suggestions(request: Request, edit: Suggestions):
     if edit.auto_test and not edit.title.strip():
         raise HTTPException(422, "请填写试搜片名")
     try:
-        async with asyncio.timeout(18):
-            rows = await discovery.advisor.discover(config, edit.catalog.strip(), edit.title)
+        with settings.using(request.app.state.setup.values):
+            async with asyncio.timeout(18):
+                rows = await discovery.advisor.discover(config, edit.catalog.strip(), edit.title)
     except discovery.advisor.DiscoveryError as exc:
         raise HTTPException(422, str(exc)) from None
     except (ValueError, OSError, TimeoutError, RecursionError):
@@ -412,6 +418,8 @@ async def save(candidate: str, edit: Save, request: Request):
 @admin.post("/requests/{job}/sample-bundle")
 async def sample_bundle(job: str, edit: Sample, request: Request):
     _current(request, edit)
+    if request.app.state.jobs.wall_only:
+        raise HTTPException(409, "选片模式不支持模拟转存")
     request.app.state.jobs.bundles.sample(job, edit.drive)
     return {"ok": True}
 
@@ -469,7 +477,9 @@ async def _write(request: Request):
 @family.get("")
 async def subscriptions(request: Request):
     jobs = request.app.state.jobs
-    return {"items": jobs.listing(), "follows": jobs.follows.listing(), "live": bool(acquire.live(jobs.store))}
+    return {"items": jobs.listing(), "follows": jobs.follows.listing(), "wall_only": jobs.wall_only,
+            "player": jobs.store.values.get("FNOS_PLAYER", request.app.state.default_player),
+            "live": not jobs.wall_only and bool(acquire.live(jobs.store))}
 
 
 @family.post("/episodes", dependencies=[Depends(_write)])
@@ -511,3 +521,8 @@ async def subscribe(card: catalog.Card, request: Request, response: Response):
 @family.post("/{job}/cancel", dependencies=[Depends(_write)])
 async def cancel(job: str, body: Body, request: Request):
     return request.app.state.jobs.cancel(job)
+
+
+@family.post("/{job}/quality", dependencies=[Depends(_write)])
+async def accept_quality(job: str, body: LowerQuality, request: Request):
+    return request.app.state.jobs.accept_quality(job, body.quality)

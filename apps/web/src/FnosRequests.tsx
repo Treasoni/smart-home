@@ -4,15 +4,17 @@ import { BellPlus, BellRing, Check, Clapperboard, RefreshCw, Tv, X } from 'lucid
 import { type Film, offlinePreview } from './catalog'
 import { Art } from './shelf'
 import { FollowProgress, type Follow, validFollow } from './FnosFollows'
+import { isQuality, QualityPicker, QualityResult, type Quality } from './FnosQuality'
 
-export type Target = Pick<Film, 'id' | 'kind' | 'title' | 'year'> & { season?: number; episode?: number }
+export type Target = Pick<Film, 'id' | 'kind' | 'title' | 'year'> & { season?: number; episode?: number; quality?: Quality }
 const labels = {
   queued: '已订阅', checking: '核对片库中', searching: '正在找片', waiting: '等待重试',
   transferring: '正在转存', verifying: '核对网盘', review: '等待核对', submitted: '等待收录', ready: '已入库', cancelled: '已取消',
 }
-type Subscription = {
+export type Subscription = {
   id: string; target: Target; status: keyof typeof labels; message: string
   attempts: number; next_run: number | null; updated_at: number; managed?: boolean
+  qualities?: Quality[]
 }
 export type Requests = ReturnType<typeof useRequests>
 const endpoint = '/api/cinema/requests'
@@ -27,6 +29,8 @@ function same(a: Target, b: Target) {
 function valid(item: Subscription) {
   return item && typeof item.id === 'string' && typeof item.target?.title === 'string'
     && typeof item.target.id === 'string' && Number.isInteger(item.attempts)
+    && (item.target.quality == null || isQuality(item.target.quality))
+    && (item.qualities === undefined || (Array.isArray(item.qualities) && item.qualities.every(isQuality)))
     && (item.next_run === null || Number.isFinite(new Date(item.next_run * 1000).getTime()))
     && typeof item.message === 'string' && Object.hasOwn(labels, item.status)
 }
@@ -57,6 +61,8 @@ export function useRequests(showList: boolean) {
   const [items, setItems] = useState<Subscription[]>()
   const [follows, setFollows] = useState<Follow[]>()
   const [live, setLive] = useState(false)
+  const [player, setPlayer] = useState('')
+  const [wallOnly, setWallOnly] = useState(false)
   const lastLive = useRef<boolean | undefined>(undefined)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -89,6 +95,9 @@ export function useRequests(showList: boolean) {
         if (lastLive.current !== undefined && lastLive.current !== mode) setRevision(n => n + 1)
         lastLive.current = mode
         setLive(mode)
+        setWallOnly(data.wall_only === true)
+        setPlayer(data.player === 'infuse' ? 'Infuse' : data.player === 'filmly' ? '网易爆米花'
+          : data.player === 'fnos' ? '飞牛影视' : '常用播放器')
         accept(data.items)
       }
     } catch (cause) {
@@ -102,6 +111,7 @@ export function useRequests(showList: boolean) {
   }, [accept])
   const active = items?.some(row => row.status !== 'ready')
     || follows?.some(row => row.status === 'tracking' || row.status === 'checking')
+  const looking = items?.some(row => row.status === 'queued' || row.status === 'searching')
   useEffect(() => {
     const update = () => { if (!document.hidden) void refresh() }
     update()
@@ -113,9 +123,9 @@ export function useRequests(showList: boolean) {
   }, [refresh, showList])
   useEffect(() => {
     const timer = window.setInterval(() => { if (!document.hidden) void refresh() },
-      showList || active ? 4500 : 30000)
+      looking ? 1200 : showList || active ? 4500 : 30000)
     return () => clearInterval(timer)
-  }, [active, refresh, showList])
+  }, [active, looking, refresh, showList])
 
   async function change(target: Target, cancelId?: string) {
     if (writing.current) return
@@ -131,6 +141,22 @@ export function useRequests(showList: boolean) {
     } catch (cause) {
       setItems(undefined)
       setError(cause instanceof RequestProblem ? cause.message : '操作结果待核实，请刷新订阅查看进度。')
+    } finally {
+      setBusy(false)
+      writing.current = false
+    }
+  }
+  async function lower(item: Subscription, quality: Quality) {
+    if (writing.current) return
+    writing.current = true
+    version.current++
+    setBusy(true)
+    try {
+      const result: Subscription = await call('/' + encodeURIComponent(item.id) + '/quality', { quality })
+      if (!valid(result) || result.id !== item.id || result.target.quality !== quality) throw new Error()
+      accept((previous.current ?? []).map(row => row.id === result.id ? result : row))
+    } catch (cause) {
+      setError(cause instanceof RequestProblem ? cause.message : '画质选择待核实，请刷新订阅。')
     } finally {
       setBusy(false)
       writing.current = false
@@ -163,7 +189,7 @@ export function useRequests(showList: boolean) {
       setBusy(false)
     }
   }
-  return { items, error, busy, refresh, change, revision, live, follows, episodes, follow }
+  return { items, error, busy, refresh, change, lower, revision, live, wallOnly, player, follows, episodes, follow }
 }
 
 // Store opaque IDs only. Acknowledging a notice on one device does not hide it from another.
@@ -203,24 +229,27 @@ export function Arrivals({ requests, view }: { requests: Requests; view: () => v
   </div>
 }
 
-function progress(item: Subscription, live: boolean) {
-  return item.status === 'submitted' && !live ? '已收到模拟回执，尚未确认入库。' : item.message
+function progress(item: Subscription, requests: Requests) {
+  return item.status === 'submitted' && !requests.live && !requests.wallOnly ? '已收到模拟回执，尚未确认入库。' : item.message
 }
 
 export function Want({ requests, target }: { requests: Requests; target: Target }) {
   const { items, busy, error, refresh, change } = requests
+  const [quality, setQuality] = useState<Quality>()
   const item = items?.find(row => same(row.target, target))
   const series = target.kind === 'tv' && target.episode == null
   return <div className="fn-want">
     {error ? <><p role="alert">{error}</p>
       <Button radius="full" variant="soft" onClick={refresh}>刷新订阅</Button></>
-      : item ? <p role="status"><Check size={17} />已加入家庭订阅 · {labels[item.status]}
-        <span>{progress(item, requests.live)}</span></p>
+      : item ? <><p role="status"><Check size={17} />已加入家庭订阅 · {labels[item.status]}
+        <span>{progress(item, requests)}</span></p>
+        <QualityResult item={item} requests={requests} /></>
         : <>
-          <p>{!target.year ? '年份不详，登记后等待核对。'
+          {!requests.wallOnly && <p>{!target.year ? '年份不详，登记后等待核对。'
             : series ? '仅登记这部剧，等待核对季集。' : '家人共享订阅，关掉页面后仍会继续查找。'}
-            <span>{requests.live ? '管理员确认转存后，片库会自动核对收录。' : '仅模拟获取，不会下载或转存文件。'}</span></p>
-          <Button radius="full" className="fn-want-action" disabled={!items || busy} onClick={() => change(target)}>
+            <span>{requests.live ? '管理员确认转存后，片库会自动核对收录。' : '仅模拟获取，不会下载或转存文件。'}</span></p>}
+          <QualityPicker value={quality} set={setQuality} disabled={busy} />
+          <Button radius="full" className="fn-want-action" disabled={!items || busy} onClick={() => change({ ...target, quality })}>
             {!items || busy ? <Spinner /> : <BellPlus size={16} />}{target.episode ? '想看这集' : '想看'}
           </Button>
         </>}
@@ -267,7 +296,8 @@ export function FamilyList({ requests, films, term, preview }: {
         ? '在影片详情里点「想看」或「智能追剧」，就能在这里查看进度。'
         : '在未入库影片的详情里点「想看」，就能在这里查看找片进度。'}</p>
       : <>
-        <p>关掉页面后仍会继续查找。{requests.live ? '飞牛确认收录后会在这里提醒你。' : '当前使用模拟片库，不会下载或转存真实文件。'}</p>
+        <p>关掉页面后仍会继续查找。{requests.wallOnly ? '保存到网盘后，请在' + requests.player + '中打开影片。'
+          : requests.live ? '飞牛确认收录后会在这里提醒你。' : '当前使用模拟片库，不会下载或转存真实文件。'}</p>
         {follows.map(item => <FollowProgress key={item.id} rule={item} requests={requests} preview={preview}
           film={[...films, ...offlinePreview.items].find(row => row.id === item.target.id)} />)}
         {!!rows.length && <ul>{rows.map(item => {
@@ -282,7 +312,8 @@ export function FamilyList({ requests, films, term, preview }: {
             </div>
             <div className="fn-request-progress">
               <span className="fn-state" data-status={ready ? 'present' : 'unverified'}>{labels[item.status]}</span>
-              <p>{progress(item, requests.live)}</p>
+              <p>{progress(item, requests)}</p>
+              <QualityResult item={item} requests={requests} />
               {!ready && <small>已尝试 {item.attempts} 次{item.next_run != null && ' · 下次检查 ' + nextCheck.format(item.next_run * 1000)}</small>}
             </div>
             <div className="fn-request-actions">

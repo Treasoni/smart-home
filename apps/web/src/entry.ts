@@ -13,7 +13,7 @@ export function checkSetup(show: (enabled: boolean) => void) {
 }
 
 if (document.documentElement.hasAttribute('data-fnos') && (path !== '/setup' || lan)) {
-  document.title = '影视墙 · 飞牛影视'
+  document.title = '家庭影视墙'
   void import('./FnosWall')
 } else if (path === '/setup' && !lan) {
   document.title = '影院设置 · 家庭影院'

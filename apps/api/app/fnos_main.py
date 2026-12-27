@@ -1,10 +1,13 @@
 """Dedicated fnOS deployment. Only the administrator may authorize a file save."""
 import asyncio
+import http.client
 import os
+import re
 import sqlite3
 from collections import deque
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
+from typing import Literal
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -15,15 +18,17 @@ from . import cinema, fnos_catalog, fnos_jobs, fnos_requests, lan, setup, setup_
 from .database import connect
 from .fnos_jobs import selection as _selection
 from .fnos_discovery import BUNDLED_URL, bundled_available
-from . import fnos_official
+from . import fnos_cli, fnos_official, fnos_organize, fnos_picks, fnos_proxy
 from .settings import using
 from .setup_store import SetupStore
 
 
-def _trending(token: str):
-    # Never inherit independent-mode credentials from a copied database or the host.
-    with using({"TMDB_READ_TOKEN": token}):
-        return cinema.TrendingCache()
+def _refresh(state):
+    # Neither independent-mode credentials nor host environment are inherited.
+    with using({"TMDB_READ_TOKEN": state.setup.values.get("FNOS_TOKEN", "")}):
+        state.trending = cinema.TrendingCache()
+        state.today = cinema.TrendingCache(daily=True)
+    state.art.clear()
 
 
 @asynccontextmanager
@@ -37,16 +42,27 @@ async def lifespan(app: FastAPI):
     app.state.official = fnos_official.Official(store)
     app.state.setup_cookie = "fnos_setup_session"
     app.state.active_media = 0
-    app.state.trending = _trending(store.values.get("FNOS_TOKEN", "") if _selection(store) else "")
+    app.state.art = set()
+    app.state.art_slots = asyncio.Semaphore(6)
+    _refresh(app.state)
     app.state.jobs = fnos_jobs.Jobs(store)
+    app.state.organizer = fnos_organize.Organizer(app.state.jobs)
+    # Preserve the preferred player of pre-existing installations without querying the NAS.
+    with connect(store.database) as db:
+        linked = db.execute("SELECT profile IS NOT NULL FROM fn_official WHERE id=1").fetchone()[0]
+    app.state.default_player = "fnos" if linked or _selection(store) or app.state.organizer.enabled else "none"
     app.state.request_times = deque()
-    worker = asyncio.create_task(app.state.jobs.run(), name="fnos-subscriptions")
+    workers = [asyncio.create_task(app.state.jobs.run(), name="fnos-subscriptions")]
+    if app.state.organizer.enabled:
+        workers.append(asyncio.create_task(app.state.organizer.run(), name="fnos-organizer"))
     try:
         yield
     finally:
-        worker.cancel()
-        with suppress(asyncio.CancelledError):
-            await worker
+        for worker in workers:
+            worker.cancel()
+        for worker in workers:
+            with suppress(asyncio.CancelledError):
+                await worker
         store.sessions.clear()
         app.state.official.pending.clear()
 
@@ -92,26 +108,42 @@ class Edit(BaseModel):
     bundled: bool = False
 
 
-def _public(store: SetupStore):
+def _public(state):
+    store = state.setup
     selected = _selection(store)
     return {
-        "bundled_pansou": bundled_available(),
+        "bundled_pansou": bundled_available(), "cli_available": fnos_cli.available(),
+        "player": store.values.get("FNOS_PLAYER", "fnos" if selected else state.default_player),
+        "wall_only": state.jobs.wall_only, "proxy": store.values.get("FNOS_PROXY", ""),
+        "organizer_enabled": state.organizer.enabled,
         "mode": "live" if store.values.get("FNOS_LIVE") else "simulation",
         "live": bool(store.values.get("FNOS_LIVE")), "configured": selected is not None, "revision": store.revision,
         "libraries": fnos_catalog.LIBRARIES, "library_id": selected.library_id if selected else "family",
         "scenario": selected.scenario if selected else "normal", "imported": bool(selected and selected.imported),
         "family_port": os.getenv("CINEMA_LAN_PORT", "18622"),
-        "tmdb_enabled": bool(selected and store.values.get("FNOS_TOKEN")),
-        "family_enabled": bool(selected and store.values.get("FNOS_PASSWORD")),
+        "tmdb_enabled": bool(store.values.get("FNOS_TOKEN")),
+        "family_enabled": bool(store.values.get("FNOS_PASSWORD")),
     }
 
 
 @admin.get("/fnos/config")
 async def settings(request: Request):
-    return _public(request.app.state.setup)
+    return _public(request.app.state)
 
 
-def _current(request: Request, edit: Edit):
+class WallEdit(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    revision: int = Field(ge=0)
+    player: Literal["none", "fnos", "infuse", "filmly"] | None = None
+    wall_only: bool | None = None
+    proxy: str | None = Field(default=None, max_length=128)
+    tmdb_token: str = Field(default="", max_length=4096, repr=False)
+    clear_token: bool = False
+    family_enabled: bool | None = None
+    family_password: str = Field(default="", max_length=128, repr=False)
+
+
+def _current(request: Request, edit: Edit | WallEdit):
     if not setup._signed_in(request):
         raise HTTPException(401, "请重新登录")
     if request.app.state.setup.revision != edit.revision:
@@ -132,7 +164,7 @@ async def _validate(request: Request, edit: Edit, *, retest: bool):
     except ValidationError:
         raise HTTPException(422, "请选择可用的模拟片库和模拟场景") from None
     store = request.app.state.setup
-    saved = store.values if _selection(store) else {}
+    saved = store.values
     if saved.get("FNOS_LIVE") and not edit.tmdb_enabled:
         raise HTTPException(409, "请先切回模拟片库再停用 TMDB")
     password = token = ""
@@ -145,7 +177,7 @@ async def _validate(request: Request, edit: Edit, *, retest: bool):
             raise HTTPException(422, "请填写 TMDB 的 API Read Access Token")
         # A TMDB outage must not prevent disabling the family listener or changing scope.
         if retest or token != saved.get("FNOS_TOKEN"):
-            await setup_checks.verify("tmdb", {"TMDB_READ_TOKEN": token})
+            await setup_checks.verify("tmdb", {"TMDB_READ_TOKEN": token, "FNOS_PROXY": saved.get("FNOS_PROXY", "")})
     changes = {"FNOS_LIBRARY": selection.model_dump_json(), "FNOS_TOKEN": token, "FNOS_PASSWORD": password}
     if edit.connect:
         # Keep the family listener closed until the library and services are verified.
@@ -173,10 +205,66 @@ async def apply(request: Request, edit: Edit):
     changes = await _validate(request, edit, retest=False)
     async with store.lock:
         _current(request, edit)
-        store.save(changes)
-        request.app.state.trending = _trending(changes["FNOS_TOKEN"])
+        store.save(changes | {"FNOS_WALL_ONLY": "", "FNOS_PLAYER": "fnos"})
+        _refresh(request.app.state)
         request.app.state.jobs.changed()
-        return _public(store)
+        return _public(request.app.state)
+
+
+@admin.post("/fnos/wall")
+async def configure_wall(request: Request, edit: WallEdit):
+    _current(request, edit)
+    state = request.app.state
+    store = state.setup
+    saved = store.values
+    changes = {}
+    if edit.player is not None:
+        if edit.player != "fnos" and not state.jobs.wall_only:
+            raise HTTPException(409, "请先在高级设置切换到纯影视墙，已有片库和任务将保留")
+        changes["FNOS_PLAYER"] = edit.player
+    if edit.wall_only is not None:
+        if not edit.wall_only and (edit.player or saved.get("FNOS_PLAYER", "fnos")) != "fnos":
+            raise HTTPException(409, "请先选择飞牛影视")
+        if not _selection(store) or saved.get("FNOS_LIVE"):
+            raise HTTPException(409, "只有已配置的模拟片库可切换，请先断开兼容片库")
+        changes["FNOS_WALL_ONLY"] = "1" if edit.wall_only else ""
+    if edit.proxy is not None:
+        try:
+            changes["FNOS_PROXY"] = fnos_proxy.normalize(edit.proxy)
+        except ValueError:
+            raise HTTPException(422, "请输入 HTTP 代理的 IPv4 地址，可附带端口，如 192.168.1.20:7890") from None
+    if edit.family_enabled is not None:
+        password = ""
+        if edit.family_enabled:
+            password = edit.family_password or saved.get("FNOS_PASSWORD", "")
+            await setup_checks.verify("lan", {"CINEMA_LAN_PASSWORD": password, "CINEMA_LAN_IP": ""})
+        changes["FNOS_PASSWORD"] = password
+    if edit.clear_token:
+        if saved.get("FNOS_LIVE") or edit.tmdb_token.strip():
+            raise HTTPException(409, "请先断开旧片库，且不要同时提交新密钥")
+        changes["FNOS_TOKEN"] = ""
+    elif edit.tmdb_token:
+        token = edit.tmdb_token.strip()
+        if not token or not token.isascii() or not token.isprintable() or " " in token:
+            raise HTTPException(422, "请核对 TMDB API Key 或读取令牌")
+        proxy = changes.get("FNOS_PROXY", saved.get("FNOS_PROXY", ""))
+        await setup_checks.verify("tmdb", {"TMDB_READ_TOKEN": token, "FNOS_PROXY": proxy})
+        changes["FNOS_TOKEN"] = token
+    async with store.lock:
+        _current(request, edit)
+        if changes:
+            store.save(changes)
+            if "FNOS_WALL_ONLY" in changes:
+                state.jobs.seen.clear()
+                state.jobs.wake.set()
+            if "FNOS_TOKEN" in changes or "FNOS_PROXY" in changes:
+                _refresh(state)
+        return _public(state)
+
+
+@admin.get("/fnos/organizer")
+async def organization(request: Request):
+    return request.app.state.organizer.status()
 
 
 app.include_router(admin)
@@ -185,7 +273,7 @@ app.include_router(admin)
 @app.get("/internal/cinema-access")
 async def family_access(request: Request):
     store = request.app.state.setup
-    password = store.values.get("FNOS_PASSWORD", "") if _selection(store) else ""
+    password = store.values.get("FNOS_PASSWORD", "")
     with using({"CINEMA_LAN_PASSWORD": password}):
         return await lan.cinema_access(request)
 
@@ -204,14 +292,72 @@ wall = APIRouter(dependencies=[Depends(_audience)])
 wall.include_router(fnos_requests.family)
 
 
+def _wall_feed(state, feed, *, curated=False):
+    state.jobs.remember(feed)
+    items = []
+    for film in feed.items:
+        row = film.model_dump() | {"released": film.released}
+        if fnos_proxy.proxy():
+            for key in ("poster", "backdrop"):
+                if row[key]:
+                    path = row[key].removeprefix("https://image.tmdb.org/t/p/")
+                    if len(state.art) >= 8192:
+                        state.art.pop()
+                    state.art.add(path)
+                    row[key] = "/api/cinema/art/" + path
+        items.append(row)
+    return {"source": "collection" if curated else feed.source, "items": items}
+
+
 @wall.get("/api/cinema/trending")
-async def trending(request: Request):
-    return request.app.state.jobs.remember(await cinema.trending(request))
+async def trending(request: Request, period: Literal["day", "week"] = "day"):
+    state = request.app.state
+    daily = state.today if period == "day" else state.trending
+    if not daily.token and state.jobs.wall_only:
+        return _wall_feed(state, fnos_picks.SELECTION, curated=True)
+    try:
+        feed = await daily.get()
+    except HTTPException as error:
+        if error.status_code != 503 or not state.jobs.wall_only:
+            raise
+        return _wall_feed(state, fnos_picks.SELECTION, curated=True) | {"offline": True}
+    return _wall_feed(state, feed)
 
 
 @wall.post("/api/cinema/search")
 async def search(body: cinema.TitleSearch, request: Request, response: Response):
-    return request.app.state.jobs.remember(await cinema.search(body, request, response))
+    return _wall_feed(request.app.state, await cinema.search(body, request, response))
+
+
+def _read_art(path):
+    connection = fnos_proxy.https("image.tmdb.org")
+    try:
+        connection.request("GET", "/t/p/" + path, headers={"Accept": "image/*"})
+        reply = connection.getresponse()
+        mime = reply.getheader("Content-Type", "").split(";")[0]
+        if reply.status != 200 or mime not in {"image/jpeg", "image/png", "image/webp"}:
+            raise ValueError
+        body = reply.read(4_194_305)
+        if len(body) > 4_194_304:
+            raise ValueError
+        return Response(body, media_type=mime, headers={"Cache-Control": "private, max-age=86400",
+                                                       "X-Content-Type-Options": "nosniff"})
+    finally:
+        connection.close()
+
+
+@wall.get("/api/cinema/art/{size}/{file}")
+async def artwork(request: Request, size: str, file: str):
+    state = request.app.state
+    path = f"{size}/{file}"
+    if (not fnos_proxy.proxy() or path not in state.art or size not in {"w500", "w1280"}
+            or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}[.](?:jpg|jpeg|png|webp)", file)):
+        raise HTTPException(404)
+    try:
+        async with state.art_slots:
+            return await asyncio.to_thread(_read_art, path)
+    except (OSError, http.client.HTTPException, ValueError):
+        raise HTTPException(502, "无法加载海报") from None
 
 
 @wall.post("/api/cinema/fnos/availability")

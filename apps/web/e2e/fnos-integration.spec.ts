@@ -27,7 +27,15 @@ test.beforeEach(async ({ page }) => {
     libraries: [{ id: 'family', name: '家庭片库', description: '电影和剧集' }],
     tmdb_enabled: true, family_enabled: false, family_port: '18622',
   } }))
+  await page.route('**/api/admin/fnos/official', route => route.fulfill({ json: {
+    available: true, connected: false, revision: 0, origin: '',
+  } }))
+  await page.route('**/api/admin/fnos/search', route => route.fulfill({ json: {
+    revision: 4, mode: 'manual', url: '', has_token: false, items: [],
+  } }))
   await page.goto('/setup')
+  await page.getByText('高级设置', { exact: true }).click()
+  await button(page, '旧版片库设置').click()
 })
 
 test('首次安装可直接核对已有飞牛，开通搜索需要另行勾选', async ({ page }) => {
@@ -50,7 +58,12 @@ test('首次安装可直接核对已有飞牛，开通搜索需要另行勾选',
     check(route, { url, revision: 0, username: 'family', password: 'test-nas-password' })
     return route.fulfill({ json: { ticket: 'ticket', libraries: [{ id: 'films', name: '家庭电影' }] } })
   })
+  await page.route(api + 'search', route => route.fulfill({ json: {
+    revision: 0, mode: 'manual', url: '', has_token: false, items: [],
+  } }))
   await page.reload()
+  await page.getByText('高级设置', { exact: true }).click()
+  await button(page, '旧版片库设置').click()
   await expect(field(page, '连接家里的飞牛影视')).toBeChecked()
   await button(page, '下一步').click()
   await expect(field(page, '示例影片')).toHaveCount(0)

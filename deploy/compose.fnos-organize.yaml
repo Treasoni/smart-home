@@ -1,0 +1,21 @@
+# Optional. Both directories must already exist and must be separate.
+# The producer publishes one completed file in <inbox>/<request id>/.
+# Grant UID 10001 read access to the inbox and write access to the dedicated
+# library. In fnOS monitor Movies and Shows underneath this library.
+services:
+  api:
+    environment:
+      FNOS_ORGANIZE_INBOX: /organize/inbox
+      FNOS_ORGANIZE_MEDIA: /organize/media
+    volumes:
+      - type: bind
+        source: "${FNOS_INBOX_DIR:?请设置专用收件目录 FNOS_INBOX_DIR}"
+        target: /organize/inbox
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${FNOS_MEDIA_DIR:?请设置专用飞牛媒体目录 FNOS_MEDIA_DIR}"
+        target: /organize/media
+        bind:
+          create_host_path: false

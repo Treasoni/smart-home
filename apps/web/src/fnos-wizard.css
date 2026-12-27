@@ -283,35 +283,10 @@
 .fs-trace summary { color: var(--gold); cursor: pointer; padding-block: 6px }
 .fs-trace li { padding: 3px 0 3px 5px }
 
-.fn-wizard-body a.fn-official-entry {
-  margin-top: 20px; width: 100%; padding: 14px; gap: 12px;
-  color: #f6eee2; background: #ffffff05; border-radius: 14px; border: 1px solid var(--line);
-}
-.fn-wizard-body a.fn-official-entry:hover { text-decoration: none; border-color: #f3d393a0 }
-.fn-official-entry svg { flex: none; color: var(--gold) }
-.fn-official-entry span { flex: 1; font-size: 15px; font-weight: 570 }
-.fn-official-entry small { display: block; margin-top: 4px; font-size: 13px; color: var(--muted); font-weight: 400 }
-.setup .fo-page { max-width: 640px; overflow-wrap: anywhere }
-.fo-page > .rt-Button { margin-top: 12px }
-.setup .fo-panel { margin-top: 22px; padding: clamp(15px, 3.5vw, 30px); gap: 14px; font-size: 14px; line-height: 1.65 }
-.fo-panel :is(input[type=text], input[type=password]) { font-size: 16px }
-.fo-panel .rt-Button { min-height: 44px }
-.fo-panel h2 { font-size: 18px }
-.fo-panel p { color: var(--muted); font-size: 14px }
-.fo-panel code { display: block; font-size: 13px; padding: 12px 14px; border-radius: 12px; background: #101316; user-select: all }
-.fo-panel .fs-check { align-items: flex-start }
-.fo-panel .fs-check input { margin-top: 3px }
-.fo-access, .fo-status, .fo-folders { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px }
-.fo-access, .fo-status { padding: 14px; border: 1px solid #f3d39345; border-radius: 13px; background: #f3d39308 }
-.fo-access strong, .fo-status strong { display: flex; gap: 7px; align-items: center; color: var(--gold) }
-.fo-access p, .fo-status p { font-size: 13px }
-.fo-status[data-authorized=true] { border-color: #91efb74a; background: #91efb709 }
-.fo-status[data-authorized=true] strong { color: #a7e5c3 }
-.fo-status dl { display: flex; flex-wrap: wrap; gap: 8px 25px; margin: 0 }
-.fo-status dl:empty { display: none }
-.fo-status dt { font-size: 12px; color: var(--muted) }
-.fo-status dd { margin: 0; font-weight: 550; font-size: 16px; font-variant-numeric: tabular-nums }
-.fo-panel .fo-disconnect { justify-self: start; margin: 0 }
+.fo-access, .fo-folders { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px }
+.fo-access { padding: 14px; border: 1px solid #f3d39345; border-radius: 13px; background: #f3d39308 }
+.fo-access strong { display: flex; gap: 7px; align-items: center; color: var(--gold) }
+.fo-access p { font-size: 13px }
 .fo-folders { border-block: 1px solid var(--line); padding-block: 14px }
 .setup .fo-folder {
   display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; align-items: center;
@@ -320,3 +295,106 @@
 .fo-folder svg { color: var(--gold) }
 .fo-folder:hover { color: var(--gold) }
 .fo-folders .fs-row:last-child { justify-content: space-between; font-size: 13px; gap: 5px }
+
+/* The settings page shares the wall palette. Keep it local to the authenticated fnOS view. */
+.setup.radix-themes:has(.fw-settings) {
+  --navy: #052b46; --gold: #007966; --muted: #506778; --line: #dbe6ec;
+  color-scheme: light; color: var(--navy); background: white;
+}
+.setup:has(.fw-settings) .setup-width { width: min(90%, 850px) }
+.setup:has(.fw-settings) header { min-height: 70px }
+.setup:has(.fw-settings) header :is(.cinema-brand,a:hover,button:hover) { color: var(--navy) }
+.setup .fw-settings { padding-block: 19px 70px; font-size: 14px; overflow-wrap: anywhere }
+.fw-title, .fw-setting > summary, .fw-setting > h2, .fw-help > summary, .fw-ok {
+  display: flex; align-items: center; gap: 10px;
+}
+.fw-title { justify-content: space-between; padding-block: 0 25px }
+.fw-title h1 { font-size: clamp(24px, 3vw, 30px); font-weight: 700; letter-spacing: -.02em }
+.fw-setting { border-top: 1px solid var(--line) }
+section.fw-setting {
+  display: grid; grid-template-columns: 24% minmax(0, 1fr); gap: 22px;
+  align-items: start; padding-block: 26px;
+}
+.fw-setting > h2, .fw-setting > summary { font-size: 17px; font-weight: 630; line-height: 1.4 }
+.fw-setting > summary { min-height: 65px }
+.fw-setting > summary > small { margin-left: auto; font-size: 14px; color: var(--muted); font-weight: 400 }
+.fw-setting > summary > svg:first-child, .fw-setting > h2 svg { color: var(--gold) }
+.fw-setting > summary ~ * { margin: 0 0 25px calc(24% + 22px) }
+.fw-settings :is(summary,.fw-options label) { cursor: pointer; list-style: none }
+.fw-settings summary::-webkit-details-marker { display: none }
+.fw-settings summary svg { flex: none }
+.fw-settings summary svg:last-child { color: var(--muted) }
+.fw-settings details[open] > summary svg:last-child { transform: rotate(180deg) }
+.fw-settings summary:hover { color: var(--gold) }
+.fw-block, .fw-settings fieldset {
+  display: grid; grid-template-columns: minmax(0,1fr); gap: 12px; line-height: 1.6;
+}
+.fw-settings :is(.fw-block,fieldset,.fs-fields) > .rt-Button { margin: 0; justify-self: start; width: auto }
+.fw-settings :is(p,li) { line-height: 1.7; color: var(--muted) }
+.fw-settings .fs-empty { margin: 0 }
+.fw-settings .fs-check { font-size: 13px; min-height: auto; color: var(--muted); align-items: flex-start }
+.fw-settings input:is([type=checkbox],[type=radio]) {
+  accent-color: var(--gold); flex: none; width: 16px; height: 16px; margin: 2px 0; cursor: pointer;
+}
+.fw-settings .input-shell, .fw-settings .fs-fields select { border-color: #bdced7; background: #fff }
+.fw-settings .input-shell:focus-within { border-color: var(--gold); box-shadow: 0 0 0 3px #02b69825 }
+.fw-settings .input-shell input { font-size: 16px; color: var(--navy) }
+.fw-settings .input-shell input::placeholder { color: #667c8b }
+.fw-settings .rt-Button { min-height: 42px; padding-inline: 18px; white-space: normal; overflow-wrap: anywhere }
+.fw-settings .commit.rt-Button { color: var(--navy); background: #54e7bd; min-height: 42px }
+.fw-settings .commit.rt-Button:hover { color: var(--navy); background: #72f1c9 }
+.fw-settings .rt-Button:not(.commit) { color: var(--navy); background: #eaf3f6 }
+.fw-settings .rt-Button[data-accent-color=red] { color: #a52a1d; background: #fff2ef }
+.fw-settings a:not(.rt-Button), .fw-settings .fw-text {
+  display: inline-flex; align-items: center; gap: 5px; min-height: 32px; color: var(--gold);
+  justify-self: start; font-size: 14px; font-weight: 550; overflow-wrap: anywhere; min-width: 0;
+}
+.fw-settings a:not(.rt-Button):hover, .fw-settings .fw-text:hover { text-decoration: underline }
+.fw-help { min-width: 0 }
+.fw-help > summary { color: var(--gold); gap: 7px; min-height: 37px; font-weight: 550 }
+.fw-help > summary > svg:last-child { margin-left: auto }
+.fw-help ol { margin: 10px 0; padding-left: 1.4em }
+.fw-help li { margin-bottom: 8px }
+.fw-help code { display: block; margin-top: 10px; padding: 12px; border-radius: 10px; background: #f0f6f8; user-select: all }
+.fw-options { display: flex; flex-wrap: wrap; gap: 9px }
+.fw-options label {
+  display: inline-flex; align-items: center; justify-content: center; gap: 9px; padding: 10px 16px;
+  min-height: 44px; border: 1px solid #c7d6de; border-radius: 30px; color: var(--navy); font-weight: 530;
+}
+.fw-options label[data-selected=true] { background: #e0fff4; border-color: var(--gold) }
+.fw-settings .setup-alert { margin-top: 0; background: #fff0ea; color: #9c3520 }
+.fw-settings .setup-alert.positive, .fw-settings .fs-preview { background: #e8faf5; color: #006751 }
+.fw-settings .fw-ok, .fw-settings .fs-source [data-enabled=true], .fw-settings .fs-preview strong { color: #006751 }
+.fw-settings .fs-discovery { background: transparent; padding: 0; border: 0; min-width: 0 }
+.fw-settings .fs-discovery .safety { margin-bottom: 12px }
+.fw-settings .fs-source { background: #f0f6f8 }
+.fw-settings .fs-address bdi { color: var(--navy) }
+.fw-history { max-height: 300px; overflow: auto }
+.fw-history p + p { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 8px }
+.fw-task { user-select: all; overflow-wrap: anywhere }
+@media (max-width: 690px) {
+  .setup:has(.fw-settings) header { min-height: 58px }
+  .fw-title { padding-bottom: 18px }
+  .fw-settings .rt-Button { padding-inline: 14px }
+  section.fw-setting { grid-template-columns: minmax(0,1fr); padding-block: 20px; gap: 15px }
+  .fw-setting > summary ~ * { margin-left: 0 }
+  .fw-setting > summary { min-height: 60px }
+  .fw-setting > summary > small { font-size: 13px; text-align: right; max-width: 44% }
+  .fw-options label { flex-grow: 1; padding-inline: 10px }
+}
+@media (max-width: 360px) {
+  .fw-title h1 { font-size: 22px }
+  .fw-setting > h2, .fw-setting > summary { font-size: 16px; gap: 7px }
+  .fw-setting > summary > small { max-width: 37% }
+}
+.fw-player { display: flex; flex-wrap: wrap; gap: 8px }
+.fw-settings .fw-player button {
+  cursor: pointer; border: 1px solid var(--line); border-radius: 24px; padding: 9px 16px;
+  background: #fff; color: var(--navy); font: inherit; font-size: 14px; font-weight: 580;
+}
+.fw-player button[aria-pressed=true] { background: var(--navy); color: #67f5d4; border-color: var(--navy) }
+.fw-player button:disabled { opacity: .58; cursor: default }
+.fw-guide h3 { margin: 6px 0; font-size: 16px }
+.fw-guide ol { margin: 8px 0; padding-left: 1.3em }
+.fw-guide li { margin-block: 6px }
+.fw-guide > a { margin: 4px 16px 10px 0 }

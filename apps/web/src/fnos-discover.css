@@ -1,0 +1,98 @@
+/* The film wall is a light catalogue. Dark dialogs keep focus on the selected film. */
+.fn-wall.cinema {
+  --navy: #052842;
+  --mint: #65efd1;
+  --inset: max(3.85vw, (100vw - 1560px) / 2);
+  --gutter: clamp(14px, 1.32vw, 24px);
+  --card: clamp(134px, 11.55vw, 204px);
+  color: #111b23;
+  background: #fff;
+}
+.fn-wall .wrap { width: calc(100% - 2 * var(--inset)) }
+.fn-wall header, .fn-wall .fn-wide { background: var(--navy); color: #fff }
+.fn-wall header { --gold: var(--mint) }
+.fn-wall .bar { min-height: 64px }
+.fn-wall .bar .film-search { background: #ffffff14; border-color: #ffffff45; height: 35px; width: clamp(200px, 22vw, 340px) }
+.fn-wall .bar .film-search input { color: #fff }
+.fn-wall :is(button,a):focus-visible { outline-color: #12b69c }
+.fn-strip { position: relative; isolation: isolate; padding: 30px 0 25px; overflow: hidden }
+.fn-strip-title { margin: 0 var(--inset) 17px; display: flex; align-items: center; gap: 21px; flex-wrap: wrap }
+.fn-wall .fn-strip-title h2 { font-size: clamp(22px, 1.72vw, 30px); line-height: 1.3; font-weight: 720; letter-spacing: -.02em }
+.fn-rail {
+  display: flex; gap: var(--gutter); overflow-x: auto; scroll-snap-type: x proximity;
+  padding: 5px var(--inset) 18px; scroll-padding-inline: var(--inset);
+  scrollbar-width: thin; scrollbar-color: #bec7ca transparent; overscroll-behavior-inline: contain;
+}
+.fn-rail[data-end=false] { mask-image: linear-gradient(to left, transparent, black var(--inset)) }
+.fn-rail > div { flex: 0 0 var(--card); scroll-snap-align: start }
+.fn-rail::-webkit-scrollbar { height: 6px }
+.fn-rail::-webkit-scrollbar-thumb { background: #c7cfd1; border-radius: 5px }
+.fn-rail::-webkit-scrollbar-track { margin-inline: var(--inset) }
+.fn-waves {
+  position: absolute; inset: auto 0 26px; height: calc(.93 * var(--card)); z-index: -1; pointer-events: none;
+  display: flex; align-items: end; justify-content: space-around; opacity: .53; overflow: hidden;
+}
+.fn-waves i { width: .27vw; border-radius: 6px; background: linear-gradient(#44d7b2, #a7f2d6a6 56%, transparent) }
+.fn-wall .fn-toggle { display: flex; align-items: center; border-radius: 22px; border: 1px solid var(--navy); color: var(--navy) }
+.fn-wall .fn-toggle button {
+  padding: 4px 20px; font-size: 15px; line-height: 1.4; border-radius: 22px; font-weight: 620; white-space: nowrap;
+}
+.fn-wall .fn-toggle button[aria-pressed=true] { background: var(--navy); color: var(--mint) }
+.fn-wall .fn-shift { margin-left: auto; display: flex; gap: 8px }
+.fn-wall .fn-shift button {
+  display: grid; place-content: center; width: 32px; height: 32px; border-radius: 50%; color: var(--navy); border: 1px solid #cedadd;
+}
+.fn-wall .fn-shift button:disabled { opacity: .3; cursor: default }
+.fn-wall .fn-shift button:enabled:hover { background: #bff3e7; color: var(--navy) }
+.fn-wall .film .poster, .fn-wall .fn-video a {
+  border-radius: 8px; background: #e7eef0; box-shadow: 0 1px 4px #14232c40;
+}
+.fn-wall .film .poster .art { object-position: center }
+.fn-wall .film .caption { margin-top: 11px; font-size: clamp(15px, 1.15vw, 19px); line-height: 1.46 }
+.fn-wall .film .caption strong { font-weight: 680; white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2 }
+.fn-wall .film .meta { font-size: clamp(13px, 1vw, 16px); line-height: 1.5; color: #45525a; margin-top: 4px }
+.fn-wall .film button.pin {
+  top: 9px; right: 9px; border: 0; width: 26px; height: 26px; opacity: 1;
+  background: #ffffffe0; color: #0d2d41; box-shadow: 0 1px 5px #0002;
+}
+.fn-wall .film button.pin[aria-pressed=false] { opacity: .9 }
+.fn-wall .film button.pin[aria-pressed=true], .fn-wall .film button.pin:hover { background: var(--mint); color: var(--navy) }
+.fn-wall .fn-wide { padding-top: 31px; padding-bottom: 15px }
+.fn-wide .fn-rail { scrollbar-color: #44637a transparent }
+.fn-wide .fn-rail > .fn-video { flex-basis: clamp(235px, 23.1vw, 402px) }
+.fn-wide .fn-toggle { color: #fff; border-color: #3be8cf }
+.fn-wide .fn-toggle button[aria-pressed=true] { background: linear-gradient(105deg,#bbfbd2,#37dbc4); color: var(--navy) }
+.fn-wide .fn-shift button { border-color: #ffffff75; color: #fff }
+.fn-video a { display: grid; place-items: center; aspect-ratio: 16 / 9; isolation: isolate; position: relative; overflow: hidden }
+.fn-video .art { position: absolute; inset: 0; z-index: -1; filter: brightness(.85); transition: transform .25s }
+.fn-video a:hover .art { transform: scale(1.045) }
+.fn-video svg { filter: drop-shadow(0 2px 8px #0007) }
+.fn-wall .fn-video button { display: block; margin: 10px auto 0; font-size: 16px; font-weight: 600 }
+.fn-wall .fn-video button:hover { color: var(--mint) }
+.fn-wall .shelf-header .genre, .fn-wall .shelf-header .rt-IconButton { color: var(--navy); background: #eaf2f4 }
+.fn-wall .shelf .genre { margin-left: auto }
+.fn-wall .shelf .source-note { color: #526c79; border-color: #ccdadd }
+.fn-wall .shelf .empty, .fn-wall .shelf .warning, .fn-wall .loading, .fn-wall footer { color: #48616f }
+.fn-wall .shelf .empty .rt-Button, .fn-wall .shelf .warning .rt-Button { color: #156857; background: #dcf5ec }
+.fn-wall .fn-requests { width: 100%; padding-inline: var(--inset); color: white; background: var(--navy) }
+.fn-wall footer { border-color: #dfe8eb }
+.fn-wall footer button:hover, .fn-wall .fn-network button { color: #007566; text-decoration: underline }
+.fn-wall .fn-network { padding: 14px var(--inset) 0; font-size: 14px }
+.fn-wall .fn-network button { margin-left: 10px }
+@media (max-width: 760px) {
+  .fn-wall.cinema { --inset: 4.6vw; --card: clamp(122px, 34vw, 156px) }
+  .fn-wall .bar nav { justify-self: stretch; max-width: none; padding-inline: 7px }
+  .fn-wall .bar .film-search { width: 100%; height: 33px }
+  .fn-strip, .fn-wall .fn-wide { padding-block: 21px 13px }
+  .fn-wall .fn-strip-title { gap: 13px; margin-bottom: 11px }
+  .fn-wall .fn-strip-title h2 { font-size: 20px }
+  .fn-wall .fn-shift { display: none }
+  .fn-wall .fn-toggle button { padding: 4px 13px; font-size: 14px }
+  .fn-wall .fn-rail { padding-bottom: 10px }
+  .fn-wall .fn-waves { bottom: 12px }
+  .fn-waves i { display: none }
+  .fn-waves i:nth-child(3n) { display: block; width: 3px }
+  .fn-wall .film .meta { font-size: 12px }
+  .fn-wall .film button.pin { top: 7px; right: 7px; width: 28px; height: 28px }
+  .fn-wall .fn-video button { font-size: 15px }
+}

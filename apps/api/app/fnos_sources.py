@@ -11,7 +11,7 @@ from urllib.parse import parse_qs, unquote
 
 from pydantic import Field
 
-from . import catalog, fnos, providers
+from . import catalog, fnos, fnos_quality as quality, providers
 from .fnos_catalog import Card
 
 
@@ -28,6 +28,7 @@ class Candidate(fnos.Record):
     expires_at: int | None = None
     source: str = ""
     recommendation: str = ""
+    qualities: list[quality.Quality] = Field(default_factory=list)
 
 
 _VIDEO = {".mp4", ".mkv", ".avi", ".mov", ".m4v", ".ts", ".m2ts", ".webm", ".wmv", ".flv"}
@@ -46,7 +47,7 @@ def _display(text: str, code: str) -> str:
     return " ".join("".join(char if char.isprintable() else " " for char in text).split())
 
 
-def _evaluate(card: Card, label: str, files: list[str]) -> tuple[Literal["invalid", "review"], str]:
+def _evaluate(card: Card, label: str, files: list[str], *, matches: list[str]) -> tuple[Literal["invalid", "review"], str]:
     """An index's file names alone never prove ownership or availability."""
     title = catalog._text(card.title)
 
@@ -81,6 +82,7 @@ def _evaluate(card: Card, label: str, files: list[str]) -> tuple[Literal["invali
               and not conflict(path) and not wrong_episode(path)]
     if not videos:
         return "invalid", "清单中没有符合条件的视频"
+    matches.extend(PurePosixPath(path).name for path in videos)
     if card.kind == "tv" and card.season is None:
         return "review", "整剧尚未指定季集，仅保留线索"
     if len(videos) > 1:
@@ -112,10 +114,15 @@ def manual(card: Card, url: str, label: str, files: list[str], code: str = "") -
         raise ValueError("请提供最多 100 个文件名，每个不超过 512 字符")
     label = _display(label[:512], code)
     names = [_display(path.replace("\\", "/"), code) for path in files]
-    verdict, reason = _evaluate(card, label, names)
+    matches = []
+    verdict, reason = _evaluate(card, label, names, matches=matches)
+    # A label is only a lead. A list of files overrides an exaggerated label,
+    # and unrelated bonus features must never upgrade the target movie.
+    grades = {quality.resolution(name.replace(card.title, "")) for name in (matches if names else [label])}
     share = link.path.rstrip("/")
     return Candidate(key=drive + ":" + share.split("/")[-1], label=providers._label(label) or "网盘分享", provider=provider,
-                     reason=reason, verdict=verdict, url=f"https://{link.hostname}{share}", code=code, files=names)
+                     reason=reason, verdict=verdict, url=f"https://{link.hostname}{share}", code=code, files=names,
+                     qualities=[q for q in quality.LEVELS if q in grades])
 
 
 def simulated(card: Card) -> Candidate:
@@ -197,7 +204,11 @@ def _collect(card: Card, groups: dict, token: str) -> Matches:
                 if (bool(item.files), bool(item.code)) <= (bool(previous.files), bool(previous.code)):
                     item = previous
             unique[item.key] = item.model_copy(update={"expires_at": expires})
-        results.extend(sorted(unique.values(), key=lambda c: not c.files)[:8])
+        def priority(item):
+            return (quality.rank(item.qualities[0] if item.qualities else None) if card.quality else 0,
+                    not item.files)
+
+        results.extend(sorted(unique.values(), key=priority)[:8])
     return results
 
 

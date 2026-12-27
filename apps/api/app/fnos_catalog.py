@@ -4,6 +4,7 @@ from typing import Literal, Self
 from pydantic import Field, model_validator
 
 from . import fnos, setup_fnos
+from .fnos_quality import Quality
 
 LIBRARIES = (
     {"id": "family", "name": "家庭片库", "description": "《潮汐邮局》和《回声航线》，可体验电影和分季选集。"},
@@ -36,6 +37,7 @@ class Card(fnos.Record):
     year: str = Field(pattern=r"^(?:[0-9]{4})?$")
     season: fnos.Season | None = None
     episode: fnos.EpisodeNumber | None = None
+    quality: Quality | None = None
 
     @property
     def number(self) -> int:

@@ -6,6 +6,8 @@ import {
 import { DrivePanel, LibraryPanel, providers, size, Transfer, type DriveConfig, type Library, type Run } from './FnosTransfer'
 import type { Follow } from './FnosFollows'
 import { BackupSources, type Discovery } from './FnosSources'
+import { DeploymentHelp } from './FnosOfficial'
+import { qualityName, type Quality } from './FnosQuality'
 import { admin, Alert, type Drive, Input, RequestError } from './setup-client'
 
 const modes = {
@@ -21,13 +23,13 @@ const states = {
   transferring: '正在转存', verifying: '核对网盘', review: '待核对', submitted: '等待模拟收录', ready: '已入库', cancelled: '已取消',
 }
 type Candidate = {
-  id: string; drive?: string; provider: string; label: string; reason: string; files: string[]
+  id: string; drive?: string; provider: string; label: string; reason: string; files: string[]; qualities?: Quality[]
   url: string; code: string; expires_at: number; source?: string; recommendation?: string
 }
 type Item = {
   id: string; status: keyof typeof states; message: string; attempts: number; next_run: number | null
   managed?: boolean; trace?: string[]; watching?: boolean
-  target: { kind: 'movie' | 'tv'; title: string; year: string; season?: number; episode?: number }
+  target: { kind: 'movie' | 'tv'; title: string; year: string; season?: number; episode?: number; quality?: Quality }
   candidates: Candidate[]
 }
 const phases = {
@@ -40,13 +42,16 @@ type Bundle = {
 }
 type Search = {
   revision: number; mode: Mode; url: string; has_token: boolean; items: Item[]
-  bundled_pansou?: boolean; using_bundled?: boolean; search_configured?: boolean
+  wall_only?: boolean; bundled_pansou?: boolean; using_bundled?: boolean; search_configured?: boolean
   bundles?: Bundle[]; discovery?: Discovery
   follows?: (Follow & { release?: number })[]
   drives?: DriveConfig[]; live?: Library; tmdb_enabled?: boolean
 }
-type Props = { revision: number; saved: (revision: number, live: boolean) => void; reload: () => void; back: () => void }
-type Context = Pick<Search, 'revision' | 'drives' | 'live' | 'mode'> & { run: Run; reload: () => void }
+type Props = {
+  revision: number; saved: (revision: number, live: boolean) => void; reload: () => void
+  back?: () => void; onBusy?: (busy: boolean) => void; locked?: boolean
+}
+type Context = Pick<Search, 'wall_only' | 'revision' | 'drives' | 'live' | 'mode'> & { run: Run; reload: () => void }
 
 function time(seconds: number) {
   return new Date(seconds * 1000).toLocaleString('zh-CN', {
@@ -54,12 +59,12 @@ function time(seconds: number) {
   })
 }
 
-function Sources({ current, run, busy }: { current: Search; run: Run; busy: boolean }) {
+function Sources({ current, run, busy, simple = false }: { current: Search; run: Run; busy: boolean; simple?: boolean }) {
   const choices = current.bundled_pansou || current.using_bundled
     ? { bundled, ...modes, pansou: { ...modes.pansou, name: '外接 PanSou' } } : modes
   const firstSetup = current.search_configured === false || (current.search_configured == null && current.mode === 'demo' && !current.url)
-  const [mode, setMode] = useState<Mode | 'bundled'>(current.using_bundled || (firstSetup && current.bundled_pansou)
-    ? 'bundled' : current.mode)
+  const [mode, setMode] = useState<Mode | 'bundled' | 'choose'>(simple && (firstSetup || current.mode !== 'pansou')
+    ? 'choose' : current.using_bundled || (firstSetup && current.bundled_pansou) ? 'bundled' : current.mode)
   const [url, setUrl] = useState(current.using_bundled ? '' : current.url)
   const [token, setToken] = useState('')
   const [clear, setClear] = useState(false)
@@ -68,25 +73,35 @@ function Sources({ current, run, busy }: { current: Search; run: Run; busy: bool
   const unavailable = mode === 'bundled' && !current.bundled_pansou
   function save(event: FormEvent) {
     event.preventDefault()
-    if (unavailable) return
+    if (unavailable || mode === 'choose') return
     void run('search', mode === 'bundled' ? { revision: current.revision, mode: 'pansou', bundled: true } : {
       revision: current.revision, mode, url: mode === 'pansou' ? url.trim() : '',
       token: mode === 'pansou' && !clear ? token.trim() : '',
       ...(mode === 'pansou' && retained && clear ? { clear_token: true } : {}),
     }, '已保存找片来源')
   }
-  return <form className="fs-box fs-sources" onSubmit={save}>
-    <h2>找片来源</h2>
+  const select = (next: typeof mode) => { setMode(next); setToken(''); setClear(false) }
+  return <form className={simple ? 'fw-block' : 'fs-box fs-sources'} onSubmit={save}>
+    {!simple && <h2>找片来源</h2>}
     <fieldset disabled={busy} aria-label="找片来源">
-      {Object.entries(choices).map(([key, { name, Icon, hint }]) => {
-        if (key === 'sites' && !current.discovery) return null
+      {simple ? <>
+        <strong>已有 PanSou 吗？</strong>
+        <div className="fw-options">
+          {(['pansou', 'bundled'] as const).map(next => <label key={next} data-selected={mode === next}>
+            <input type="radio" name="mode" checked={mode === next} onChange={() => select(next)} />
+            {next === 'pansou' ? '有，接入现有服务' : '没有，使用配套服务'}
+          </label>)}
+        </div>
+        {mode === 'choose' && <p>{current.mode === 'sites' ? '当前仅使用已启用的网站。' : '选择并保存后，影视墙会先用 PanSou 查找片名。'}</p>}
+      </> : Object.entries(choices).map(([key, { name, Icon, hint }]) => {
+        if ((key === 'sites' && !current.discovery) || (key === 'demo' && current.wall_only)) return null
         return <label key={key} className="fn-choice" data-selected={mode === key}>
           <Icon size={20} /><span><strong>{name}</strong><small>{key === 'bundled' && !current.bundled_pansou
             ? '当前部署缺少配套服务。请重新部署配套 PanSou，或选择其他找片来源并保存。' : hint}</small></span>
           <input type="radio" name="mode" aria-label={name} checked={mode === key}
             disabled={(key === 'demo' && current.live?.enabled) || (key === 'sites' && !hasSite)
               || (key === 'bundled' && !current.bundled_pansou)}
-            onChange={() => { setMode(key as typeof mode); setToken(''); setClear(false) }} />
+            onChange={() => select(key as typeof mode)} />
         </label>
       })}
       {mode === 'pansou' ? <>
@@ -101,14 +116,18 @@ function Sources({ current, run, busy }: { current: Search; run: Run; busy: bool
         {current.mode === 'pansou' && (current.using_bundled || url.trim().replace(/\/+$/, '') !== current.url) &&
           <p className="safety">更改服务地址后，原有插件需重新试搜并启用。</p>}
       </> : mode === 'bundled' ? <>
-        {current.mode !== 'pansou' && <p className="safety">当前使用「{modes[current.mode].name}」。检查并保存后才会切换到配套服务。</p>}
+        {simple && (unavailable ? <>
+          <p>此部署未包含 PanSou。请先安装配套服务。</p><DeploymentHelp />
+        </> : <p>配套 PanSou 已随影视墙安装。{current.using_bundled ? '当前正在使用。' : '保存后会向资源网站发送片名。'}</p>)}
+        {!simple && current.mode !== 'pansou' && <p className="safety">当前使用「{modes[current.mode].name}」。检查并保存后才会切换到配套服务。</p>}
         {current.mode === 'pansou' && !current.using_bundled &&
           <p className="safety">保存后会移除外接服务的地址和令牌，原有插件需重新试搜并启用。</p>}
       </> : current.mode === 'pansou' && <p className="safety">保存后会移除 PanSou 地址和令牌，停用原有插件。</p>}
     </fieldset>
-    <Button radius="full" className="commit" type="submit" disabled={busy || unavailable || (mode === 'sites' && !hasSite)}>
-      <Check size={17} />检查并保存
-    </Button>
+    {(!simple || mode !== 'choose' && !unavailable) &&
+      <Button radius="full" className="commit" type="submit" disabled={busy || unavailable || (mode === 'sites' && !hasSite)}>
+        <Check size={17} />{simple && mode === 'bundled' && !current.using_bundled ? '启用配套 PanSou' : '检查并保存'}
+      </Button>}
   </form>
 }
 
@@ -170,7 +189,11 @@ function WatchImport({ candidate, context }: { candidate: Candidate; context: Co
   </div>
 }
 
-function CandidateReview({ candidate, canConfirm, context }: { candidate: Candidate; canConfirm: boolean; context: Context }) {
+function CandidateReview({ candidate, canConfirm, context, minimum }: {
+  candidate: Candidate; canConfirm: boolean; context: Context; minimum?: Quality
+}) {
+  const rank = { '4k': 3, '1080p': 2, '720p': 1 }
+  const meets = !minimum || candidate.qualities?.some(quality => rank[quality] >= rank[minimum])
   const { run } = context
   const [checked, setChecked] = useState(false)
   const expired = candidate.expires_at * 1000 <= Date.now()
@@ -185,6 +208,7 @@ function CandidateReview({ candidate, canConfirm, context }: { candidate: Candid
     {candidate.source && <p>来自 <bdi>{candidate.source}</bdi></p>}
     {candidate.recommendation && <p className="fs-recommendation">{candidate.recommendation}</p>}
     <p>{candidate.reason}</p>
+    {!!candidate.qualities?.length && <p>标注画质 {candidate.qualities.map(qualityName).join('、')}</p>}
     {/* Never make a provider-supplied address an active link or embed. */}
     {candidate.url && <code dir="ltr">{candidate.url}</code>}
     {candidate.code && <p>提取码　{candidate.code}</p>}
@@ -192,6 +216,8 @@ function CandidateReview({ candidate, canConfirm, context }: { candidate: Candid
       : <p>来源没有提供文件清单。</p>}
     {expired ? <p>候选已过期，请重新查找。</p> : !canConfirm
       ? <p>请先核对影片年份和指定集数，再确认来源。</p>
+      : !meets ? <p>未确认达到最低画质 {qualityName(minimum)}，请等待家人调整画质或核对实际文件。</p>
+      : context.wall_only ? <p>请在网盘中核对并保存有权使用的影片，选择播放器能访问的目录。</p>
       : drives || live?.enabled ? <>
         <p>{time(candidate.expires_at)} 前可确认。</p>
         {!drive && <p>此网盘暂不支持单文件转存。</p>}
@@ -225,9 +251,11 @@ function Job({ item, context, busy }: { item: Item; context: Context; busy: bool
   return <article className="fs-job">
     <div className="fs-row">
       <h3>{target.title}{target.episode != null && ' · 第' + target.season + '季第' + target.episode + '集'}</h3>
-      <span data-state={status}>{item.watching || (status === 'submitted' && context.live?.enabled) ? '等待收录' : states[status]}</span>
+      <span data-state={status}>{item.watching || (status === 'submitted' && (context.live?.enabled || context.wall_only)) ? '等待收录' : states[status]}</span>
     </div>
     <p>{target.year || '年份待核实'}　{target.kind === 'movie' ? '电影' : '剧集'}　已查找 {item.attempts} 次</p>
+    {context.wall_only && <p>任务号 <bdi className="fw-task">{item.id}</bdi></p>}
+    {target.quality && <p>最低画质 {qualityName(target.quality)}</p>}
     <p>{item.message}</p>
     {!!item.trace?.length && <details className="fs-trace">
       <summary>最近查找经过</summary>
@@ -237,7 +265,7 @@ function Job({ item, context, busy }: { item: Item; context: Context; busy: bool
     {item.watching && <p>正在跟踪飞牛片库。如果影片迟迟未收录，请核对保存目录和自动扫描设置，或恢复找片。</p>}
     {(processing || active) && <fieldset disabled={busy}>
       {active && item.candidates.map(candidate => <CandidateReview key={candidate.id}
-        candidate={candidate} canConfirm={canConfirm} context={context} />)}
+        candidate={candidate} canConfirm={canConfirm} context={context} minimum={target.quality} />)}
       <div className="fs-row">
         <Button variant="soft" radius="full" color="gray" onClick={() => void run('requests/' + encodeURIComponent(item.id)
           + '/retry', {}, '已请求立即复查')}><RefreshCw size={15} />立即复查</Button>
@@ -246,7 +274,7 @@ function Job({ item, context, busy }: { item: Item; context: Context; busy: bool
         {active && !adding && <Button radius="full" variant="soft" onClick={() => setAdding(true)}><Plus size={16} />添加手动来源</Button>}
       </div>
       {active && !adding && canConfirm && !item.candidates.length && context.mode === 'manual'
-        && context.live?.enabled === false && <div className="fs-sample">
+        && !context.wall_only && context.live?.enabled === false && <div className="fs-sample">
           <div className="fs-row">
             <select aria-label="模拟合集网盘" value={drive} onChange={event => setDrive(event.target.value as Drive)}>
               {Object.entries(providers).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
@@ -299,7 +327,7 @@ function Series({ data, run, busy }: { data: Search; run: Run; busy: boolean }) 
   }
   return <>{Array.from(groups, ([id, rules]) => {
     const { target, release } = rules[0]
-    const demo = data.mode === 'demo' && !data.live?.enabled && release != null
+    const demo = !data.wall_only && data.mode === 'demo' && !data.live?.enabled && release != null
     return <article key={id} className="fs-series" aria-label={target.title + '追剧进度'}>
       <div className="fs-row"><h3>{target.title}</h3><span className="fs-badge">追剧 · {rules.length} 项</span></div>
       {rules.map(rule => <p key={rule.id}>
@@ -316,7 +344,7 @@ function Series({ data, run, busy }: { data: Search; run: Run; busy: boolean }) 
   })}</>
 }
 
-export function FnosSearch({ revision, saved, reload, back }: Props) {
+export function FnosSearch({ revision, saved, reload, back, onBusy, locked = false }: Props) {
   const [data, setData] = useState<Search>()
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState('')
@@ -350,20 +378,23 @@ export function FnosSearch({ revision, saved, reload, back }: Props) {
   }
 
   useEffect(() => {
-    window.scrollTo(0, 0)
+    if (back) window.scrollTo(0, 0)
+    current.current = revision
     void refresh()
+    if (!back) return () => { sequence.current++; reading.current = false }
     const timer = window.setInterval(() => { if (!document.hidden) void refresh() }, 5000)
     return () => { clearInterval(timer); sequence.current++; reading.current = false }
-  }, [])
+  }, [revision])
 
   // Previews must not overlap a settings change, a second test, or a queue action.
   async function request<T>(path: string, body: object, receive: (result: T) => void,
     reject: (message: string) => void, refreshAfter = false) {
-    if (writing.current) return false
+    if (writing.current || locked) return false
     const seq = ++sequence.current
     reading.current = false
     writing.current = true
     setBusy(true)
+    onBusy?.(true)
     setError('')
     setNotice('')
     try {
@@ -378,6 +409,7 @@ export function FnosSearch({ revision, saved, reload, back }: Props) {
       writing.current = false
       if (sequence.current === seq) {
         setBusy(false)
+        onBusy?.(false)
         if (refreshAfter) void refresh()
       }
     }
@@ -395,26 +427,44 @@ export function FnosSearch({ revision, saved, reload, back }: Props) {
     }, setError, path !== 'search')
   }
 
+  const feedbackArea = <>
+    {offline && <Alert message={offline} />}
+    {error && <div ref={feedback}><Alert message={error} /></div>}
+    {notice && <div role="status" className="setup-alert positive"><CircleCheck size={16} />{notice}</div>}
+    {!data && (!offline ? <p className="fs-empty"><Spinner />正在读取找片设置…</p>
+      : <Button radius="full" onClick={refresh}>重新加载</Button>)}
+  </>
+  if (!back) return <div className="fw-block">
+    {data && <Sources key={data.revision}
+      simple current={data} run={run} busy={busy || locked || data.revision !== revision || !!offline} />}
+    {feedbackArea}
+    {data?.discovery && <details className="fw-help">
+      <summary><Plus size={17} />添加其他网站{data.discovery.sources.length > 0 && '（' + data.discovery.sources.length + '）'}
+        <ChevronDown size={16} /></summary>
+      <BackupSources simple key={data.revision} discovery={data.discovery}
+        revision={data.revision} mode={data.mode} request={request} run={run} busy={busy || locked || data.revision !== revision || !!offline} />
+    </details>}
+  </div>
+
   const queue = data?.items.filter(item => !item.managed || item.status !== 'ready') ?? []
   return <main className="setup-width fs-page">
     <button className="return" onClick={back} disabled={busy}><ArrowLeft size={16} />返回影视墙设置</button>
     <h1>管理自动找片</h1>
-    <p className="intro">家人订阅想看后，服务器会持续核对当前共享片库。网盘文件需要管理员逐个核对，片库收录后家人会在影视墙收到提醒。</p>
-    {offline && <Alert message={offline} />}
-    {error && <div ref={feedback}><Alert message={error} /></div>}
-    {notice && <div role="status" className="setup-alert positive"><CircleCheck size={16} />{notice}</div>}
-    {data ? <div className="fs-layout">
+    <p className="intro">{data?.wall_only ? '在「家庭想看」中核对候选。使用网盘 App 保存影片，再从常用播放器打开。'
+      : '家人订阅想看后，服务器会持续核对当前共享片库。网盘文件需要管理员逐个核对，片库收录后家人会在影视墙收到提醒。'}</p>
+    {feedbackArea}
+    {data && <div className="fs-layout">
       <div className="fs-settings">
         <Sources key={data.revision} current={data} run={run} busy={busy} />
         {data.discovery && <BackupSources key={'discovery-' + data.revision} discovery={data.discovery}
           revision={data.revision} mode={data.mode} request={request} run={run} busy={busy || !!offline} />}
-        {data.live && <LibraryPanel key={'library-' + data.revision} live={data.live} revision={data.revision}
+        {!data.wall_only && data.live && <LibraryPanel key={'library-' + data.revision} live={data.live} revision={data.revision}
           tmdb={!!data.tmdb_enabled} demo={data.mode === 'demo'} busy={busy} run={run} reload={reload} />}
-        {data.drives && <DrivePanel drives={data.drives} revision={data.revision} live={!!data.live?.enabled}
+        {!data.wall_only && data.drives && <DrivePanel drives={data.drives} revision={data.revision} live={!!data.live?.enabled}
           busy={busy} run={run} />}
       </div>
       <div className="fs-settings">
-        {!!data.bundles?.length && <Bundles rows={data.bundles} revision={data.revision} run={run} busy={busy || !!offline} />}
+        {!data.wall_only && !!data.bundles?.length && <Bundles rows={data.bundles} revision={data.revision} run={run} busy={busy || !!offline} />}
         <section className="fs-box fs-queue">
           <div className="fs-row">
             <h2>家庭想看 · {queue.length + (data.follows?.length ?? 0)}</h2>
@@ -425,7 +475,6 @@ export function FnosSearch({ revision, saved, reload, back }: Props) {
           {!queue.length && !data.follows?.length && <p className="fs-empty">暂无任务。在影视墙点「想看」或「智能追剧」即可发起订阅。</p>}
         </section>
       </div>
-    </div> : !offline ? <p className="fs-empty"><Spinner />正在读取找片设置…</p>
-      : <Button radius="full" onClick={refresh}>重新加载</Button>}
+    </div>}
   </main>
 }

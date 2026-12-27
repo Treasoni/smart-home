@@ -9,7 +9,7 @@ from urllib.parse import urlencode, urljoin, urlsplit
 
 import httpx2 as httpx
 
-from . import fnos_sources as sources, providers
+from . import fnos_sources as sources, fnos_proxy, providers
 from .fnos_catalog import Card
 
 _PARAMETER = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,31}")
@@ -77,7 +77,10 @@ async def fetch(url: str, *, payload: dict | None = None, token: str = "") -> by
         async with asyncio.timeout(6):
             address = await _resolve(host)
             target = httpx.URL(endpoint + separator + query).copy_with(host=address)
-            async with providers._client() as client, client.stream(
+            proxy = fnos_proxy.proxy()
+            transport = httpx.AsyncClient(proxy=proxy, trust_env=False, follow_redirects=False,
+                                          headers={"Accept-Encoding": "identity"}) if proxy else providers._client()
+            async with transport as client, client.stream(
                 "POST" if payload is not None else "GET", target, headers=headers, json=payload,
                 extensions={"sni_hostname": host},
             ) as response:

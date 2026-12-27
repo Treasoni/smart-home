@@ -4,12 +4,12 @@ import { type Film, searchTitles } from './catalog'
 
 type Section = 'all' | 'movie' | 'tv' | 'library' | 'saved'
 
-export function Art({ film, wide = false }: { film: Film; wide?: boolean }) {
+export function Art({ film, wide = false, lazy = !wide }: { film: Film; wide?: boolean; lazy?: boolean }) {
   const [failed, setFailed] = useState<string>()
   const src = wide ? film.backdrop : film.poster
   if (src && src !== failed) {
     return <img alt="" src={src} className="art" referrerPolicy="no-referrer"
-      onError={() => setFailed(src)} loading={wide ? 'eager' : 'lazy'} />
+      onError={() => setFailed(src)} loading={lazy ? 'lazy' : 'eager'} />
   }
   if (film.artwork !== undefined) {
     const index = film.artwork

@@ -147,7 +147,7 @@ function SignIn({ claim, bundled, done }: { claim: boolean; bundled: boolean; do
       <div className="kicker">{claim ? <KeyRound size={16} /> : <LockKeyhole size={16} />}
         {claim ? '首次设置' : '影院设置'}
       </div>
-      <h1>{claim ? fnos ? '设置飞牛影视墙' : '欢迎使用家庭影院' : '管理员登录'}</h1>
+      <h1>{claim ? fnos ? '设置家庭影视墙' : '欢迎使用家庭影院' : '管理员登录'}</h1>
       <p className="intro">{claim ? '先验证安装者身份，再为这台影院创建管理员密码。' : '输入管理员密码，继续管理片库和观看设置。'}</p>
       {claim && (bundled || fnos) && location.protocol === 'https:' &&
         <p className="safety">使用默认证书时，请先核对浏览器中的 SHA-256 证书指纹与安装目录中的 {setupFolder}/tls.sha256 一致，再输入配对码。</p>}
@@ -523,11 +523,11 @@ function Setup() {
     } finally { setLeaving(false) }
   }
   const welcome = session?.enabled && !settings && !fnosConfig
-  const canEnter = fnos ? fnosConfig?.configured : !!session && (!session.bundled || !!settings)
+  const canEnter = fnos ? !!fnosConfig : !!session && (!session.bundled || !!settings)
   return <Theme appearance="dark" accentColor="amber" grayColor="sand" radius="large"
     className={'setup' + (welcome ? ' sign-in' : '')}>
     <header className="setup-width">
-      <a className="cinema-brand" href={canEnter ? '/cinema' : undefined}><Aperture size={28} />{fnos ? '飞牛影视墙' : '家庭影院'}</a>
+      <a className="cinema-brand" href={canEnter ? '/cinema' : undefined}><Aperture size={28} />{fnos ? '家庭影视墙' : '家庭影院'}</a>
       {(settings || fnosConfig) && !selected ? <button disabled={leaving} onClick={logout}>
         <LogOut size={16} />退出登录
       </button> : canEnter && <a href="/cinema">进入影院<ArrowRight size={16} /></a>}

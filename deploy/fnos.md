@@ -1,26 +1,18 @@
-# 飞牛影视墙与网页向导
+# 家庭影视墙
 
-家人在 TMDB 影视墙选片，已有的影片交给飞牛影视播放。片库缺片时，家人点「想看」或订阅剧集，管理员核对找到的分享。已在飞牛挂载 115、夸克或百度网盘的家庭，可在网盘客户端保存后[跟踪入库](#复用飞牛已挂载网盘)。如需影视墙代为写入网盘，可选[独立转存](#独立转存)。两种方式都由飞牛扫描和播放，无需 Jellyfin 或 OpenList。
+家人打开影视墙，挑一部影片，选好画质后点「想看」。影视墙负责找片、整理已经下载好的视频。网盘登录和保存交给网盘 App，播放交给家里的播放器。只想先看海报，可以跳过飞牛授权和 TMDB 配置。
 
 ## 在 NAS 或电脑上安装
 
-请在可信家庭网络使用支持 Compose v2 的 Docker。将整份项目放到运行 Docker 的设备上，保留 `deploy` 与 `apps` 的目录结构。首次构建需要联网。下面两种安装方式选一种，在项目根目录执行。用 NAS 的 Compose 界面时，按命令中列出的顺序选择文件。
-
-**需要自动找片，尚未部署 PanSou**　可将[配套 PanSou](fnos-pansou.md) 和影视墙一起安装。网页向导中另行启用搜索。
+在运行 Docker 的设备上保留完整项目，进入项目根目录。使用支持 [include](https://docs.docker.com/compose/how-tos/multiple-compose-files/include/) 的 Docker Compose v2 和 BuildKit。首次构建需要联网。
 
 ```sh
-docker compose -f deploy/compose.fnos.yaml -f deploy/compose.fnos-pansou.yaml up -d --build --wait
+docker compose -f deploy/compose.fnos-easy.yaml up -d --build --wait
 ```
 
-**已有搜索服务，或只想接入片库**　安装基础版，之后也能加装配套服务。
+只用网盘时可省去飞牛组件，改用 `docker compose -f deploy/compose.fnos.yaml -f deploy/compose.fnos-pansou.yaml up -d --build --wait`。已有 PanSou 还可去掉第二个 `-f` 参数和其文件名。后续管理命令沿用同一组配置。
 
-```sh
-docker compose -f deploy/compose.fnos.yaml up -d --build --wait
-```
-
-两种安装方式都需要已有的飞牛影视才能接入真实片库。初始化容器正常完成后会退出，基础版常驻 API 和 Web，配套版另有 PanSou。默认对主机所有 IPv4 地址开放两个 HTTPS 端口，请勿转发到公网。仅本机试用可在启动前设置 `FNOS_BIND_IP=127.0.0.1`。
-
-**可选的百度网盘连接**　如果已在飞牛的百度网盘应用里登录，可在上面的命令中、`up` 之前追加 `-f deploy/compose.fnos-cli.yaml`。完成配对后，在管理员页面点「飞牛官方授权」。[授权范围及接入步骤](fnos-cli.md)请先读完。该功能与飞牛影视的媒体库登录、PanSou 和网盘转存相互独立。
+完整命令安装影视墙、飞牛官方 CLI 和同版本 Skill，并启动配套 PanSou。首次使用在网页选择找片服务。仅在可信家庭网络开放管理端口 `18621` 和家庭端口 `18622`，不要转发到公网。只在本机试用可先执行 `export FNOS_BIND_IP=127.0.0.1`。
 
 ### 首次配对
 
@@ -28,11 +20,56 @@ docker compose -f deploy/compose.fnos.yaml up -d --build --wait
 2. 首次打开时，用 `deploy/fnos-setup/pairing.txt` 中的配对码创建管理员。配对码 15 分钟内有效，过期后刷新网页再读取。配对后文件会消失。文件管理器无法查看时，在项目根目录用下方两条命令分别查看指纹和配对码。不要将密钥、密码或配对码发送给其他人。
 
    ```sh
-   docker compose -f deploy/compose.fnos.yaml exec -T api cat /setup-data/tls.sha256
-   docker compose -f deploy/compose.fnos.yaml exec -T api cat /setup-data/pairing.txt
+   docker compose -f deploy/compose.fnos-easy.yaml exec -T api cat /setup-data/tls.sha256
+   docker compose -f deploy/compose.fnos-easy.yaml exec -T api cat /setup-data/pairing.txt
    ```
 
+### 第一次打开影视墙
+
+点「打开影视墙」即可挑片。默认有 25 部精选电影和剧集，可在片单内搜索。海报需要联网。片单展示影片资料，实际可播放内容以播放器能访问的文件为准。
+
+管理员按需在「影视墙设置」配置以下项目，顺序不限。
+
+| 想做什么 | 怎么设置 |
+| --- | --- |
+| 让家人直接选片 | 在「家人入口」勾选「开放给家人」，设置 12–128 位独立观看密码并保存。把 `https://主机地址:18622/cinema`、账号 `cinema` 和观看密码告诉家人。 |
+| 自动找片 | 在「自动找片」选择是否已有 PanSou。已有服务填根地址和可选令牌，没有就点「启用配套 PanSou」。可在「添加其他网站」试搜并启用[补充来源](fnos-pansou.md)。 |
+| 选择播放器 | 新安装可以暂不选择，已有飞牛连接会保留。Infuse 和网易爆米花目前只提供[连接教程](players.md)，需在对应应用中设置片库。 |
+| 接入飞牛 | 在「飞牛官方授权」填写 NAS 的 HTTPS 地址，按[授权与网盘教程](fnos-cli.md)操作。百度和夸克都在飞牛里登录。 |
+| 更新榜单和扩大搜索范围 | 在「TMDB 影视资料」粘贴[自己的 API Key 或 API Read Access Token](https://www.themoviedb.org/settings/api)，省略 `Bearer`，点「保存 TMDB」。保存后可以切换「今日」「本周」趋势。 |
+| 设置代理 | 在「网络代理」输入服务器能访问的 HTTP 代理 IPv4，例如 `192.168.1.20`，默认端口 7890，也可填 `192.168.1.20:8080`。代理用于 TMDB、海报和外部补充网站。飞牛及局域网服务直连。留空保存恢复直连。 |
+
+家人可选「不限」「4K」「1080p」「720p」。系统根据文件名里的画质标记筛选。只有更低画质时，由家人选择接受或继续等。管理员可在「高级设置 → 管理自动找片 → 家庭想看」核对分享。只下载有权使用的内容。
+
+### 自动整理和本地 NFO
+
+如果希望整理已下载的视频，先在 NAS 新建两个互不包含的专用目录。让容器用户 `10001` 能读取收件目录、读写片库目录。把下面的示例路径换成实际路径，用这条命令启动或更新同一个项目。
+
+```sh
+FNOS_INBOX_DIR=/path/to/inbox FNOS_MEDIA_DIR=/path/to/library \
+  docker compose -f deploy/compose.fnos.yaml -f deploy/compose.fnos-cli.yaml \
+  -f deploy/compose.fnos-pansou.yaml -f deploy/compose.fnos-organize.yaml up -d --build --wait
+```
+
+1. 家人点「想看」后，将**下载完成**的视频放到收件目录。文件名示例为 `片名 (2024) 2160p.mkv` 或 `剧名 (2025) S01E02 1080p.mp4`。下载中请保留临时扩展名。目录内有多个版本时，可按「家庭想看」里的任务号建立子目录，只在其中放该任务的一个视频，并把同一影片的其他版本移出收件目录。
+2. 服务每 5 秒检查一次，连续两次文件稳定且能唯一匹配任务才复制。电影按 `Movies/片名 (年份) {tmdb-编号}/` 整理，同目录写入 `movie.nfo`。剧集放入 `Shows`，按季分目录，写入 `tvshow.nfo` 和单集 NFO。收件原件保留，请预留副本空间。目标文件系统需支持硬链接。已有同名文件、链接或无法核对的内容会跳过。
+3. 在飞牛影视把 `Movies`、`Shows` 分别添加到电影库和剧集库，开启[实时监控与优先读取本地 NFO](https://help.fnnas.com/articles/v1/media/media_install)。看到「等待飞牛影视自动收录」后，在飞牛影视查看刮削和播放结果。
+
+---
+
+## 高级选项与旧版兼容
+
+日常选片用上面的设置即可。以下选项供已有部署、需要查询真实片库或演练模拟流程的管理员使用。已有安装沿用原项目名、端口、目录和数据卷。若 NAS 不支持 `include`，可按上面的四文件顺序部署。无需整理时去掉最后一个 `-f` 参数和两项目录变量。
+
+基础版只运行 API 和 Web，可接已有 PanSou。需要官方授权时在 `up` 前追加 `-f deploy/compose.fnos-cli.yaml`。
+
+```sh
+docker compose -f deploy/compose.fnos.yaml up -d --build --wait
+```
+
 ### 首次连接飞牛影视
+
+已有旧版片库的用户可在「高级设置 → 旧版片库设置」打开兼容向导。下列步骤使用飞牛影视的 Emby 兼容接口，与首页的官方 OAuth 授权分开。
 
 1. 保留默认选择「连接家里的飞牛影视」。在飞牛影视中开启 Emby 兼容服务，准备一个能查看所选片库的**飞牛影视账号**。请勿填写 NAS 管理员账号。尚未准备好时，可先选择模拟片库[离线试用](#试用查库)。
 2. 在「TMDB」粘贴 [TMDB 设置页](https://www.themoviedb.org/settings/api) 提供的 API Read Access Token，省略 `Bearer` 前缀。影视墙使用它获取中文周榜、海报和搜索结果。
@@ -103,7 +140,7 @@ docker compose -f deploy/compose.fnos.yaml up -d --build --wait
 
 - 外接服务请选择 API 容器能访问的可信地址，优先使用 HTTPS。容器内的 `localhost` 指容器自身。地址不变时可留空保留已保存令牌，更换地址或改用配套服务不会沿用旧令牌。切出 PanSou 并保存后清除其地址、令牌和对应候选。切换服务后原有插件需重新试搜并启用。
 - 配套服务连接检查只访问健康接口，外接服务发送固定测试词。正式查询向 `/api/search` 提交合并搜索，按网盘和分享标识去重，核对片名、年份、季集和可用的文件清单。已知失效、明显不符的分享会被过滤。搜索结果无法证明分享仍可读，应用不会自行打开分享或登录网盘。
-- 联网搜索暂无合适结果时，首次约 15 分钟后再查。失败时首次约 90 秒后重试，间隔逐渐延长并略有随机浮动。任务会显示下次检查时间。管理员可点「立即复查」。片库离线或权限不足时先等片库恢复。
+- 联网搜索暂无合适结果时，默认选片模式首次约 1 分钟后再查，旧版查库模式首次约 15 分钟后再查。失败时首次约 90 秒后重试，间隔逐渐延长并略有随机浮动。任务会显示下次检查时间。管理员可点「立即复查」。片库离线或权限不足时先等片库恢复。
 - 也可在任务点「添加手动来源」，输入 115、夸克、百度或阿里云盘 HTTPS 分享、分享标题和可选的提取码及文件清单。展开「核对分享」后，管理员可核对文件并选择其中一个。阿里云盘只展示线索。PanSou 候选最多保留 30 分钟，手动候选保留 24 小时。切换设置、取消订阅或分享过期后要重新确认。
 - 前台关闭不会停止查找。服务关闭期间不运行，重启后按数据库记录接续。正常关闭会释放在查任务，异常退出后最长约 110 秒可重新领取。保存请求可能已发出时只复查，不重复写入。切换共享片库后原片库的任务暂停且不可见，切回时继续核对。请保持单个 API 进程。
 
@@ -137,8 +174,8 @@ docker compose -f deploy/compose.fnos.yaml up -d --build --wait
 
 ### 补搜条件和兼容范围
 
-- 优先查片库。确认缺片时，PanSou 模式先查默认合并结果。仅当支持转存的网盘上有符合片名、年份、季集的文件名时才可跳过补搜。片名相符但没有清单、错季、预告、过期或超时等情况会继续查。每批并行查最多 3 个启用来源，最多两批。自管 PanSou 默认可能已包含指定插件，补搜时会按插件名单独请求一次。
-- 按网盘和分享标识去重，同一次检索发现明确失效标记时排除同一分享。网盘核对确认分享失效后，该任务 24 小时内跳过该分享。实际没有匹配单文件时，保留可核对合集的线索，同时继续补搜。超时不会当作分享失效。只有飞牛片库确认可读后才显示已入库。
+- 旧版查库模式先确认缺片。启用 PanSou 时优先查默认合并结果。仅当支持转存的网盘上有符合片名、年份、季集的文件名时才可跳过补搜。片名相符但没有清单、错季、预告、过期或超时等情况会继续查。每批并行查最多 3 个启用来源，最多两批。自管 PanSou 默认可能已包含指定插件，补搜时会按插件名单独请求一次。
+- 按网盘和分享标识去重，同一次检索发现明确失效标记时排除同一分享。网盘核对确认分享失效后，该任务 24 小时内跳过该分享。实际没有匹配单文件时，保留可核对合集的线索，同时继续补搜。超时不会当作分享失效。默认选片模式请到飞牛影视查看收录结果。开启旧版查库后，只有片库确认可读才显示已入库。
 - 公开网站仅支持公网域名、HTTPS 默认端口、无需登录的 GET 请求和 UTF-8 响应。每次试搜最多尝试 3 种查询，支持同站搜索表单及 `q`、`kw`、`keyword`。单次响应上限 1 MiB。不会跟随跳转、执行脚本、打开二级详情页或处理验证码。需要登录、动态渲染、压缩响应或特殊签名的站点可能无法使用。
 - JSON 支持数组及常见的 `data`、`results`、`items`、`list`、`records` 和 `merged_by_type` 结构。每条提供 `title`、`url`，可附 `password` 和 `files` 文件名数组。公开网页可识别自带标题的分享链接，以及单个列表项内有片名和一个分享地址的常见结构。无实际匹配时可换片名、指定参数或换来源。
 
@@ -184,7 +221,7 @@ docker compose -f deploy/compose.fnos.yaml up -d --build --wait
 
 ## 接入家里的飞牛影视
 
-首次安装请按[网页向导](#首次连接飞牛影视)操作。已经连接片库时，可直接[登记网盘](#复用飞牛已挂载网盘)或[查看已入库影片](#从影视墙打开飞牛播放)。真实飞牛与模拟片库的订阅相互隔离。
+需要额外查询真实片库时，按[旧版网页向导](#首次连接飞牛影视)操作。已经连接片库时，可直接[登记网盘](#复用飞牛已挂载网盘)或[查看已入库影片](#从影视墙打开飞牛播放)。真实飞牛与模拟片库的订阅相互隔离。
 
 ### 已有安装切换片库
 
@@ -238,7 +275,7 @@ docker compose -f deploy/compose.fnos.yaml up -d --build --wait
 ## 升级、恢复和排查
 
 - 可按需设置 `FNOS_ADMIN_PORT`、`FNOS_FAMILY_PORT`、`FNOS_BIND_IP`、`FNOS_TLS_HOST` 和 `FNOS_SETUP_DIR`。默认设置目录为 `deploy/fnos-setup`，只可用专用空目录或本项目的配置备份。自备证书可放在 `deploy/fnos-certs/server.crt` 和 `server.key`。只读挂载的网关配置和初始化脚本必须在 Docker 主机上可见。如果命令找不到 `/init_fnos.py`，请检查 Docker 使用的文件共享目录。
-- 在同一目录、同一 Compose 项目名下重跑原启动命令即可重建。基础版停机用 `docker compose -f deploy/compose.fnos.yaml down`，配套版用 `docker compose -f deploy/compose.fnos.yaml -f deploy/compose.fnos-pansou.yaml down`，保留数据卷。备份应在停机后成套保存 `fnos_data` 卷中的 `fnos.sqlite3`、`fnos-setup/settings.key` 和 `fnos_tls` 卷，使用自有证书时另备份 `fnos-certs`。恢复时使用原配置的独立副本，数据库和密钥要配套。请勿把独立模式的原始数据卷直接挂到本项目。
+- 在同一目录、同一 Compose 项目名下重跑原启动命令即可重建。停机时保留原命令中的目录变量和所有 `-f` 参数，将 `up -d --build --wait` 换成 `down`，保留数据卷。备份应在停机后成套保存 `fnos_data` 卷中的 `fnos.sqlite3`、`fnos-setup/settings.key` 和 `fnos_tls` 卷，使用自有证书时另备份 `fnos-certs`。恢复时使用原配置的独立副本，数据库和密钥要配套。请勿把独立模式的原始数据卷直接挂到本项目。
 - 保留已有令牌或观看密码时，输入框留空即可。停用对应服务会清除凭据。若另一窗口刚修改过设置，重新加载再保存。
 
 ---

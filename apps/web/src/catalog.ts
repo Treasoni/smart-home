@@ -4,6 +4,7 @@ export interface Film {
   title: string
   original: string
   year: string
+  released?: string
   genres: string[]
   overview: string
   rating: number | null
@@ -14,7 +15,7 @@ export interface Film {
   example?: { library?: string; online?: string; drive?: string }
 }
 
-export type Feed = { source: 'tmdb' | 'unconfigured' | 'unavailable'; items: Film[]; retryAfter?: number }
+export type Feed = { source: 'tmdb' | 'unconfigured' | 'unavailable' | 'collection'; offline?: boolean; items: Film[]; retryAfter?: number }
 
 const examples: Film[] = [
   {
@@ -62,15 +63,15 @@ const examples: Film[] = [
   },
 ]
 
-export async function loadTrending(signal: AbortSignal): Promise<Feed> {
-  const response = await fetch('/api/cinema/trending', { signal })
+export async function loadTrending(signal: AbortSignal, period?: 'week'): Promise<Feed> {
+  const response = await fetch('/api/cinema/trending' + (period ? '?period=week' : ''), { signal })
   if (response.status === 503) {
     const seconds = Number(response.headers.get('Retry-After'))
     return { ...offlinePreview, retryAfter: Number.isInteger(seconds) && seconds > 0 ? seconds : 0 }
   }
   if (!response.ok) throw new Error('Trending unavailable')
   const data: Feed = await response.json()
-  if (data.source === 'tmdb' && data.items?.length) return data
+  if ((data.source === 'tmdb' || data.source === 'collection') && data.items?.length) return data
   if (data.source === 'unconfigured') return { source: data.source, items: examples }
   throw new Error('Invalid trending response')
 }

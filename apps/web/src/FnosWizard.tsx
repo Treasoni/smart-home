@@ -2,12 +2,13 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Button, Spinner } from '@radix-ui/themes'
 import {
   ArrowLeft, ArrowRight, Check, ChevronDown, CircleCheck, Clapperboard, Earth, ExternalLink,
-  LibraryBig, LockKeyhole, MonitorPlay, Search, ShieldCheck, SlidersHorizontal, Users, type LucideIcon,
+  LibraryBig, LockKeyhole, MonitorPlay, Search, SlidersHorizontal, Users, type LucideIcon,
 } from 'lucide-react'
 import { admin, Alert, Input, RequestError } from './setup-client'
 import { FnosSearch } from './FnosSearch'
 import { LibraryPanel } from './FnosTransfer'
-import { FnosOfficial } from './FnosOfficial'
+import type { Player } from './PlayerGuide'
+import { FnosWallSettings } from './FnosWallSettings'
 import './fnos-wizard.css'
 
 const scenarios = {
@@ -16,13 +17,14 @@ const scenarios = {
 }
 type Scenario = keyof typeof scenarios
 export type FnosConfig = {
+  player?: Player
   revision: number; configured: boolean; mode: 'simulation' | 'live'; live?: boolean
   libraries: { id: string; name: string; description: string }[]
   library_id: string; scenario: Scenario; imported: boolean
   tmdb_enabled: boolean; family_enabled: boolean; family_port: string
-  bundled_pansou?: boolean
+  bundled_pansou?: boolean; wall_only?: boolean; proxy?: string; cli_available?: boolean; organizer_enabled?: boolean
 }
-type WizardProps = { config: FnosConfig; saved: (data: FnosConfig) => void; reload: () => void }
+export type WizardProps = { config: FnosConfig; saved: (data: FnosConfig) => void; reload: () => void }
 const steps = [
   { name: '共享片库', title: '选择共享片库', hint: '影视墙只在选中的片库查找影片。其他片库对家人不可见。' },
   { name: '影视资料', title: '选择影视资料', hint: '先用示例体验选片，也可以接入 TMDB 看热门电影和剧集。' },
@@ -37,14 +39,6 @@ function Choice({ title, description, icon: Icon, selected, choose }: {
     <span><strong>{title}</strong><small>{description}</small></span>
     <input type="radio" name="choice" aria-label={title} checked={selected} onChange={choose} />
   </label>
-}
-
-const officialHash = '#fnos-official'
-
-function OfficialEntry() {
-  return <a className="fn-official-entry" href={officialHash} aria-label="飞牛官方授权">
-    <ShieldCheck size={20} /><span>飞牛官方授权<small>检查百度网盘状态、容量和文件夹</small></span><ArrowRight size={17} />
-  </a>
 }
 
 function Ready({ config, edit, search }: { config: FnosConfig; edit: () => void; search: () => void }) {
@@ -79,7 +73,6 @@ function Ready({ config, edit, search }: { config: FnosConfig; edit: () => void;
     <Button variant="ghost" radius="full" className="fn-manage-search" onClick={search}>
       <Search size={16} />管理自动找片
     </Button>
-    <OfficialEntry />
   </section>
 }
 
@@ -234,38 +227,37 @@ function WizardForm({ config, saved, reload, cancel, direct, chooseDirect }: Wiz
         </Button>
       </>}
     </div>
-    {!config.configured && step === 0 && <OfficialEntry />}
   </form>
 }
 
 export function FnosWizard({ config, saved, reload }: WizardProps) {
+  const [advanced, setAdvanced] = useState(false)
   const [editing, setEditing] = useState(!config.configured)
   const [direct, chooseDirect] = useState(!config.configured)
   const [searching, setSearching] = useState(false)
-  const [official, setOfficial] = useState(location.hash === officialHash)
-  useEffect(() => {
-    function navigate() { setOfficial(location.hash === officialHash) }
-    window.addEventListener('hashchange', navigate)
-    return () => window.removeEventListener('hashchange', navigate)
-  }, [])
   function finish() { setEditing(false); chooseDirect(false); window.scrollTo(0, 0) }
-  if (official) return <FnosOfficial reload={reload} back={() => {
-    history.replaceState(null, '', location.pathname)
-    setOfficial(false)
-    window.scrollTo(0, 0)
-  }} />
+  if (!advanced && !searching) return <FnosWallSettings config={config} saved={saved} reload={reload}
+    advanced={() => { setAdvanced(true); window.scrollTo(0, 0) }}
+    search={() => setSearching(true)} />
   if (searching) return <FnosSearch revision={config.revision} reload={reload}
     saved={(revision, live) => saved({ ...config, revision, live })}
     back={() => { setSearching(false); window.scrollTo(0, 0) }} />
-  return <main className="setup-width fn-wizard">
-    <aside>
-      <div className="kicker"><MonitorPlay size={18} />飞牛影视 · {config.live || direct ? '家庭片库' : '模拟片库'}</div>
-      <h2>从影视墙到片库</h2>
-      <p>选中影片后，影视墙会核对片名和季集。{config.live || direct
-        ? '已收录的影片可以从飞牛影视入口观看。' : '当前只预览模拟详情，无需连接 NAS，也不会播放真实视频。'}</p>
-    </aside>
-    {editing ? <WizardForm config={config} direct={direct} chooseDirect={chooseDirect}
-      saved={data => { saved(data); finish() }} reload={reload} cancel={finish} />
-      : <Ready config={config} edit={() => setEditing(true)} search={() => setSearching(true)} />}
-  </main>
+  return <>
+    <div className="setup-width">
+      <button className="return" onClick={() => { setAdvanced(false); window.scrollTo(0, 0) }}>
+        <ArrowLeft size={16} />返回影视墙设置
+      </button>
+    </div>
+    <main className="setup-width fn-wizard">
+      <aside>
+        <div className="kicker"><MonitorPlay size={18} />飞牛影视 · {config.live || direct ? '家庭片库' : '模拟片库'}</div>
+        <h2>从影视墙到片库</h2>
+        <p>选中影片后，影视墙会核对片名和季集。{config.live || direct
+          ? '已收录的影片可以从飞牛影视入口观看。' : '当前只预览模拟详情，无需连接 NAS，也不会播放真实视频。'}</p>
+      </aside>
+      {editing ? <WizardForm config={config} direct={direct} chooseDirect={chooseDirect}
+        saved={data => { saved(data); finish() }} reload={reload} cancel={finish} />
+        : <Ready config={config} edit={() => setEditing(true)} search={() => setSearching(true)} />}
+    </main>
+  </>
 }

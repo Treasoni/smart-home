@@ -114,8 +114,11 @@ def test_direct_first_setup_is_atomic_and_keeps_credentials_private(admin, monke
 def test_minimal_service_and_access(admin):
     assert admin.get("/api/health").status_code == 200
     assert admin.get(CONFIG).json()["configured"] is False
-    assert admin.get("/api/cinema/trending").json()["source"] == "unconfigured"
-    assert lookup(admin, TIDE)[0]["status"] == "unverified"
+    feed = admin.get("/api/cinema/trending").json()
+    assert feed["source"] == "collection" and len(feed["items"]) >= 20
+    assert all(not movie["id"].startswith("sample-") for movie in feed["items"])
+    wall = admin.post(LOOKUP, json={"targets": [TIDE]}).json()
+    assert wall["mode"] == "wall" and wall["results"][0]["status"] == "missing"
     for path in ("/api/admin/settings", "/api/admin/apply", "/api/cinema/resolve", "/api/rooms", "/openapi.json"):
         assert admin.get(path).status_code == 404
     assert admin.post(CONFIG, json=EDIT, headers={"origin": "https://other.test"}).status_code == 403
@@ -221,3 +224,99 @@ def test_reopen_copied_settings_and_family_revocation(home, monkeypatch):
         browser.post("/api/admin/logout", json={}).raise_for_status()
         assert browser.get("/internal/cinema-access", auth=FAMILY).status_code == 403
         assert browser.get("/api/cinema/trending", auth=FAMILY).status_code == 403
+
+
+def test_wall_only_family_and_proxy_are_independent_of_library(admin, monkeypatch):
+    url = "/api/admin/fnos/wall"
+    for value in ["127.0.0.1", "http://admin@192.168.1.1:7890", "169.254.169.254", "10.0.1.5:0",
+                  "192.168.1.20:65536", "10.0.1.1/api", "proxy.example", "https://10.0.1.1:8080"]:
+        assert admin.post(url, json=dict(revision=0, proxy=value)).status_code == 422
+    result = admin.post(url, json=dict(revision=0, proxy="192.168.1.2", family_enabled=True, family_password=FAMILY[1]))
+    assert result.status_code == 200
+    assert result.json()["wall_only"] and result.json()["proxy"] == "http://192.168.1.2:7890"
+    assert FAMILY[1] not in result.text and "192.168.1.2" not in app.state.setup.database.read_bytes().decode(errors="ignore")
+    assert admin.post(url, json=dict(revision=0, proxy="")).status_code == 409
+    assert admin.get("/internal/cinema-access", auth=FAMILY).status_code == 204
+    film = admin.get("/api/cinema/trending").json()["items"][0]
+    assert film["poster"].startswith("/api/cinema/art/w500/")
+    assert admin.get("/api/cinema/art/w500/other.jpg").status_code == 404
+    assert admin.post(url, json=dict(revision=1, proxy="")).json()["family_enabled"]
+    assert admin.get(film["poster"]).status_code == 404
+    assert admin.post(url, json=dict(revision=2, family_enabled=False)).status_code == 200
+    assert admin.get("/internal/cinema-access", auth=FAMILY).status_code == 403
+
+
+def test_wall_key_and_separate_daily_weekly_cache(admin, monkeypatch):
+    from app import fnos_proxy
+    calls = []
+    key = "a" * 32
+
+    class Reply:
+        status = 200
+
+        def read(self, limit):
+            return b'{"results":[{"adult":false,"id":100,"title":"Film","release_date":"2020-05-06"}]}'
+
+    class Connection:
+        def __init__(self, host, port, timeout):
+            assert host == "10.0.0.3" and port == 1234
+
+        def set_tunnel(self, host, port):
+            assert (host, port) == ("api.themoviedb.org", 443)
+
+        def request(self, method, path, headers):
+            assert method == "GET" and path.endswith("&api_key=" + key)
+            assert "Authorization" not in headers
+            calls.append(path.split("?")[0])
+
+        def getresponse(self):
+            return Reply()
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(fnos_proxy.http.client, "HTTPSConnection", Connection)
+    url = "/api/admin/fnos/wall"
+    result = admin.post(url, json=dict(revision=0, tmdb_token=key, proxy="10.0.0.3:1234"))
+    assert result.json()["tmdb_enabled"] and key not in result.text
+    for _ in range(2):
+        for period in ("week", "day"):
+            data = admin.get("/api/cinema/trending?period=" + period)
+            assert data.json()["items"][0]["released"] == "2020-05-06" and key not in data.text
+    assert len(calls) == 5 and calls.count("/3/trending/tv/day") == calls.count("/3/trending/tv/week") == 1
+    assert admin.post(url, json=dict(revision=1, clear_token=True)).json()["tmdb_enabled"] is False
+
+
+def test_simulation_and_wall_can_be_switched_without_deleting_the_old_queue(admin):
+    assert admin.post(CONFIG, json=EDIT).status_code == 200
+    write = {"x-cinema-action": "request"}
+    endpoint = "/api/cinema/requests"
+    assert admin.post(endpoint, json=SUMMER, headers=write).status_code == 202
+    url = "/api/admin/fnos/wall"
+    assert admin.post(url, json=dict(revision=1, wall_only=True)).json()["wall_only"]
+    assert not admin.get(endpoint).json()["items"]
+    item = admin.get("/api/cinema/trending").json()["items"][0]
+    movie = {k: item[k] for k in ("id", "kind", "year", "title")}
+    assert admin.post(endpoint, json=movie | {"quality": "4k"}, headers=write).status_code == 202
+    assert not admin.post(url, json=dict(revision=2, wall_only=False)).json()["wall_only"]
+    assert admin.get(endpoint).json()["items"][0]["target"] == SUMMER
+    assert admin.post(url, json=dict(revision=3, wall_only=True)).json()["wall_only"]
+    assert admin.get(endpoint).json()["items"][0]["target"] == movie | {"quality": "4k"}
+
+
+def test_player_preferences_never_require_nas_and_preserve_queue(admin, monkeypatch):
+    from app import fnos_cli
+    monkeypatch.setattr(fnos_cli, "run", lambda *_args, **_kwargs: pytest.fail("unexpected NAS call"))
+    url = "/api/admin/fnos/wall"
+    assert admin.get(CONFIG).json()["player"] == "none"
+    assert admin.post(url, json={"revision": 0, "player": "other"}).status_code == 422
+    item = admin.get("/api/cinema/trending").json()["items"][0]
+    film = {k: item[k] for k in ("id", "kind", "title", "year")}
+    endpoint = "/api/cinema/requests"
+    assert admin.post(endpoint, json=film, headers={"x-cinema-action": "request"}).status_code == 202
+    for revision, player in enumerate(("infuse", "filmly", "fnos", "none")):
+        result = admin.post(url, json=dict(revision=revision, player=player))
+        assert result.json()["player"] == player and result.json()["wall_only"]
+        family = admin.get(endpoint).json()
+        assert family["player"] == player and family["items"][0]["target"] == film
+        assert "proxy" not in family and "official" not in family

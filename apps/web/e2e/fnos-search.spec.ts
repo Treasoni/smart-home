@@ -21,7 +21,15 @@ test.beforeEach(async ({ page }) => {
     json: { enabled: true, authenticated: true, claimed: true, bundled: false },
   }))
   await page.route('**/api/admin/fnos/config', route => route.fulfill({ json: config }))
+  await page.route('**/api/admin/fnos/official', route => route.fulfill({ json: {
+    available: true, connected: false, revision: 0, origin: '',
+  } }))
+  await page.route('**/api/admin/fnos/search', route => route.fulfill({ json: {
+    revision: 4, mode: 'manual', url: '', has_token: false, items: [],
+  } }))
   await page.goto('/setup')
+  await page.getByText('高级设置', { exact: true }).click()
+  await button(page, '旧版片库设置').click()
   await expect(button(page, '管理自动找片')).toBeVisible()
 })
 

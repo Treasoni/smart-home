@@ -8,7 +8,7 @@ from uuid import uuid4
 from fastapi import HTTPException
 from pydantic import Field, model_validator
 
-from . import fnos, fnos_acquire, fnos_catalog as catalog, fnos_schedule
+from . import fnos, fnos_acquire, fnos_catalog as catalog, fnos_schedule, fnos_quality, settings
 from .database import connect
 
 SCHEMA = """
@@ -122,7 +122,7 @@ class Follows:
         return row
 
     def _children(self, db, film):
-        rows = db.execute("""SELECT id,season,episode,status,job IS NOT NULL AS managed FROM fn_jobs
+        rows = db.execute("""SELECT id,season,episode,status,target,job IS NOT NULL AS managed FROM fn_jobs
                              LEFT JOIN fn_managed ON job=id WHERE library=? AND film=? AND season>0
                              AND status!='cancelled'""", (self.jobs.scope, film))
         return {number(r): r for r in rows}
@@ -142,6 +142,8 @@ class Follows:
                 if film not in groups:
                     groups[film] = self._children(db, film)
                 item = _describe(row, groups[film])
+                if self.jobs.wall_only and item["status"] == "tracking":
+                    item["message"] = "正在按集找片，在下方查看每集的结果"
                 if admin and self.jobs.mode == "demo" and film in catalog.EXAMPLES and not fnos_acquire.live(self.store):
                     item["release"] = self._step(db, film)
                 result.append(item)
@@ -154,14 +156,15 @@ class Follows:
             saved = json.loads(prior[0]["target"])
             expected = saved["title"], saved["year"]
         if (expected != (card.title, card.year)
-                or card.id in catalog.EXAMPLES and fnos_acquire.live(self.store)):
+                or card.id in catalog.EXAMPLES and (self.jobs.wall_only or fnos_acquire.live(self.store))):
             raise HTTPException(422, "请在当前影视墙打开这部剧后再试")
 
     async def _observe(self, card, step):
         revision = self.store.revision
         token = self.store.values.get("FNOS_TOKEN", "")
         try:
-            entries = await fnos_schedule.schedule(card, token, step)
+            with settings.using(self.store.values):
+                entries = await fnos_schedule.schedule(card, token, step)
         except (ValueError, OSError):
             raise HTTPException(503, "暂时无法读取完整剧集目录，请稍后重试") from None
         if revision != self.store.revision:
@@ -196,6 +199,8 @@ class Follows:
         def existing(db):
             row = db.execute("""SELECT * FROM fn_follows WHERE library=? AND film=? AND mode=?
                                 AND season=? AND picks=?""", key).fetchone()
+            if row and catalog.Card.model_validate_json(row["target"]).quality != card.quality:
+                raise HTTPException(409, "家人已为这个追剧范围选过画质，请先查看现有订阅")
             return _describe(row, self._children(db, card.id)) if row else None
 
         with connect(self.store.database) as db:
@@ -209,6 +214,12 @@ class Follows:
         with self.jobs.transaction() as db:
             if found := existing(db):
                 return found, False
+            children = self._children(db, card.id)
+            for ep in selected:
+                child = children.get(number(ep))
+                if child and child["status"] != "ready" and not fnos_quality.accepts(
+                        card.quality, catalog.Card.model_validate_json(child["target"]).quality):
+                    raise HTTPException(409, "部分集数已订阅较低画质，请先核对已有订阅")
             total = db.execute("SELECT COUNT(*) FROM fn_follows WHERE library=?", (key[0],)).fetchone()[0]
             if total >= MAX_RULES:
                 raise HTTPException(429, "追剧订阅已满，请先整理想看列表")
@@ -221,10 +232,13 @@ class Follows:
     def _apply(self, db, card, rules, entries):
         now = int(time.time())
         targets = {}
+        grades = {}
         for rule in rules:
             selected = _subset(entries, rule["season"], rule["picks"])
+            minimum = catalog.Card.model_validate_json(rule["target"]).quality
             for row in selected:
                 targets[number(row)] = row["status"]
+                grades[number(row)] = min(grades.get(number(row)), minimum, key=fnos_quality.rank)
             # An upstream revision may withdraw a season or an individual pick.
             # Keep the selection, never infer a missing file from an absent listing.
             error = ""
@@ -266,7 +280,7 @@ class Follows:
             if deferred or added >= NEW_PER_SWEEP or not self.jobs.room(db):
                 deferred = True
                 continue
-            self.jobs.add_episode(db, card.model_copy(update={"season": s, "episode": e}))
+            self.jobs.add_episode(db, card.model_copy(update={"season": s, "episode": e, "quality": grades[s, e]}))
             added += 1
         if deferred:
             db.execute("""UPDATE fn_follows SET next_run=MIN(next_run,?)

@@ -14,7 +14,7 @@ export type Discovery = {
 }
 type Controls = { revision: number; run: Run }
 type Props = Controls & {
-  discovery: Discovery; mode: 'manual' | 'demo' | 'pansou' | 'sites'; busy: boolean
+  simple?: boolean; discovery: Discovery; mode: 'manual' | 'demo' | 'pansou' | 'sites'; busy: boolean
   request: <T>(path: string, body: object, receive: (result: T) => void, reject: (message: string) => void) => Promise<boolean>
 }
 
@@ -88,9 +88,10 @@ function Assistant({ ai, revision, run }: Controls & { ai: Discovery['ai'] }) {
   </form>
 }
 
-export function BackupSources({ discovery, mode, revision, busy, run, request }: Props) {
-  const [panel, setPanel] = useState<'add' | 'discover' | 'ai'>()
+export function BackupSources({ discovery, mode, revision, busy, run, request, simple = false }: Props) {
+  const [panel, setPanel] = useState<'add' | 'discover' | 'ai' | undefined>(simple ? 'add' : undefined)
   const [draft, setDraft] = useState(empty)
+  const [custom, setCustom] = useState(!simple)
   const [title, setTitle] = useState('')
   const [catalog, setCatalog] = useState('')
   const [ai, setAi] = useState(false)
@@ -115,6 +116,7 @@ export function BackupSources({ discovery, mode, revision, busy, run, request }:
     clear()
     setPanel(section === panel && !row ? undefined : section)
     setDraft(row ? fields(row) : empty)
+    setCustom(!simple || !!row)
     setAuto(false)
   }
   function edit(change: Partial<Draft>) {
@@ -145,12 +147,13 @@ export function BackupSources({ discovery, mode, revision, busy, run, request }:
   }
 
   return <section className="fs-box fs-discovery" aria-label="补充来源">
-    <div className="fs-row">
+    {!simple && <div className="fs-row">
       <h2><Layers size={19} />补充来源</h2>
       <span className="fs-badge">{available ? '已启用 ' + available + ' 个' : '尚未启用'}</span>
-    </div>
+    </div>}
     <p className="safety">{mode === 'pansou' ? 'PanSou 未命中时，会用已启用的来源补搜。' : mode === 'sites'
       ? (available ? '家庭找片会查询下方已启用的网站。' : '当前没有可查询的网站，请先试搜并启用。')
+      : simple ? '保存 PanSou 后，会用已启用的网站补搜。也可只查这些网站。'
       : '当前不会自动联网找片。启用网站后，请在上方选择「仅用已启用网站」或保存 PanSou。'}</p>
     <fieldset disabled={busy} aria-label="来源管理">
       {discovery.sources.map(row => <div className="fs-source" key={row.id}>
@@ -171,31 +174,35 @@ export function BackupSources({ discovery, mode, revision, busy, run, request }:
           </>}
         </div>
       </div>)}
-      <div className="fs-drive-tabs">
+      {simple && !active && discovery.sources.some(row => row.enabled && row.kind !== 'plugin') &&
+        <Button type="button" radius="full" className="commit"
+          onClick={() => void run('search', { revision, mode: 'sites' }, '已设置仅用网站找片')}>仅用已启用网站找片</Button>}
+      {!simple && <div className="fs-drive-tabs">
         <button type="button" aria-expanded={panel === 'add'} onClick={() => open('add')}><Plus size={17} />添加网站</button>
         <button type="button" aria-expanded={panel === 'discover'} onClick={() => open('discover')}><Compass size={17} />找推荐</button>
         <button type="button" aria-expanded={panel === 'ai'} onClick={() => open('ai')}><Sparkles size={17} />个人 AI</button>
-      </div>
+      </div>}
       {panel === 'ai' && <Assistant revision={revision} run={run} ai={discovery.ai} />}
       {(panel === 'add' || panel === 'discover') && <form className="fs-fields" onSubmit={submit}>
         <p>仅使用获授权的公开来源。试搜会向所选来源发送测试片名，启用后可用于家庭找片。</p>
         {panel === 'add' ? <>
-          <label>来源类型<select aria-label="来源类型" value={draft.kind}
+          {simple && !custom && <button type="button" className="fw-text" onClick={() => setCustom(true)}>指定来源类型或搜索参数</button>}
+          {custom && <label>来源类型<select aria-label="来源类型" value={draft.kind}
             onChange={e => edit({ ...empty, kind: e.target.value as Draft['kind'], name: draft.name })}>
             {Object.entries(kinds).map(([id, label]) => <option key={id} value={id} disabled={id === 'plugin' && mode !== 'pansou'}>{label}</option>)}
-          </select></label>
-          {mode !== 'pansou' && <p>要添加插件，请先保存 PanSou 服务。</p>}
+          </select></label>}
+          {!simple && mode !== 'pansou' && <p>要添加插件，请先保存 PanSou 服务。</p>}
           {plugin ? <Input field={{ key: 'source-plugin', label: '插件名', max: 48, hint: '填写自管 PanSou 已有的插件标识。' }}
             value={draft.plugin} change={value => edit({ plugin: value })} /> : <>
             <Input field={{ key: 'source-url', label: '网站或接口地址', max: 1024, example: 'https://example.com/search',
               hint: '填写公网 HTTPS 地址，去掉查询参数和凭据。支持公开搜索表单和 JSON 接口。' }}
               value={draft.url} change={value => edit({ url: value })} />
-            <Input field={{ key: 'source-param', label: '搜索参数名', max: 32, optional: true,
+            {custom && <Input field={{ key: 'source-param', label: '搜索参数名', max: 32, optional: true,
               hint: '留空自动识别。若搜索地址带有 ?q=片名，请填写 q。' }}
-              value={draft.parameter} change={value => edit({ parameter: value })} />
+              value={draft.parameter} change={value => edit({ parameter: value })} />}
           </>}
-          <Input field={{ key: 'source-name', label: '来源名称', max: 40, optional: true }}
-            value={draft.name} change={value => edit({ name: value })} />
+          {custom && <Input field={{ key: 'source-name', label: '来源名称', max: 40, optional: true }}
+            value={draft.name} change={value => edit({ name: value })} />}
         </> : <>
           <Input field={{ key: 'source-catalog', label: '共享目录地址', max: 1024, optional: true,
             hint: '填写可信的 HTTPS JSON 目录，仅供本次使用。留空可查看内置插件推荐。' }}
