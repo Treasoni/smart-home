@@ -153,6 +153,7 @@
 !/apps/web/src/lighting.css
 !/apps/web/e2e/spatial-lighting.spec.ts
 !/apps/web/e2e/preview-lighting.spec.ts
+!/apps/web/e2e/local-lighting.spec.ts
 !/apps/web/e2e/restoreWebGL.ts
 !/apps/web/src/PlanLights.tsx
 !/apps/web/src/floor-plan.css

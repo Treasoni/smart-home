@@ -1,41 +1,20 @@
 import * as THREE from 'three'
 import { itemSize, outline, type Edge, type PlanRoom } from './plan'
 
-type Light = { x: number; y: number; height: number }
+type Light = { id: string; on: boolean; x: number; y: number; height: number }
 
-// Local centimetres, measured at the centre of the lampshade. Use only the
-// bindings in this room, including lamps outside the real-time shadow budget.
+// Keep dormant bindings in the layout so their first switch-on never has to
+// subdivide an existing wall. Coordinates are local to this room, in cm.
 export function roomLights(room: PlanRoom, lit: string[]): Light[] {
-  return room.items.flatMap(item => item.kind === 'lamp' && item.binding_id && lit.includes(item.binding_id)
-    ? [{ x: item.x, y: item.y, height: itemSize(item).height * 147 / 165 }] : [])
+  return room.items.flatMap(item => item.kind === 'lamp' && item.binding_id
+    ? [{ id: item.binding_id, on: lit.includes(item.binding_id), x: item.x, y: item.y,
+      height: itemSize(item).height * 147 / 165 }] : [])
 }
 
-// Bake the diffuse pool and contact shadows onto the existing triangulated
-// floor. Its contour clips the image, even on an L-shaped room or at a party wall.
-function floorMap(room: PlanRoom, lights: Light[]) {
+function contactShadows(ctx: CanvasRenderingContext2D, room: PlanRoom, scale: number) {
   const { width, depth } = room
-  const canvas = document.createElement('canvas')
-  const scale = Math.min(1.25, 320 / Math.max(width, depth))
-  canvas.width = Math.ceil(width * scale)
-  canvas.height = Math.ceil(depth * scale)
-  const ctx = canvas.getContext('2d')
-  if (!ctx) return null
-  ctx.scale(canvas.width / width, canvas.height / depth)
-  const base = ctx.createLinearGradient(0, 0, width * .65, depth)
-  base.addColorStop(0, '#6d7482')
-  base.addColorStop(1, '#454d5c')
-  ctx.fillStyle = base
-  ctx.fillRect(0, 0, width, depth)
-  for (const { x, y, height } of lights) {
-    const radius = THREE.MathUtils.clamp(height * 2.15, 70, 380)
-    const pool = ctx.createRadialGradient(x, y, 0, x, y, radius)
-    pool.addColorStop(0, '#fff4e3cd')
-    pool.addColorStop(.26, '#ffe0b4a0')
-    pool.addColorStop(.62, '#ffd9aa44')
-    pool.addColorStop(1, '#ffdbb000')
-    ctx.fillStyle = pool
-    ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2)
-  }
+  ctx.save()
+  ctx.scale(ctx.canvas.width / width, ctx.canvas.height / depth)
   // The inverted silhouette casts a continuous inward shadow along all edges,
   // including concave corners. Canvas shadow radii are in pixels, not cm.
   ctx.beginPath()
@@ -51,7 +30,7 @@ function floorMap(room: PlanRoom, lights: Light[]) {
   // Project only the blurred shadow back onto the floor. An opaque rectangle
   // under a table would fill the open space between the legs.
   const shift = 2 * (width + depth)
-  ctx.shadowOffsetX = shift * canvas.width / width
+  ctx.shadowOffsetX = shift * ctx.canvas.width / width
   for (const item of room.items) {
     const { width: w, depth: d, height: h } = itemSize(item)
     const blur = Math.min(h * .21, 28, w * .38, d * .38)
@@ -75,43 +54,125 @@ function floorMap(room: PlanRoom, lights: Light[]) {
     ctx.fill()
     ctx.restore()
   }
+  ctx.restore()
+}
+
+// Keep the slow blurred silhouette and furniture shadows on a transparent
+// layer only in rooms whose illumination can change. The triangulated floor
+// clips the composited map at the original contour and any slab openings.
+function floorMap(room: PlanRoom, lights: Light[]) {
+  const { width, depth } = room
+  const canvas = document.createElement('canvas')
+  const scale = Math.min(1.25, 320 / Math.max(width, depth))
+  canvas.width = Math.ceil(width * scale)
+  canvas.height = Math.ceil(depth * scale)
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return
+  const shadows = lights.length ? document.createElement('canvas').getContext('2d') : null
+  if (shadows) {
+    shadows.canvas.width = canvas.width
+    shadows.canvas.height = canvas.height
+    contactShadows(shadows, room, scale)
+  }
+  const base = ctx.createLinearGradient(0, 0, width * .65, depth)
+  base.addColorStop(0, '#6d7482')
+  base.addColorStop(1, '#454d5c')
+  const pools = lights.map(({ x, y, height }) => {
+    const radius = THREE.MathUtils.clamp(height * 2.15, 70, 380)
+    const pool = ctx.createRadialGradient(x, y, 0, x, y, radius)
+    pool.addColorStop(0, '#fff4e3cd')
+    pool.addColorStop(.26, '#ffe0b4a0')
+    pool.addColorStop(.62, '#ffd9aa44')
+    pool.addColorStop(1, '#ffdbb000')
+    return { x, y, radius, pool, on: false }
+  })
   const map = new THREE.CanvasTexture(canvas)
   map.colorSpace = THREE.SRGBColorSpace
   map.anisotropy = 2
-  return map
+  let painted = false
+  const draw = (next: Light[]) => {
+    // The layout key includes the items in order. Only their on/off bits
+    // can change while the gradients and shadow layer are being reused.
+    if (painted && next.every((light, i) => pools[i].on === light.on)) return
+    painted = true
+    ctx.save()
+    ctx.scale(canvas.width / width, canvas.height / depth)
+    ctx.fillStyle = base
+    ctx.fillRect(0, 0, width, depth)
+    for (let i = 0; i < next.length; i++) {
+      pools[i].on = next[i].on
+      if (!next[i].on) continue
+      const { x, y, radius, pool } = pools[i]
+      ctx.fillStyle = pool
+      ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2)
+    }
+    ctx.restore()
+    if (shadows) ctx.drawImage(shadows.canvas, 0, 0)
+    else contactShadows(ctx, room, scale)
+    map.needsUpdate = true
+  }
+  return { map, draw }
 }
 
 const cool = new THREE.Color(0xaab7cd)
 const warm = new THREE.Color(0xffcf92)
 
-// A single panel faces both ways. Height softens its base and highlights its
-// top. Only subdivide panels near lit lamps, for their reflected warm glow.
+// A saved binding occurs only once in the house. Each affected panel
+// registers with the lamps that can reach it, including currently dark lamps.
+type WallLight = Light & { panels: Set<() => void> }
+
 function panel(edge: Edge, from: number, to: number, bottom: number, top: number, height: number,
-  lights: Light[], shared: boolean) {
+  lights: Light[], shared: boolean, bindings: Map<string, WallLight>) {
   const ux = (edge.b.x - edge.a.x) / edge.length, uy = (edge.b.y - edge.a.y) / edge.length
-  const nearby = lights.filter(light =>
-    Math.abs((light.x - edge.a.x) * edge.nx + (light.y - edge.a.y) * edge.ny) < 300)
+  const nearby: WallLight[] = []
+  for (const light of lights) {
+    const dx = light.x - edge.a.x, dy = light.y - edge.a.y
+    const s = THREE.MathUtils.clamp(dx * ux + dy * uy, from, to)
+    const dz = light.height - THREE.MathUtils.clamp(light.height, bottom, top)
+    if ((dx - ux * s) ** 2 + (dy - uy * s) ** 2 + dz * dz >= 90000) continue
+    let source = bindings.get(light.id)
+    if (!source) {
+      source = { ...light, panels: new Set() }
+      bindings.set(light.id, source)
+    }
+    nearby.push(source)
+  }
   const segments = (length: number) => nearby.length ? Math.min(18, Math.ceil(length / 35)) : 1
   const geometry = new THREE.PlaneGeometry(to - from, top - bottom, segments(to - from), Math.max(4, segments(top - bottom)))
   const points = geometry.attributes.position
-  const colors: number[] = []
+  const colors = new THREE.BufferAttribute(new Float32Array(points.count * 4), 4)
   const tint = new THREE.Color()
-  for (let i = 0; i < points.count; i++) {
-    const distance = points.getX(i) + (from + to) / 2
-    const x = edge.a.x + ux * distance, y = edge.a.y + uy * distance
-    const z = points.getY(i) + (bottom + top) / 2
-    const t = z / height
-    let bounce = 0
-    for (const light of nearby) {
-      const d2 = (x - light.x) ** 2 + (y - light.y) ** 2 + (z - light.height) ** 2
-      bounce += Math.max(0, 1 - d2 / 90000) ** 4
+  function paint() {
+    for (let i = 0; i < points.count; i++) {
+      const distance = points.getX(i) + (from + to) / 2
+      const x = edge.a.x + ux * distance, y = edge.a.y + uy * distance
+      const z = points.getY(i) + (bottom + top) / 2
+      const t = z / height
+      let bounce = 0
+      for (const light of nearby) {
+        if (!light.on) continue
+        const d2 = (x - light.x) ** 2 + (y - light.y) ** 2 + (z - light.height) ** 2
+        bounce += Math.max(0, 1 - d2 / 90000) ** 4
+      }
+      bounce = Math.min(1, bounce)
+      tint.copy(cool).multiplyScalar(.25 + .47 * t).lerp(warm, bounce)
+      const alpha = (.64 + .36 * (2 * t - 1) ** 2 + bounce * .8) * (shared ? .55 : 1)
+      colors.setXYZW(i, tint.r, tint.g, tint.b, alpha)
     }
-    bounce = Math.min(1, bounce)
-    tint.copy(cool).multiplyScalar(.25 + .47 * t).lerp(warm, bounce)
-    const alpha = (.64 + .36 * (2 * t - 1) ** 2 + bounce * .8) * (shared ? .55 : 1)
-    colors.push(tint.r, tint.g, tint.b, alpha)
+    colors.needsUpdate = true
   }
-  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 4))
+  if (nearby.length) {
+    colors.setUsage(THREE.DynamicDrawUsage)
+    for (const light of nearby) light.panels.add(paint)
+    geometry.addEventListener('dispose', () => {
+      for (const light of nearby) {
+        light.panels.delete(paint)
+        if (!light.panels.size && bindings.get(light.id) === light) bindings.delete(light.id)
+      }
+    })
+  }
+  paint()
+  geometry.setAttribute('color', colors)
   return geometry
 }
 
@@ -122,7 +183,10 @@ export function createImmersiveMaterials(webgl: boolean) {
   const active = new THREE.MeshBasicMaterial({ color: 0xffde86 })
   const trim = new THREE.MeshBasicMaterial({ color: 0xadbcd4, transparent: true, opacity: .14, depthWrite: false })
   const walls = new Map<string, { nx: number; ny: number; material: THREE.MeshBasicMaterial }>()
-  const floors = new Map<string, { key: string; material: THREE.MeshLambertMaterial }>()
+  const bindings = new Map<string, WallLight>()
+  const floors = new Map<string, {
+    key: string; material: THREE.MeshLambertMaterial; texture: ReturnType<typeof floorMap>
+  }>()
   const finishes = new Map<string, THREE.MeshStandardMaterial>()
   const used = new Set<THREE.Material>()
 
@@ -171,15 +235,17 @@ export function createImmersiveMaterials(webgl: boolean) {
     floor(room: PlanRoom, lights: Light[], surface: THREE.ShapeGeometry) {
       if (!webgl) return
       const { width, depth, room_id: id } = room
-      const key = JSON.stringify([width, depth, room.vertices, room.items, lights])
+      const key = JSON.stringify([width, depth, room.vertices, room.items])
       let entry = floors.get(id)
       if (!entry || entry.key !== key) {
         entry?.material.map?.dispose()
         entry?.material.dispose()
-        const map = floorMap(room, lights)
-        entry = { key, material: new THREE.MeshLambertMaterial({ map, color: map ? 0xffffff : 0x545d6a }) }
+        const texture = floorMap(room, lights)
+        const material = new THREE.MeshLambertMaterial({ map: texture?.map ?? null, color: texture ? 0xffffff : 0x545d6a })
+        entry = { key, material, texture }
         floors.set(id, entry)
       }
+      entry.texture?.draw(lights)
       const uv = surface.attributes.uv, p = surface.attributes.position
       for (let i = 0; i < p.count; i++) uv.setXY(i, p.getX(i) / width, 1 + p.getY(i) / depth)
       used.add(entry.material)
@@ -199,12 +265,25 @@ export function createImmersiveMaterials(webgl: boolean) {
         walls.set(key, entry)
       }
       used.add(entry.material)
-      const geometry = webgl ? panel(edge, from, to, bottom, top, height, lights, shared)
+      const geometry = webgl ? panel(edge, from, to, bottom, top, height, lights, shared, bindings)
         : new THREE.PlaneGeometry(to - from, top - bottom)
       const mesh = new THREE.Mesh(geometry, entry.material)
       mesh.position.set((from + to) / 2, (bottom + top) / 2, 0)
       mesh.castShadow = webgl
       return mesh
+    },
+    updateLights(room: PlanRoom, lights: Light[]) {
+      if (!webgl) return
+      floors.get(room.room_id)?.texture?.draw(lights)
+      const dirty = new Set<() => void>()
+      for (const light of lights) {
+        const source = bindings.get(light.id)
+        if (!source || light.on === source.on) continue
+        source.on = light.on
+        for (const paint of source.panels) dirty.add(paint)
+      }
+      // A panel reached by more than one changed lamp is repainted once.
+      for (const paint of dirty) paint()
     },
     orient(eye: THREE.Vector3) {
       const length = eye.length() || 1
@@ -220,6 +299,7 @@ export function createImmersiveMaterials(webgl: boolean) {
       })
     },
     dispose() {
+      bindings.clear()
       used.clear()
       prune()
       for (const m of [rim, active, trim]) m.dispose()

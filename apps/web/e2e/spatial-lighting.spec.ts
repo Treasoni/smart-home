@@ -74,6 +74,8 @@ test('3D 昼夜、投影、环境光和模拟灯具改变实际亮度，不写�
     const shadow = button(page, '实时阴影'), lamp = button(page, '模拟未绑定灯具')
     await expect(shadow).toHaveAttribute('aria-pressed', 'true')
     await expect(lamp).toHaveAttribute('aria-pressed', 'false')
+    const builds = await view(page).getAttribute('data-model-builds')
+    expect(Number(builds)).toBeGreaterThan(0)
     await page.mouse.move(0, 0)
     await page.screenshot({ path: 'test-results/lighting-day.png', fullPage: true })
     await view(page).screenshot({ path: 'test-results/lighting-day-view.png' })
@@ -103,6 +105,7 @@ test('3D 昼夜、投影、环境光和模拟灯具改变实际亮度，不写�
     await button(page, '恢复日间光照').click()
     await expect(button(page, '日间')).toHaveAttribute('aria-pressed', 'true')
     await expect.poll(async () => Math.abs(await luminance(page) - day)).toBeLessThan(1)
+    expect(await view(page).getAttribute('data-model-builds')).toBe(builds)
     // A cutaway facing the camera still casts a shadow. Adding a window
     // there must light the floor without revealing the full wall.
     await page.getByLabel('选择墙面', { exact: true }).selectOption('south')

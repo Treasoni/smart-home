@@ -151,6 +151,10 @@ function createModel(webgl: boolean, reportLimit: (limited: boolean) => void, im
     new THREE.Vector3(.5, 0, .5), new THREE.Vector3(-.5, 0, .5), new THREE.Vector3(-.5, 0, -.5),
   ])
   const copper = new THREE.LineBasicMaterial({ color: style ? 0xffdc83 : 0x994a25, linewidth: 1.5 })
+  const selection = new THREE.Line(footprint, copper)
+  selection.raycast = () => {}
+  const roomGroups = new Map<string, THREE.Group>()
+  const caps: { room: string; mesh: THREE.Mesh }[] = []
   const glazing = new THREE.MeshLambertMaterial({
     color: 0x89c4d0, transparent: true, opacity: .55, depthWrite: false,
   })
@@ -158,7 +162,10 @@ function createModel(webgl: boolean, reportLimit: (limited: boolean) => void, im
   const floor = new THREE.MeshLambertMaterial({ color: style ? 0x484f5a : oak ? 0xffffff : 0xe7c09a, map: oak })
   const colors = new Map<number, THREE.MeshLambertMaterial>()
   const root = new THREE.Group()
-  const floors: { group: THREE.Group; bulbs: Bulb[]; height: number; bottom: number }[] = []
+  const floors: { group: THREE.Group; height: number; bottom: number }[] = []
+  const fixtures: {
+    room: PlanRoom; item: Item; bulb: Bulb; on: boolean; set: (on: boolean) => void
+  }[] = []
   const structureFinish = new THREE.MeshLambertMaterial({ vertexColors: true })
   const slabs: THREE.Mesh[] = []
   const bulbs: Bulb[] = []
@@ -183,26 +190,72 @@ function createModel(webgl: boolean, reportLimit: (limited: boolean) => void, im
     return mesh
   }
 
-  function furnish(parent: THREE.Group, item: Item, isOn: boolean, active: boolean, source?: ExternalModel) {
-    const group = models.build(item, isOn, source)
+  function furnish(parent: THREE.Group, room: PlanRoom, item: Item, on: boolean, source?: ExternalModel) {
+    const group = models.build(item, source)
     style?.furnish(group)
     group.position.set(item.x, 0, item.y)
     group.rotation.y = -item.rotation * Math.PI / 180
     parent.add(group)
-    accents?.add(parent, item, itemSize(item), isOn)
-    if (active) {
-      const { width, depth } = itemSize(item)
-      const line = new THREE.Line(footprint, copper)
-      const padding = Math.min(6, width / 10, depth / 10)
-      line.position.set(item.x, .5, item.y)
-      line.rotation.y = group.rotation.y
-      line.scale.set(width + padding, 1, depth + padding)
-      line.renderOrder = -1
-      line.raycast = () => {} // Keep selection outlines out of hit testing.
-      parent.add(line)
+    const size = itemSize(item)
+    const halo = accents?.add(parent, item, size)
+    if (item.kind === 'lamp') {
+      const shade = models.lampSwitch(group)
+      const set = (value: boolean) => {
+        shade(value)
+        if (halo) halo.visible = value
+      }
+      const bulb = { x: room.x + item.x, y: room.y + item.y, height: size.height,
+        floor: floors.length - 1, priority: 0 }
+      fixtures.push({ room, item, on, bulb, set })
+      if (on) bulbs.push(bulb)
+      set(on)
     }
     if (!webgl) svgStacks.push({ group, center: group.position.clone().add(parent.position) })
     return group
+  }
+
+  function select({ rooms, selected, selectedItem }: Props) {
+    // A tap can focus a lamp at the same time as its state changes.
+    selection.removeFromParent()
+    const item = selectedItem === undefined ? undefined :
+      rooms.find(r => r.room_id === selected)?.items[selectedItem]
+    const parent = roomGroups.get(selected)
+    if (item && parent) {
+      const { width, depth } = itemSize(item)
+      const padding = Math.min(6, width / 10, depth / 10)
+      selection.position.set(item.x, .5, item.y)
+      selection.rotation.y = -item.rotation * Math.PI / 180
+      selection.scale.set(width + padding, 1, depth + padding)
+      selection.renderOrder = parent.renderOrder - 1
+      parent.add(selection)
+    }
+    if (style) for (const { room, mesh } of caps) {
+      const focused = room === selected
+      mesh.material = focused ? style.active : style.rim
+      mesh.scale.z = focused ? 5.5 : 3
+      mesh.renderOrder = mesh.parent!.renderOrder + (focused ? 4 : 3)
+    }
+    for (const { bulb, room, item } of fixtures) {
+      bulb.priority = (item.binding_id ? 2 : 0) + (room.room_id === selected ? 1 : 0)
+    }
+  }
+
+  function updateLights({ lit, daily, lighting }: Props) {
+    const changed = new Set<PlanRoom>()
+    const active = new Set(lit)
+    for (const fixture of fixtures) {
+      const id = fixture.item.binding_id
+      const on = id ? active.has(id) : !daily && lighting.simulate
+      if (on === fixture.on) continue
+      fixture.on = on
+      fixture.set(on)
+      changed.add(fixture.room)
+    }
+    if (!changed.size) return false
+    if (style) for (const room of changed) style.updateLights(room, roomLights(room, lit))
+    bulbs.length = 0
+    for (const fixture of fixtures) if (fixture.on) bulbs.push(fixture.bulb)
+    return true
   }
 
   function addLeaf(parent: THREE.Group, edge: Edge, door: Opening, sector: Sector,
@@ -314,9 +367,8 @@ function createModel(webgl: boolean, reportLimit: (limited: boolean) => void, im
       // Transparent walls are visual guides and never intercept a tap.
       const shell = layer()
       shell.position.set(a.x, 0, a.y)
-      const cap = part(shell, boundary.rank === -1 ? style.active : style.rim,
-        edge.length / 2, height - 1, 0, edge.length, 1.5, boundary.rank === -1 ? 5.5 : 3)
-      cap.renderOrder = boundary.rank === -1 ? 4 : 3
+      const cap = part(shell, style.rim, edge.length / 2, height - 1, 0, edge.length, 1.5, 3)
+      caps.push({ room: boundary.room.room_id, mesh: cap })
       for (const { from, to, gap, shared } of sections) {
         const bottom = gap ? Math.min(height, sillHeight(gap.opening)) : height
         const top = gap ? Math.min(height, bottom + openingHeight(gap.opening)) : height
@@ -423,6 +475,9 @@ function createModel(webgl: boolean, reportLimit: (limited: boolean) => void, im
   }
 
   function clear() {
+    selection.removeFromParent()
+    roomGroups.clear()
+    fixtures.length = caps.length = 0
     root.clear()
     for (const geometry of generated) geometry.dispose()
     slabs.length = floors.length = generated.length = sides.length = svgStacks.length = 0
@@ -430,7 +485,7 @@ function createModel(webgl: boolean, reportLimit: (limited: boolean) => void, im
     pickable.clear()
   }
 
-  function update({ rooms, selected, selectedOpening, selectedItem, inspectingWall, lit,
+  function update({ rooms, selected, selectedOpening, inspectingWall, lit,
     customModels, textures, showCeiling, lighting, daily, layers, structureLevels }: Props) {
     clear()
     bounds.makeEmpty()
@@ -445,7 +500,7 @@ function createModel(webgl: boolean, reportLimit: (limited: boolean) => void, im
       active: room.room_id === selected && selectedOpening !== undefined ? room.openings[selectedOpening] : undefined,
     })))
     for (const plan of plans) {
-      const floor = { group: new THREE.Group(), bulbs: [] as Bulb[], height: 0, bottom: -slabDepth - .5 }
+      const floor = { group: new THREE.Group(), height: 0, bottom: -slabDepth - .5 }
       floors.push(floor)
       root.add(floor.group)
       for (const boundary of plan) addRoom(boundary, plan, floor)
@@ -457,6 +512,7 @@ function createModel(webgl: boolean, reportLimit: (limited: boolean) => void, im
       const { x, y, width, depth, height, room_id } = room
       const group = new THREE.Group()
       group.position.set(x, 0, y)
+      roomGroups.set(room_id, group)
       if (daily) pickable.set(group, { id: room_id })
       storey.group.add(group)
       storey.height = Math.max(storey.height, height)
@@ -521,7 +577,6 @@ function createModel(webgl: boolean, reportLimit: (limited: boolean) => void, im
       }
       boundary.edges.forEach((_, index) => addWall(group, boundary, index, plan, textures, lights))
       room.items.forEach((item, index) => {
-        const active = selected === room_id && selectedItem === index
         let source = item.kind === 'custom' && item.model_id ? customModels?.get(item.model_id) : undefined
         if (source) {
           if (source.triangles > faces || source.meshes > meshes) {
@@ -533,11 +588,7 @@ function createModel(webgl: boolean, reportLimit: (limited: boolean) => void, im
           }
         }
         const on = lampOn(item, lit, !daily && lighting.simulate)
-        if (on) storey.bulbs.push({
-          x: x + item.x, y: y + item.y, height: itemSize(item).height,
-          priority: (item.binding_id ? 2 : 0) + (room_id === selected ? 1 : 0),
-        })
-        const object = furnish(group, item, on, active, source)
+        const object = furnish(group, room, item, on, source)
         pickable.set(object, { id: room_id, index })
       })
     }
@@ -557,14 +608,13 @@ function createModel(webgl: boolean, reportLimit: (limited: boolean) => void, im
   function position(layers?: Layer[]) {
     bounds.min.y = Infinity
     bounds.max.y = -Infinity
-    bulbs.length = 0
-    floors.forEach(({ group, bulbs: local, height, bottom }, index) => {
+    floors.forEach(({ group, height, bottom }, index) => {
       const base = layers?.[index].base ?? 0
       group.position.y = base
       bounds.min.y = Math.min(bounds.min.y, base + bottom)
       bounds.max.y = Math.max(bounds.max.y, base + height)
-      for (const source of local) bulbs.push({ ...source, base })
     })
+    for (const { bulb } of fixtures) bulb.base = layers?.[bulb.floor!].base ?? 0
     root.position.copy(bounds.getCenter(new THREE.Vector3())).negate()
     return bounds.getSize(new THREE.Vector3())
   }
@@ -611,7 +661,7 @@ function createModel(webgl: boolean, reportLimit: (limited: boolean) => void, im
     }
     oak?.dispose()
   }
-  return { root, bulbs, slabs, shadowOnly, accents, pickable, update, position, cutaway, dispose }
+  return { root, bulbs, slabs, shadowOnly, accents, pickable, update, updateLights, select, position, cutaway, dispose }
 }
 
 function makeRenderer() {
@@ -809,6 +859,11 @@ function createView(host: HTMLDivElement, pins: ScenePins, stacked: boolean, imm
   let suspended = false
   let latest: Props | undefined
   let rebuild = false
+  let relight = false
+  let refocus = false
+  let project = true
+  let builds = 0, lightUpdates = 0
+  host.dataset.lightUpdates = '0'
   let reposition = false
   let layerKey = ''
   let lastKey = ''
@@ -825,28 +880,39 @@ function createView(host: HTMLDivElement, pins: ScenePins, stacked: boolean, imm
   function render(now: number) {
     frame = 0
     if (suspended || !width || !height || !latest) return
-    if (rebuild) model.update(latest)
+    if (rebuild) {
+      model.update(latest)
+      host.dataset.modelBuilds = String(++builds)
+    }
+    if (rebuild || refocus) model.select(latest)
+    const changed = !rebuild && relight && model.updateLights(latest)
+    if (changed) host.dataset.lightUpdates = String(++lightUpdates)
     if (rebuild || reposition) {
       size = model.position(latest.layers)
       if (latest.layers) motion?.layout(latest.layers, model.root.position, width * fit())
-      reportLamps(model.bulbs.length > lightLimit)
     }
+    if (rebuild || changed) reportLamps(model.bulbs.length > lightLimit)
     if (model.accents) model.accents.contact.visible = latest.lighting.shadows
-    lights.update(latest.lighting, size, model.root.position, model.bulbs, rebuild || reposition)
-    rebuild = reposition = false
-    if (motion?.step(now)) invalidate()
-    const eye = camera.position.clone().sub(controls.target)
-    model.cutaway(eye)
-    const scale = fit()
-    camera.right = width * scale
-    camera.left = -camera.right
-    camera.top = height * scale
-    camera.bottom = -camera.top
-    camera.updateProjectionMatrix()
-    renderer.render(scene, camera)
-    if (pins.size) placeMarkers(pins, camera, model.root.position, width, height, model.slabs)
+    lights.update(latest.lighting, size, model.root.position, model.bulbs, rebuild || reposition, changed || refocus)
+    rebuild = reposition = relight = refocus = false
+    const moving = motion?.step(now)
+    // A changed lamp does not move the walls or the projected touch targets.
+    if (project) {
+      model.cutaway(camera.position.clone().sub(controls.target))
+      const scale = fit()
+      camera.right = width * scale
+      camera.left = -camera.right
+      camera.top = height * scale
+      camera.bottom = -camera.top
+      camera.updateProjectionMatrix()
+    }
+    lights.render(camera, model.root.children)
+    if (project && pins.size) placeMarkers(pins, camera, model.root.position, width, height, model.slabs)
+    project = false
+    if (moving) invalidate()
   }
-  function invalidate() {
+  function invalidate(projection = true) {
+    project ||= projection
     if (!frame) frame = requestAnimationFrame(render)
   }
   function resize() {
@@ -868,7 +934,7 @@ function createView(host: HTMLDivElement, pins: ScenePins, stacked: boolean, imm
   function releaseScene() {
     if (suspended) return
     suspended = true
-    motion?.clear()
+    motion?.interrupt()
     for (const button of pins.keys()) button.style.visibility = 'hidden'
     scene.clear()
     model.dispose()
@@ -958,12 +1024,33 @@ function createView(host: HTMLDivElement, pins: ScenePins, stacked: boolean, imm
         (immersive && props.rooms.some(r => latest?.roomStatus?.has(r.room_id) !== props.roomStatus?.has(r.room_id))) ||
         (props.layers && props.rooms.some(r => latest?.roomStatus?.get(r.room_id)?.empty !== props.roomStatus?.get(r.room_id)?.empty)) ||
         latest?.hideMarkers !== props.hideMarkers) invalidate()
+      if (latest?.selected !== props.selected || latest?.selectedItem !== props.selectedItem) {
+        refocus = true
+        invalidate()
+      }
+      if (latest?.lighting.simulate !== props.lighting.simulate || latest?.lit.length !== props.lit.length ||
+          props.lit.some((id, i) => latest?.lit[i] !== id)) {
+        relight = true
+        invalidate(false)
+      }
+      const previous = latest
       latest = props
-      const key = JSON.stringify([props.rooms, props.selected, props.selectedOpening, props.selectedItem,
-        props.lit, props.showCeiling, props.inspectingWall, props.lighting.simulate, props.daily,
+      // Ordinary device updates reuse immutable room objects, even if the
+      // layer picker produced a new array. Avoid serializing the whole plan.
+      const sameAssets = lastModels === props.customModels && lastTextures === props.textures
+      if (previous && sameAssets && previous.structureLevels === props.structureLevels &&
+          previous.rooms.length === props.rooms.length && props.rooms.every((r, i) => previous.rooms[i] === r) &&
+          previous.layers?.length === props.layers?.length &&
+          !props.layers?.some((l, i) => previous.layers?.[i].level !== l.level) &&
+          (immersive || previous.selected === props.selected) && previous.selectedOpening === props.selectedOpening &&
+          previous.showCeiling === props.showCeiling && previous.inspectingWall === props.inspectingWall &&
+          previous.daily === props.daily) return
+      // A member's periodic plan refresh can return new objects with the same geometry.
+      const key = JSON.stringify([props.rooms, immersive ? undefined : props.selected, props.selectedOpening,
+        props.showCeiling, props.inspectingWall, props.daily,
         props.structureLevels?.map(l => [l.id, l.elevation, l.structures]),
         props.layers?.map(l => [l.level.id, l.level.rooms.length])])
-      if (key === lastKey && lastModels === props.customModels && lastTextures === props.textures) return
+      if (key === lastKey && sameAssets) return
       lastKey = key
       lastModels = props.customModels
       lastTextures = props.textures
@@ -993,6 +1080,7 @@ function createView(host: HTMLDivElement, pins: ScenePins, stacked: boolean, imm
       controls.dispose()
       cancelAnimationFrame(frame)
       releaseScene()
+      motion?.clear()
       if (renderer instanceof THREE.WebGLRenderer) renderer.dispose()
       element.remove()
     },

@@ -43,8 +43,9 @@ test('近墙随相机朝向变淡，只有房间中已绑定且亮起的灯参�
   const room = roomAt('home', 100, 300)
   room.items = [{ kind: 'lamp', x: 160, y: 35, height: 165, rotation: 0, binding_id: 'lamp' }]
   const lights = roomLights(room, ['lamp'])
-  expect(lights).toEqual([{ x: 160, y: 35, height: 147 }])
-  expect(roomLights(room, ['other'])).toEqual([])
+  expect(lights).toEqual([{ id: 'lamp', on: true, x: 160, y: 35, height: 147 }])
+  const off = roomLights(room, ['other'])
+  expect(off).toEqual([{ ...lights[0], on: false }])
   room.items[0].binding_id = null
   expect(roomLights(room, ['lamp'])).toEqual([])
 
@@ -59,6 +60,13 @@ test('近墙随相机朝向变淡，只有房间中已绑定且亮起的灯参�
   try {
     expect(hasWarmBounce(lit)).toBe(true)
     expect(hasWarmBounce(dark)).toBe(false)
+    const { position, color } = lit.geometry.attributes
+    style.updateLights(room, off)
+    expect(hasWarmBounce(lit)).toBe(false)
+    style.updateLights(room, lights)
+    expect(hasWarmBounce(lit)).toBe(true)
+    expect(lit.geometry.attributes.position).toBe(position)
+    expect(lit.geometry.attributes.color).toBe(color)
     style.orient(new THREE.Vector3(0, 1, 2))
     const far = lit.material.opacity
     style.orient(new THREE.Vector3(0, 1, -2))
@@ -68,6 +76,35 @@ test('近墙随相机朝向变淡，只有房间中已绑定且亮起的灯参�
     lit.geometry.dispose()
     dark.geometry.dispose()
     style.dispose()
+  }
+})
+
+test('T-30 同色灯罩切换 100 次复用材质，其他灯和几何保持原样', () => {
+  const models = createFurnitureModels(false)
+  const style = createImmersiveMaterials(false)
+  const item = { kind: 'lamp' as const, x: 0, y: 0, rotation: 0, binding_id: 'lamp' }
+  const lamp = models.build(item), other = models.build({ ...item, binding_id: 'other' })
+  style.furnish(lamp)
+  style.furnish(other)
+  const toggle = models.lampSwitch(lamp)
+  const shade = lamp.children.at(-1) as THREE.Mesh
+  const neighbour = other.children.at(-1) as THREE.Mesh
+  const { geometry, material } = shade
+  models.prune()
+  style.prune()
+  try {
+    toggle(true)
+    const bright = shade.material
+    expect(bright).not.toBe(material)
+    for (let i = 0; i < 100; i++) {
+      toggle(i % 2 === 1)
+      expect(shade.geometry).toBe(geometry)
+      expect(shade.material).toBe(i % 2 ? bright : material)
+      expect(neighbour.material).toBe(material)
+    }
+  } finally {
+    style.dispose()
+    models.dispose()
   }
 })
 

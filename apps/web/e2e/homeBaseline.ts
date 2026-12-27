@@ -9,6 +9,22 @@ const fixture = 'http://127.0.0.1:18733'
 const pin = '[aria-label="切换客厅的落地灯1"]'
 const toggle = '[role="switch"][aria-label="落地灯"]'
 
+declare global {
+  interface Window { bufferCreations: number }
+}
+
+// Count real WebGL buffer allocations in the test browser only.
+function observeBuffers() {
+  window.bufferCreations = 0
+  if (!window.WebGL2RenderingContext) return
+  const gl = WebGL2RenderingContext.prototype
+  const create = gl.createBuffer
+  gl.createBuffer = function () {
+    window.bufferCreations++
+    return create.call(this)
+  }
+}
+
 function observeStartup() {
   // Retain the room-list readiness mark so T-24's navigation-to-switch
   // measurement remains comparable after removing the intermediate click.
@@ -152,13 +168,31 @@ export async function homeBaseline(admin: Page, browser: Browser, info: TestInfo
       }
     }
     await admin.addInitScript(observeStartup)
+    await admin.addInitScript(observeBuffers)
     await open(admin)
     const scene = admin.getByRole('img', { name: '3D 户型预览' }).locator('canvas, svg')
     await expect(scene).toBeVisible()
+    const counters = () => scene.evaluate(el => {
+      const host = el.parentElement!
+      return { builds: Number(host.dataset.modelBuilds), batches: Number(host.dataset.lightUpdates),
+        buffers: window.bufferCreations, webgl: el instanceof HTMLCanvasElement }
+    })
+    const start = await counters()
+    expect(start.builds).toBeGreaterThan(0)
     phase = 'control'
     // Push separately so a failed second click doesn't lose the first sample.
     for (let i = 0; i < pairs * 2; i++) {
       actions.push(await operate(admin, i % 2 === 1))
+    }
+    await expect.poll(async () => (await counters()).batches - start.batches).toBe(actions.length)
+    const end = await counters()
+    const rendering = { webgl: end.webgl, builds: end.builds - start.builds,
+      lightUpdates: end.batches - start.batches, buffers: end.buffers - start.buffers }
+    console.log('T-30 rendering', viewport.width, rendering)
+    expect(rendering.builds).toBe(0)
+    if (rendering.webgl) {
+      expect(start.buffers).toBeGreaterThan(0)
+      expect(rendering.buffers).toBe(0)
     }
     const lit = await scene.screenshot()
     phase = 'external'
@@ -187,7 +221,7 @@ export async function homeBaseline(admin: Page, browser: Browser, info: TestInfo
       pendingAtResponse: actions.length - confirmed.length,
       marker: stats(actions.map(v => v.marker)), frame: stats(actions.map(v => v.frame)),
       externalFrame: stats(outside.map(v => v.frame)), writes: calls.length,
-      reads: actions.reduce((count, v) => count + v.reads, 0),
+      reads: actions.reduce((count, v) => count + v.reads, 0), rendering,
     }
     phase = 'complete'
     console.log('home-baseline', viewport.width, JSON.stringify(summary))

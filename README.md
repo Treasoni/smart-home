@@ -100,6 +100,8 @@ python3 deploy/lan.py enable
 
 支持 WebGL 时，亮起的落地灯会在本房间地面和附近墙面留下暖光，最多三盏灯同时计算实时投影。光影用于提示设备状态，无法预测装修后的实际照度。大型户型会简化部分家具，无法使用 WebGL 时会保留简化的 SVG 模型、楼层切换和设备控制。
 
+手机、平板或实体开关改变灯态时，3D 家庭自动更新对应的灯罩、光晕和附近光影，保留当前缩放和旋转角度，无需配置。上下层同一位置的灯光互不影响。遇到 WebGL 暂时中断，可继续用设备面板控灯，画面恢复后会显示最新状态。
+
 ## 绘制户型与实时预览
 
 管理员进入“户型设计”。即使尚未连接 Home Assistant，也可以在本机完成绘制和保存。其他账号继续通过获授权的房间查看设备，无法打开整套户型。
@@ -289,7 +291,7 @@ apps/api/.venv/bin/python -m pytest -q apps/api/tests/test_device_events.py apps
 npm --prefix apps/web run test:e2e -- --grep T-29
 ```
 
-### 3D 家庭与单灯基线（T-24）
+### 3D 家庭与单灯基线（T-24、T-30）
 
 T-28 的[指令通道测试](apps/api/tests/test_light_channel.py)可独立运行。它使用临时数据库和本机模拟 HA，排除首次配置、绑定及后台同步。连续交替开关 100 次，核对实际写入顺序、认证、各类完整清单和单实体查询次数。另测并发、改绑、同名替换、断线和迟到回报。
 
@@ -300,9 +302,11 @@ apps/api/.venv/bin/python -m pytest -q apps/api/tests/test_light_channel.py
 在仓库根目录运行下面的命令。第一条在开发服务器上快速检查，第二条构建生产前端并运行较长的模拟采样。两者都使用 Playwright 的临时数据库、隔离账号和本机测试 HA，不连接真实家庭。
 
 ```sh
-npm --prefix apps/web run test:e2e -- --grep T-24
-SMART_HOME_BASELINE=1 npm --prefix apps/web run test:e2e -- --grep T-24
+npm --prefix apps/web run test:e2e -- --grep 'T-24|T-30'
+SMART_HOME_BASELINE=1 npm --prefix apps/web run test:e2e -- --grep 'T-24|T-30'
 ```
+
+[局部光影测试](apps/web/e2e/local-lighting.spec.ts)还会检查上下层同坐标灯具、CPU 限速下的旋转操作、WebGL 中断与恢复，以及 SVG 模式连续切层后标签与设备的对应关系。
 
 每个视口（390 × 844、1180 × 820）使用同一套虚构的单层两室、一盏已绑定落地灯。长测每端采集 20 组冷、热启动，交替关灯、开灯共 100 次，再由测试 HA 模拟 5 次外部变化。冷启动指全新浏览器上下文，热启动复用该上下文，均已登录。它们不涉及重启服务器或清除操作系统缓存。另测带楼梯、楼板开洞、挑空和原有灯具绑定的两层户型。无图、只读、可控和撤权场景由完整回归覆盖。
 
@@ -317,6 +321,7 @@ SMART_HOME_BASELINE=1 npm --prefix apps/web run test:e2e -- --grep T-24
 | `confirmed`、`pendingAtResponse` | 每次请求单独记录是否确认。汇总的确认耗时仅含当次已确认的样本，未确认次数单列。全部样本都必须等到实际页面状态一致，不重发指令，超过 12 秒未收敛则测试失败 |
 | `writes`、`reads` | 每次控制内的 HA 服务调用和全量状态读取次数，不含独立订阅与后台同步。另核对模拟器收到的完整指令顺序 |
 | `externalFrame` | 从浏览器触发模拟实体按键到标记与开关同步后的帧回调，含本机请求、HA 同步和页面更新等待 |
+| `rendering` | 仅统计连续控灯期间的整屋构建次数 `builds`、局部灯态更新批次 `lightUpdates` 和 WebGL 2 的 `createBuffer` 调用次数 `buffers`。排除首次绘制和外部按键，缓冲区计数不代表显存总量 |
 
 浏览器和后端各用自己的计时器，不跨时钟相减。计时结束后另对比开灯与关灯的 3D 画面。报告中的 `phase` 为 `complete` 且测试通过后才可用于对比，中途失败时仅保留故障阶段与已采集的样本。
 

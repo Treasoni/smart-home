@@ -89,6 +89,7 @@ export function createFurnitureModels(webgl: boolean, immersive = false) {
   const overrides = new Map<string, Surface>()
   const used = new Set<THREE.Material>()
   const bevels = new Map<string, THREE.BufferGeometry>()
+  const lamps = new WeakMap<THREE.Group, { parts: THREE.Mesh[]; lit: THREE.MeshStandardMaterial }>()
   let detailCount = 0
 
   // Round in centimetres before normalizing. A unit cube stretched into a
@@ -162,7 +163,7 @@ export function createFurnitureModels(webgl: boolean, immersive = false) {
     return group
   }
 
-  function build(item: Item, isOn = false, model?: ExternalModel) {
+  function build(item: Item, model?: ExternalModel) {
     if (item.kind === 'custom' && model) return imported(item, model)
     // Bound extra draw calls in large buildings, resetting with each rebuild.
     const detail = detailed && item.kind !== 'custom' && detailCount++ < 96
@@ -173,7 +174,7 @@ export function createFurnitureModels(webgl: boolean, immersive = false) {
     // before the plan applies its clockwise rotation and translation.
     group.scale.set(size.width / w, size.height / h, size.depth / d)
     const { material, color } = appearance(item)
-    const body = paint(material, color, 1, item.kind === 'lamp' && isOn)
+    const body = paint(material, color)
     const tone = (value: number) => paint(material, color, value)
     const walnut = paint('wood', 0x885b40)
     const brass = paint('metal', 0xe1b37a)
@@ -350,19 +351,29 @@ export function createFurnitureModels(webgl: boolean, immersive = false) {
         part(dark, 0, 35, 1, 43, 8, 31, slab)
         part(body, 0, 48, 0, w, 4, d, slab)
         break
-      case 'lamp':
+      case 'lamp': {
         part(0x634e3d, 0, 2, 0, 33, 4, 33, rod)
-        // The preview bulb sits on this axis. Its own pole would otherwise
-        // block the centre of the entire light cone, leaving a dark ring.
-        part(brass, 0, 74, 0, 3, 146, 3, rod).castShadow = !isOn
-        if (detail) {
-          part(brass, 0, 5, 0, 27, 2, 27, rod)
-          part(body, 0, 147, 0, w, 36, d, linen)
-          part(isOn ? body : tone(.42), 0, 151, 0, 30, 2, 30, rod)
-        } else part(body, 0, 147, 0, w, 36, d, shade)
+        // Keep the thin pole off the beam axis in every shadow pass. The
+        // silhouette then stays constant for the sun and neighbouring lamps.
+        part(brass, 0, 74, 0, 3, 146, 3, rod).castShadow = false
+        if (detail) part(brass, 0, 5, 0, 27, 2, 27, rod)
+        const parts = [part(body, 0, 147, 0, w, 36, d, detail ? linen : shade)]
+        if (detail) parts.push(part(tone(.42), 0, 151, 0, 30, 2, 30, rod))
+        lamps.set(group, { parts, lit: paint(material, color, 1, true) })
         break
+      }
     }
     return group
+  }
+
+  // Capture the unlit finishes after the immersive palette has been applied.
+  // Swapping references leaves other fixtures sharing the same paint alone.
+  function lampSwitch(group: THREE.Group) {
+    const { parts, lit } = lamps.get(group)!
+    const off = parts.map(mesh => mesh.material)
+    return (on: boolean) => {
+      parts.forEach((mesh, i) => { mesh.material = on ? lit : off[i] })
+    }
   }
 
   // SVG paints triangles in order without a depth buffer. Preserve the stack
@@ -404,5 +415,5 @@ export function createFurnitureModels(webgl: boolean, immersive = false) {
     used.clear()
     prune()
   }
-  return { build, orderSVG, prune, dispose }
+  return { build, lampSwitch, orderSVG, prune, dispose }
 }

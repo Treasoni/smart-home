@@ -38,8 +38,8 @@ test('光照跟随户型中心和实际灯高，优先分配绑定光源，环�
   const size = new THREE.Vector3(800, 300, 450), offset = new THREE.Vector3(-470, -140, -250)
   const bulbs = Array.from({ length: lightLimit + 1 }, (_, i) =>
     ({ x: i * 50, y: 30, height: 150, priority: i === lightLimit ? 2 : 0 }))
-  const update = (changes: Partial<Lighting>, rebuild = false) =>
-    lights.update({ ...settings, ...changes }, size, offset, bulbs, rebuild)
+  const update = (changes: Partial<Lighting>, rebuild = false, bulbsChanged = false) =>
+    lights.update({ ...settings, ...changes }, size, offset, bulbs, rebuild, bulbsChanged)
   update({}, true)
   const sun = scene.children.find(o => o instanceof THREE.DirectionalLight)!
   const spots = scene.children.filter(o => o instanceof THREE.SpotLight)
@@ -53,6 +53,31 @@ test('光照跟随户型中心和实际灯高，优先分配绑定光源，环�
   update({ azimuth: 90 })
   expect(sun.shadow.needsUpdate).toBe(true)
   expect(spots[0].shadow.needsUpdate).toBe(false)
+  // Switching off the highest priority lamp must preserve both remaining
+  // shadows. Only the newly promoted fourth lamp needs a new depth pass.
+  sun.shadow.needsUpdate = false
+  for (const spot of spots) spot.shadow.needsUpdate = false
+  const highest = bulbs.pop()!
+  update({ azimuth: 90 }, false, true)
+  expect(sun.shadow.needsUpdate).toBe(false)
+  expect(spots.map(spot => spot.shadow.needsUpdate)).toEqual([true, false, false])
+  expect(spots[0].target.position.x).toBe(100 - 470)
+  bulbs.push(highest)
+  update({ azimuth: 90 }, false, true)
+  expect(spots[0].target.position.x).toBe(150 - 470)
+  // With no competition for its slot, a previously lit lamp can reuse its map.
+  bulbs.length = 1
+  update({ azimuth: 90 }, false, true)
+  const retained = spots.find(spot => spot.visible)!
+  retained.shadow.needsUpdate = false
+  const only = bulbs.pop()!
+  update({ azimuth: 90 }, false, true)
+  expect(spots.some(spot => spot.visible)).toBe(false)
+  bulbs.push(only)
+  update({ azimuth: 90 }, false, true)
+  expect(retained.visible).toBe(true)
+  expect(retained.shadow.needsUpdate).toBe(false)
+  expect(sun.shadow.needsUpdate).toBe(false)
   update({ shadows: false })
   expect(spots.some(spot => spot.castShadow)).toBe(false)
   expect(sun.castShadow).toBe(false)

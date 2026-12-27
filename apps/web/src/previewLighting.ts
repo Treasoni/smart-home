@@ -11,7 +11,7 @@ const palette = {
   night: { sky: 0xadc8ff, bounce: 0x9085a4, sun: 0x8bafff, background: '#253047' },
 }
 
-export type Bulb = { x: number; y: number; height: number; priority: number; base?: number }
+export type Bulb = { x: number; y: number; height: number; priority: number; base?: number; floor?: number }
 export const lightLimit = 3
 
 // One small falloff texture for the pool of occlusion directly under a
@@ -40,7 +40,7 @@ export function createLightAccents(immersive = false) {
     blending: THREE.AdditiveBlending, depthWrite: false,
   })
   return {
-    add(parent: THREE.Group, item: Item, size: { width: number; depth: number; height: number }, on: boolean) {
+    add(parent: THREE.Group, item: Item, size: { width: number; depth: number; height: number }) {
       // The immersive floor already includes footprint-shaped occlusion.
       if (!immersive) {
         const shade = new THREE.Mesh(plane, contact)
@@ -51,13 +51,14 @@ export function createLightAccents(immersive = false) {
         shade.renderOrder = -2
         parent.add(shade)
       }
-      if (on) {
+      if (item.kind === 'lamp') {
         const halo = new THREE.Sprite(glow)
         halo.position.set(item.x, size.height * 147 / 165, item.y)
         const diameter = Math.max(size.width, size.depth)
         halo.scale.setScalar(immersive ? Math.min(235, 5.4 * diameter) : Math.min(135, 2.8 * diameter))
         halo.raycast = () => {}
         parent.add(halo)
+        return halo
       }
     },
     contact,
@@ -99,7 +100,9 @@ export function createPreviewLighting(scene: THREE.Scene, renderer: THREE.WebGLR
   const webgl = renderer instanceof THREE.WebGLRenderer
   const sun = new THREE.DirectionalLight()
   const ambient = webgl ? new THREE.HemisphereLight() : new THREE.AmbientLight()
-  const lamps: (THREE.SpotLight | THREE.PointLight)[] = []
+  type Slot = { lamp: THREE.SpotLight | THREE.PointLight; source?: Bulb }
+  const slots: Slot[] = []
+  let active: Slot[] = []
   scene.add(ambient, sun)
   sun.shadow.mapSize.setScalar(1024)
   sun.shadow.autoUpdate = false
@@ -123,12 +126,15 @@ export function createPreviewLighting(scene: THREE.Scene, renderer: THREE.WebGLR
       lamp.shadow.autoUpdate = false
       scene.add(lamp.target)
     }
-    lamps.push(lamp)
     scene.add(lamp)
-    return lamp
+    const slot: Slot = { lamp }
+    slots.push(slot)
+    return slot
   }
 
-  function update(settings: Lighting, size: THREE.Vector3, offset: THREE.Vector3, bulbs: Bulb[], rebuilt: boolean) {
+  function update(settings: Lighting, size: THREE.Vector3, offset: THREE.Vector3, bulbs: Bulb[], rebuilt: boolean,
+    bulbsChanged = false) {
+    if (!rebuilt && !bulbsChanged && settings === previous) return
     const { time, direct, azimuth, altitude, softness } = settings
     const colors = immersive ? { sky: 0xe9efff, bounce: 0x97a3b9, sun: 0xfff9ee, background: '#212834' } : palette[time]
     const intensity = settings.ambient / 100
@@ -165,13 +171,24 @@ export function createPreviewLighting(scene: THREE.Scene, renderer: THREE.WebGLR
     }
     // Keep the number of additional light/shadow passes independent of plan size.
     // The shade of every lit fixture still glows, even outside this budget.
-    if (changed) {
-      lamps.forEach(lamp => { lamp.visible = false })
+    if (changed || bulbsChanged) {
+      // The shadow map belongs to a fixture, not to its rank in the list.
+      // Preserve the other slots when a lamp is switched off or promoted.
+      for (const slot of slots) {
+        slot.lamp.visible = false
+        slot.lamp.castShadow = false
+        if (changed) slot.source = undefined
+      }
       const sources = [...bulbs].sort((a, b) => b.priority - a.priority).slice(0, lightLimit)
-      sources.forEach(({ x, y, height, base = 0 }, index) => {
-        const lamp = lamps[index] ?? addLamp()
+      active = sources.map(source => {
+        const slot = slots.find(s => s.source === source) ??
+          slots.find(s => !s.source || !sources.includes(s.source)) ?? addLamp()
+        const { lamp } = slot
         lamp.visible = true
         lamp.castShadow = shadows
+        if (slot.source === source) return slot
+        slot.source = source
+        const { x, y, height, base = 0 } = source
         const h = height * .77 // Just below the lower edge of the shade.
         lamp.position.set(x, base + h, y).add(offset)
         lamp.distance = Math.min(360, h * 2.6)
@@ -182,17 +199,50 @@ export function createPreviewLighting(scene: THREE.Scene, renderer: THREE.WebGLR
         } else {
           lamp.intensity = .85
         }
+        return slot
       })
     }
-    for (const lamp of lamps) lamp.shadow.radius = 1 + softness * .035
+    for (const { lamp } of slots) lamp.shadow.radius = 1 + softness * .035
     previous = settings
+  }
+
+  // A light's layers mask only filters it against the camera, not against
+  // meshes. Draw lit storeys separately, preserving depth between passes.
+  // This also isolates floors with overlapping heights or open stairwells.
+  const shadowView = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 2)
+  shadowView.position.y = 1e6
+  function render(camera: THREE.Camera, floors: THREE.Object3D[]) {
+    if (floors.length < 2 || !active.length) return renderer.render(scene, camera)
+    const lit = new Set(active.map(slot => slot.source!.floor))
+    const clear = renderer.autoClear
+    try {
+      if (sun.castShadow && sun.shadow.needsUpdate) {
+        // Build the shared sun map once with all storeys present. The empty
+        // viewing frustum avoids a second colour pass over the building.
+        for (const { lamp } of active) lamp.visible = false
+        renderer.render(scene, shadowView)
+      }
+      for (let first = 0; first < floors.length;) {
+        let end = first + 1
+        if (!lit.has(first)) while (end < floors.length && !lit.has(end)) end++
+        floors.forEach((floor, i) => { floor.visible = i >= first && i < end })
+        for (const { lamp, source } of active) lamp.visible = source!.floor === first
+        renderer.autoClear = first === 0
+        renderer.render(scene, camera)
+        first = end
+      }
+    } finally {
+      renderer.autoClear = clear
+      for (const floor of floors) floor.visible = true
+      for (const { lamp } of active) lamp.visible = true
+    }
   }
 
   function dispose() {
     scene.environment = null
     environment?.dispose()
     sun.dispose()
-    for (const lamp of lamps) lamp.dispose()
+    for (const { lamp } of slots) lamp.dispose()
   }
-  return { update, dispose }
+  return { update, render, dispose }
 }
