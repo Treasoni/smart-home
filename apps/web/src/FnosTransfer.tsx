@@ -4,7 +4,7 @@ import { ChevronDown, CloudDownload, FileVideo, FolderOpen, FolderSync, ShieldCh
 import { admin, Alert, type Drive, Input, RequestError } from './setup-client'
 
 export const providers = { '115': '115 网盘', quark: '夸克网盘', baidu: '百度网盘' }
-export type DriveConfig = { drive: Drive; enabled: boolean; destination: string; staging?: string }
+export type DriveConfig = { drive: Drive; enabled: boolean; destination: string; staging?: string; mounted?: boolean }
 export type Run = (path: string, body: object, message: string) => Promise<boolean>
 type Controls = { revision: number; run: Run; busy: boolean }
 type FileOption = { ticket: string; name: string; path: string; size: number }
@@ -28,7 +28,7 @@ function DriveSettings({ config, revision, run, busy }: Controls & { config: Dri
       revision, drive, enabled: !disable, destination: disable ? '' : destination.trim(),
       ...(staging.trim() || config.staging ? { staging: disable ? '' : staging.trim() } : {}),
       credential: disable ? '' : credential.trim(),
-    }, providers[drive] + (disable ? '已停用' : '转存设置已保存'))
+    }, providers[drive] + (disable ? '独立转存已停用' : '转存设置已保存'))
   }
   return <form onSubmit={save}>
     <fieldset disabled={busy} aria-label={providers[drive] + '转存设置'}>
@@ -58,21 +58,52 @@ function DriveSettings({ config, revision, run, busy }: Controls & { config: Dri
   </form>
 }
 
+function MountedDrive({ config, ...controls }: Controls & { config: DriveConfig }) {
+  const { drive, mounted, enabled } = config
+  const { revision, run, busy } = controls
+  const [confirmed, setConfirmed] = useState(false)
+  const [advanced, setAdvanced] = useState(false)
+  return <>
+    <div className="fs-mount">
+      <h3><FolderSync size={17} />复用飞牛已挂载网盘</h3>
+      <p>飞牛负责读取和播放。这里只登记{providers[drive]}，无法验证挂载状态，也不会获取网盘写入权限。</p>
+      {mounted
+        ? <p>已登记。请在网盘客户端保存影片，再到「家庭想看」跟踪入库。取消登记只更改本页设置。</p>
+        : <label className="fs-check">
+          <input type="checkbox" checked={confirmed} disabled={busy} onChange={event => setConfirmed(event.target.checked)} />
+          我已在飞牛挂载{providers[drive]}，将接收目录加入当前片库并开启自动扫描
+        </label>}
+      <Button type="button" radius="full" variant={mounted ? 'soft' : 'solid'} disabled={busy || (!mounted && !confirmed)}
+        onClick={() => void run('mounts', { revision, drive, enabled: !mounted },
+          providers[drive] + (mounted ? '已取消登记' : '已登记，请在保存后跟踪入库'))}>
+        {mounted ? '取消登记' : '登记已挂载网盘'}
+      </Button>
+    </div>
+    <details className="fn-advanced" onToggle={event => setAdvanced(event.currentTarget.open)}>
+      <summary>独立转存设置 · {enabled ? '已配置' : '可选'}<ChevronDown size={15} /></summary>
+      <p>如需让影视墙代为转存，请单独授权写入。此设置和挂载登记互不影响。</p>
+      {advanced && <DriveSettings config={config} {...controls} />}
+    </details>
+  </>
+}
+
 export function DrivePanel({ drives, live, ...controls }: Controls & { drives: DriveConfig[]; live: boolean }) {
-  const [selected, setSelected] = useState<Drive>('115')
+  const [selected, setSelected] = useState<Drive>(drives[0]?.drive ?? '115')
   const config = drives.find(item => item.drive === selected)
   return <section className="fs-box fs-drives">
     <h2><CloudDownload size={20} />网盘转存</h2>
-    <p className="safety">{live ? '选择网盘，配置转存到飞牛影视监控的文件夹。每家网盘可单独设置。'
+    <p className="safety">{live ? '请选择接收影片的网盘。每家网盘可单独设置。'
       : '模拟片库不会访问网盘。添加 115、夸克或百度分享后，展开「核对分享」即可演练单文件转存或合集提取。'}</p>
     {live && <>
       <div className="fs-drive-tabs" role="group" aria-label="选择网盘">
-        {drives.map(({ drive, enabled }) => <button key={drive} type="button" aria-pressed={drive === selected}
+        {drives.map(({ drive, enabled, mounted }) => <button key={drive} type="button" aria-pressed={drive === selected}
           disabled={controls.busy} onClick={() => setSelected(drive)}>
-          {providers[drive]}<small data-configured={enabled}>{enabled ? '已配置' : '未设置'}</small>
+          {providers[drive]}<small data-configured={enabled || mounted}>{mounted ? '已登记' : enabled ? '已配置' : '未设置'}</small>
         </button>)}
       </div>
-      {config && <DriveSettings key={selected + controls.revision} config={config} {...controls} />}
+      {config && (typeof config.mounted === 'boolean'
+        ? <MountedDrive key={selected + controls.revision} config={config} {...controls} />
+        : <DriveSettings key={selected + controls.revision} config={config} {...controls} />)}
     </>}
   </section>
 }
@@ -179,8 +210,8 @@ export function Transfer({ id, revision, run, demo, reload, staging }: {
 export type Library = { enabled: boolean; url: string; library: string; home: string }
 type LibraryOption = { id: string; name: string }
 
-export function LibraryPanel({ live, revision, busy, run, reload, tmdb, demo }: Controls & {
-  live: Library; reload: () => void; tmdb: boolean; demo: boolean
+export function LibraryPanel({ live, revision, busy, run, reload, tmdb, demo, initial }: Controls & {
+  live: Library; reload: () => void; tmdb: boolean; demo: boolean; initial?: boolean
 }) {
   const [url, setUrl] = useState(live.url)
   const [username, setUsername] = useState('')
@@ -231,10 +262,10 @@ export function LibraryPanel({ live, revision, busy, run, reload, tmdb, demo }: 
   }
 
   return <section className="fs-box fs-drives">
-    <h2>飞牛影视<span className="fs-badge" data-configured={live.enabled}>{live.enabled ? '已接入' : '模拟片库'}</span></h2>
+    {!initial && <h2>飞牛影视<span className="fs-badge" data-configured={live.enabled}>{live.enabled ? '已接入' : '模拟片库'}</span></h2>}
     {blocked && !live.enabled
       ? <p className="safety">要连接家里的 NAS，请先在影视墙设置中启用 TMDB，再将找片来源保存为 PanSou 或「仅手动提供」。</p>
-      : <details className="fn-advanced">
+      : <details className="fn-advanced" open={initial}>
         <summary>{live.enabled ? '管理连接' : '连接已有飞牛影视'}<ChevronDown size={15} /></summary>
         <form onSubmit={submit}>
           <fieldset disabled={busy || loading} aria-label="连接飞牛影视">
@@ -259,7 +290,7 @@ export function LibraryPanel({ live, revision, busy, run, reload, tmdb, demo }: 
                 <Button radius="full" variant="soft" type="button" onClick={reset}>重新登录</Button>
               </> : <>
                 <Input field={{ key: 'live-user', label: '飞牛影视用户名', max: 128,
-                  hint: '请使用仅能访问家庭片库的账号。' }} value={username} change={setUsername} />
+                  hint: '请使用有权查看家庭片库的飞牛影视账号。请勿填写 NAS 管理员账号。' }} value={username} change={setUsername} />
                 <Input field={{ key: 'live-password', label: '飞牛影视密码', max: 256, secret: true,
                   hint: '密码只用于本次登录。保存设置后仅在服务器加密保留会话令牌。' }}
                   value={password} change={setPassword} />
@@ -271,12 +302,12 @@ export function LibraryPanel({ live, revision, busy, run, reload, tmdb, demo }: 
                   setAdvanced(event.target.checked)
                   if (url.trim() === live.url) setLibrary(live.library)
                 }} />高级设置 · 使用访问令牌</label>
-              <p>请先在飞牛影视中将网盘接收目录加入这个片库，开启自动扫描。</p>
-              {live.enabled && <p>切换地址或片库会清除网盘会话和接收目录设置，家人只能看到新片库的订阅。</p>}
+              <p>请在飞牛影视中将接收目录加入所选片库，并开启自动扫描。影视墙会定期查收录结果，家人播放时仍需有片库访问权限。</p>
+              {live.enabled && <p>切换地址或片库会清除挂载登记、网盘会话和接收目录设置，家人只能看到新片库的订阅。</p>}
             </>}
             {live.enabled && <label className="fs-check"><input type="checkbox" checked={disconnect}
               onChange={event => { setDisconnect(event.target.checked); reset() }} />切回模拟片库</label>}
-            {disconnect && <p>切回演示会清除所有网盘会话和接收目录设置。已提交的网盘转存无法撤回。</p>}
+            {disconnect && <p>切回演示会清除挂载登记、网盘会话和接收目录设置。已提交的网盘转存无法撤回。</p>}
           </fieldset>
           <Button radius="full" type="submit" className="commit" disabled={busy || loading || (!disconnect && blocked)}>
             {loading && <Spinner />}

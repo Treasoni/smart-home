@@ -100,6 +100,28 @@ def test_redirect_denied_and_secret_echoes_fail_closed(service):
     assert len(requests) == 5
 
 
+def test_native_movie_series_and_episode_routes_are_bound_to_the_verified_id(service):
+    movie, series, episode = "4" * 32, "a" * 32, "B" * 32
+    data = lookup(service, page(dict(MOVIE_ROW, Id=movie), dict(SERIES_ROW, Id=series)),
+                  page(dict(EP_ROW, Id=episode, SeriesId=series)),
+                  targets=(MOVIE, TV, EPISODE, EPISODE.model_copy(update={"episode": 4})))
+    film, show, part, missing = data["results"]
+    assert film["detail_path"] == "/v/movie/" + movie and film["play_path"] == "/v/video/" + movie
+    assert show["detail_path"] == "/v/tv/" + series and "play_path" not in show
+    assert part["detail_path"] == "/v/tv/episode/" + episode and part["play_path"] == "/v/video/" + episode
+    assert missing["status"] == "missing" and not {"detail_path", "play_path"}.intersection(missing)
+    assert TOKEN not in str(data) and all(r.headers["X-Emby-Authorization"] == r.headers["Authorization"]
+                                         for r in service[0])
+
+
+def test_never_link_an_account_or_access_token(service):
+    secret, user = "a" * 32, "b" * 32
+    for guid in (secret, user):
+        service[1].extend([{"Id": user}, VIEWS, page(dict(MOVIE_ROW, Id=guid))])
+        data = asyncio.run(live.availability(CONFIG.model_copy(update={"token": secret}), Batch(targets=[MOVIE])))
+        assert guid not in str(data) and data["results"][0]["status"] == "unverified"
+
+
 def test_live_movie_pagination_and_episode_scope(service):
     result = lookup(service, dict(page(MOVIE_ROW), TotalRecordCount=2),
                     dict(page(SERIES_ROW), TotalRecordCount=2, StartIndex=1),
@@ -140,7 +162,7 @@ def test_missing_target_only_after_complete_check(service):
 @pytest.mark.parametrize("episodes", [
     page(dict(EP_ROW, SeriesId="other")), page(dict(EP_ROW, TopParentId="private")),
     page(dict(EP_ROW, IsMissingEpisode=True)), page(EP_ROW, dict(EP_ROW, Id="duplicate")),
-    page(dict(EP_ROW, ParentIndexNumber=None)), page(dict(EP_ROW, Id="series_id")),
+    page(dict(EP_ROW, ParentIndexNumber=None)), page(dict(EP_ROW, Id="series_id")), page(dict(EP_ROW, Id="library")),
 ])
 def test_episode_ambiguity_and_scope(service, episodes):
     data = lookup(service, page(SERIES_ROW), episodes, targets=(EPISODE,))

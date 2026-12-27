@@ -33,6 +33,13 @@
 !/deploy/fnos.md
 !/deploy/compose.fnos-demo.yaml
 !/deploy/compose.fnos.yaml
+!/deploy/compose.fnos-pansou.yaml
+!/deploy/fnos-pansou.md
+!/deploy/fnos_cli_check.py
+!/deploy/test_fnos_cli_check.py
+!/deploy/fnos-cli.md
+!/apps/web/e2e/fnos-integration.spec.ts
+!/apps/api/tests/test_fnos_watch.py
 !/deploy/nginx.fnos.conf
 !/deploy/init_fnos.py
 !/apps/api/app/fnos_main.py

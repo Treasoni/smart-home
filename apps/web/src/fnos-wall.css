@@ -24,6 +24,10 @@
 .fn-result .rt-Button { min-height: 42px; padding-inline: 18px }
 .fn-result .fn-open { color: #231d12; background: var(--gold); font-weight: 600 }
 .fn-result .fn-open:hover { background: #ffe5ac }
+.fn-links { display: flex; flex-wrap: wrap; align-items: center; gap: 10px }
+.fn-links .fn-home { color: inherit; font-size: 14px; padding: 8px; text-underline-offset: 4px }
+.fn-links .fn-home:hover { color: var(--gold) }
+.fn-episodes:has(.fn-links) { flex-wrap: wrap }
 .fn-episodes { margin-top: 14px }
 .fn-episodes select {
   min-width: 0; flex: 1; font-size: 16px; color-scheme: dark; padding: 9px 12px; min-height: 44px;
@@ -87,6 +91,7 @@
   .fn-wall .bar { column-gap: 7px }
   .fn-wall .bar .brand { font-size: 15px }
   .fn-result .rt-Button { width: 100% }
+  .fn-result .fn-links { width: 100%; justify-content: center }
 }
 
 .fn-arrivals {

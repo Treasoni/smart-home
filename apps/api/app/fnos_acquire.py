@@ -15,6 +15,7 @@ from . import catalog, fnos_drive as drive, fnos_live, fnos_sources as sources, 
 from .transfer_types import Account, Drive, Share, name_key, root_names
 
 DRIVES = ("115", "quark", "baidu")
+MOUNTS = "FNOS_MOUNTS"
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS fn_saves (
     job TEXT PRIMARY KEY REFERENCES fn_jobs(id), offer TEXT UNIQUE NOT NULL,
@@ -71,6 +72,34 @@ def profile(store, provider):
     return json.loads(raw) if raw else {}
 
 
+def mounted(store):
+    """Administrator-declared mounts in this library, never a drive write grant."""
+    config = live(store)
+    raw = store.values.get(MOUNTS)
+    if not config or not raw:
+        return set()
+    data = json.loads(raw)
+    return set(DRIVES).intersection(data["drives"]) if data["scope"] == scope(config) else set()
+
+
+def mount_change(store, edit):
+    config = live(store)
+    if not config:
+        raise HTTPException(409, "请先接入实际飞牛片库，再登记已挂载的网盘")
+    drives = mounted(store)
+    if (edit.drive in drives) == edit.enabled:
+        return {}
+    if edit.enabled:
+        drives.add(edit.drive)
+    else:
+        drives.remove(edit.drive)
+    return {MOUNTS: json.dumps({"scope": scope(config), "drives": sorted(drives)}) if drives else ""}
+
+
+def configured(store):
+    return mounted(store) | {provider for provider in DRIVES if profile(store, provider)}
+
+
 def prioritize(store, candidates):
     """Share the bounded review queue across drives, configured destinations first."""
     groups = {provider: [] for provider in DRIVES}
@@ -78,8 +107,9 @@ def prioritize(store, candidates):
     for item in candidates:
         groups.get(item.key.split(":", 1)[0], other).append(item)
     result = []
+    destinations = configured(store)
     for enabled in (True, False):
-        choices = [rows for provider, rows in groups.items() if bool(profile(store, provider)) == enabled]
+        choices = [rows for provider, rows in groups.items() if (provider in destinations) == enabled]
         for group in zip_longest(*choices):
             result.extend(item for item in group if item)
     return result + other
@@ -87,10 +117,12 @@ def prioritize(store, candidates):
 
 def settings(store):
     config = live(store)
+    mounts = mounted(store)
     drives = []
     for provider in DRIVES:
         data = profile(store, provider)
-        drives.append({"drive": provider, "enabled": bool(data), "destination": data.get("destination", ""),
+        drives.append({"drive": provider, "enabled": bool(data), "mounted": provider in mounts,
+                       "destination": data.get("destination", ""),
                        "staging": data.get("staging", "")})
     return {"drives": drives, "tmdb_enabled": bool(store.values.get("FNOS_TOKEN")),
             "live": {"enabled": bool(config), "url": config.url if config else "",

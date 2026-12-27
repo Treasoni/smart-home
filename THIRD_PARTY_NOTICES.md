@@ -26,6 +26,12 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
+## 飞牛模式的可选外部工具
+
+[PanSou](https://github.com/fish2018/pansou) 由可选的 Compose 配置从上游镜像仓库拉取，使用前请阅读上游的学习研究和非营利使用说明。基础部署不启动该服务。
+
+[fnOS CLI 与 Skill](https://github.com/fnnas-labs/fnos-cli-skill) 由管理员自行安装和授权。独立诊断工具仅调用本机已有的命令行程序，不分发其二进制文件或登录信息。
+
 ## qrypt
 
 夸克本机连接参考 [qrypt 的扫码流程与账号校验](https://github.com/yinzhenyu-su/qrypt/blob/a6583dd506043ef9c6168f9c9a4e2d3f0868042e/pkg/drivers/quark/login.go)，使用本项目的 Python 客户端实现。

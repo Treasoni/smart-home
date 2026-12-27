@@ -18,6 +18,9 @@
   padding: clamp(28px, 4.2vw, 60px);
 }
 .fn-wizard-body h1 { font-size: clamp(26px, 2.4vw, 34px); outline: none }
+.fn-wizard-body > .fs-check { margin-top: 12px; gap: 8px }
+.fn-wizard-body > .fs-drives { padding: 0; border: none; margin-top: 12px }
+.fn-wizard-body > .fs-drives .fn-advanced summary { color: var(--gold) }
 .fn-progress {
   display: flex; padding: 0; margin: 0 0 32px; list-style: none; gap: 12px;
   color: var(--muted); font-size: 14px; line-height: 1.4;
@@ -191,6 +194,17 @@
 }
 .fs-drive-tabs small, .fs-file-list small { display: block; color: var(--muted); font-size: 12px }
 .fs-drives [data-configured=true] { color: #a7e5c3 }
+.fs-mount {
+  display: grid; gap: 10px; margin-block: 12px 6px; padding: 14px;
+  background: #101316; border: 1px solid var(--line); border-radius: 13px;
+}
+.fs-mount h3 { display: flex; gap: 7px; align-items: center; font-size: 15px; font-weight: 550; margin: 0 }
+.fs-mount h3 svg { flex: none; color: var(--gold) }
+.fs-mount p { margin: 0; font-size: 13px; color: var(--muted); line-height: 1.65 }
+.fs-mount .fs-check { align-items: flex-start }
+.fs-mount .fs-check input { margin-top: 3px }
+.fs-mount .rt-Button, .fs-transfer .fs-row .rt-Button { min-height: 42px }
+.fs-transfer [role=status] { color: #ede4cc }
 .fs-transfer { margin-top: 12px; border-top: 1px solid var(--line); padding-block: 4px 5px; font-size: 14px }
 .fs-transfer .fs-row span { font-size: 13px; color: var(--muted) }
 .fs-file-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; max-height: 250px; overflow: auto; margin-top: 10px }

@@ -44,6 +44,10 @@ CREATE TABLE IF NOT EXISTS fn_operations (
     job TEXT PRIMARY KEY REFERENCES fn_jobs(id), receipt TEXT UNIQUE NOT NULL,
     submitted_at INTEGER NOT NULL, visible_at INTEGER NOT NULL, confirmed_offer TEXT UNIQUE
 );
+CREATE TABLE IF NOT EXISTS fn_watches (
+    job TEXT PRIMARY KEY REFERENCES fn_jobs(id), offer TEXT UNIQUE NOT NULL,
+    checks INTEGER NOT NULL DEFAULT 0
+);
 """
 
 
@@ -218,7 +222,7 @@ class Jobs:
     def stop(db, row):
         fnos_bundles.Bundles.stop(db, row["id"])
         _update(db, row, "cancelled", "已停止寻找，保留已收录影片", None)
-        for table in ("fn_candidates", "fn_managed", "fn_search_log", "fn_search_exclusions"):
+        for table in ("fn_candidates", "fn_managed", "fn_search_log", "fn_search_exclusions", "fn_watches"):
             db.execute(f"DELETE FROM {table} WHERE job=?", (row["id"],))
         db.execute("DELETE FROM fn_saves WHERE job=? AND phase='queued'", (row["id"],))
 
@@ -269,15 +273,19 @@ class Jobs:
     def listing(self, *, admin=False):
         now = int(time.time())
         with connect(self.store.database) as db:
-            rows = db.execute("""SELECT j.*, m.job IS NOT NULL AS managed FROM fn_jobs j
-                                 LEFT JOIN fn_managed m ON m.job=j.id WHERE library=? AND status!='cancelled'
+            rows = db.execute("""SELECT j.*, m.job IS NOT NULL AS managed, w.job IS NOT NULL AS watching
+                                 FROM fn_jobs j LEFT JOIN fn_managed m ON m.job=j.id
+                                 LEFT JOIN fn_watches w ON w.job=j.id WHERE library=? AND status!='cancelled'
                                  ORDER BY updated_at DESC, j.rowid DESC""", (self.scope,))
-            items = {r["id"]: {**public(r), "managed": bool(r["managed"])} for r in rows}
+            items = {}
+            for row in rows:
+                item = {**public(row), "managed": bool(row["managed"])}
+                if admin:
+                    item.update(candidates=[], watching=bool(row["watching"]) and row["status"] != "ready")
+                items[row["id"]] = item
             if admin:
                 positions = {}
                 rank = {}
-                for item in items.values():
-                    item["candidates"] = []
                 for log in db.execute("""SELECT l.* FROM fn_search_log l JOIN fn_jobs j ON j.id=l.job
                                         WHERE j.library=? AND j.status!='cancelled'""", (self.scope,)):
                     record = json.loads(self.store.box.decrypt(log["trace"]))
@@ -330,7 +338,7 @@ class Jobs:
             row = self._get(db, job)
             card = catalog.Card.model_validate_json(row["target"])
             if (row["status"] in ("cancelled", "ready", "submitted") or self._state(db, card) == "present"
-                    or self._save(db, job)):
+                    or self._save(db, job) or self._watch(db, job)):
                 raise HTTPException(409, "订阅已结束或已提交")
             try:
                 candidate = sources.manual(card, body.url, body.label, body.files, body.code)
@@ -377,6 +385,39 @@ class Jobs:
     def _save(db, job):
         return db.execute("SELECT * FROM fn_saves WHERE job=?", (job,)).fetchone()
 
+    @staticmethod
+    def _watch(db, job):
+        return db.execute("SELECT * FROM fn_watches WHERE job=?", (job,)).fetchone()
+
+    def watch(self, candidate_id):
+        """Record a manual save. Only the selected library can confirm its arrival."""
+        if not acquire.live(self.store):
+            raise HTTPException(409, "请先接入实际飞牛片库")
+        with self.transaction() as db:
+            previous = db.execute("SELECT job FROM fn_watches WHERE offer=?", (candidate_id,)).fetchone()
+            if previous:
+                self._get(db, previous["job"])
+                return
+            offer, _ = self._offer(db, candidate_id)
+            candidate = self._evidence(offer)
+            if candidate.verdict == "invalid" or candidate.key.partition(":")[0] not in acquire.mounted(self.store):
+                raise HTTPException(409, "请核对分享及当前飞牛片库已挂载的网盘")
+            job = offer["job"]
+            db.execute("INSERT INTO fn_watches(job,offer) VALUES(?,?)", (job, candidate_id))
+            # Removing the offers invalidates all outstanding file/bundle tickets.
+            db.execute("DELETE FROM fn_candidates WHERE job=?", (job,))
+            self.recheck(db, self._get(db, job))
+
+    def unwatch(self, job):
+        if not acquire.live(self.store):
+            raise HTTPException(409, "请先接入实际飞牛片库")
+        with self.transaction() as db:
+            row = self._get(db, job)
+            if row["status"] in ("cancelled", "ready"):
+                raise HTTPException(409, "订阅已结束")
+            if db.execute("DELETE FROM fn_watches WHERE job=?", (job,)).rowcount:
+                self.recheck(db, row)
+
     def _offer(self, db, candidate_id):
         offer = db.execute("SELECT * FROM fn_candidates WHERE id=?", (candidate_id,)).fetchone()
         if not offer or offer["expires_at"] <= time.time():
@@ -385,6 +426,7 @@ class Jobs:
         card = catalog.Card.model_validate_json(row["target"])
         if (row["status"] in ("ready", "cancelled") or not card.year
                 or (card.kind == "tv" and card.episode is None) or self._save(db, row["id"])
+                or self._watch(db, row["id"])
                 or db.execute("SELECT 1 FROM fn_operations WHERE job=?", (row["id"],)).fetchone()):
             raise HTTPException(409, "请核对订阅状态、年份和指定季集")
         return offer, card
@@ -550,8 +592,10 @@ class Jobs:
                                 ORDER BY next_run, rowid LIMIT 1""", (self.scope, now, now)).fetchone()
             if not row:
                 return None
+            status, message = ("checking", "正在核对飞牛片库") if self._watch(db, row["id"]) else (
+                "searching", "正在核对片库和来源")
             db.execute("""UPDATE fn_jobs SET generation=generation+1,lease_until=?,
-                          status='searching',message='正在核对片库和来源' WHERE id=?""", (now + LEASE, row["id"]))
+                          status=?,message=? WHERE id=?""", (now + LEASE, status, message, row["id"]))
             return self._get(db, row["id"])
 
     def _check(self, db, row, card, live_state=None):
@@ -559,6 +603,17 @@ class Jobs:
         now = int(time.time())
         if state == "present":
             self.mark_ready(db, row)
+        elif watch := self._watch(db, row["id"]):
+            # Keep the receipt even after arrival. A settings change can requeue
+            # ready jobs and must not silently restart external discovery.
+            checks = watch["checks"]
+            db.execute("UPDATE fn_watches SET checks=checks+1 WHERE job=?", (row["id"],))
+            if state == "missing":
+                message = ("等待飞牛自动收录，后台只复查片库" if checks < 5 else
+                           "尚未收录，请核对网盘保存目录和飞牛自动扫描，后台会继续查库")
+                _update(db, row, "submitted", message, now + min(1800, 15 * 2 ** min(checks, 7)))
+            else:
+                _update(db, row, "checking", "片库待核实，后台只复查飞牛", now + min(1800, 60 * 2 ** min(checks, 5)))
         elif state == "unverified":
             _update(db, row, "checking", "片库待核实，暂不提交", now + 60)
         elif db.execute("SELECT 1 FROM fn_operations WHERE job=?", (row["id"],)).fetchone():
@@ -596,7 +651,13 @@ class Jobs:
             return
         result = discovery.Result()
         if mode in ("pansou", "sites"):
-            result = await discovery.find(self.store, card, self.batch if bundled else None, expired, unmatched)
+            def active():
+                # A watch or cancellation may have taken over during the last request.
+                with connect(self.store.database) as db:
+                    return self._owns(db, row)
+
+            result = await discovery.find(self.store, card, self.batch if bundled else None,
+                                          expired, unmatched, active=active)
         elif mode == "demo" and row["attempts"] > 0:
             result.candidates = [sources.simulated(card)]
         candidates, failure = result.candidates, result.failure and not result.candidates

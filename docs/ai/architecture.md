@@ -6,6 +6,10 @@ smart-home 使用 Monorepo、模块化单体后端和 Docker Compose。Web 使�
 
 ## 目录与模块
 
+- T-FNOS-09 在 `fnos_main.py` 首次配置中复用 `fnos_requests.py` 的登录票据和连接核对，TMDB、可选 PanSou 与片库全部通过后一次保存。配套 PanSou 只与 API 共享专用网络。管理页另有外接模式，切换服务时清除旧凭据并停用原插件。
+- `FNOS_MOUNTS` 只登记当前共享库已有的网盘种类。`fn_watches` 按订阅保存跟踪状态，管理端确认已保存后收回该任务其他候选，重启后继续只读查库，不进入网盘写入队列。`fnos_live.py` 仅给已确认可读的电影、剧集和单集拼接受限相对路径，家庭端再以所配 HTTPS 站点为准核对。
+- `deploy/fnos_cli_check.py` 是可选的管理员本地工具，不运行在 Web 或 API 进程内。只检查授权用户的飞牛百度应用状态，影视墙不保管 CLI 配置，也不提供通用命令入口。
+
 - T-FNOS-08 的 `FnosSources.tsx` 通过管理员接口试搜、确认和停用来源。`fnos_sites.py` 仅查询受限的公开 HTTPS 端点，绑定检查过的 IP 并用原域名校验证书。`fnos_advisor.py` 管理目录、表单选择和匿名特征推荐。授权与来源规则使用现有加密设置，试搜票据只保存在服务端内存。
 - `fnos_discovery.py` 在确认缺片后协调合并检索和补搜。`fn_search_log` 保存加密的最近搜索经过与候选次序，`fn_search_exclusions` 按任务暂记已失效或单文件检查不符的分享。旧的手动来源、订阅、转存回执和管理员确认流程继续有效。
 - T-FNOS-07 的 `fnos_extract.py` 从相对路径和文件名核对目标，`fnos_bundles.py` 用独立的短时票据授权合集，复用 `fn_saves` 保证同一集只存在一个转存计划。`fn_bundles` 记录加密清单、任务目录标识、当前步骤和复查时间。每步在发出请求前持久化预期变化，重启后只依据清单推进，独立核对飞牛收录。

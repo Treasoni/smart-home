@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { Button, Dialog, IconButton, Select, Spinner, TextField, Theme } from '@radix-ui/themes'
 import {
   Aperture, ArrowLeft, Bookmark, BookmarkCheck, Check, ChevronLeft, ChevronRight, CircleCheck,
-  CircleHelp, CircleMinus, Library, ListFilter, RefreshCw, Search, Settings, Star, X,
+  CircleHelp, CircleMinus, Library, ListFilter, Play, RefreshCw, Search, Settings, Star, X,
 } from 'lucide-react'
 import { type Feed, type Film, loadTrending, offlinePreview, readWatchlist } from './catalog'
 import { Art, useTitleSearch } from './shelf'
@@ -26,6 +26,8 @@ type Result = {
   status: keyof typeof states
   live?: boolean
   home?: string
+  detail_path?: string
+  play_path?: string
   reason: string
   entry: 'detail' | 'home' | 'none'
   episodes: Episode[]
@@ -46,13 +48,22 @@ async function lookup(targets: Target[], signal: AbortSignal): Promise<Result[]>
     const data: { mode: string; configured: boolean; results: Result[]; home_url?: string } = await response.json()
     if (!['simulation', 'live'].includes(data.mode) || !Array.isArray(data.results) || data.results.length !== targets.length) throw new Error()
     if (data.configured !== true) return targets.map(() => ({ ...uncertain, reason: '管理员尚未选择共享片库。' }))
-    return data.results.map(item => {
+    return data.results.map((item, index) => {
       if (!item || !Object.hasOwn(states, item.status) || typeof item.reason !== 'string' ||
           !['detail', 'home', 'none'].includes(item.entry) || !Array.isArray(item.episodes) ||
           item.episodes.some(ep => !Number.isInteger(ep.season) || ep.season < 0 || !Number.isInteger(ep.episode) || ep.episode < 1)) {
         return uncertain
       }
-      return { ...item, live: data.mode === 'live', home: item.home ?? data.home_url }
+      const row = targets[index]
+      const segment = row.kind === 'movie' ? 'movie' : row.episode ? 'tv/episode' : 'tv'
+      const id = typeof item.detail_path === 'string' ? item.detail_path.split('/').at(-1) : ''
+      const detail = item.status === 'present' && item.entry === 'detail' && id && /^[a-fA-F0-9]{32}$/.test(id)
+        && item.detail_path === `/v/${segment}/${id}`
+      return {
+        ...item, live: data.mode === 'live', home: data.home_url,
+        detail_path: detail ? item.detail_path : undefined,
+        play_path: detail && segment !== 'tv' && item.play_path === '/v/video/' + id ? item.play_path : undefined,
+      }
     })
   } catch {
     return targets.map(() => uncertain)
@@ -98,13 +109,26 @@ function Facts({ film }: { film: Film }) {
 }
 
 // Family links only come from a verified availability lookup. Share URLs never reach this component.
-function Preview({ name, result }: { name: string; result: Result }) {
+function Preview({ name, result, seriesOnly = false }: { name: string; result: Result; seriesOnly?: boolean }) {
   if (result.live) {
     let url: URL
     try {
       url = new URL(result.home ?? '')
-      if (url.protocol !== 'https:' || url.pathname !== '/v/' || url.username || url.password || url.search || url.hash) throw new Error()
+      if (url.protocol !== 'https:' || result.home !== url.origin + '/v/') throw new Error()
     } catch { return <p>请打开飞牛影视，搜索《{name}》。</p> }
+    if (result.detail_path) {
+      const label = result.detail_path.startsWith('/v/tv/episode/') ? '本集详情'
+        : result.detail_path.startsWith('/v/tv/') ? '整剧详情' : '影片详情'
+      return <div className="fn-links">
+        {result.play_path && <Button asChild className="fn-open" radius="full">
+          <a href={url.origin + result.play_path} target="_blank" rel="noreferrer"><Play size={16} />在飞牛播放</a>
+        </Button>}
+        <Button asChild radius="full" variant="soft" color="gray">
+          <a href={url.origin + result.detail_path} target="_blank" rel="noreferrer">{label}<ChevronRight size={16} /></a>
+        </Button>
+        {!seriesOnly && <a className="fn-home" href={url.href} target="_blank" rel="noreferrer">飞牛首页</a>}
+      </div>
+    }
     return <Button asChild className="fn-open" radius="full">
       <a href={url.href} target="_blank" rel="noreferrer">打开飞牛影视<ChevronRight size={16} /></a>
     </Button>
@@ -184,7 +208,7 @@ function Connection({ film, requests }: Item) {
   const episode = useAvailability(targets)?.[0]
   const result = current ? episode : title
   const name = film.title + (current ? ' 第' + current.season + '季第' + current.episode + '集' : ' ' + film.year)
-  const canOpen = result?.status === 'present' && result.entry !== 'none' && (film.kind === 'movie' || current)
+  const canOpen = result?.status === 'present' && result.entry !== 'none' && (film.kind === 'movie' || current || result.live)
   return <section className="fn-connection" aria-label="飞牛影视">
     <div className="fn-heading">
       <h3>飞牛影视<small>{result?.live || requests.live ? '家庭片库' : '模拟片库'}</small></h3>
@@ -205,6 +229,7 @@ function Connection({ film, requests }: Item) {
         {episodes.filter(ep => ep.season === current.season).map(ep =>
           <option key={ep.episode} value={ep.episode}>第 {ep.episode} 集</option>)}
       </select>
+      {title?.live && title.detail_path && <Preview name={film.title} result={title} seriesOnly />}
     </div>}
     {result && <div className="fn-result">
       <p>{result.reason}</p>

@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from . import cinema, fnos_catalog, fnos_jobs, fnos_requests, lan, setup, setup_checks, setup_fnos
 from .database import connect
 from .fnos_jobs import selection as _selection
+from .fnos_discovery import BUNDLED_URL, bundled_available
 from .settings import using
 from .setup_store import SetupStore
 
@@ -83,11 +84,14 @@ class Edit(BaseModel):
     tmdb_token: str = Field(default="", max_length=4096)
     family_enabled: bool
     family_password: str = Field(default="", max_length=128)
+    connect: fnos_requests.Connection | None = None
+    bundled: bool = False
 
 
 def _public(store: SetupStore):
     selected = _selection(store)
     return {
+        "bundled_pansou": bundled_available(),
         "mode": "live" if store.values.get("FNOS_LIVE") else "simulation",
         "live": bool(store.values.get("FNOS_LIVE")), "configured": selected is not None, "revision": store.revision,
         "libraries": fnos_catalog.LIBRARIES, "library_id": selected.library_id if selected else "family",
@@ -112,6 +116,13 @@ def _current(request: Request, edit: Edit):
 
 async def _validate(request: Request, edit: Edit, *, retest: bool):
     _current(request, edit)
+    if edit.bundled and not edit.connect:
+        raise HTTPException(422, "请在管理自动找片中选择配套服务")
+    if edit.connect:
+        if retest or _selection(request.app.state.setup):
+            raise HTTPException(409, "已有设置，请在管理自动找片中修改飞牛连接")
+        if not edit.connect.enabled or not edit.tmdb_enabled or edit.connect.revision != edit.revision:
+            raise HTTPException(422, "首次连接请填写 TMDB 和飞牛片库信息")
     try:
         selection = fnos_catalog.Selection(library_id=edit.library_id, scenario=edit.scenario, imported=edit.imported)
     except ValidationError:
@@ -131,7 +142,16 @@ async def _validate(request: Request, edit: Edit, *, retest: bool):
         # A TMDB outage must not prevent disabling the family listener or changing scope.
         if retest or token != saved.get("FNOS_TOKEN"):
             await setup_checks.verify("tmdb", {"TMDB_READ_TOKEN": token})
-    return {"FNOS_LIBRARY": selection.model_dump_json(), "FNOS_TOKEN": token, "FNOS_PASSWORD": password}
+    changes = {"FNOS_LIBRARY": selection.model_dump_json(), "FNOS_TOKEN": token, "FNOS_PASSWORD": password}
+    if edit.connect:
+        # Keep the family listener closed until the library and services are verified.
+        if edit.bundled:
+            await fnos_requests.check_bundled()
+        config = await fnos_requests.verify_connection(request, edit.connect)
+        changes.update(FNOS_LIVE=config.model_dump_json(), FNOS_SEARCH_MODE="pansou" if edit.bundled else "manual",
+                       FNOS_PANSOU_BUNDLED="1" if edit.bundled else "", FNOS_PANSOU_TOKEN="",
+                       FNOS_PANSOU_URL=BUNDLED_URL if edit.bundled else "")
+    return changes
 
 
 @admin.post("/fnos/check")

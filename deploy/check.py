@@ -52,6 +52,45 @@ class Deploy(unittest.TestCase):
         self.assertEqual(mounts["web"]["/tls"]["source"], mounts["init"]["/tls"]["source"])
         self.assertEqual(mounts["web"]["/etc/nginx/conf.d/default.conf"]["source"], str(ROOT / "nginx.fnos.conf"))
 
+    def test_fnos_optional_pansou_keeps_search_private(self):
+        base = [*COMPOSE, "-f", "compose.fnos.yaml"]
+        env = {**os.environ, "FNOS_BIND_IP": "127.0.0.1", "FNOS_BUNDLED_PANSOU_URL": "do-not-inherit",
+               "PANSOU_TOKEN": "do-not-inherit", "QUARK_COOKIE": "do-not-inherit", "AUTH_USERS": "do-not-inherit",
+               "TMDB_READ_TOKEN": "do-not-inherit", "INSECURE_SKIP_TLS_VERIFY": "true"}
+
+        def project(*args):
+            config = subprocess.check_output([*base, *args, "config", "--format", "json"], cwd=ROOT, env=env)
+            self.assertNotIn(b"do-not-inherit", config)
+            self.assertNotIn(b"docker.sock", config)
+            return json.loads(config)
+
+        original = project()
+        bundled = project("-f", "compose.fnos-pansou.yaml")
+        self.assertEqual(bundled["volumes"], original["volumes"])
+        services = bundled["services"]
+        self.assertEqual(set(services), {"init", "api", "web", "pansou"})
+        for key in ("init", "web"):
+            self.assertEqual(services[key], original["services"][key])
+        api, search = services["api"], services["pansou"]
+        self.assertEqual(api["environment"], original["services"]["api"]["environment"] |
+                         {"FNOS_BUNDLED_PANSOU_URL": "http://pansou:8888"})
+        self.assertEqual(api["depends_on"], original["services"]["api"]["depends_on"])
+        self.assertEqual(set(api["networks"]), {"default", "fnos_search"})
+        self.assertEqual(set(search["networks"]), {"fnos_search"})
+        self.assertFalse(bundled["networks"]["fnos_search"].get("external"))
+        self.assertRegex(search["image"], r"^ghcr\.io/fish2018/pansou@sha256:[a-f0-9]{64}$")
+        for key in ("ports", "volumes", "secrets", "privileged", "devices", "cap_add", "network_mode"):
+            self.assertFalse(search.get(key), key)
+        self.assertEqual(search["user"], "65534:65534")
+        self.assertTrue(search["read_only"])
+        self.assertIn("ALL", search["cap_drop"])
+        self.assertIn("no-new-privileges:true", search["security_opt"])
+        self.assertEqual(search["logging"]["driver"], "none")
+        self.assertEqual(search["environment"]["INSECURE_SKIP_TLS_VERIFY"], "false")
+        self.assertEqual(search["environment"]["PORT"], "8888")
+        self.assertIn("http://127.0.0.1:8888/api/health", search["healthcheck"]["test"])
+        self.assertEqual({mount.partition(":")[0] for mount in search["tmpfs"]}, {"/app/cache", "/tmp"})
+
     def test_fnos_wall_gateway(self):
         nginx = (ROOT / "nginx.fnos.conf").read_text()
         shared, admin, family = nginx.split("server {")

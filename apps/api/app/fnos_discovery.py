@@ -1,6 +1,7 @@
 """Administrator-tested sources and bounded, read-only fallback for missing fnOS titles."""
 import asyncio
 import json
+import os
 import re
 import time
 from dataclasses import dataclass, field
@@ -13,6 +14,7 @@ from .fnos_catalog import Card
 from .fnos_drive import File
 
 MAX_SOURCES = 6
+BUNDLED_URL = "http://pansou:8888"
 SITES = "FNOS_SOURCES"
 AI = "FNOS_ADVISOR"
 SCHEMA = """
@@ -54,8 +56,9 @@ def credentials(store, edit):
     return json.dumps({"url": url, "model": model, "key": key})
 
 
-def plugin_reset(store, new_url):
-    if new_url == store.values.get("FNOS_PANSOU_URL", ""):
+def plugin_reset(store, new_url, *, bundled=False):
+    if (new_url == store.values.get("FNOS_PANSOU_URL", "")
+            and bundled == (store.values.get("FNOS_PANSOU_BUNDLED") == "1")):
         return {}
     updated = [dict(row, enabled=False, status="服务已更改，请重新试搜") if row["kind"] == "plugin" else row
                for row in entries(store)]
@@ -70,8 +73,28 @@ def label(row):
     return row["name"] if row["kind"] != "plugin" else "PanSou · " + row["plugin"]
 
 
+def bundled_available():
+    return os.getenv("FNOS_BUNDLED_PANSOU_URL") == BUNDLED_URL
+
+
+def conflicts_with_bundle(url):
+    if not bundled_available():
+        return False
+    try:
+        return (urlsplit(url).hostname or "").rstrip(".").lower() == "pansou"
+    except ValueError:
+        return True
+
+
 def _pan(store):
-    return store.values.get("FNOS_PANSOU_URL", ""), store.values.get("FNOS_PANSOU_TOKEN", "")
+    if store.values.get("FNOS_PANSOU_BUNDLED") == "1":
+        return (BUNDLED_URL, "") if bundled_available() else ("", "")
+    url = store.values.get("FNOS_PANSOU_URL", "")
+    # Enabling the overlay must not silently route an existing external token
+    # or household queries to the newly introduced Docker hostname.
+    if conflicts_with_bundle(url):
+        return "", ""
+    return url, store.values.get("FNOS_PANSOU_TOKEN", "")
 
 
 async def test(store, edit):
@@ -135,12 +158,12 @@ def _merge(card, items, available):
     return list(best.values())
 
 
-async def find(store, card, batch, expired, unmatched):
+async def find(store, card, batch, expired, unmatched, *, active):
     revision = store.revision
     config = personal(store)
     url, token = _pan(store)
     enabled = [r for r in entries(store) if r["enabled"]]
-    available = {p for p in acquire.DRIVES if not acquire.live(store) or acquire.profile(store, p)}
+    available = acquire.configured(store) if acquire.live(store) else set(acquire.DRIVES)
     result = Result()
     withdrawn = set(expired)
 
@@ -149,7 +172,7 @@ async def find(store, card, batch, expired, unmatched):
 
     async def one(row=None):
         name = label(row) if row else "PanSou"
-        if store.revision != revision:
+        if store.revision != revision or (row and not active()):
             return [], "", False
         try:
             async with asyncio.timeout(5 if row else 8):
@@ -202,7 +225,7 @@ async def find(store, card, batch, expired, unmatched):
     items = acquire.prioritize(store, _merge(card, result.candidates, available))
     items.sort(key=lambda c: not precise(c))
     eligible = [c for c in items[:12] if precise(c)]
-    if config and eligible and store.revision == revision:
+    if config and eligible and store.revision == revision and active():
         try:
             async with asyncio.timeout(5):
                 advice = await advisor.recommend(config, card, eligible)

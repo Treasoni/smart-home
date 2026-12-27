@@ -131,6 +131,50 @@ test('示例片单内按季集核对，在手机窄屏区分跨季的第 13 集'
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
 })
 
+test('只在已核对的飞牛地址打开电影，单集按选中的集号更新', async ({ page }) => {
+  await gateway(page, true)
+  await page.setViewportSize({ width: 320, height: 844 })
+  const series = { ...movie, id: 'tv-303', kind: 'tv', title: '远方' }
+  const home = 'https://nas.example.test/v/'
+  const film = 'f'.repeat(32), show = 'a'.repeat(32)
+  await page.route('**/api/cinema/trending', route => route.fulfill({ json: { source: 'tmdb', items: [movie, series] } }))
+  await page.route('**/api/cinema/fnos/availability', route => {
+    const results = route.request().postDataJSON().targets.map((row: { kind: string; episode?: number }) => {
+      const id = row.kind === 'movie' ? film : row.episode ? String(row.episode).repeat(32) : show
+      const segment = row.kind === 'movie' ? 'movie/' : row.episode ? 'tv/episode/' : 'tv/'
+      return {
+        status: 'present', reason: '已核对', entry: 'detail', home: 'https://unrelated.test/v/',
+        detail_path: row.episode === 4 ? '//unrelated.test/v/movie/' + id : '/v/' + segment + id,
+        play_path: '/v/video/' + (row.episode === 3 ? film : id),
+        episodes: row.kind === 'tv' && !row.episode ? [1, 2, 3, 4].map(episode => ({ season: 1, episode })) : [],
+      }
+    })
+    return route.fulfill({ json: { mode: 'live', configured: true, home_url: home, results } })
+  })
+  const link = (name: string) => page.getByRole('link', { name, exact: true })
+  await page.goto('/cinema')
+  await button(page, '查看盗梦空间详情').click()
+  await expect(link('在飞牛播放')).toHaveAttribute('href', home + 'video/' + film)
+  await expect(link('在飞牛播放')).toHaveAttribute('rel', 'noreferrer')
+  await expect(link('影片详情')).toHaveAttribute('href', home + 'movie/' + film)
+  await expect(link('飞牛首页')).toHaveAttribute('href', home)
+  await page.keyboard.press('Escape')
+  await button(page, '查看远方详情').click()
+  await expect(link('整剧详情')).toHaveAttribute('href', home + 'tv/' + show)
+  await expect(link('在飞牛播放')).toHaveAttribute('href', home + 'video/' + '1'.repeat(32))
+  await field(page, '集号').selectOption('2')
+  await expect(link('在飞牛播放')).toHaveAttribute('href', home + 'video/' + '2'.repeat(32))
+  await expect(link('本集详情')).toHaveAttribute('href', home + 'tv/episode/' + '2'.repeat(32))
+  await field(page, '集号').selectOption('3')
+  await expect(link('本集详情')).toHaveAttribute('href', home + 'tv/episode/' + '3'.repeat(32))
+  await expect(link('在飞牛播放')).toHaveCount(0)
+  await field(page, '集号').selectOption('4')
+  await expect(link('打开飞牛影视')).toHaveAttribute('href', home)
+  await expect(link('在飞牛播放')).toHaveCount(0)
+  await expect(link('本集详情')).toHaveCount(0)
+})
+
+
 test('TMDB 剧集可单独核对片库中缺少的集数后发起想看', async ({ page }) => {
   await gateway(page, true)
   const series = { ...movie, id: 'tv-200', title: '远方', kind: 'tv' }

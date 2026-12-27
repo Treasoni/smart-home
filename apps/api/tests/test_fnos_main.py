@@ -52,6 +52,65 @@ def lookup(browser, *cards, **options):
     return r.json()["results"]
 
 
+@pytest.mark.parametrize("bundled", [True, False])
+def test_direct_first_setup_is_atomic_and_keeps_credentials_private(admin, monkeypatch, bundled):
+    from app import fnos_live, fnos_discovery, providers, setup_checks
+
+    calls = []
+
+    async def login(url, username, password):
+        assert username == "family" and password == "test-password"
+        return "test-nas-session"
+
+    async def libraries(url, token):
+        assert token == "test-nas-session"
+        return [{"id": "main", "name": "家庭片库"}]
+
+    async def probe(config):
+        assert config.token == "test-nas-session"
+        calls.append("library")
+        if calls.count("library") == 1:
+            raise ValueError
+
+    async def verify(service, values):
+        calls.append(service)
+
+    async def health(_, method, url):
+        assert (method, url) == ("GET", fnos_discovery.BUNDLED_URL + "/api/health")
+        calls.append("health")
+        return {"status": "ok", "auth_enabled": False}
+
+    monkeypatch.setattr(fnos_live, "authorize", login)
+    monkeypatch.setattr(fnos_live, "libraries", libraries)
+    monkeypatch.setattr(fnos_live, "probe", probe)
+    monkeypatch.setattr(setup_checks, "verify", verify)
+    monkeypatch.setattr(providers, "_json", health)
+    monkeypatch.setenv("FNOS_BUNDLED_PANSOU_URL", fnos_discovery.BUNDLED_URL)
+    assert admin.get(CONFIG).json()["bundled_pansou"]
+    assert admin.post(CONFIG, json=dict(EDIT, bundled=True)).status_code == 422
+    url = "https://nas.test/v/"
+    for expected in (422, 200):
+        ticket = admin.post("/api/admin/fnos/libraries", json=dict(
+            url=url, revision=0, username="family", password="test-password")).json()["ticket"]
+        connect = dict(revision=0, url=url, library="main", ticket=ticket, enabled=True)
+        edit = dict(EDIT, connect=connect, bundled=bundled, tmdb_enabled=True, tmdb_token=TOKEN,
+                    family_enabled=True, family_password=FAMILY[1])
+        response = admin.post(CONFIG, json=edit)
+        assert response.status_code == expected
+        assert all(secret not in response.text for secret in (TOKEN, FAMILY[1], ticket, "test-nas-session"))
+        if expected == 422:
+            state = admin.get(CONFIG).json()
+            assert state["revision"] == 0 and not any(state[k] for k in ("configured", "family_enabled", "live"))
+            assert admin.get("/internal/cinema-access", auth=FAMILY).status_code == 403
+    assert response.json()["live"] and response.json()["family_enabled"]
+    assert admin.get("/internal/cinema-access", auth=FAMILY).status_code == 204
+    assert calls.count("health") == (2 if bundled else 0)
+    search = admin.get("/api/admin/fnos/search").json()
+    assert search["mode"] == ("pansou" if bundled else "manual") and search["using_bundled"] == bundled
+    assert not search["items"] and "test-password" not in str(app.state.setup.values)
+    assert admin.post(CONFIG, json=dict(edit, revision=1)).status_code == 409
+
+
 def test_minimal_service_and_access(admin):
     assert admin.get("/api/health").status_code == 200
     assert admin.get(CONFIG).json()["configured"] is False

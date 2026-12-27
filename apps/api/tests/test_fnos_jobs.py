@@ -77,6 +77,60 @@ def available(c, card=MOVIE):
     return c.post("/api/cinema/fnos/availability", json={"targets": [card]}).json()["results"][0]
 
 
+def test_bundled_search_is_opt_in_checks_health_only_and_drops_external_token(admin, monkeypatch):
+    from app import fnos_discovery as discovery, providers
+
+    calls = []
+
+    async def respond(_, method, url, **kwargs):
+        calls.append((method, str(url), kwargs))
+        return {"status": "ok", "auth_enabled": False, "total": 0}
+
+    monkeypatch.setattr(providers, "_json", respond)
+    env = "FNOS_BUNDLED_PANSOU_URL"
+    monkeypatch.delenv(env, raising=False)
+    edit = {"mode": "pansou", "bundled": True, "revision": 1}
+    initial = admin.get(SEARCH).json()
+    assert not initial["search_configured"] and not initial["bundled_pansou"]
+    old = SimpleNamespace(values={"FNOS_PANSOU_URL": "http://Pansou.:8888", "FNOS_PANSOU_TOKEN": "old"})
+    assert discovery._pan(old) == ("http://Pansou.:8888", "old")
+    assert admin.post(SEARCH, json=edit).status_code == 409
+    monkeypatch.setenv(env, "http://other.test")
+    assert admin.post(SEARCH, json=edit).status_code == 409
+    monkeypatch.setenv(env, discovery.BUNDLED_URL)
+    assert discovery._pan(old) == ("", "")
+    for invalid in (dict(edit, token=INDEX["token"]), dict(edit, url=INDEX["url"]), dict(edit, mode="manual"),
+                    dict(INDEX, url=discovery.BUNDLED_URL), dict(edit, bundled="true")):
+        assert admin.post(SEARCH, json=invalid).status_code == 422
+    assert not calls
+    assert admin.post(SEARCH, json=INDEX).json()["has_token"]
+    result = admin.post(SEARCH, json=dict(edit, revision=2)).json()
+    assert result["search_configured"] and result["using_bundled"] and result["bundled_pansou"]
+    assert not result["url"] and not result["has_token"] and INDEX["token"] not in str(result)
+    assert len(calls) == 2 and calls[-1] == ("GET", discovery.BUNDLED_URL + "/api/health", {})
+    assert discovery._pan(app.state.setup) == (discovery.BUNDLED_URL, "")
+    monkeypatch.delenv(env)
+    assert discovery._pan(app.state.setup) == ("", "")
+    assert not admin.get(SEARCH).json()["bundled_pansou"]
+    assert not admin.post(SEARCH, json={"mode": "manual", "revision": 3}).json()["using_bundled"]
+
+
+@pytest.mark.parametrize("reply", [{"status": "ok"}, {"status": "ok", "auth_enabled": True},
+                                   {"status": "error", "auth_enabled": False}, TimeoutError()])
+def test_unhealthy_bundled_search_keeps_settings(admin, monkeypatch, reply):
+    from app import fnos_discovery as discovery, providers
+
+    async def respond(*args):
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    monkeypatch.setattr(providers, "_json", respond)
+    monkeypatch.setenv("FNOS_BUNDLED_PANSOU_URL", discovery.BUNDLED_URL)
+    assert admin.post(SEARCH, json={"mode": "pansou", "revision": 1, "bundled": True}).status_code == 422
+    assert admin.get(SEARCH).json()["revision"] == 1
+
+
 def test_one_request_across_devices_and_scope_isolation(admin):
     admin.post("/api/admin/logout", json={}).raise_for_status()
     assert admin.post(BASE, json=MOVIE).status_code == 401

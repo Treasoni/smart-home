@@ -8,7 +8,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from . import fnos_acquire as acquire, fnos_catalog as catalog, fnos_live, fnos_sources, setup
+from . import fnos_acquire as acquire, fnos_catalog as catalog, fnos_live, fnos_sources, providers, setup
 from . import fnos_discovery as discovery
 from .transfer_types import Drive
 from .fnos_follows import Preview, Rule
@@ -27,6 +27,7 @@ class SourceConfig(Body):
     url: str = Field(default="", max_length=1024)
     token: str = Field(default="", max_length=4096)
     clear_token: bool = False
+    bundled: bool = False
 
 
 class Manual(Body):
@@ -87,9 +88,12 @@ class Connection(Revision):
     library: str = Field(default="", max_length=128)
 
 
-class Destination(Revision):
+class Mount(Revision):
     drive: Drive
     enabled: bool
+
+
+class Destination(Mount):
     credential: str = Field(default="", max_length=16384, repr=False)
     destination: str = Field(default="", max_length=512)
     staging: str | None = Field(default=None, max_length=512)
@@ -123,11 +127,26 @@ def _current(request, edit):
 @admin.get("/search")
 async def search_settings(request: Request):
     store, jobs = request.app.state.setup, request.app.state.jobs
+    bundled = store.values.get("FNOS_PANSOU_BUNDLED") == "1"
     return {**acquire.settings(store), "revision": store.revision, "follows": jobs.follows.listing(admin=True),
             "discovery": discovery.settings(store),
             "bundles": jobs.bundles.listing(),
-            "mode": jobs.mode, "url": store.values.get("FNOS_PANSOU_URL", ""),
+            "bundled_pansou": discovery.bundled_available(), "using_bundled": bundled,
+            "search_configured": "FNOS_SEARCH_MODE" in store.values,
+            "mode": jobs.mode, "url": "" if bundled else store.values.get("FNOS_PANSOU_URL", ""),
             "has_token": bool(store.values.get("FNOS_PANSOU_TOKEN")), "items": jobs.listing(admin=True)}
+
+
+async def check_bundled():
+    if not discovery.bundled_available():
+        raise HTTPException(409, "未部署配套 PanSou，请检查 Compose 配置")
+    try:
+        async with asyncio.timeout(6), providers._client() as client:
+            body = await providers._json(client, "GET", discovery.BUNDLED_URL + "/api/health")
+        if body.get("status") != "ok" or body.get("auth_enabled") is not False:
+            raise ValueError
+    except providers._FAILURES:
+        raise HTTPException(422, "配套 PanSou 暂不可用，请检查容器健康状态后重试") from None
 
 
 @admin.post("/search")
@@ -141,8 +160,15 @@ async def configure(request: Request, edit: SourceConfig):
     if edit.mode == "sites" and not any(r["enabled"] and r["kind"] != "plugin" for r in discovery.entries(store)):
         raise HTTPException(409, "请先试搜并启用至少一个网站")
     url = token = ""
-    if edit.mode == "pansou":
+    if edit.bundled:
+        if edit.mode != "pansou" or edit.url or edit.token or edit.clear_token:
+            raise HTTPException(422, "使用配套 PanSou 时无需填写外部地址或令牌")
+        await check_bundled()
+        url = discovery.BUNDLED_URL
+    elif edit.mode == "pansou":
         url = edit.url.strip().rstrip("/")
+        if discovery.conflicts_with_bundle(url):
+            raise HTTPException(422, "请直接选择配套 PanSou，或为外接服务使用不同的主机名")
         token = "" if edit.clear_token else edit.token.strip()
         if not token and not edit.clear_token and url == store.values.get("FNOS_PANSOU_URL"):
             token = store.values.get("FNOS_PANSOU_TOKEN", "")
@@ -157,7 +183,8 @@ async def configure(request: Request, edit: SourceConfig):
     async with store.lock:
         _current(request, edit)
         store.save({"FNOS_SEARCH_MODE": edit.mode, "FNOS_PANSOU_URL": url, "FNOS_PANSOU_TOKEN": token,
-                    **discovery.plugin_reset(store, url)})
+                    "FNOS_PANSOU_BUNDLED": "1" if edit.bundled else "",
+                    **discovery.plugin_reset(store, url, bundled=edit.bundled)})
         jobs.changed(source=True)
         return await search_settings(request)
 
@@ -286,6 +313,26 @@ async def libraries(edit: Discovery, request: Request):
     return {"ticket": ticket, "libraries": rows}
 
 
+async def verify_connection(request: Request, edit: Connection, current=None):
+    _current(request, edit)
+    jobs = request.app.state.jobs
+    url = edit.url.strip()
+    token = edit.token.strip()
+    if edit.ticket:
+        token, ids = jobs.tickets.take(edit.ticket, (_session(request), edit.revision, "login", url))
+        if edit.library not in ids:
+            raise HTTPException(409, "请重新选择共享片库")
+    elif not token and current and (url, edit.library) == (current.url, current.library_id):
+        token = current.token
+    try:
+        config = fnos_live.Config(url=url, library_id=edit.library, token=token)
+        await fnos_live.probe(config)
+    except ValueError:
+        raise HTTPException(422, "无法核对指定片库，请检查地址、兼容服务和授权范围后重新连接") from None
+    _current(request, edit)
+    return config
+
+
 @admin.post("/live")
 async def connection(edit: Connection, request: Request):
     _current(request, edit)
@@ -294,26 +341,42 @@ async def connection(edit: Connection, request: Request):
     if edit.enabled:
         if not store.values.get("FNOS_TOKEN") or jobs.mode == "demo":
             raise HTTPException(409, "请先设置 TMDB 和非演示找片来源")
-        url = edit.url.strip()
-        token = edit.token.strip()
-        if edit.ticket:
-            token, ids = jobs.tickets.take(edit.ticket, (_session(request), edit.revision, "login", url))
-            if edit.library not in ids:
-                raise HTTPException(409, "请重新选择共享片库")
-        elif not token and current and (url, edit.library) == (current.url, current.library_id):
-            token = current.token
-        try:
-            config = fnos_live.Config(url=url, library_id=edit.library, token=token)
-            await fnos_live.probe(config)
-        except ValueError:
-            raise HTTPException(422, "无法核对指定片库，请检查地址、兼容服务和授权范围后重新连接") from None
+        config = await verify_connection(request, edit, current)
     async with store.lock:
         _current(request, edit)
         changes = {"FNOS_LIVE": config.model_dump_json() if config else ""}
         if not config or not current or acquire.scope(current) != acquire.scope(config):
             changes.update({acquire.key(provider): "" for provider in acquire.DRIVES})
+            changes[acquire.MOUNTS] = ""
         store.save(changes)
         jobs.changed()
+        return await search_settings(request)
+
+
+@admin.post("/mounts")
+async def configure_mount(edit: Mount, request: Request):
+    store = request.app.state.setup
+    async with store.lock:
+        _current(request, edit)
+        changes = acquire.mount_change(store, edit)
+        if changes:
+            store.save(changes)
+        return await search_settings(request)
+
+
+@admin.post("/candidates/{candidate}/watch")
+async def watch(candidate: str, edit: Revision, request: Request):
+    async with request.app.state.setup.lock:
+        _current(request, edit)
+        request.app.state.jobs.watch(candidate)
+        return await search_settings(request)
+
+
+@admin.post("/requests/{job}/unwatch")
+async def unwatch(job: str, edit: Revision, request: Request):
+    async with request.app.state.setup.lock:
+        _current(request, edit)
+        request.app.state.jobs.unwatch(job)
         return await search_settings(request)
 
 

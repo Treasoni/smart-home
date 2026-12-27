@@ -63,7 +63,8 @@ def _client():
 
 
 def _identify(device: str) -> dict:
-    return {"Authorization": f'Emby Client="Smart Home", Device="Server", DeviceId="{device}", Version="1.0"'}
+    claim = f'Emby Client="Smart Home", Device="Server", DeviceId="{device}", Version="1.0"'
+    return {"Authorization": claim, "X-Emby-Authorization": claim}
 
 
 async def authorize(url: str, username: str, password: str) -> str:
@@ -103,6 +104,7 @@ async def _open(client, url, token):
         session = _Session(origin=origin, user=me.get("Id"), device=session.device, access=token)
     base = origin + "/emby/Users/" + session.user
     headers["Authorization"] += f', UserId="{session.user}"'
+    headers["X-Emby-Authorization"] = headers["Authorization"]
     data = await providers._json(client, "GET", base + "/Views", headers=headers, follow_redirects=False)
     rows = data.get("Items")
     total = data.get("TotalRecordCount", 0 if not isinstance(rows, list) else len(rows))
@@ -132,7 +134,7 @@ async def libraries(url: str, token: str) -> list[dict]:
         raise ValueError(_UNAVAILABLE) from None
 
 
-async def _rows(client, base, headers, **params):
+async def _rows(client, base, headers, views, **params):
     rows = {}
     expected = None
     for _ in range(_MAX_PAGES):
@@ -153,6 +155,10 @@ async def _rows(client, base, headers, **params):
                 raise ValueError
             guid = row.get("Id")
             if not isinstance(guid, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", guid) or guid in rows:
+                raise ValueError
+            # A public route must never reflect an account, library or login secret.
+            if (guid in views or guid in (base.rsplit("/", 1)[-1], params["ParentId"])
+                    or headers["X-Emby-Token"] in guid):
                 raise ValueError
             rows[guid] = row
         if len(rows) == total:
@@ -191,14 +197,14 @@ async def _snapshot(config, targets):
             raise ValueError
         # Search hits alone cannot prove absence. Validate a complete, scoped
         # movie/series index first and expand only requested series.
-        rows = await _rows(client, base, headers, ParentId=config.library_id, Recursive=True,
+        rows = await _rows(client, base, headers, views, ParentId=config.library_id, Recursive=True,
                            IncludeItemTypes="Movie,Series", CollapseBoxSetItems=False, SortBy="SortName")
         items = []
         for row in rows:
             title = _item(row, config.library_id)
             if title.readable and title.kind == "tv" and title.tmdb_id in targets:
                 episodes = []
-                for ep in await _rows(client, base, headers, ParentId=title.guid,
+                for ep in await _rows(client, base, headers, views, ParentId=title.guid,
                                       Recursive=True, IncludeItemTypes="Episode"):
                     if (ep.get("Type") != "Episode" or ep.get("SeriesId") != title.guid
                             or ep.get("TopParentId", config.library_id) != config.library_id):
@@ -207,7 +213,8 @@ async def _snapshot(config, targets):
                                                  episode=ep.get("IndexNumber"), readable=_readable(ep)))
                 title = title.model_copy(update={"episodes": tuple(episodes), "episodes_complete": True})
             items.append(title)
-        return fnos.Snapshot(library_id=config.library_id, visible=True, complete=True, items=tuple(items))
+        return fnos.Snapshot(library_id=config.library_id, visible=True, complete=True,
+                             detail_supported=True, items=tuple(items))
 
 
 async def probe(config: Config) -> None:
@@ -215,6 +222,21 @@ async def probe(config: Config) -> None:
         await _snapshot(config, set())
     except _FAILURES:
         raise ValueError(_UNAVAILABLE) from None
+
+
+def _result(match, episodes=()):
+    result = catalog._result(match, episodes)
+    if match.status != "present" or match.entry != "detail":
+        return result
+    # Only expose routes observed in the fnOS web player. Other compatible
+    # servers can return opaque IDs that are valid for matching but not navigation.
+    route = re.fullmatch(r"/v/(movie|tv|tv/episode)/([a-fA-F0-9]{32})", match.detail_path or "")
+    if not route:
+        return dict(result, entry="home", reason="已核对入库，请从飞牛影视首页搜索片名")
+    result["detail_path"] = route[0]
+    if route[1] != "tv":
+        result["play_path"] = "/v/video/" + route[2]
+    return result
 
 
 def _check(snapshot, card):
@@ -226,13 +248,13 @@ def _check(snapshot, card):
         match = fnos.lookup(snapshot, fnos.Series(kind="tv", tmdb_id=card.number, title=card.title, year=card.year))
         if match.status == "present":
             show = next(i for i in snapshot.items if i.kind == "tv" and i.tmdb_id == card.number)
-            return catalog._result(match, show.episodes)
+            return _result(match, show.episodes)
     else:
         match = fnos.lookup(snapshot, fnos.Target(
             kind=card.kind, tmdb_id=card.number, title=card.title, year=card.year,
             season=card.season, episode=card.episode,
         ))
-    return catalog._result(match)
+    return _result(match)
 
 
 async def availability(config: Config, batch: catalog.Batch) -> dict:
