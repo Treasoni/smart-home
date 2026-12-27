@@ -1,5 +1,6 @@
 """Persistent subscriptions, single-file drive saves and independent library checks."""
 import asyncio
+import json
 import logging
 import random
 import time
@@ -12,6 +13,7 @@ from pydantic import ValidationError
 
 from . import fnos_acquire as acquire, fnos_catalog as catalog, fnos_drive, fnos_live, fnos_sources as sources
 from .database import connect
+from . import fnos_bundles, fnos_discovery as discovery
 from .fnos_follows import Follows, SCHEMA as FOLLOW_SCHEMA
 from .setup_store import SetupStore
 
@@ -76,8 +78,9 @@ class Jobs:
         self.batch = sources.SeriesBatch()
         self.tickets = acquire.Tickets()
         with connect(store.database) as db:
-            db.executescript(SCHEMA + acquire.SCHEMA + FOLLOW_SCHEMA)
+            db.executescript(SCHEMA + acquire.SCHEMA + FOLLOW_SCHEMA + fnos_bundles.SCHEMA + discovery.SCHEMA)
         self.follows = Follows(self)
+        self.bundles = fnos_bundles.Bundles(self)
 
     @contextmanager
     def transaction(self):
@@ -213,8 +216,9 @@ class Jobs:
 
     @staticmethod
     def stop(db, row):
+        fnos_bundles.Bundles.stop(db, row["id"])
         _update(db, row, "cancelled", "已停止寻找，保留已收录影片", None)
-        for table in ("fn_candidates", "fn_managed"):
+        for table in ("fn_candidates", "fn_managed", "fn_search_log", "fn_search_exclusions"):
             db.execute(f"DELETE FROM {table} WHERE job=?", (row["id"],))
         db.execute("DELETE FROM fn_saves WHERE job=? AND phase='queued'", (row["id"],))
 
@@ -243,10 +247,13 @@ class Jobs:
         self.tickets = acquire.Tickets()
         self.batch = sources.SeriesBatch()
         with self.transaction() as db:
+            for bundle in db.execute("SELECT job FROM fn_bundles WHERE phase='queued'").fetchall():
+                self.bundles.stop(db, bundle["job"])
             db.execute("DELETE FROM fn_saves WHERE phase='queued'")
             db.execute("UPDATE fn_follows SET generation=generation+1, next_run=?, error=?",
                        (int(time.time()), "设置有变化，正在核对追剧进度"))
             if source:
+                db.execute("DELETE FROM fn_search_log")
                 db.execute("DELETE FROM fn_candidates WHERE origin='pansou'")
                 db.execute("""UPDATE fn_jobs SET attempts=0 WHERE status NOT IN ('ready','cancelled')
                               AND NOT EXISTS (SELECT 1 FROM fn_operations WHERE job=fn_jobs.id)""")
@@ -267,17 +274,29 @@ class Jobs:
                                  ORDER BY updated_at DESC, j.rowid DESC""", (self.scope,))
             items = {r["id"]: {**public(r), "managed": bool(r["managed"])} for r in rows}
             if admin:
+                positions = {}
+                rank = {}
                 for item in items.values():
                     item["candidates"] = []
+                for log in db.execute("""SELECT l.* FROM fn_search_log l JOIN fn_jobs j ON j.id=l.job
+                                        WHERE j.library=? AND j.status!='cancelled'""", (self.scope,)):
+                    record = json.loads(self.store.box.decrypt(log["trace"]))
+                    items[log["job"]]["trace"] = record["trace"]
+                    positions[log["job"]] = {key: i for i, key in enumerate(record["order"])}
                 for offer in db.execute("""SELECT c.* FROM fn_candidates c JOIN fn_jobs j ON j.id=c.job
                                            WHERE j.library=? AND c.expires_at>? AND j.status!='cancelled'
-                                           ORDER BY c.expires_at DESC""", (self.scope, now)):
+                                           ORDER BY c.origin='manual' DESC, c.rowid""", (self.scope, now)):
                     candidate = self._evidence(offer)
+                    rank[offer["id"]] = positions.get(offer["job"], {}).get(candidate.key, MAX_CANDIDATES)
                     items[offer["job"]]["candidates"].append({
                         "id": offer["id"], "expires_at": offer["expires_at"],
                         "drive": candidate.key.split(":", 1)[0],
+                        "source": candidate.source or ("手动提供" if offer["origin"] == "manual" else "PanSou"),
+                        "recommendation": candidate.recommendation,
                         **candidate.model_dump(include={"label", "provider", "url", "files", "code", "reason"}),
                     })
+                for item in items.values():
+                    item["candidates"].sort(key=lambda c: rank[c["id"]])
         return list(items.values())
 
     def _add(self, db, job, candidate, origin):
@@ -370,7 +389,7 @@ class Jobs:
             raise HTTPException(409, "请核对订阅状态、年份和指定季集")
         return offer, card
 
-    async def inspect(self, candidate_id, revision, session):
+    async def inspect(self, candidate_id, revision, session, *, bundle=False):
         with connect(self.store.database) as db:
             offer, card = self._offer(db, candidate_id)
             candidate = self._evidence(offer)
@@ -380,11 +399,39 @@ class Jobs:
             raise HTTPException(409, "设置或会话已变化，请重新读取")
         with connect(self.store.database) as db:
             self._offer(db, candidate_id)
-        destination, plans = await acquire.inspect(self.store, card, candidate, offer["expires_at"])
+        try:
+            if bundle:
+                plans = await fnos_bundles.inspect(self.store, card, candidate, offer["expires_at"])
+            else:
+                destination, plans = await acquire.inspect(self.store, card, candidate, offer["expires_at"])
+        except (acquire.ExpiredShare, acquire.NoMatchingFile) as exc:
+            # A provider-confirmed revocation overrides even a perfect filename in a stale index.
+            with self.transaction() as db:
+                if (revision == self.store.revision and self.store.valid(session)
+                        and (isinstance(exc, acquire.ExpiredShare) or offer["origin"] != "manual")):
+                    self._offer(db, candidate_id)
+                    expired = isinstance(exc, acquire.ExpiredShare)
+                    if expired:
+                        db.execute("DELETE FROM fn_candidates WHERE id=?", (candidate_id,))
+                    # A direct-save mismatch may still allow bundle extraction.
+                    existing = db.execute("SELECT evidence FROM fn_search_exclusions WHERE job=? AND expired=?",
+                                          (offer["job"], expired))
+                    if not any(self.store.box.decrypt(r[0]).decode() == candidate.key for r in existing):
+                        db.execute("INSERT INTO fn_search_exclusions VALUES(?,?,?,?)", (offer["job"],
+                                   self.store.box.encrypt(candidate.key.encode()), int(time.time()) + 86400, expired))
+                        self.recheck(db, self._get(db, offer["job"]))
+            raise
         if revision != self.store.revision:
             raise HTTPException(409, "设置已变化，请重新读取")
         with connect(self.store.database) as db:
             self._offer(db, candidate_id)
+        if bundle:
+            first = plans[0]
+            return {"demo": first.demo, "provider": candidate.provider, "destination": first.destination,
+                    "bundle": {"staging": first.staging, "count": first.count, "bytes": first.size},
+                    "files": [{"name": p.name, "size": p.target.size, "path": p.target.path,
+                               "ticket": self.tickets.issue((session, revision, candidate_id, "bundle"), p)}
+                              for p in plans]}
         return {"demo": plans[0].demo, "provider": candidate.provider, "destination": destination,
                 "files": [{"name": plan.file.name, "size": plan.file.size, "path": plan.file.path,
                            "ticket": self.tickets.issue((session, revision, candidate_id), plan)} for plan in plans]}
@@ -397,14 +444,29 @@ class Jobs:
                 self._get(db, previous["job"])
                 return
             offer, card = self._offer(db, candidate_id)
-            plan = self.tickets.take(edit.ticket, (session, edit.revision, candidate_id))
+            binding = (session, edit.revision, candidate_id)
+            plan = self.tickets.take(edit.ticket, binding + ("bundle",) if edit.bundle else binding)
             row = self._get(db, offer["job"])
             if plan.demo and self._state(db, card) != "missing":
                 raise HTTPException(409, "模拟片库已变化，请复查")
-            db.execute("INSERT INTO fn_saves(job,offer,ticket,phase,plan) VALUES(?,?,?,'queued',?)",
-                       (row["id"], candidate_id, edit.ticket, plan.encrypt(self.store)))
+            if edit.bundle:
+                self.bundles.enqueue(db, row["id"], candidate_id, edit.ticket, plan)
+            else:
+                db.execute("INSERT INTO fn_saves(job,offer,ticket,phase,plan) VALUES(?,?,?,'queued',?)",
+                           (row["id"], candidate_id, edit.ticket, plan.encrypt(self.store)))
             db.execute("DELETE FROM fn_candidates WHERE job=?", (row["id"],))
-            _update(db, row, "transferring", "已选定一个文件，等待转存前复查", int(time.time()))
+            _update(db, row, "transferring", "等待从合集中提取目标影片" if edit.bundle else "已选定一个文件，等待转存前复查",
+                    int(time.time()))
+
+    def bundle_arrived(self, db, job, demo):
+        pending = self._save(db, job["id"])
+        if not pending or pending["phase"] != "bundle":
+            raise fnos_bundles.Stale
+        db.execute("UPDATE fn_saves SET phase='saved', checks=0 WHERE job=?", (job["id"],))
+        if demo:
+            self._submit(db, job, pending["offer"])
+        elif job["status"] != "ready":
+            _update(db, job, "submitted", "目标文件已提取，等待飞牛收录", int(time.time()) + 15)
 
     def _writing(self, row, plan):
         # Commit the write barrier immediately before the non-idempotent provider
@@ -483,6 +545,7 @@ class Jobs:
         with connect(self.store.database) as db:
             db.execute("BEGIN IMMEDIATE")
             db.execute("DELETE FROM fn_candidates WHERE expires_at<=?", (now,))
+            db.execute("DELETE FROM fn_search_exclusions WHERE until<=?", (now,))
             row = db.execute("""SELECT * FROM fn_jobs WHERE library=? AND next_run<=? AND lease_until<=?
                                 ORDER BY next_run, rowid LIMIT 1""", (self.scope, now, now)).fetchone()
             if not row:
@@ -514,37 +577,49 @@ class Jobs:
             if not self._owns(db, row) or self._check(db, row, card, live_state):
                 return
             pending = self._save(db, row["id"])
+            if pending and pending["phase"] == "bundle":
+                bundle = db.execute("SELECT next_run FROM fn_bundles WHERE job=? AND phase!='stopped'",
+                                    (row["id"],)).fetchone()
+                message = ("正在从合集中提取目标影片" if bundle and bundle["next_run"] is not None
+                           else "合集提取已暂停，请管理员核对")
+                _update(db, row, "verifying", message, int(time.time()) + 30)
+                return
             bundled = (mode == "pansou" and not row["attempts"] and card.episode
                        and db.execute("SELECT 1 FROM fn_managed WHERE job=?", (row["id"],)).fetchone())
+            expired, unmatched = set(), set()
+            for entry in db.execute("SELECT * FROM fn_search_exclusions WHERE job=? AND until>?",
+                                    (row["id"], time.time())):
+                group = expired if entry["expired"] else unmatched
+                group.add(self.store.box.decrypt(entry["evidence"]).decode())
         if pending:
             await self._advance(row, pending)
             return
-        candidates = []
-        failure = False
-        try:
-            if mode == "pansou":
-                async with asyncio.timeout(12):
-                    options = {"batch": self.batch} if bundled else {}
-                    candidates = await sources.search(card, self.store.values["FNOS_PANSOU_URL"],
-                                                      self.store.values.get("FNOS_PANSOU_TOKEN", ""), **options)
-            elif mode == "demo" and row["attempts"] > 0:
-                candidates = [sources.simulated(card)]
-        except (ValueError, TimeoutError, OSError):
-            failure = True
+        result = discovery.Result()
+        if mode in ("pansou", "sites"):
+            result = await discovery.find(self.store, card, self.batch if bundled else None, expired, unmatched)
+        elif mode == "demo" and row["attempts"] > 0:
+            result.candidates = [sources.simulated(card)]
+        candidates, failure = result.candidates, result.failure and not result.candidates
         with connect(self.store.database) as db:
             db.execute("BEGIN IMMEDIATE")
             if self.store.revision != revision or not self._owns(db, row) or self._check(db, row, card, live_state):
                 return
             attempts = row["attempts"] + 1
             db.execute("UPDATE fn_jobs SET attempts=? WHERE id=?", (attempts, row["id"]))
-            if mode == "pansou" and not failure:
-                candidates = acquire.prioritize(self.store, candidates)
+            if result.refreshed:
                 # A withdrawn or expired share must not stay confirmable after a successful refresh.
-                keys = {c.key for c in candidates if c.verdict != "invalid"}
+                manual = {self._evidence(r).key for r in db.execute(
+                    "SELECT evidence FROM fn_candidates WHERE job=? AND origin='manual'", (row["id"],))}
+                candidates = [c for c in candidates if c.key not in manual][:MAX_CANDIDATES - len(manual)]
+                keys = {c.key for c in candidates}
                 for old in db.execute("SELECT * FROM fn_candidates WHERE job=? AND origin='pansou'",
                                       (row["id"],)).fetchall():
                     if self._evidence(old).key not in keys:
                         db.execute("DELETE FROM fn_candidates WHERE id=?", (old["id"],))
+            if result.trace:
+                record = {"trace": result.trace, "order": [c.key for c in candidates]}
+                trace = self.store.box.encrypt(json.dumps(record).encode())
+                db.execute("INSERT OR REPLACE INTO fn_search_log VALUES(?,?)", (row["id"], trace))
             for candidate in candidates:
                 if mode == "demo":
                     if candidate.verdict == "exact" and card.year and (card.kind == "movie" or card.episode):
@@ -582,6 +657,7 @@ class Jobs:
             try:
                 if selection(self.store):
                     await self.follows.tick()
+                    await self.bundles.tick()
                 row = self.claim()
                 if row:
                     await self.process(row)

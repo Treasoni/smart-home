@@ -6,6 +6,11 @@ smart-home 使用 Monorepo、模块化单体后端和 Docker Compose。Web 使�
 
 ## 目录与模块
 
+- T-FNOS-08 的 `FnosSources.tsx` 通过管理员接口试搜、确认和停用来源。`fnos_sites.py` 仅查询受限的公开 HTTPS 端点，绑定检查过的 IP 并用原域名校验证书。`fnos_advisor.py` 管理目录、表单选择和匿名特征推荐。授权与来源规则使用现有加密设置，试搜票据只保存在服务端内存。
+- `fnos_discovery.py` 在确认缺片后协调合并检索和补搜。`fn_search_log` 保存加密的最近搜索经过与候选次序，`fn_search_exclusions` 按任务暂记已失效或单文件检查不符的分享。旧的手动来源、订阅、转存回执和管理员确认流程继续有效。
+- T-FNOS-07 的 `fnos_extract.py` 从相对路径和文件名核对目标，`fnos_bundles.py` 用独立的短时票据授权合集，复用 `fn_saves` 保证同一集只存在一个转存计划。`fn_bundles` 记录加密清单、任务目录标识、当前步骤和复查时间。每步在发出请求前持久化预期变化，重启后只依据清单推进，独立核对飞牛收录。
+- `fnos_bundle_drive.py` 负责 115、夸克与百度的盘点、建目录、整包转存、整理文件名、移动和受限清理。`fnos_bundle_demo.py` 使用 SQLite 中的模拟目录，不接触真实网盘。管理员通过 `FnosTransfer.tsx`、`FnosSearch.tsx` 核对范围和进度。家庭端不接收内部路径或清理权限。
+
 - T-FNOS-06 的 `FnosFollows.tsx` 提供追剧范围、季集选择与进度。家庭端通过 `/api/cinema/requests/episodes` 预览，使用 `/api/cinema/requests/follows` 创建、复查和停止。管理员在 `FnosSearch.tsx` 中查看同剧规则并推进示例剧集。
 - `fnos_schedule.py` 从本机示例或 TMDB 获取正片目录。单个 `fnos_jobs.py` 后台工作进程调用 `fnos_follows.py`，每部剧共用一次目录读取和一次已播集查库。SQLite 的 `fn_follows` 保存范围、快照、版本与复查时间，`fn_managed` 标识仅由追剧维持的单集任务，`fn_releases` 记录示例进度。沿用 `fn_jobs` 的片库、影片、季、集唯一约束和原转存回执。
 

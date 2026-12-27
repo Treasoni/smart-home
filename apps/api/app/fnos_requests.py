@@ -1,12 +1,15 @@
 """HTTP surface for shared requests and the separate administrator review queue."""
+import asyncio
+import json
 import time
 from collections import deque
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from . import fnos_acquire as acquire, fnos_catalog as catalog, fnos_live, fnos_sources, setup
+from . import fnos_discovery as discovery
 from .transfer_types import Drive
 from .fnos_follows import Preview, Rule
 
@@ -20,7 +23,7 @@ class Body(BaseModel):
 
 class SourceConfig(Body):
     revision: int = Field(ge=0)
-    mode: Literal["demo", "pansou", "manual"]
+    mode: Literal["demo", "pansou", "manual", "sites"]
     url: str = Field(default="", max_length=1024)
     token: str = Field(default="", max_length=4096)
     clear_token: bool = False
@@ -35,6 +38,38 @@ class Manual(Body):
 
 class Revision(Body):
     revision: int = Field(ge=0)
+
+
+class Probe(Revision):
+    title: str = Field(min_length=1, max_length=80)
+    name: str = Field(default="", max_length=40)
+    kind: Literal["auto", "json", "html", "plugin"] = "auto"
+    url: str = Field(default="", max_length=1024)
+    parameter: str = Field(default="", max_length=32)
+    plugin: str = Field(default="", max_length=48)
+
+
+class Enable(Revision):
+    ticket: str = Field(pattern=r"^[0-9a-f]{32}$")
+
+
+class Change(Revision):
+    id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    action: Literal["disable", "remove"]
+
+
+class AISettings(Revision):
+    enabled: bool
+    url: str = Field(default="", max_length=1024)
+    model: str = Field(default="", max_length=80)
+    key: str = Field(default="", max_length=4096, repr=False)
+
+
+class Suggestions(Revision):
+    title: str = Field(default="", max_length=80)
+    catalog: str = Field(default="", max_length=1024)
+    ai: bool = False
+    auto_test: bool = False
 
 
 class Discovery(Revision):
@@ -57,9 +92,18 @@ class Destination(Revision):
     enabled: bool
     credential: str = Field(default="", max_length=16384, repr=False)
     destination: str = Field(default="", max_length=512)
+    staging: str | None = Field(default=None, max_length=512)
 
 
-class Save(Revision):
+class Sample(Revision):
+    drive: Drive
+
+
+class Inspection(Revision):
+    bundle: bool = False
+
+
+class Save(Inspection):
     ticket: str = Field(pattern=r"^[0-9a-f]{32}$")
     authorized: bool
 
@@ -80,6 +124,8 @@ def _current(request, edit):
 async def search_settings(request: Request):
     store, jobs = request.app.state.setup, request.app.state.jobs
     return {**acquire.settings(store), "revision": store.revision, "follows": jobs.follows.listing(admin=True),
+            "discovery": discovery.settings(store),
+            "bundles": jobs.bundles.listing(),
             "mode": jobs.mode, "url": store.values.get("FNOS_PANSOU_URL", ""),
             "has_token": bool(store.values.get("FNOS_PANSOU_TOKEN")), "items": jobs.listing(admin=True)}
 
@@ -92,6 +138,8 @@ async def configure(request: Request, edit: SourceConfig):
         raise HTTPException(409, "请先配置片库")
     if edit.mode == "demo" and acquire.live(store):
         raise HTTPException(409, "请先切回模拟片库再使用离线演示")
+    if edit.mode == "sites" and not any(r["enabled"] and r["kind"] != "plugin" for r in discovery.entries(store)):
+        raise HTTPException(409, "请先试搜并启用至少一个网站")
     url = token = ""
     if edit.mode == "pansou":
         url = edit.url.strip().rstrip("/")
@@ -108,8 +156,111 @@ async def configure(request: Request, edit: SourceConfig):
             raise HTTPException(422, "PanSou 检查失败，请核对服务地址、令牌和网络") from None
     async with store.lock:
         _current(request, edit)
-        store.save({"FNOS_SEARCH_MODE": edit.mode, "FNOS_PANSOU_URL": url, "FNOS_PANSOU_TOKEN": token})
+        store.save({"FNOS_SEARCH_MODE": edit.mode, "FNOS_PANSOU_URL": url, "FNOS_PANSOU_TOKEN": token,
+                    **discovery.plugin_reset(store, url)})
         jobs.changed(source=True)
+        return await search_settings(request)
+
+
+@admin.post("/sources/test")
+async def probe_source(request: Request, edit: Probe):
+    _current(request, edit)
+    store, jobs = request.app.state.setup, request.app.state.jobs
+    try:
+        async with asyncio.timeout(18):
+            entry, results = await discovery.test(store, edit)
+    except LookupError:
+        raise HTTPException(422, "没有找到可核对的分享，请更换试搜片名或检查网站格式") from None
+    except TimeoutError:
+        raise HTTPException(422, "试搜超时，请稍后重试") from None
+    except (ValueError, OSError, RecursionError):
+        raise HTTPException(422, "试搜失败，请检查公开搜索页、接口参数或 PanSou 插件") from None
+    _current(request, edit)
+    ticket = jobs.tickets.issue((_session(request), edit.revision, "source"), entry)
+    return {"ticket": ticket, "source": entry, "count": len(results),
+            "examples": [f"{c.provider} · {c.label}" for c in results[:3]]}
+
+
+@admin.post("/sources/discover")
+async def suggestions(request: Request, edit: Suggestions):
+    _current(request, edit)
+    config = discovery.personal(request.app.state.setup) if edit.ai else None
+    if edit.ai and not config:
+        raise HTTPException(409, "请先保存个人 AI 设置")
+    if edit.auto_test and not edit.title.strip():
+        raise HTTPException(422, "请填写试搜片名")
+    try:
+        async with asyncio.timeout(18):
+            rows = await discovery.advisor.discover(config, edit.catalog.strip(), edit.title)
+    except discovery.advisor.DiscoveryError as exc:
+        raise HTTPException(422, str(exc)) from None
+    except (ValueError, OSError, TimeoutError, RecursionError):
+        raise HTTPException(422, "未能获取推荐，请检查目录格式或个人 AI 连接") from None
+    _current(request, edit)
+    if edit.auto_test:
+        async def preview(row):
+            try:
+                probe = Probe(revision=edit.revision, title=edit.title,
+                              **{k: row[k] for k in ("name", "kind", "url", "parameter", "plugin")})
+                row["preview"] = await probe_source(request, probe)
+            except ValidationError:
+                row["error"] = "来源格式不受支持"
+            except HTTPException as exc:
+                if exc.status_code != 422:
+                    raise
+                row["error"] = exc.detail
+
+        await asyncio.gather(*(preview(row) for row in rows[:3]))
+        _current(request, edit)
+    return {"suggestions": rows}
+
+
+@admin.post("/sources/enable")
+async def enable_source(request: Request, edit: Enable):
+    store, jobs = request.app.state.setup, request.app.state.jobs
+    async with store.lock:
+        _current(request, edit)
+        row = jobs.tickets.take(edit.ticket, (_session(request), edit.revision, "source"))
+        others = [r for r in discovery.entries(store) if r["id"] != row["id"]]
+        if len(others) >= discovery.MAX_SOURCES:
+            raise HTTPException(409, "最多保留 6 个来源，请先移除不再使用的来源")
+        if any(r["name"] == row["name"] for r in others):
+            raise HTTPException(409, "来源名称已使用，请换一个名称重新试搜")
+        others.append(dict(row, enabled=True, status="已通过试搜"))
+        store.save({discovery.SITES: json.dumps(others)})
+        jobs.changed(source=True)
+        return await search_settings(request)
+
+
+@admin.post("/sources/change")
+async def change_source(request: Request, edit: Change):
+    store = request.app.state.setup
+    async with store.lock:
+        _current(request, edit)
+        rows = discovery.entries(store)
+        match = next((row for row in rows if row["id"] == edit.id), None)
+        if not match:
+            raise HTTPException(404, "找不到该来源")
+        if edit.action == "remove":
+            rows.remove(match)
+        else:
+            match.update(enabled=False, status="已停用，请重新试搜")
+        store.save({discovery.SITES: json.dumps(rows)})
+        request.app.state.jobs.changed(source=True)
+        return await search_settings(request)
+
+
+@admin.post("/sources/ai")
+async def ai_settings(request: Request, edit: AISettings):
+    store = request.app.state.setup
+    async with store.lock:
+        _current(request, edit)
+        try:
+            config = discovery.credentials(store, edit)
+        except ValueError:
+            raise HTTPException(422, "请核对 HTTPS 地址、模型和密钥，更换地址需重新输入密钥") from None
+        store.save({discovery.AI: config})
+        request.app.state.jobs.changed(source=True)
         return await search_settings(request)
 
 
@@ -179,9 +330,9 @@ async def configure_drive(edit: Destination, request: Request):
 
 
 @admin.post("/candidates/{candidate}/inspect")
-async def inspect(candidate: str, edit: Revision, request: Request):
+async def inspect(candidate: str, edit: Inspection, request: Request):
     _current(request, edit)
-    result = await request.app.state.jobs.inspect(candidate, edit.revision, _session(request))
+    result = await request.app.state.jobs.inspect(candidate, edit.revision, _session(request), bundle=edit.bundle)
     _current(request, edit)
     return result
 
@@ -192,6 +343,20 @@ async def save(candidate: str, edit: Save, request: Request):
     if not edit.authorized:
         raise HTTPException(422, "请先核对文件和接收目录并确认授权")
     request.app.state.jobs.enqueue(candidate, edit, _session(request))
+    return {"ok": True}
+
+
+@admin.post("/requests/{job}/sample-bundle")
+async def sample_bundle(job: str, edit: Sample, request: Request):
+    _current(request, edit)
+    request.app.state.jobs.bundles.sample(job, edit.drive)
+    return {"ok": True}
+
+
+@admin.post("/bundles/{bundle}/retry")
+async def retry_bundle(bundle: str, edit: Revision, request: Request):
+    _current(request, edit)
+    request.app.state.jobs.bundles.retry(bundle)
     return {"ok": True}
 
 

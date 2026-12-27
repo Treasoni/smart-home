@@ -12,7 +12,7 @@ from uuid import uuid4
 from fastapi import HTTPException
 
 from . import catalog, fnos_drive as drive, fnos_live, fnos_sources as sources, providers
-from .transfer_types import Account, Drive, Share, root_names
+from .transfer_types import Account, Drive, Share, name_key, root_names
 
 DRIVES = ("115", "quark", "baidu")
 SCHEMA = """
@@ -39,6 +39,16 @@ ERRORS = {
 
 def message(reason):
     return ERRORS.get(reason, "无法核对网盘返回结果，请稍后重试")
+
+
+class ExpiredShare(HTTPException):
+    def __init__(self):
+        super().__init__(422, message("expired"))
+
+
+class NoMatchingFile(HTTPException):
+    def __init__(self):
+        super().__init__(422, "没有可单独转存且片名、年份和季集一致的视频，请更换分享或继续查找")
 
 
 def live(store) -> fnos_live.Config | None:
@@ -80,7 +90,8 @@ def settings(store):
     drives = []
     for provider in DRIVES:
         data = profile(store, provider)
-        drives.append({"drive": provider, "enabled": bool(data), "destination": data.get("destination", "")})
+        drives.append({"drive": provider, "enabled": bool(data), "destination": data.get("destination", ""),
+                       "staging": data.get("staging", "")})
     return {"drives": drives, "tmdb_enabled": bool(store.values.get("FNOS_TOKEN")),
             "live": {"enabled": bool(config), "url": config.url if config else "",
                      "library": config.library_id if config else "", "home": config.home_url if config else ""}}
@@ -93,12 +104,19 @@ def drive_change(store, edit):
         raise HTTPException(409, "请先接入实际飞牛片库，演示模式无需网盘授权")
     previous = profile(store, edit.drive)
     destination = edit.destination.strip()
+    staging = edit.staging.strip() if edit.staging is not None else previous.get("staging", "")
     credential = edit.credential.strip()
-    if not credential and destination == previous.get("destination"):
+    if not credential and destination == previous.get("destination") and staging == previous.get("staging", ""):
         return {}
     if not drive.validate(edit.drive, Account(credential, destination)):
         raise HTTPException(422, "请检查网盘登录凭据和非根接收目录，变更目录时请重新填写凭据")
-    return {key(edit.drive): json.dumps({"destination": destination, "credential": credential, "id": uuid4().hex})}
+    if staging:
+        target, temp = name_key(destination), name_key(staging)
+        if (not drive.validate(edit.drive, Account(credential, staging))
+                or target == temp or target.startswith(temp + "/") or temp.startswith(target + "/")):
+            raise HTTPException(422, "请使用独立的临时目录，不能与接收目录相同或互相包含")
+    return {key(edit.drive): json.dumps({"destination": destination, "staging": staging,
+                                         "credential": credential, "id": uuid4().hex})}
 
 
 class Tickets:
@@ -197,6 +215,8 @@ async def inspect(store, card, candidate, expires):
         try:
             files = await drive.inspect(provider, share, Account(account["credential"], destination))
         except drive.DriveError as error:
+            if error.reason == "expired":
+                raise ExpiredShare() from None
             raise HTTPException(422, message(error.reason)) from None
     else:
         identity = "demo"
@@ -206,5 +226,5 @@ async def inspect(store, card, candidate, expires):
                  for i, path in enumerate(names)]
     plans = [Plan(provider, identity, file, share, expires, revision) for file in files if match(card, file)]
     if not plans:
-        raise HTTPException(422, "没有可单独转存且片名、年份和季集一致的视频，请更换分享或继续查找")
+        raise NoMatchingFile()
     return destination, plans

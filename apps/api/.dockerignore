@@ -13,8 +13,15 @@ app/**
 !app/fnos_follows.py
 !app/fnos_requests.py
 !app/fnos_sources.py
+!app/fnos_sites.py
+!app/fnos_advisor.py
+!app/fnos_discovery.py
 !app/fnos_acquire.py
 !app/fnos_drive.py
+!app/fnos_bundle_drive.py
+!app/fnos_bundle_demo.py
+!app/fnos_bundles.py
+!app/fnos_extract.py
 !app/fnos_live.py
 !app/setup_fnos.py
 !app/cloud.py

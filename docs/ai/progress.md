@@ -40,11 +40,29 @@ T-FNOS-05 · P5 交接。第三阶段已提交推送 `eb544ed`。第四阶段完
 
 T-FNOS-06 · P5 交接。第四阶段已推送 `42c4223`。第五阶段完成[智能追剧](../../deploy/fnos.md#智能追剧)。同一片库的按季、全集、跨季指定集数与独立单集订阅共用任务。服务器自动复查、补齐已播缺集、恢复任务并提醒。两次隔离演练均通过，真实服务待验。
 
+T-FNOS-07 · P5 交接。第五阶段已推送 `2a34a3b`。第六阶段完成[合集提取和自动清理](../../deploy/fnos.md#合集提取和自动清理)。单文件仍是首选。管理员另行确认整包后，后台隔离暂存，按目标整理文件名并移出，逐层清理已验证的临时内容。原网盘和实际飞牛未参与测试。
+
+T-FNOS-08 · P5 交接。第七阶段完成[多来源找片](../../deploy/fnos.md#补充来源和个人-ai)。支持先查 PanSou 再补搜，或只用已启用的网站。共享目录、个人 AI 和自动试搜均可选，启用和真实转存需管理员确认。第六、七阶段均保留在飞牛工作树，未提交或推送。
+
 ## 正在进行
 
 暂无。公开分发和真实账号验收由 T-MEDIA-08Q 跟踪。
 
 ## 验证记录
+
+T-FNOS-08 · `CINEMA_TEST_PORT=29561 python3.12 -B .ai/agent.py verify --run development T-FNOS-08` 四项通过，包括 1469 项 API 测试、前端生产构建、89 项浏览器测试和 Compose 冒烟。原有 HLS 包仍有体积提示。使用隔离 Docker 工具环境重新运行 `apps/api/.venv/bin/python -B deploy/check.py` 10 项通过，`python3.12 -B .ai/agent.py check` 和 `git diff --check` 通过，临时虚拟机已关闭。
+
+T-FNOS-08 · `apps/api/.venv/bin/python -B -m pytest -q apps/api/tests/test_fnos_{advisor,sites,sources,discovery,jobs,pipeline}.py --tb=short` 145 项通过。覆盖管理员会话与设置版本、试搜与启用、公开站点限制、AI 失败回退、过期与跨来源去重。115、夸克和百度分别用模拟 HTTP 响应验证由备用来源找到分享、管理员核对、单次写入、目标目录确认和片库确认。
+
+T-FNOS-08 · 用 `SAMPLE_TITLES` 七个虚构条目分别构造正常、错季、预告、失效、年份冲突、无结果与无清单输入，直接比较 `fnos_discovery.find` 在仅模拟主源和另有匹配备用源时的前三条候选。按完整目标文件名核对，单源命中 1 项，补搜后命中 7 项，额外 6 项，补搜后误匹配 0 项。样片由测试指定返回，不能推算实际覆盖率。
+
+T-FNOS-08 · 两次隔离运行 `docker compose -f deploy/compose.fnos.yaml up -d --build --wait`。Chrome 中管理员试搜并启用模拟插件，手机端订阅《第七个秋天》，主源仅返回预告，备用源找到一条模拟夸克分享。确认转存、关闭页面并运行 `docker compose -f deploy/compose.fnos.yaml restart api` 后，家庭端收到入库提醒，两次各只有一张回执。管理接口在家庭端不可见。已清理本任务临时容器、卷与密钥。
+
+T-FNOS-07 · `CINEMA_TEST_PORT=29561 python3.12 -B .ai/agent.py verify --run development T-FNOS-07` 四项通过，包括 1373 项 API 测试、前端生产构建、85 项浏览器测试和 Compose 冒烟。原有 HLS 仍有包体积提示。`apps/api/.venv/bin/python -B deploy/check.py` 10 项、`python3.12 -B .ai/agent.py check` 与 `git diff --check` 均通过。
+
+T-FNOS-07 · `apps/api/.venv/bin/python -B -m pytest -q apps/api/tests/test_fnos_{bundles,bundle_drive,bundle_pipeline,extract}.py --tb=short` 145 项通过。三家网盘协议均使用模拟 HTTP 响应，覆盖失去确认、异步清理、跨会话、原有文件、外来文件、同名替换、停止后重新订阅、进程重建及飞牛只读核对。
+
+T-FNOS-07 · 在隔离空卷两次运行 `docker compose -f deploy/compose.fnos.yaml up -d --build --wait`。Chrome 手机界面追剧及点选两部电影，管理员对三个模拟网盘分别确认一份 4 文件合集。整包转存和移动期间关闭页面，执行 `docker compose -f deploy/compose.fnos.yaml restart api`。每轮均保留 3 个目标、清理 9 个临时文件，数据库 3 张独立回执，家庭界面收到 3 项入库提醒。第 2 季第 14 集仍待播。测试容器、卷和临时密钥均已清理，已关闭隔离虚拟机。
 
 T-FNOS-06 · `CINEMA_TEST_PORT=29561 python3.12 -B .ai/agent.py verify --run development T-FNOS-06` 四项通过，包括 1228 项 API 测试、前端生产构建、81 项浏览器测试与 Compose 冒烟。原有 HLS 仍有包体积提示。另运行 `python3.12 -B .ai/agent.py check` 和 `git diff --check` 通过。
 
@@ -120,6 +138,10 @@ T-MEDIA-10 于 2026-12-26 进入 P5。`CINEMA_TEST_PORT=28531 python3.12 -B .ai/
 
 ## 当前问题
 
+T-FNOS-08 · 未调用真实外站、个人 AI、网盘或飞牛实机。静态模板的识别范围和实际命中率有待用获准的样片验证。PanSou 仍由管理员自管，个人 AI 可选，使用前需自行提供兼容服务和密钥。
+
+T-FNOS-07 · 三家网页接口、网盘额度、移出后的标识稳定性、回收站以及实际飞牛收录延迟待验。百度按路径提交。核对目录与写入之间仍有并发窗口，临时目录必须独占。仅在完整清单中选择一个视频，授权过期或清单变动可能需人工核对。
+
 T-FNOS-06 · [智能追剧](../../deploy/fnos.md#智能追剧)验证限定模拟环境。没有连接真实 TMDB、PanSou、飞牛 NAS 或网盘，未验证真实收录或播放。按北京时间的播出日期判断，暂不订阅特别篇。真实转存仍需管理员逐项确认。
 
 T-FNOS-05 · 未接入实际飞牛 NAS、实际 PanSou 或三家真实网盘。飞牛需挂载网盘目录并自行扫描。单文件获取使用另行授权的网页会话，需管理员逐项确认。未验证真实转存或播放，不能单选的合集继续寻找其他来源。
@@ -147,6 +169,10 @@ T-MEDIA-03、T-MEDIA-04 未接入真实网盘账号。自动挂载仅对配置�
 T-MEDIA-07 实体 NAS、amd64、真实手机和新手试用尚未验证。自动转存仍依赖已授权会话，网页只做格式检查。首次设置需能读取安装目录内的证书指纹和配对码。未接入真实第三方账号。
 
 ## 下一步
+
+T-FNOS-08 · 第八阶段优先验证真实飞牛版本、挂载与授权边界、家人从影视墙进入播放的路径和扫描延迟，继续简化 Docker 安装和网页向导。回退前停用联网找片、核对未完成的转存，保留数据库卷和独立密钥。
+
+T-FNOS-07 后续用专用测试账号和可丢弃的授权样片复核三家网盘，确认各操作的返回字段和清理范围，再核验飞牛扫描与播放。回退前停止服务并核对各任务的临时目录，保留专用数据库卷和配套密钥。
 
 T-FNOS-06 后续用已授权的真实样片核验播出日、分季编号、缺集筛选、网盘转存和飞牛扫描至入库的耗时。回退前保留飞牛专用数据库与配套设置密钥，核对未完成的转存。
 

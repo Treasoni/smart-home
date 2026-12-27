@@ -200,3 +200,71 @@
 .fs-destination { margin-block: 13px; padding-left: 11px; color: var(--muted); font-size: 13px; line-height: 1.65 }
 .fs-destination bdi { display: block; color: #e2e4e6 }
 .fs-drives .fn-advanced .fs-library { display: block }
+
+.fs-sample, .fs-bundle-plan { background: #ffffff06; border: 1px solid var(--line); border-radius: 12px; padding: 12px }
+.fs-sample select {
+  appearance: auto; min-height: 38px; font: inherit; padding: 0 8px; color: inherit;
+  background: #111518; border-radius: 9px; border: 1px solid #ffffff36; max-width: 100%;
+}
+.fs-sample select:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px }
+.fs-sample p, .fs-bundle p, .fs-bundle dl { color: var(--muted); margin: 8px 0 0; font-size: 13px; line-height: 1.65 }
+.fs-bundle-plan { margin-block: 13px; border-color: #f3d39345; background: #f3d3930b }
+.fs-bundle-plan .fs-row { justify-content: space-between }
+.fs-bundle-plan .fs-row strong { margin: 0 }
+.fs-bundle-plan .fs-row span, .fs-bundle-plan bdi { color: var(--gold) }
+.fs-bundles h2 { display: flex; align-items: center; gap: 10px }
+.fs-bundles h2 svg, .fs-bundle summary span { color: var(--gold) }
+.fs-bundle { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 8px }
+.fs-bundle summary { cursor: pointer; min-height: 38px }
+.fs-bundle summary::-webkit-details-marker { display: none }
+.fs-bundle[open] summary svg { transform: rotate(180deg) }
+.fs-bundle summary strong { flex: 1 1 120px; min-width: 0; font-size: 15px }
+.fs-bundle summary span { margin-inline-start: auto; font-size: 13px }
+.fs-bundle[data-phase="done"] summary span { color: #a7e5c3 }
+.fs-bundle dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px }
+.fs-bundle dd, .fs-bundle .fs-result { margin: 0; color: #e2e4e6 }
+.fs-bundle .fs-result { margin-top: 10px }
+.fs-bundle[data-phase="paused"] :is(summary span, .fs-result) { color: #ffb3a4 }
+.fs-bundle .rt-Button { min-height: 38px; margin-top: 12px }
+@media (max-width: 390px) {
+  .fs-transfer .fs-row .rt-Button, .fs-sample .fs-row :is(select,.rt-Button) { flex: 1 0 auto }
+  .fs-transfer .fs-row { row-gap: 0 }
+  .fs-file-list { max-height: min(330px, 45svh) }
+  .fs-file-list label { padding: 10px 8px; gap: 7px }
+}
+
+.fs-discovery h2, .fs-preview strong { display: flex; align-items: center; gap: 8px }
+.fs-discovery h2 svg, .fs-candidate .fs-recommendation { color: var(--gold) }
+.fs-discovery .fs-badge, .fs-source [data-enabled] { margin-inline-start: auto }
+.fs-discovery .fs-drive-tabs { margin: 0 }
+.fs-discovery .fs-drive-tabs button {
+  display: grid; justify-items: center; gap: 5px; padding: 10px 2px; background: #ffffff04;
+}
+.fs-discovery .fs-drive-tabs button[aria-expanded=true] {
+  color: var(--gold); background: #f3d3930b; border-color: #f3d393a0;
+}
+.fs-fields { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; font-size: 14px }
+.fs-fields select {
+  display: block; appearance: auto; min-height: 44px; margin-top: 8px; font: inherit; font-size: 16px;
+  padding: 0 10px; width: 100%; color: inherit; background: #111518; border-radius: 10px; border: 1px solid #ffffff36;
+}
+.fs-fields select:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px }
+.setup .fs-fields > .commit { min-height: 42px; margin-top: 0 }
+.fs-discovery .setup-alert { margin-top: 0 }
+.fs-fields > p, .fs-source p, .fs-preview p, .fs-preview ul, .fs-address, .fs-trace, .fs-discovery fieldset > p {
+  color: var(--muted); margin: 0; font-size: 13px; line-height: 1.65;
+}
+.fs-source, .fs-preview {
+  display: grid; grid-template-columns: minmax(0,1fr); gap: 8px; padding: 14px;
+  background: #101316; border-radius: 13px; font-size: 14px;
+}
+.fs-source [data-enabled] { color: var(--muted); font-size: 12px }
+.fs-source [data-enabled=true], .fs-preview strong { color: #a7e5c3 }
+.fs-source .rt-Button, .fs-preview .rt-Button { min-height: 38px }
+.fs-source > .rt-Button { justify-self: start }
+.fs-address bdi { color: #e2e4e6; user-select: all }
+.fs-preview { background: #91efb709; border: 1px solid #91efb72a }
+.fs-preview ul, .fs-trace ol { padding-left: 20px; margin: 0 }
+.fs-trace { margin-top: 6px }
+.fs-trace summary { color: var(--gold); cursor: pointer; padding-block: 6px }
+.fs-trace li { padding: 3px 0 3px 5px }

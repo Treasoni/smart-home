@@ -26,6 +26,8 @@ class Candidate(fnos.Record):
     code: str = Field(repr=False)
     files: list[str] = Field(repr=False)
     expires_at: int | None = None
+    source: str = ""
+    recommendation: str = ""
 
 
 _VIDEO = {".mp4", ".mkv", ".avi", ".mov", ".m4v", ".ts", ".m2ts", ".webm", ".wmv", ".flv"}
@@ -66,6 +68,8 @@ def _evaluate(card: Card, label: str, files: list[str]) -> tuple[Literal["invali
 
     if _EXPIRED.search(label):
         return "invalid", "分享已失效"
+    if catalog.EXTRA.search(label.replace(card.title, "")):
+        return "invalid", "预告或花絮不能作为正片"
     if conflict(label) or wrong_episode(label):
         return "invalid", "年份或季集与目标冲突"
     if not named(label) and not any(named(path) for path in files):
@@ -144,14 +148,20 @@ def _expiry(row: dict) -> int | None:
         return 0
 
 
-def _collect(card: Card, groups: dict, token: str) -> list[Candidate]:
-    results = []
+class Matches(list[Candidate]):
+    """Carry explicit revocations across sources without retaining private rows."""
+    def __init__(self):
+        super().__init__()
+        self.withdrawn: set[str] = set()
+
+
+def _collect(card: Card, groups: dict, token: str) -> Matches:
+    results = Matches()
     for drive in providers.DRIVES:
         rows = groups.get(drive, [])
         if not isinstance(rows, list):
             continue
         unique: dict[str, Candidate] = {}
-        invalidated = set()
         for row in rows[:100]:
             if not isinstance(row, dict):
                 continue
@@ -165,10 +175,10 @@ def _collect(card: Card, groups: dict, token: str) -> list[Candidate]:
             expires = _expiry(row)
             note = providers._text(row.get("note"))
             if (expires is not None and expires <= time.time()) or _EXPIRED.search(note):
-                invalidated.add(key)
+                results.withdrawn.add(key)
                 unique.pop(key, None)
                 continue
-            if key in invalidated:
+            if key in results.withdrawn:
                 continue
             files = row.get("files", [])
             if not isinstance(files, list) or len(files) > 100:
@@ -207,7 +217,8 @@ class SeriesBatch:
         return self.series == (card.id, card.title, card.year) and time.monotonic() < self.until
 
 
-async def search(card: Card, url: str, token: str, *, batch: SeriesBatch | None = None) -> list[Candidate]:
+async def search(card: Card, url: str, token: str, *, batch: SeriesBatch | None = None,
+                 plugin: str = "") -> list[Candidate]:
     """Use the existing bounded, no-redirect client. Empty results differ from service failure."""
     base = providers._link(url.strip().rstrip("/"))
     if not base or base.query or base.fragment or "?" in url or "#" in url:
@@ -224,6 +235,11 @@ async def search(card: Card, url: str, token: str, *, batch: SeriesBatch | None 
         raise ValueError("请核对 PanSou 令牌")
     headers = {"Authorization": f"Bearer {token}"} if token else {}
     query = {"kw": card.title, "res": "merge", "cloud_types": list(providers.DRIVES)}
+    if plugin:
+        if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}", plugin):
+            raise ValueError("请核对插件名")
+        query.update(src="plugin", plugins=[plugin])
+        batch = None  # A result from the combined index cannot certify a specific plugin.
     try:
         if batch and batch.matches(card):
             return _collect(card, batch.groups, token)

@@ -1,26 +1,32 @@
 import { useState, type FormEvent } from 'react'
 import { Button, Spinner } from '@radix-ui/themes'
-import { ChevronDown, CloudDownload, FileVideo, FolderOpen, ShieldCheck } from 'lucide-react'
+import { ChevronDown, CloudDownload, FileVideo, FolderOpen, FolderSync, ShieldCheck } from 'lucide-react'
 import { admin, Alert, type Drive, Input, RequestError } from './setup-client'
 
-const providers = { '115': '115 网盘', quark: '夸克网盘', baidu: '百度网盘' }
-export type DriveConfig = { drive: Drive; enabled: boolean; destination: string }
+export const providers = { '115': '115 网盘', quark: '夸克网盘', baidu: '百度网盘' }
+export type DriveConfig = { drive: Drive; enabled: boolean; destination: string; staging?: string }
 export type Run = (path: string, body: object, message: string) => Promise<boolean>
 type Controls = { revision: number; run: Run; busy: boolean }
 type FileOption = { ticket: string; name: string; path: string; size: number }
-type Inspection = { demo: boolean; destination: string; provider: string; files: FileOption[] }
+type Inspection = {
+  demo: boolean; destination: string; provider: string; files: FileOption[]
+  bundle?: { count: number; bytes: number; staging: string }
+}
 
 function DriveSettings({ config, revision, run, busy }: Controls & { config: DriveConfig }) {
   const { drive, enabled } = config
   const [destination, setDestination] = useState(config.destination)
+  const [staging, setStaging] = useState(config.staging ?? '')
   const [credential, setCredential] = useState('')
   const [disable, setDisable] = useState(false)
-  const retained = enabled && destination.trim() === config.destination
+  const retained = enabled && destination.trim() === config.destination && staging.trim() === (config.staging ?? '')
   const baidu = drive === 'baidu'
+  const max = baidu ? 512 : drive === '115' ? 20 : 32
   function save(event: FormEvent) {
     event.preventDefault()
     void run('drives', {
       revision, drive, enabled: !disable, destination: disable ? '' : destination.trim(),
+      ...(staging.trim() || config.staging ? { staging: disable ? '' : staging.trim() } : {}),
       credential: disable ? '' : credential.trim(),
     }, providers[drive] + (disable ? '已停用' : '转存设置已保存'))
   }
@@ -31,13 +37,17 @@ function DriveSettings({ config, revision, run, busy }: Controls & { config: Dri
           hint: (baidu ? '从 / 开始填写完整路径。' : drive === '115' ? '填写目录的数字编号。' : '填写目录的 32 位十六进制编号。')
             + '请使用飞牛影视已扫描的专用文件夹，不能选根目录。',
           example: baidu ? '/影视/家庭片库' : drive === '115' ? '123456789' : '0123456789abcdef0123456789abcdef',
-          max: baidu ? 512 : drive === '115' ? 20 : 32 }}
+          max }}
           value={destination} change={value => { setDestination(value); setCredential('') }} />
+        <Input field={{ key: 'drive-staging', label: baidu ? '临时文件夹路径' : '临时文件夹 ID',
+          optional: true, max, example: baidu ? '/合集暂存' : drive === '115' ? '987654321' : 'abcdef0123456789abcdef0123456789',
+          hint: '仅整包转存需要。请在飞牛扫描范围外新建独立目录，勿与接收目录重叠。此目录由本应用独占，请关闭其他应用对它的同步。' }}
+          value={staging} change={value => { setStaging(value); setCredential('') }} />
         <Input field={{ key: 'drive-session', label: providers[drive] + '网页会话 Cookie', secret: true,
           max: 16384, hint: (baidu ? '需包含 BDUSS。' : '') +
             (enabled && !retained ? '更换文件夹请重新填写。' : '仅填写本人已授权账号的会话。请像保护密码一样保管。') }}
           saved={retained} value={credential} change={setCredential} />
-        <p className="safety">保存只配置转存目的地。核对分享时才会读取网盘，逐个文件确认后才会写入。</p>
+        <p className="safety">保存设置后，核对分享时才会读取网盘。每次写入前需确认目标文件和转存方式。</p>
       </>}
       {enabled && <label className="fs-check"><input type="checkbox" checked={disable}
         onChange={event => { setDisable(event.target.checked); setCredential('') }} />停用并清除本机保存的网盘会话</label>}
@@ -54,7 +64,7 @@ export function DrivePanel({ drives, live, ...controls }: Controls & { drives: D
   return <section className="fs-box fs-drives">
     <h2><CloudDownload size={20} />网盘转存</h2>
     <p className="safety">{live ? '选择网盘，配置转存到飞牛影视监控的文件夹。每家网盘可单独设置。'
-      : '模拟片库不会访问网盘。添加 115、夸克或百度分享后，展开「核对分享」即可演练单文件转存。'}</p>
+      : '模拟片库不会访问网盘。添加 115、夸克或百度分享后，展开「核对分享」即可演练单文件转存或合集提取。'}</p>
     {live && <>
       <div className="fs-drive-tabs" role="group" aria-label="选择网盘">
         {drives.map(({ drive, enabled }) => <button key={drive} type="button" aria-pressed={drive === selected}
@@ -67,64 +77,83 @@ export function DrivePanel({ drives, live, ...controls }: Controls & { drives: D
   </section>
 }
 
-function size(bytes: number) {
+export function size(bytes: number) {
   if (bytes >= 1024 ** 3) return (bytes / 1024 ** 3).toFixed(2) + ' GB'
   if (bytes >= 1024 ** 2) return (bytes / 1024 ** 2).toFixed(1) + ' MB'
   return bytes.toLocaleString('zh-CN') + ' 字节'
 }
 
-export function Transfer({ id, revision, run, demo, reload }: {
-  id: string; revision: number; run: Run; demo: boolean; reload: () => void
+export function Transfer({ id, revision, run, demo, reload, staging }: {
+  id: string; revision: number; run: Run; demo: boolean; reload: () => void; staging?: string
 }) {
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading] = useState<'file' | 'bundle'>()
   const [inspection, setInspection] = useState<Inspection>()
   const [error, setError] = useState('')
   const [ticket, setTicket] = useState('')
   const [authorized, setAuthorized] = useState(false)
   const base = 'candidates/' + encodeURIComponent(id)
   const selected = inspection?.files.find(file => ticket === file.ticket)
+  const bundle = inspection?.bundle
 
-  async function inspect() {
-    setLoading(true)
+  async function inspect(whole: boolean) {
+    setLoading(whole ? 'bundle' : 'file')
     setTicket('')
     setAuthorized(false)
     setInspection(undefined)
     setError('')
     try {
-      const result = await admin<Inspection>('fnos/' + base + '/inspect', { revision })
-      if (result.demo !== demo) throw new Error('设置已变化，请刷新后重新读取。')
+      const result = await admin<Inspection>('fnos/' + base + '/inspect', { revision, ...(whole ? { bundle: true } : {}) })
+      if (result.demo !== demo || !!result.bundle !== whole) throw new Error('转存方式或设置有变化，请刷新后重新读取。')
+      if (result.bundle && (!result.bundle.staging || (!demo && result.bundle.staging !== staging)
+        || !Number.isInteger(result.bundle.count) || result.bundle.count < Math.max(2, result.files.length)
+        || !Number.isSafeInteger(result.bundle.bytes) || result.bundle.bytes <= 0)) {
+        throw new Error('合集清单不完整，请重新读取。')
+      }
       setInspection(result)
     } catch (cause) {
       if (cause instanceof RequestError && cause.status === 401) { reload(); return }
       setError(cause instanceof Error ? cause.message : '暂时无法读取文件，请重试。')
-    } finally { setLoading(false) }
+    } finally { setLoading(undefined) }
   }
 
   async function save() {
     if (!selected || !authorized) return
     setAuthorized(false)
     setInspection(undefined)
-    await run(base + '/save', { revision, ticket: selected.ticket, authorized: true },
-      demo ? '已提交模拟转存，请等待片库核对' : '已提交单文件转存，请在家庭想看里查看进度')
+    await run(base + '/save', { revision, ticket: selected.ticket, authorized: true, ...(bundle ? { bundle: true } : {}) },
+      bundle ? (demo ? '已提交模拟提取' : '已提交合集提取') + '，请在临时转存中查看进度'
+        : demo ? '已提交模拟转存，请等待片库核对' : '已提交单文件转存，请在家庭想看里查看进度')
   }
 
   return <div className="fs-transfer">
     <div className="fs-row">
-      <Button type="button" radius="full" variant="soft" disabled={loading} onClick={inspect}>
-        {loading ? <><Spinner />读取中</> : <><FolderOpen size={16} />{demo ? '读取模拟文件' : '读取网盘文件'}</>}
+      <Button type="button" radius="full" variant="soft" disabled={!!loading} onClick={() => inspect(false)}>
+        {loading === 'file' ? <><Spinner />读取中</> : <><FolderOpen size={16} />{demo ? '读取模拟文件' : '读取网盘文件'}</>}
       </Button>
-      <span>{demo ? '演练全程不访问网盘' : '只读取，不转存'}</span>
+      {(demo || staging) && <Button type="button" radius="full" variant="soft" color="gray"
+        disabled={!!loading} onClick={() => inspect(true)}>
+        {loading === 'bundle' ? <><Spinner />读取中</> : <><FolderSync size={16} />{demo ? '检查模拟合集' : '检查合集'}</>}
+      </Button>}
     </div>
+    <p>{demo ? '演练全程不访问网盘。' : '检查时仅读取清单。'}优先单独保存目标文件。
+      {demo || staging ? '仅在无法单独保存时检查合集。' : '若只能整包转存，请先在网盘设置中填写临时文件夹。'}</p>
     {error && <Alert message={error} />}
     {inspection && (inspection.files.length === 0
       ? <p>没有符合片名、年份和季集的文件。可以继续寻找其他分享。</p>
       : <>
-        <p>只显示与目标影片相符的视频。请在 5 分钟内选定并确认一个文件。</p>
+        {bundle && <div className="fs-bundle-plan">
+          <div className="fs-row"><strong>{demo ? '模拟整包转存' : '整包转存'} · {bundle.count} 个文件</strong>
+            <span>预计占用 {size(bundle.bytes)}</span></div>
+          <p>临时目录　<bdi>{bundle.staging}</bdi></p>
+          <p>整包存入独立子目录，仅将选中的视频移入接收目录。核对成功后自动清理本次暂存的其余文件。</p>
+          {!demo && <p>{inspection.provider === providers.baidu && '百度网盘按路径操作。'}临时目录需由本应用独占，转存和清理期间请勿修改目录或同时写入文件。</p>}
+        </div>}
+        <p>{bundle ? '下列为匹配视频的保存名称，可能与原名不同。' : '只显示与目标影片相符的视频。'}请在 5 分钟内选定并确认一个文件。</p>
         <div role="group" className="fs-file-list" aria-label="选择转存文件">
           {inspection.files.map(file => <label key={file.ticket} data-picked={ticket === file.ticket}>
             <FileVideo size={17} />
             <span><bdi>{file.name}</bdi><small>{size(file.size)}
-              {file.path && file.path !== file.name && <bdi> · {file.path}</bdi>}</small></span>
+              {file.path && file.path !== file.name && <bdi>{bundle ? ' · 原文件 ' : ' · '}{file.path}</bdi>}</small></span>
             <input type="radio" name={'file-' + id} checked={ticket === file.ticket}
               onChange={() => { setTicket(file.ticket); setAuthorized(false) }} />
           </label>)}
@@ -136,9 +165,11 @@ export function Transfer({ id, revision, run, demo, reload }: {
         {selected && <>
           <label className="fs-check"><input type="checkbox" checked={authorized}
             onChange={event => setAuthorized(event.target.checked)} />
-            {demo ? '已核对所选文件，开始模拟转存' : '我有权保存此影片，已核对文件和接收目录'}</label>
+            {bundle ? (demo ? '已核对目标，同意模拟整包转存、保留所选文件并清理其余临时文件'
+              : '我有权保存此合集，同意整包转存、保留所选文件并清理其余临时文件')
+              : demo ? '已核对所选文件，开始模拟转存' : '我有权保存此影片，已核对文件和接收目录'}</label>
           <Button type="button" className="commit" radius="full" disabled={!authorized} onClick={save}>
-            <ShieldCheck size={16} />{demo ? '确认模拟转存' : '确认转存 1 个文件'}
+            <ShieldCheck size={16} />{bundle ? (demo ? '确认模拟提取' : '确认整包转存并提取') : demo ? '确认模拟转存' : '确认转存 1 个文件'}
           </Button>
         </>}
       </>)}
