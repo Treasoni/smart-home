@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { ArrowDown, ArrowUp, Layers3, Plus, Settings2, Trash2 } from 'lucide-react'
 import { Modal } from './Dialogs'
 import { ground, metres, type Level } from './plan'
+import { structureError } from './structures'
 import './levels.css'
 
 type Props = {
@@ -52,8 +53,11 @@ function LevelForm({ levels, level, occupied, edit, adding, close }: Pick<Props,
     if (adding || level.name !== name || level.elevation !== elevation) {
       // getRandomValues also works on a plain HTTP home network.
       const id = adding ? 'level-' + crypto.getRandomValues(new Uint32Array(4)).join('-') : level.id
-      const next = { id, name, elevation, rooms: adding ? [] : level.rooms }
-      edit([...others, next].sort((a, b) => a.elevation - b.elevation), next, id)
+      const next = adding ? { id, name, elevation, rooms: [] } : { ...level, name, elevation }
+      const updated = [...others, next].sort((a, b) => a.elevation - b.elevation)
+      const problem = structureError(updated)
+      if (problem) return setError(problem)
+      edit(updated, next, id)
     }
     close()
   }

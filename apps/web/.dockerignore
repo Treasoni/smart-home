@@ -56,6 +56,10 @@ src/**
 !src/immersiveCamera.ts
 !src/immersive.css
 !src/building.ts
+!src/structures.ts
+!src/structureModels.ts
+!src/StructureEditor.tsx
+!src/structures.css
 !src/home-control.css
 !src/LevelBar.tsx
 !src/levels.css

@@ -445,6 +445,25 @@ def main():
         request("PUT", PLAN, {"revision": building["revision"], "rooms": []}, 409)
         as_member("GET", LEVELS, status=403)
         as_member("PUT", LEVELS, building, 403)
+        # Place a private flight and two openings across the other two floors.
+        halls = [request("POST", ROOMS, {"name": name}, 201) for name in ("地下门厅", "一层门厅")]
+        endpoints = [r["id"] for r in halls]
+
+        def foyer(index):
+            return {**hall, "room_id": endpoints[index], "y": 0, "width": 600, "depth": 500}
+
+        link = {"lower_room_id": endpoints[0], "upper_room_id": endpoints[1], "upper_level_id": "ground"}
+        links = [
+            {**link, "id": "stairs", "kind": "stairs", "direction": "east",
+             "x": 100, "y": 50, "width": 350, "depth": 100},
+            {**link, "id": "atrium", "kind": "void", "x": 100, "y": 200, "width": 200, "depth": 200},
+            {**link, "id": "opening", "kind": "opening", "x": 350, "y": 200, "width": 65, "depth": 90},
+        ]
+        connected = [{**basement, "rooms": [foyer(0)], "structures": links}, {**ground, "rooms": [foyer(1)]}, upper]
+        building = request("PUT", LEVELS, {**building, "levels": connected})
+        check(building["levels"] == connected, "跨层结构保存失败")
+        request("DELETE", f"{ROOMS}/{endpoints[0]}", status=409)
+        private = [{"room_id": r["id"], "name": r["name"], "kind": r["kind"], "access": "none"} for r in halls]
         check(lamp_calls() == [], "编辑户型不应触发真实设备操作")
 
         def check_lamp(state, access="control", stale=False):
@@ -470,8 +489,8 @@ def main():
         request, as_member = start("--force-recreate")
         check(request("GET", SESSION) == {"setup_required": False, "user": None}, "重建后账户状态异常")
         check(request("POST", "/api/auth/login", owner) == admin, "重建后原管理员无法登录")
-        check(request("GET", ROOMS) == [expected], "容器重建后房间数据不一致")
-        check(request("GET", permissions) == controlled, "容器重建后授权不一致")
+        check(request("GET", ROOMS) == [expected, *halls], "容器重建后房间数据不一致")
+        check(request("GET", permissions) == controlled + private, "容器重建后授权不一致")
         check(as_member("POST", "/api/auth/login", reader) == member, "重建后原成员无法登录")
         check(as_member("GET", ROOMS) == [{**expected, "access": "control"}], "成员权限未持久化")
         check(request("GET", binding_path) == bindings, "重建后房间绑定发生变化")
@@ -482,7 +501,14 @@ def main():
         check(request("GET", texture_path + "/file") == image, "重建后贴图内容发生变化")
         check(request("GET", texture_path + "/thumbnail") == thumbnail, "重建后缩略图发生变化")
         as_member("GET", texture_path + "/file", status=403)
-        check(request("GET", LEVELS) == building, "重建后楼层、轮廓、门窗、贴图、家具或灯具绑定发生变化")
+        check(request("GET", LEVELS) == building, "重建后楼层、跨层结构、轮廓、门窗、贴图、家具或灯具绑定发生变化")
+        projection = as_member("GET", PLAN + "/visible")["levels"]
+        check(len(projection) == 1 and "structures" not in projection[0], "成员不应看到私有楼层和洞口")
+        clear = {**building, "levels": [basement, ground, upper], "removed_room_ids": endpoints}
+        request("PUT", LEVELS, clear, 422)
+        building = request("PUT", LEVELS, {**clear, "removed_structure_ids": [s["id"] for s in links]})
+        for endpoint in endpoints:
+            request("DELETE", f"{ROOMS}/{endpoint}", status=204)
         # Move the room back before explicitly removing the two empty levels.
         first_floor = {**ground, "rooms": [layout]}
         moved = request("PUT", LEVELS, {**building, "levels": [basement, first_floor, {**upper, "rooms": []}]})

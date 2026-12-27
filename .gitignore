@@ -23,6 +23,8 @@
 !/apps/api/app/database.py
 !/apps/api/app/rooms.py
 !/apps/api/app/floor_plan.py
+!/apps/api/app/structures.py
+!/apps/api/tests/test_structures.py
 !/apps/api/app/models.py
 !/apps/api/app/textures.py
 !/apps/api/app/model_validation.py
@@ -104,6 +106,13 @@
 !/apps/web/src/immersiveCamera.ts
 !/apps/web/src/immersive.css
 !/apps/web/src/building.ts
+!/apps/web/src/structures.ts
+!/apps/web/src/structureModels.ts
+!/apps/web/src/StructureEditor.tsx
+!/apps/web/src/structures.css
+!/apps/web/e2e/structures.spec.ts
+!/apps/web/e2e/structure-models.spec.ts
+!/apps/web/e2e/spatial-structures.spec.ts
 !/apps/web/e2e/building.spec.ts
 !/apps/web/src/home-control.css
 !/apps/web/e2e/spatial-home-control.spec.ts

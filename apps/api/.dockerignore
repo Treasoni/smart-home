@@ -7,6 +7,7 @@ app/**
 !app/database.py
 !app/rooms.py
 !app/floor_plan.py
+!app/structures.py
 !app/models.py
 !app/textures.py
 !app/model_validation.py

@@ -90,7 +90,7 @@ export default function ImmersiveHome({ levels, admin, revision, rooms, names, c
         {levels.map(l => <button key={l.id} aria-pressed={current === l} title={l.name}
           aria-label={'聚焦楼层 ' + l.name} onClick={() => visit(l.id)}><span>{l.name}</span></button>)}
       </div>}
-      <Scene immersive layers={buildingLayers(shown, 450)} level={current ?? levels[0]} admin={admin}
+      <Scene immersive layers={buildingLayers(shown, 450)} structureLevels={levels} level={current ?? levels[0]} admin={admin}
         names={names} selected={selected?.room_id ?? ''} item={item} pick={pick} lit={lit} summaries={status}
         hideMarkers={!markers} revision={revision} lazyLoad={false} onEmpty={back} />
       <aside className="im-data" aria-label="家中状态" key={JSON.stringify([current?.id, selected?.room_id, focus?.binding])}>

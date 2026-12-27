@@ -110,6 +110,11 @@ def update_room(room_id: str, data: RoomInput, request: Request) -> Room:
 @router.delete("/{room_id}", status_code=204)
 def delete_room(room_id: str, request: Request) -> None:
     with authorized(request, admin=True) as (db, _):
+        if db.execute(
+            "SELECT 1 FROM floor_structures WHERE lower_room_id = ? OR upper_room_id = ?",
+            (room_id, room_id),
+        ).fetchone():
+            raise HTTPException(409, "此房间仍关联跨层结构，请先在户型设计中移除相关结构并保存")
         result = db.execute("DELETE FROM rooms WHERE id = ?", (room_id,))
     if result.rowcount == 0:
         raise HTTPException(404, "房间不存在或已被删除")

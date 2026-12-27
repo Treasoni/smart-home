@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import * as THREE from 'three'
-import { buildingLayers, slabDepth } from '../src/building'
+import { alignVisibleLevels, buildingLayers, slabDepth } from '../src/building'
 import { createFurnitureModels } from '../src/FurnitureModels'
 import { createImmersiveMaterials, roomLights } from '../src/immersiveMaterials'
 import { edges, furniture, roomAt, type ItemKind, type Level } from '../src/plan'
@@ -9,6 +9,23 @@ function level(id: string, elevation: number, ...heights: number[]): Level {
   const rooms = heights.map((height, i) => ({ ...roomAt(id + i, i * 400, 0), height }))
   return { id, name: id, elevation, rooms }
 }
+
+test('成员视图用已授权的洞口逐层对齐，断开后恢复独立原点', () => {
+  const input = ['a', 'b', 'c', 'd'].map((id, i) => level(id, i * 300, 280))
+  const opening = { id: 'a-b', kind: 'opening' as const, width: 75, depth: 50,
+    lower_room_id: 'a0', upper_room_id: 'b0', upper_level_id: 'b',
+    x: 200, y: 40, upper_x: 70, upper_y: 100 }
+  input[0].structures = [opening]
+  input[1].structures = [{ ...opening, id: 'b-c', lower_room_id: 'b0', upper_room_id: 'c0',
+    upper_level_id: 'c', x: 100, y: 200, upper_x: 120, upper_y: 60 }]
+  const original = structuredClone(input)
+  const aligned = alignVisibleLevels(input)
+  expect(aligned.map(l => [l.rooms[0].x, l.rooms[0].y])).toEqual([[0, 0], [130, -60], [110, 80], [0, 0]])
+  const second = aligned[1].structures![0]
+  expect(second).toMatchObject({ x: 230, y: 140, upper_x: 230, upper_y: 140 })
+  expect(second.upper_y! - aligned[2].rooms[0].y).toBe(60)
+  expect(input).toEqual(original)
+})
 
 test('立体分层忽略空层，按标高排序，隐藏中间层后仍保留实际高差', () => {
   const empty = level('empty', 300)

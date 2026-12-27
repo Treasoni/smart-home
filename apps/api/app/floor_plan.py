@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from . import geometry
 from .security import authorized
+from .structures import LevelId, Storey, Structure, VisibleStructure, validate_structures
 
 router = APIRouter(prefix="/api/floor-plan", tags=["floor plan"])
 Wall = Literal["north", "east", "south", "west"] | int
@@ -148,7 +149,6 @@ class FloorPlan(PlanModel):
 
 
 Version = Literal["1", "2"]
-LevelId = Annotated[str, Field(pattern=r"^[a-zA-Z0-9_-]{1,64}$")]
 
 
 class Level(PlanModel):
@@ -156,6 +156,7 @@ class Level(PlanModel):
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=20)]
     elevation: int = Field(ge=-30000, le=30000)
     rooms: list[PlanRoom] = Field(max_length=40)
+    structures: list[Structure] = Field(default_factory=list, max_length=64, exclude_if=lambda v: not v)
 
 
 class Building(PlanModel):
@@ -174,6 +175,7 @@ class VisibleLevel(PlanModel):
     name: str
     elevation: int
     rooms: list[VisibleRoom]
+    structures: list[VisibleStructure] = Field(default_factory=list, exclude_if=lambda v: not v)
 
 
 class VisiblePlan(PlanModel):
@@ -182,6 +184,7 @@ class VisiblePlan(PlanModel):
 
 class BuildingUpdate(Building):
     removed_level_ids: list[LevelId] = Field(default_factory=list, max_length=32)
+    removed_structure_ids: list[LevelId] = Field(default_factory=list, max_length=64)
     removed_room_ids: list[Annotated[str, Field(min_length=1, max_length=128)]] = Field(
         default_factory=list, max_length=40,
     )
@@ -301,7 +304,7 @@ def _footprint(room: PlanRoom, item: Item) -> geometry.Footprint:
 
 
 def _validate_level(db: sqlite3.Connection, rooms: list[PlanRoom], used: set[str],
-                    textures: Counter[tuple[str, str]]) -> None:
+                    textures: Counter[tuple[str, str]]) -> Storey:
     outlines = []
     layouts = []
     doors = []
@@ -333,6 +336,7 @@ def _validate_level(db: sqlite3.Connection, rooms: list[PlanRoom], used: set[str
     if any(geometry.overlaps(a, b) for a, b in combinations(outlines, 2)):
         raise HTTPException(422, "房间不能重叠")
     _validate_sweeps(doors, layouts)
+    return Storey({layout.room.room_id: layout for layout in layouts}, doors)
 
 
 def _validate(db: sqlite3.Connection, levels: list[Level]) -> Counter[tuple[str, str]]:
@@ -344,8 +348,8 @@ def _validate(db: sqlite3.Connection, levels: list[Level]) -> Counter[tuple[str,
     # Geometry is local to each level. Bindings and asset references are shared.
     used = set()
     textures = Counter()
-    for level in levels:
-        _validate_level(db, level.rooms, used, textures)
+    plans = {level.id: _validate_level(db, level.rooms, used, textures) for level in levels}
+    validate_structures(levels, plans)
     refs = {item.model_id for room in rooms for item in room.items if item.model_id}
     if refs and not refs.issubset(row[0] for row in db.execute("SELECT id FROM furniture_models")):
         raise HTTPException(409, "模型已删除，请重新加载模型库")
@@ -399,6 +403,12 @@ def _validate_update(db: sqlite3.Connection, saved: list[Level], data: BuildingU
     placed = {room.room_id for level in levels for room in level.rooms}
     if sorted(existing.keys() - placed) != sorted(data.removed_room_ids):
         raise HTTPException(422, "房间移除清单与户型不符，请检查所有楼层")
+    links = [link.id for level in levels for link in level.structures]
+    if len(links) > 64 or len(links) != len(set(links)):
+        raise HTTPException(422, "全屋最多 64 个跨层结构，编号不能重复")
+    previous = {row[0] for row in db.execute("SELECT id FROM floor_structures")}
+    if sorted(previous - set(links)) != sorted(data.removed_structure_ids):
+        raise HTTPException(422, "结构移除清单与户型不符，请检查所有楼层")
 
 
 @router.get("/visible")
@@ -437,6 +447,7 @@ def get_visible_plan(request: Request) -> VisiblePlan:
         for row in rows:
             groups[row["elevation"]].append((row["room_id"], json.loads(row["layout"])))
         levels = []
+        projected = {}
         for index, group in enumerate(groups.values(), start=1):
             left = min(layout["x"] for _, layout in group)
             top = min(layout["y"] for _, layout in group)
@@ -451,8 +462,25 @@ def get_visible_plan(request: Request) -> VisiblePlan:
                             finish.material = "paint"
                             finish.texture_id = None
                 rooms.append(room)
-            levels.append(VisibleLevel(id=f"view-{index}", name=f"楼层 {index}",
-                                       elevation=(index - 1) * 300, rooms=rooms))
+            level = VisibleLevel(id=f"view-{index}", name=f"楼层 {index}", elevation=(index - 1) * 300, rooms=rooms)
+            levels.append(level)
+            for room in rooms:
+                projected[room.room_id] = (level, left, top)
+        # Only reveal a link when both rooms were authorized in this snapshot.
+        # Alias indices count visible structures only, with no private IDs or elevations.
+        for row in db.execute(
+            f"""SELECT lower_room_id, upper_room_id, kind, x, y, width, depth, direction
+                FROM floor_structures
+                WHERE lower_room_id IN ({placeholders}) AND upper_room_id IN ({placeholders})
+                ORDER BY position""", list(projected) * 2,
+        ):
+            lower, x, y = projected[row["lower_room_id"]]
+            upper, ux, uy = projected[row["upper_room_id"]]
+            fields = dict(row)
+            fields.update(x=row["x"] - x, y=row["y"] - y, upper_x=row["x"] - ux, upper_y=row["y"] - uy)
+            lower.structures.append(VisibleStructure(
+                id=f"{lower.id}-link-{len(lower.structures) + 1}", upper_level_id=upper.id, **fields,
+            ))
         return VisiblePlan(levels=levels)
 
 
@@ -472,6 +500,15 @@ def get_plan(request: Request, version: Version = "1") -> FloorPlan | Building:
             by_id[row["level_id"]].rooms.append(
                 PlanRoom(room_id=row["room_id"], items=items[row["room_id"]], **json.loads(row["layout"]))
             )
+        for row in db.execute(
+            """SELECT a.level_id, b.level_id AS upper_level_id, s.id, s.lower_room_id, s.upper_room_id,
+                      s.kind, s.x, s.y, s.width, s.depth, s.direction
+               FROM floor_structures s
+               JOIN floor_rooms a ON a.room_id = s.lower_room_id
+               JOIN floor_rooms b ON b.room_id = s.upper_room_id ORDER BY s.position"""
+        ):
+            fields = dict(row)
+            by_id[fields.pop("level_id")].structures.append(Structure(**fields))
         return _response(db, version, levels)
 
 
@@ -491,6 +528,7 @@ def save_plan(request: Request, data: FloorPlan | BuildingUpdate, version: Versi
             levels = saved
             levels[0].rooms = data.rooms
         textures = _validate(db, levels)
+        db.execute("DELETE FROM floor_structures")
         db.execute("DELETE FROM floor_rooms")
         # Replacing metadata together permits swapping two names or elevations
         # without transient UNIQUE conflicts. Version 1 never changes metadata.
@@ -515,6 +553,13 @@ def save_plan(request: Request, data: FloorPlan | BuildingUpdate, version: Versi
                   item.width, item.depth, item.height, item.material, item.color, item.model_id)
                  for i, item in enumerate(room.items)],
             )
+        db.executemany(
+            """INSERT INTO floor_structures
+               (id, position, lower_room_id, upper_room_id, kind, x, y, width, depth, direction)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            [(s.id, i, s.lower_room_id, s.upper_room_id, s.kind, s.x, s.y, s.width, s.depth, s.direction)
+             for level in levels for i, s in enumerate(level.structures)],
+        )
         db.executemany(
             "INSERT INTO floor_texture_refs (room_id, texture_id, uses) VALUES (?, ?, ?)",
             [(room_id, texture_id, uses) for (room_id, texture_id), uses in textures.items()],

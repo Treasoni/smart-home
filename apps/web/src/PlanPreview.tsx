@@ -7,10 +7,11 @@ import { createImmersiveCamera } from './immersiveCamera'
 import { SVGRenderer } from 'three/addons/renderers/SVGRenderer.js'
 import { createFurnitureModels, svgTriangleLimit } from './FurnitureModels'
 import type { ExternalModel } from './externalModels'
-import { edges, itemSize, outline, type Edge, type Item, type Opening, type PlanRoom, type Wall } from './plan'
+import { edges, itemSize, outline, type Edge, type Item, type Level, type Opening, type PlanRoom, type Wall } from './plan'
 import { openingHeight, openingWidth, sillHeight, sweepPoints, sweeps, type Sector } from './swing'
 import { labelPoint } from './geometry'
 import { slabDepth, type Layer } from './building'
+import { roomShape, structureCuts, structureGeometry } from './structureModels'
 import { defaultFinish, wallFinish } from './surfaces'
 import { createSurfaceMaterials } from './surfaceMaterials'
 import { LightingPresets, type Lighting } from './LightingControls'
@@ -19,6 +20,7 @@ import { createLightAccents, createPreviewLighting, lampOn, lightLimit, type Bul
 type Props = {
   levelId: string
   layers?: Layer[]
+  structureLevels?: Level[]
   hideMarkers?: boolean
   rooms: PlanRoom[]
   selected: string
@@ -152,7 +154,8 @@ function createModel(webgl: boolean, reportLimit: (limited: boolean) => void, im
   const floor = new THREE.MeshLambertMaterial({ color: style ? 0x484f5a : oak ? 0xffffff : 0xe7c09a, map: oak })
   const colors = new Map<number, THREE.MeshLambertMaterial>()
   const root = new THREE.Group()
-  const floors: { group: THREE.Group; bulbs: Bulb[]; height: number }[] = []
+  const floors: { group: THREE.Group; bulbs: Bulb[]; height: number; bottom: number }[] = []
+  const structureFinish = new THREE.MeshLambertMaterial({ vertexColors: true })
   const slabs: THREE.Mesh[] = []
   const bulbs: Bulb[] = []
   // Cutaways are a camera aid. Keep the physical wall in the shadow pass even
@@ -424,9 +427,10 @@ function createModel(webgl: boolean, reportLimit: (limited: boolean) => void, im
   }
 
   function update({ rooms, selected, selectedOpening, selectedItem, inspectingWall, lit,
-    customModels, textures, showCeiling, lighting, daily, layers }: Props) {
+    customModels, textures, showCeiling, lighting, daily, layers, structureLevels }: Props) {
     clear()
     bounds.makeEmpty()
+    const cuts = structureCuts(structureLevels ?? [], rooms)
     // Keep the editor responsive even if a large asset is placed many times.
     let faces = webgl ? 2_000_000 : svgTriangleLimit
     let meshes = 4096, limited = false
@@ -437,7 +441,7 @@ function createModel(webgl: boolean, reportLimit: (limited: boolean) => void, im
       active: room.room_id === selected && selectedOpening !== undefined ? room.openings[selectedOpening] : undefined,
     })))
     for (const plan of plans) {
-      const floor = { group: new THREE.Group(), bulbs: [] as Bulb[], height: 0 }
+      const floor = { group: new THREE.Group(), bulbs: [] as Bulb[], height: 0, bottom: -slabDepth - .5 }
       floors.push(floor)
       root.add(floor.group)
       for (const boundary of plan) addRoom(boundary, plan, floor)
@@ -456,7 +460,8 @@ function createModel(webgl: boolean, reportLimit: (limited: boolean) => void, im
       bounds.expandByPoint(new THREE.Vector3(x + width, height, y + depth))
       // Triangulate the same contour for the plinth and floor, preserving concavities.
       // Shape XY maps onto world XZ with an upward-facing normal for either winding.
-      const shape = new THREE.Shape(outline(room).map(p => new THREE.Vector2(p.x, -p.y)))
+      const holes = cuts.get(room_id)
+      const shape = roomShape(room, holes?.floor)
       const slab = new THREE.ExtrudeGeometry(shape, { depth: slabDepth, bevelEnabled: false })
       const surface = new THREE.ShapeGeometry(shape)
       generated.push(slab, surface)
@@ -480,7 +485,8 @@ function createModel(webgl: boolean, reportLimit: (limited: boolean) => void, im
       boards.renderOrder = -2
       if (showCeiling) {
         const top = finishes.surface(room.surfaces?.ceiling ?? defaultFinish('ceiling'), 'ceiling', textures)
-        const geometry = new THREE.ShapeGeometry(shape)
+        // An incoming stair cuts this floor, not this room's ceiling.
+        const geometry = new THREE.ShapeGeometry(roomShape(room, holes?.ceiling))
         generated.push(geometry)
         top.project?.(geometry)
         const ceiling = new THREE.Mesh(geometry, top.material)
@@ -489,6 +495,25 @@ function createModel(webgl: boolean, reportLimit: (limited: boolean) => void, im
         ceiling.renderOrder = 3
         ceiling.raycast = () => {} // A translucent ceiling never blocks furniture selection.
         group.add(ceiling)
+      }
+      if (holes) for (const upper of [true, false]) {
+        for (const cut of upper ? holes.floor : holes.ceiling) {
+          const overhead = !upper && cut.kind !== 'stairs'
+          // Outline the ceiling opening in the editor even with the lid off.
+          // In a household view its actual upper slab already shows the cut.
+          if (overhead && daily) continue
+          const geometry = structureGeometry(cube, cut, upper, immersive)
+          generated.push(geometry)
+          const mesh = part(group, structureFinish, 0, overhead ? height : 0, 0, 1, 1, 1, geometry)
+          if (overhead) {
+            mesh.castShadow = false
+            mesh.raycast = () => {}
+            mesh.renderOrder = 4
+          }
+          geometry.computeBoundingBox()
+          storey.bottom = Math.min(storey.bottom, geometry.boundingBox!.min.y + mesh.position.y)
+          storey.height = Math.max(storey.height, geometry.boundingBox!.max.y + mesh.position.y)
+        }
       }
       boundary.edges.forEach((_, index) => addWall(group, boundary, index, plan, textures, lights))
       room.items.forEach((item, index) => {
@@ -529,10 +554,10 @@ function createModel(webgl: boolean, reportLimit: (limited: boolean) => void, im
     bounds.min.y = Infinity
     bounds.max.y = -Infinity
     bulbs.length = 0
-    floors.forEach(({ group, bulbs: local, height }, index) => {
+    floors.forEach(({ group, bulbs: local, height, bottom }, index) => {
       const base = layers?.[index].base ?? 0
       group.position.y = base
-      bounds.min.y = Math.min(bounds.min.y, base - slabDepth - .5)
+      bounds.min.y = Math.min(bounds.min.y, base + bottom)
       bounds.max.y = Math.max(bounds.max.y, base + height)
       for (const source of local) bulbs.push({ ...source, base })
     })
@@ -576,7 +601,7 @@ function createModel(webgl: boolean, reportLimit: (limited: boolean) => void, im
     finishes.dispose()
     accents?.dispose()
     for (const resource of new Set([
-      cube, arc, arcMaterial, footprint, copper, glazing, shadowOnly, floor, ...colors.values(),
+      cube, arc, arcMaterial, footprint, copper, glazing, shadowOnly, floor, structureFinish, ...colors.values(),
     ])) {
       resource.dispose()
     }
@@ -609,10 +634,11 @@ const pinOffsets = [[0, 0], ...[16, 32, 48].flatMap(d => [
 ])]
 
 // Keep real buttons outside the renderer so they remain focusable in both WebGL and SVG.
-function SceneMarkers({ pins, rooms, roomNames, roomStatus, selected, selectedItem, lit, onItem, onRoom, layers, immersive }:
+function SceneMarkers({ pins, rooms, roomNames, roomStatus, selected, selectedItem, lit, onItem, onRoom, layers, immersive, structureLevels }:
   Props & { pins: ScenePins }) {
   const press = useRef<THREE.Vector2 | null>(null)
   const floors = new Map(layers?.flatMap(l => l.level.rooms.map(r => [r.room_id, l] as const)))
+  const cuts = structureCuts(structureLevels ?? [], rooms)
   function anchorAt(point: THREE.Vector3) {
     return (node: HTMLElement | null) => {
       if (!node) return
@@ -664,7 +690,11 @@ function SceneMarkers({ pins, rooms, roomNames, roomStatus, selected, selectedIt
       if (immersive && (!roomStatus.has(id) || roomStatus.get(id)?.empty)) return null
       const status = roomStatus.get(id) ?? { text: '读取中…', tone: 'neutral' }
       // The widest usable band stays inside a concave room even if its centre falls in a recess.
-      const anchor = labelPoint(outline(room), [], 0)
+      const holes = cuts.get(id)
+      const avoid = holes ? [...holes.floor, ...holes.ceiling.filter(s => s.kind === 'stairs')] : []
+      const anchor = labelPoint(outline(room), avoid.map(s => ({
+        x: s.x + s.width / 2, y: s.y + s.depth / 2, width: s.width, depth: s.depth,
+      })), 0)
       const layer = floors.get(id)
       const point = new THREE.Vector3(room.x + anchor.x, layer?.base ?? 0, room.y + anchor.y)
       return <button key={id} className="fp-room-pin" type="button" data-room-marker={id} data-tone={status.tone}
@@ -928,6 +958,7 @@ function createView(host: HTMLDivElement, pins: ScenePins, stacked: boolean, imm
       latest = props
       const key = JSON.stringify([props.rooms, props.selected, props.selectedOpening, props.selectedItem,
         props.lit, props.showCeiling, props.inspectingWall, props.lighting.simulate, props.daily,
+        props.structureLevels?.map(l => [l.id, l.elevation, l.structures]),
         props.layers?.map(l => [l.level.id, l.level.rooms.length])])
       if (key === lastKey && lastModels === props.customModels && lastTextures === props.textures) return
       lastKey = key

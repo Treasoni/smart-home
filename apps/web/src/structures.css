@@ -1,0 +1,64 @@
+.fp-add .fp-connect { color: var(--accent); border-color: transparent; background: var(--tint) }
+.fp-connect b { border-radius: 6px; color: white; background: var(--action); padding: 2px 6px; font-size: 12px }
+.fp dialog:has(.st-panel) { width: min(760px, calc(100% - 24px)); max-height: 94dvh; overscroll-behavior: contain }
+.st-panel, .st-options, .st-fields, .st-rooms, .st-grid, .st-kinds, .st-plan { display: grid; gap: 14px; min-width: 0 }
+.st-panel { font-size: 14px; overflow-wrap: anywhere }
+.st-grid { grid-template-columns: 1.1fr 1fr; gap: 22px }
+.st-pair, .st-select, .st-direction, .st-legend, .st-plan p, .st-fields span { display: flex; align-items: center; gap: 8px }
+.st-select { color: var(--muted); font-size: 13px }
+.st-select select { flex: 1 }
+.st-kinds { grid-template-columns: repeat(3, 1fr); gap: 4px; background: var(--bg); padding: 5px; border-radius: 13px }
+.st-kinds button { height: 42px; font-weight: 530; color: var(--muted); border-radius: 10px }
+.st-kinds button[aria-pressed=true] { color: var(--accent); background: var(--surface); box-shadow: var(--shadow) }
+.st-plan { position: relative; grid-template-rows: auto 1fr auto; padding: 16px; gap: 6px; border-radius: 14px;
+  background: radial-gradient(circle, var(--stroke) .85px, transparent 1px) 0 0/16px 16px, var(--bg) }
+.st-legend, .st-plan p { font-size: 12px; color: var(--muted); justify-content: center }
+.st-legend { gap: 18px }
+.st-legend span { color: var(--accent); font-weight: 550; display: flex; gap: 5px; align-items: center; min-width: 0 }
+.st-legend span::before { content: ''; width: 22px; border-top: 2px solid; flex: none }
+.st-legend span + span { color: var(--reference) }
+.st-legend span + span::before { border-top-style: dashed }
+.st-map { width: 100%; height: 100%; min-height: 220px; cursor: grab; touch-action: none; user-select: none }
+.st-map:active { cursor: grabbing }
+.st-options { align-content: start; gap: 13px }
+.st-pair { justify-content: space-between; font-size: 14px; min-height: 30px }
+.st-pair select { flex: 1 }
+.st-pair span { flex: none; color: var(--muted); font-size: 13px }
+.st-rooms { grid-template-columns: 1fr auto 1fr; align-items: end; gap: 8px }
+.st-rooms svg { margin-bottom: 11px; color: var(--muted) }
+.st-rooms label, .st-fields label { display: grid; gap: 5px; font-size: 13px; color: var(--muted); min-width: 0 }
+.st-rooms select { width: 100%; font-size: 14px }
+.st-direction { gap: 6px }
+.st-direction span { font-size: 13px; margin-right: auto; color: var(--muted) }
+.st-direction button { width: 40px; height: 34px; border-radius: 9px; background: var(--bg) }
+.st-direction button[aria-pressed=true] { background: var(--tint); color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent) }
+.st-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px }
+.st-fields span { border: 1px solid var(--stroke); height: 38px; padding-inline: 10px; border-radius: 9px; min-width: 0; white-space: nowrap }
+.st-fields input { color: var(--text); font-size: 15px; font-variant-numeric: tabular-nums; border: 0; background: transparent; min-width: 0; flex: 1; padding: 0 }
+.st-fields span:focus-within { border-color: var(--action); box-shadow: 0 0 0 2px var(--tint) }
+.st-fields input:focus { outline: 0 }
+.st-auto { min-height: 36px; color: var(--reference); border-radius: 10px; font-size: 13px; background: color-mix(in srgb, var(--reference) 9%, transparent) }
+.st-info { border-radius: 10px; background: var(--bg); color: var(--muted); padding: 11px 13px; line-height: 1.5; font-size: 13px }
+.st-info[role=alert] { background: var(--red-3); color: var(--red) }
+.st-panel .actions { margin-top: 0 }
+@media (max-width: 660px) {
+  .fp dialog:has(.st-panel) { padding: 16px; max-height: 95dvh }
+  .fp dialog:has(.st-panel) .modal-head { margin: 0 0 12px }
+  .st-grid { grid-template-columns: minmax(0,1fr); gap: 10px }
+  .st-panel, .st-options { gap: 9px }
+  .st-kinds button { height: 36px; font-size: 13px }
+  .st-kinds svg { width: 17px }
+  .st-plan { padding: 10px; gap: 1px }
+  .st-map { min-height: 0; height: clamp(120px, 21dvh, 185px) }
+  .st-fields { grid-template-columns: repeat(4,minmax(0,1fr)); gap: 5px }
+  .st-fields span { gap: 0; font-size: 11px; padding: 0 4px }
+  .st-fields input { font-size: 14px; appearance: textfield; -moz-appearance: textfield }
+  .st-fields input::-webkit-inner-spin-button { -webkit-appearance: none }
+  .st-panel .actions { gap: 6px; flex-wrap: wrap }
+  .st-panel .actions button { padding-inline: 10px }
+  .st-panel .actions .delete-link { padding: 0 }
+}
+@media (max-width: 378px) {
+  .st-kinds svg, .st-panel .actions svg { display: none }
+  .st-fields span { font-size: 10px }
+}

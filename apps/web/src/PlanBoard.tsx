@@ -3,7 +3,7 @@ import { Maximize, Minus, Plus } from 'lucide-react'
 import {
   area, bounds, clamp, itemSize, metres, replaceRoom, roomAt, snap, walls, edges, validate,
   moveOpening, offsetRange, openingWidth, openingConflicts, wallName, collisionPairs, footprint, outline,
-  type Item, type Level, type Opening, type PlanRoom, type Point, type Wall, type Edge,
+  type Item, type Level, type Opening, type PlanRoom, type Point, type Wall, type Edge, type Structure,
 } from './plan'
 import { axes, preset } from './furniture'
 import { FurnitureSymbol } from './FurnitureSymbol'
@@ -13,11 +13,13 @@ import { contourError, labelPoint, twiceArea } from './geometry'
 import { sweepPoints, sweeps } from './swing'
 import { adjustItem, adjustmentText, type Grip, type Adjustment } from './alignment'
 import { ReferenceDrawing } from './Reference'
+import { StructureSymbol } from './StructureEditor'
 import { snapLevelPoint, snapLevelRoom, type LevelGuide } from './levelSnap'
 
 type Part = Grip | number | keyof typeof walls | { vertex: number } | { gap: Opening; edge: Edge; index: number; handle?: number }
 type Drag = { start: Point; room?: PlanRoom; part?: Part; origin: Point; dx: number; dy: number }
 type Props = {
+  connections: Structure[]; editStructure: (s: Structure) => void
   reference?: Level; referenceOpacity: number; crossSnap: boolean
   textures: ReadonlyMap<string, HTMLImageElement>
   models: ReadonlyMap<string, { name: string }>
@@ -146,7 +148,8 @@ function drawingBounds(rooms: PlanRoom[]) {
 }
 
 export default function PlanBoard({ rooms, preview, names, models, textures, selected, item, drawing, select, change,
-  sketch, addPoint, wall, setWall, selectedOpening, snapping, reference, referenceOpacity, crossSnap }: Props) {
+  sketch, addPoint, wall, setWall, selectedOpening, snapping, reference, referenceOpacity, crossSnap,
+  connections, editStructure }: Props) {
   const [levelGuides, setLevelGuides] = useState<LevelGuide[]>()
   const [feedback, setFeedback] = useState<{ room: PlanRoom; guides: Adjustment['guides']; text: string }>()
   const [cursor, setCursor] = useState<Point>()
@@ -352,7 +355,11 @@ export default function PlanBoard({ rooms, preview, names, models, textures, sel
         const picked = active && room.items[item]
         const handle = picked && axes(picked).v
         const offset = picked ? itemSize(picked).depth / 2 + unit * 27 : 0
-        const label = labelPoint(outline(room), room.items.map(it => ({ ...it, ...footprint(it) })), unit)
+        const links = connections.filter(s => s.lower_room_id === id || s.upper_room_id === id)
+        const label = labelPoint(outline(room), [
+          ...room.items.map(it => ({ ...it, ...footprint(it) })),
+          ...links.map(s => ({ x: s.x - room.x + s.width / 2, y: s.y - room.y + s.depth / 2, width: s.width, depth: s.depth })),
+        ], unit)
         const big = Math.min(label.width, h) > 70 * unit
         const name = names.get(id) ?? '已移除房间'
         const limit = Math.max(1, Math.floor((label.width / unit - 28) / 14))
@@ -389,6 +396,11 @@ export default function PlanBoard({ rooms, preview, names, models, textures, sel
               </g>}
             </g>
           })}
+          {links.map(s => <g key={s.id} transform={`translate(${-room.x} ${-room.y})`}
+            style={{ cursor: 'pointer' }} pointerEvents={drawing ? 'none' : undefined}
+            onPointerDown={e => e.stopPropagation()} onClick={() => editStructure(s)}>
+            <StructureSymbol s={s} upper={s.upper_room_id === id} />
+          </g>)}
           {room.items.map((it, i) =>
             <g key={i} transform={`translate(${it.x} ${it.y}) rotate(${it.rotation})`}
               data-item={it.kind} stroke={conflicts.has(i) ? 'var(--red)' : active && i === item ? 'var(--action)' : '#766550'}

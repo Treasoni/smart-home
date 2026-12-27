@@ -27,7 +27,16 @@ export type PlanRoom = Point & {
   surfaces?: Surfaces
 }
 export type Plan = { revision: number; rooms: PlanRoom[] }
-export type Level = { id: string; name: string; elevation: number; rooms: PlanRoom[] }
+// One connection belongs to the lower level. Coordinates refer to the
+// top left of the cutout in centimetres. Member views rebase each floor.
+export type Structure = {
+  id: string; kind: 'stairs' | 'opening' | 'void'
+  upper_level_id: string; lower_room_id: string; upper_room_id: string
+  x: number; y: number; width: number; depth: number
+  direction?: 'east' | 'south' | 'west' | 'north'
+  upper_x?: number; upper_y?: number
+}
+export type Level = { id: string; name: string; elevation: number; rooms: PlanRoom[]; structures?: Structure[] }
 export type HousePlan = { revision: number; levels: Level[] }
 export type LoadedPlan = HousePlan & { legacy?: boolean }
 
@@ -50,8 +59,11 @@ export const planApi = {
     }
     // Moving a room between levels retains its ID and isn't a removal.
     const placed = new Set(allRooms(levels).map(r => r.room_id))
+    const connections = new Set(levels.flatMap(l => l.structures?.map(s => s.id) ?? []))
+    const removed = saved.levels.flatMap(l => l.structures?.filter(s => !connections.has(s.id)).map(s => s.id) ?? [])
     return request<HousePlan>(housePath, 'PUT', {
       revision, levels,
+      ...(removed.length ? { removed_structure_ids: removed } : {}),
       removed_level_ids: saved.levels.filter(l => !levels.some(next => next.id === l.id)).map(l => l.id),
       removed_room_ids: allRooms(saved.levels).filter(r => !placed.has(r.room_id)).map(r => r.room_id),
     })
@@ -320,8 +332,9 @@ export function itemPlacement(room: PlanRoom, index: number, rooms: PlanRoom[]) 
 
 // Prefer the intended position. Search the 10 cm drawing grid and boundary
 // contacts for the closest free place, trying a quarter turn for narrow rooms.
-export function placeItem(room: PlanRoom, item: Item, rooms: PlanRoom[] = []) {
-  const free = itemPlacement(room, -1, rooms)
+export function placeItem(room: PlanRoom, item: Item, rooms: PlanRoom[] = [], reserved: Item[] = []) {
+  const occupied = reserved.length ? { ...room, items: [...room.items, ...reserved] } : room
+  const free = itemPlacement(occupied, -1, rooms)
   for (const rotation of [item.rotation, (item.rotation + 90) % 360]) {
     const target = contain(room, { ...item, rotation })
     if (free(target)) return target
@@ -331,7 +344,7 @@ export function placeItem(room: PlanRoom, item: Item, rooms: PlanRoom[] = []) {
       const min = Math.ceil(span / 2), max = room[size] - min
       const values = new Set([min, max, target[axis]])
       for (let v = Math.ceil(min / 10) * 10; v <= max; v += 10) values.add(v)
-      for (const other of room.items) {
+      for (const other of occupied.items) {
         const gap = Math.ceil((footprint(other)[size] + span) / 2)
         for (const v of [other[axis] - gap, other[axis] + gap]) if (v >= min && v <= max) values.add(v)
       }

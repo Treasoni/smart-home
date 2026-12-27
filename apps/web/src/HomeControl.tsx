@@ -10,7 +10,8 @@ import { useFloorDevices } from './RoomDevices'
 import { litBindings } from './devices'
 import { DeviceCard, Scene, summary, type SceneProps, type Devices } from './HomeScene'
 import ImmersiveHome from './ImmersiveHome'
-import { buildingLayers, slabDepth } from './building'
+import { alignVisibleLevels, buildingLayers, slabDepth } from './building'
+import { reservedAreas, structureError } from './structures'
 import './floor-plan.css'
 import './home-control.css'
 
@@ -23,7 +24,7 @@ type Focus = { id: string; item?: number; model?: string }
 // The API rebases each authorized floor. Never fetch an administrator's plan for a member.
 async function visiblePlan(): Promise<LoadedPlan> {
   const { levels } = await request<{ levels: Level[] }>('floor-plan/visible')
-  return { revision: 0, levels: levels.length ? levels : [ground] }
+  return { revision: 0, levels: levels.length ? alignVisibleLevels(levels) : [ground] }
 }
 
 export default function HomeControl(props: Props) {
@@ -125,6 +126,8 @@ export default function HomeControl(props: Props) {
     const issue = validate(updated, level.rooms)
     if (issue) return setWarning(issue)
     const levels = plan.levels.map(l => l === level ? { ...l, rooms: updated } : l)
+    const problem = structureError(levels)
+    if (problem) return setWarning(problem)
     setSaving(true)
     setWarning('')
     setMessage('')
@@ -189,7 +192,7 @@ export default function HomeControl(props: Props) {
         {immersive && occupied.length ? <ImmersiveHome key={scope} levels={occupied} rooms={byId} names={names}
           revision={plan.revision} admin={admin} close={() => setImmersive(false)} /> :
         <Overview key={JSON.stringify([scope, stacked, (stacked ? occupied : shown).map(l => l.id)])}
-          shown={shown} drawn={drawn} room={room} stack={stacked ? { occupied, toggle: toggleFloor } : undefined}
+          levels={levels} shown={shown} drawn={drawn} room={room} stack={stacked ? { occupied, toggle: toggleFloor } : undefined}
           level={level} admin={admin} layout={layout} revision={plan.revision} names={names} item={item}
           select={select} save={save} disabled={saving || conflict} visit={visit}
           design={props.design} devices={props.devices} create={create} />}
@@ -199,7 +202,7 @@ export default function HomeControl(props: Props) {
 
 type FloorProps = Pick<Props, 'admin' | 'design' | 'devices' | 'create'> & {
   level: Level; revision: number; layout?: PlanRoom; room?: Room; names: Map<string, string>
-  shown: Level[]; drawn: Room[]; visit: (level: Level) => void
+  levels: Level[]; shown: Level[]; drawn: Room[]; visit: (level: Level) => void
   stack?: { occupied: Level[]; toggle: (id: string) => void }
   item?: number; select: (id: string, item?: number, detail?: boolean) => void
   save: (next: PlanRoom | undefined, index?: number) => void; disabled: boolean
@@ -233,14 +236,14 @@ function Overview(props: FloorProps) {
   }
   return <div className={'live-grid' + (stack ? ' live-stack' : whole ? ' live-building' : '')}>
     <div className="live-scenes">
-      {stack ? <BuildingScene level={props.level} admin={admin} names={props.names} stack={stack} shown={shown}
+      {stack ? <BuildingScene level={props.level} structureLevels={props.levels} admin={admin} names={props.names} stack={stack} shown={shown}
         selected={room?.id ?? ''} item={props.item} pick={pick} lit={lit} summaries={summaries}
         revision={props.revision} lazyLoad={false} /> :
         shown.map(l => <section key={l.id} className="live-scene" aria-label={whole ? l.name : '整层模型'}>
         {whole && <button className="live-floor-title" onClick={() => props.visit(l)}>
           <Layers3 size={17} />{l.name}<span>{l.rooms.length} 个房间</span><ArrowRight size={16} />
         </button>}
-        {l.rooms.length ? <Scene level={l} admin={admin} names={props.names}
+        {l.rooms.length ? <Scene level={l} structureLevels={props.levels} admin={admin} names={props.names}
           selected={room?.id ?? ''} item={props.item} pick={pick} lit={lit} summaries={summaries}
           revision={props.revision} lazyLoad={shown.length > 3} /> : whole ? <p className="live-footnote">暂无布局</p> :
           room ? <Start {...props} room={room} /> : <div className="live-start"><h2>这层还没有房间</h2>
@@ -357,7 +360,7 @@ function BuildingScene({ stack, shown, ...props }: SceneProps & {
   </section>
 }
 
-function ControlPanel({ admin, room, layout, level, item, select, disabled, save, devices, state }:
+function ControlPanel({ admin, room, layout, level, levels, item, select, disabled, save, devices, state }:
   FloorProps & { room: Room; state: Devices }) {
   const control = admin || room.access === 'control'
   const { warning, unreachable, read } = state
@@ -388,7 +391,7 @@ function ControlPanel({ admin, room, layout, level, item, select, disabled, save
     }
     if (!canAdd) return
     const light = placeItem(layout, { kind: 'lamp', rotation: 0, binding_id: target.binding_id,
-      x: layout.width - 50, y: 50 }, level.rooms)
+      x: layout.width - 50, y: 50 }, level.rooms, reservedAreas(levels, layout))
     save(light && { ...layout, items: [...layout.items, light] }, layout.items.length)
   }
 

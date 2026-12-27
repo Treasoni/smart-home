@@ -57,6 +57,9 @@ async def invalid_input(request: Request, error: RequestValidationError):
     if request.url.path.startswith("/api/textures/"):
         return JSONResponse({"detail": "贴图名称需要 1 至 40 个字符"}, status_code=422)
     if request.url.path == "/api/floor-plan":
+        if any("structures" in problem["loc"] or "removed_structure_ids" in problem["loc"]
+               for problem in error.errors()):
+            return JSONResponse({"detail": "请检查跨层结构的尺寸、方向与关联房间"}, status_code=422)
         return JSONResponse({"detail": "请检查户型尺寸、材质、门窗与家具参数"}, status_code=422)
     field = error.errors()[0]["loc"][-1]
     detail = {

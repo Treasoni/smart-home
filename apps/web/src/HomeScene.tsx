@@ -46,7 +46,7 @@ export type SceneProps = {
   immersive?: boolean; onEmpty?: () => void
   selected: string; pick: (id: string, index?: number) => void; lit: string[]
   summaries: Map<string, Summary>; lazyLoad: boolean
-  layers?: Layer[]; hideMarkers?: boolean
+  layers?: Layer[]; hideMarkers?: boolean; structureLevels: Level[]
 }
 
 // Only keep WebGL contexts and decoded assets for floors near the viewport.
@@ -65,13 +65,14 @@ export function Scene(props: SceneProps) {
 }
 
 function SceneModel({ level, names, admin, revision, selected, item, pick, lit, summaries, layers, hideMarkers,
-  immersive, onEmpty }: SceneProps) {
+  immersive, onEmpty, structureLevels }: SceneProps) {
   const rooms = layers ? layers.flatMap(l => l.level.rooms) : level.rooms
   const models = useCustomModels(admin ? rooms : [], admin ? revision : undefined, false)
   const textures = useTextures(admin && !immersive ? rooms : [])
   return <Suspense fallback={<div className="fp-empty">正在加载模型…</div>}>
     <Preview daily rooms={rooms} levelId={layers && (!immersive || layers.length > 1) ? 'all' : 'level-' + level.id} selected={selected} selectedItem={item}
-      immersive={immersive} onEmpty={onEmpty} layers={layers} hideMarkers={hideMarkers} roomNames={names} roomStatus={summaries}
+      immersive={immersive} onEmpty={onEmpty} layers={layers} structureLevels={structureLevels}
+      hideMarkers={hideMarkers} roomNames={names} roomStatus={summaries}
       onRoom={id => pick(id)} onItem={pick} lighting={layers ? buildingLight : daylight} lit={lit}
       customModels={models.models} textures={textures.images} onRenderer={noop} onLightingChange={noop}
       showCeiling={false} onCeilingChange={noop} />

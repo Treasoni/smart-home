@@ -96,6 +96,22 @@ def initialize(path: Path) -> None:
                 layout TEXT NOT NULL,
                 level_id TEXT NOT NULL REFERENCES floor_levels(id) ON DELETE RESTRICT
             );
+            -- Each placement belongs to exactly one level. Derive level IDs
+            -- from the endpoints rather than persisting conflicting copies.
+            CREATE TABLE IF NOT EXISTS floor_structures (
+                id TEXT PRIMARY KEY NOT NULL,
+                position INTEGER NOT NULL,
+                lower_room_id TEXT NOT NULL REFERENCES floor_rooms(room_id) ON DELETE RESTRICT,
+                upper_room_id TEXT NOT NULL REFERENCES floor_rooms(room_id) ON DELETE RESTRICT,
+                kind TEXT NOT NULL CHECK (kind IN ('stairs', 'opening', 'void')),
+                x INTEGER NOT NULL,
+                y INTEGER NOT NULL,
+                width INTEGER NOT NULL,
+                depth INTEGER NOT NULL,
+                direction TEXT CHECK (direction IN ('north', 'east', 'south', 'west')),
+                CHECK (lower_room_id != upper_room_id),
+                CHECK ((kind = 'stairs') = (direction IS NOT NULL))
+            );
             CREATE TABLE IF NOT EXISTS surface_textures (
                 id TEXT PRIMARY KEY,
                 name TEXT NOT NULL,

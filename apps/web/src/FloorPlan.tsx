@@ -9,7 +9,7 @@ import type { Room } from './rooms'
 import {
   allRooms, area, collisionPairs, contain, edges, example, findSpace, furniture, ground, itemSize, metres, moveOpening, openingConflicts, openingError, placeOpening,
   outline, placeItem, planApi, polygonRoom, replaceRoom, resize, roomAt, squareMetres, validate, wallName, walls,
-  type Item, type ItemKind, type Level, type LoadedPlan, type Opening, type PlanRoom, type Point, type Wall,
+  type Item, type ItemKind, type Level, type LoadedPlan, type Opening, type PlanRoom, type Point, type Structure, type Wall,
 } from './plan'
 import { contourError } from './geometry'
 import { openingHeight, openingWidth, sillHeight } from './swing'
@@ -17,6 +17,8 @@ import PlanBoard from './PlanBoard'
 import PlanLights from './PlanLights'
 import LevelBar from './LevelBar'
 import { ReferenceBar } from './Reference'
+import { StructureEditor } from './StructureEditor'
+import { reservedAreas, structureError } from './structures'
 import { LightingControls, presetLighting } from './LightingControls'
 import { FinishFields, ModelLibrary } from './ModelLibrary'
 import { useCustomModels, usesModel, type CustomModel } from './customModels'
@@ -181,6 +183,7 @@ export default function FloorPlan({ rooms, create, refresh, dirty, control, star
   const [history, setHistory] = useState<Snapshot[]>([{ levels: [ground], changed: ground.id }])
   const [levelId, setLevelId] = useState(ground.id)
   const [referenceId, setReferenceId] = useState('')
+  const [structure, setStructure] = useState<Structure | 'new'>()
   const [referenceOpacity, setReferenceOpacity] = useState(45)
   const [crossSnap, setCrossSnap] = useState(true)
   const [step, setStep] = useState(0)
@@ -219,6 +222,8 @@ export default function FloorPlan({ rooms, create, refresh, dirty, control, star
     if (referenceId && !reference) setReferenceId('')
   }, [referenceId, reference])
   const current = level.rooms
+  const connections = useMemo(() => levels.flatMap(l =>
+    l.structures?.filter(s => l === level || s.upper_level_id === level.id) ?? []), [levels, level])
   const placed = useMemo(() => allRooms(levels), [levels])
   const textures = useTextures(current)
   const collection = useCustomModels(current, saved?.revision, !!library)
@@ -326,6 +331,8 @@ export default function FloorPlan({ rooms, create, refresh, dirty, control, star
         return setError(levels.length > 1 ? entry.name + ' · ' + issue : issue)
       }
     }
+    const problem = structureError(levels)
+    if (problem) return setError(problem)
     setBusy(true)
     setError('')
     try {
@@ -349,8 +356,12 @@ export default function FloorPlan({ rooms, create, refresh, dirty, control, star
     setStep(states.length - 1)
   }
 
-  function record(next: PlanRoom[], merge = false) {
-    remember(levels.map(l => l === level ? { ...level, rooms: next } : l), level.id, merge)
+  function withRooms(next: PlanRoom[]) {
+    return levels.map(l => l === level ? { ...level, rooms: next } : l)
+  }
+
+  function connected(id: string) {
+    return connections.some(s => s.lower_room_id === id || s.upper_room_id === id)
   }
 
   function editLevels(next: Level[], focus: Level, changed: string) {
@@ -362,6 +373,7 @@ export default function FloorPlan({ rooms, create, refresh, dirty, control, star
   function moveRoom(id: string) {
     const target = levels.find(l => l.id === id)
     if (!target || target === level || !active || preview || drawing) return
+    if (connected(active.room_id)) return setError('房间已连接其他楼层，请先移除对应的跨层结构')
     // Keep the original coordinates if possible. Move the whole layout in one
     // history entry, including local geometry, finishes, items and bindings.
     const fits = (room: PlanRoom) => !validate([...target.rooms, room], target.rooms)
@@ -373,19 +385,24 @@ export default function FloorPlan({ rooms, create, refresh, dirty, control, star
     }
     const destination = { ...target, rooms: [...target.rooms, room] }
     const source = { ...level, rooms: current.filter(r => r !== active) }
-    remember(levels.map(l => l === target ? destination : l === level ? source : l), id, false, room.room_id)
+    const next = levels.map(l => l === target ? destination : l === level ? source : l)
+    const problem = structureError(next)
+    if (problem) return setError(problem)
+    remember(next, id, false, room.room_id)
     switchLevel(destination, room.room_id)
   }
 
   function change(next?: PlanRoom[], end = false, merge = false) {
     setDragError('')
     if (!next) { setPreview(undefined); return false }
-    const issue = placed.length - current.length + next.length > 40 ? '全屋最多包含 40 个房间' : validate(next, current)
+    const updated = withRooms(next)
+    const issue = placed.length - current.length + next.length > 40 ? '全屋最多包含 40 个房间' :
+      validate(next, current) || (connections.length ? structureError(updated) : '')
     if (end) setError(issue)
     else if (issue) setDragError(issue)
     setPreview(!end && !issue ? next : undefined)
     if (!end || issue) return !issue
-    record(next, merge)
+    remember(updated, level.id, merge)
     if (drawing) select(drawing)
     return true
   }
@@ -517,14 +534,15 @@ export default function FloorPlan({ rooms, create, refresh, dirty, control, star
       const x = kind === 'lamp' ? active.width - 45 : Math.round(active.width / 2)
       const y = kind === 'lamp' ? 50 : kind === 'sofa' ? 65 : kind === 'table' ? Math.round(active.depth * .65) :
         base.category === '床具' || base.category === '收纳' ? Math.ceil(base.depth / 2) + 10 : Math.round(active.depth / 2)
-      const next = placeItem(active, { x, y, rotation: 0, ...source, binding_id: null }, current)
+      const next = placeItem(active, { x, y, rotation: 0, ...source, binding_id: null }, current, reservedAreas(levels, active))
       if (!next) return '没有找到能放下' + base.label + '的空位，请调整布局'
       updated = [...active.items, next]
     }
     const next = replaceRoom(current, { ...active, items: updated })
-    const issue = validate(next, current)
+    const updatedLevels = withRooms(next)
+    const issue = validate(next, current) || structureError(updatedLevels)
     if (issue) return issue
-    record(next)
+    remember(updatedLevels, level.id)
     select(active.room_id, library === 'replace' ? item : active.items.length)
     return ''
   }
@@ -607,11 +625,23 @@ export default function FloorPlan({ rooms, create, refresh, dirty, control, star
               <button className="secondary" onClick={() => place(false)}><SquareDashed />放入 4 × 3 m</button>
             </> : <span>{rooms.length ? '所有房间已放入户型' : '先添加房间，再绘制户型'}</span>}
             <button className="fp-create" onClick={create}><Plus size={17} />新建房间</button>
+            {adjacent.length > 0 && <button className="secondary fp-connect" disabled={!!preview}
+              aria-label="跨层结构" onClick={() => setStructure('new')}>
+              <GitCommitHorizontal size={17} />楼梯、开洞与挑空{connections.length > 0 && <b>{connections.length}</b>}
+            </button>}
             {empty && <button className="secondary" onClick={() => setLibrary('add')} aria-label="家具模型库">
               <Boxes size={17} />管理模型
             </button>}
           </>}
       </div>
+      {structure && <StructureEditor levels={levels} level={level} active={active} names={names}
+        reference={reference} initial={structure} connections={connections} close={() => setStructure(undefined)}
+        apply={next => {
+          remember(next, level.id)
+          setStructure(undefined)
+          setError('')
+          setItem(-1)
+        }} />}
       <div className="fp-views" onPointerDownCapture={() => {
         // Commit a colour or measurement before selection or a drag reads the item.
         const input = document.activeElement
@@ -628,6 +658,7 @@ export default function FloorPlan({ rooms, create, refresh, dirty, control, star
           </div>
           <div className="fp-view">
             <PlanBoard key={levelId} rooms={current} preview={preview} names={names} models={byId} textures={textures.images}
+              connections={connections} editStructure={setStructure}
               reference={reference} referenceOpacity={referenceOpacity} crossSnap={crossSnap}
               selected={active?.room_id ?? ''}
               item={item} snapping={snapping} drawing={drawing} select={select} change={change}
@@ -662,6 +693,7 @@ export default function FloorPlan({ rooms, create, refresh, dirty, control, star
             </div> : <PreviewBoundary>
               <Suspense fallback={<div className="fp-empty">正在加载 3D 预览…</div>}>
                 <Preview levelId={level.id} rooms={model.length ? model : sample} selected={drawing || active?.room_id || 'sample'} lit={lit}
+                  structureLevels={levels}
                   lighting={lighting} onLightingChange={setLighting} onRenderer={setWebgl}
                   customModels={collection.models}
                   textures={textures.images} showCeiling={showCeiling} onCeilingChange={setShowCeiling}
