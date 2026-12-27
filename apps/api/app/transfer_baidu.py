@@ -65,7 +65,7 @@ def _id(value: object) -> int:
     return int(str(value))
 
 
-async def _metadata(client: httpx2.AsyncClient, share: Share, headers: dict) -> tuple[str, int, int]:
+async def _token(client: httpx2.AsyncClient, headers: dict) -> str:
     auth = await _data(await client.get(
         _ORIGIN + "/api/gettemplatevariable", params={**_WEB, "fields": '["bdstoken"]'}, headers=headers,
     ))
@@ -73,6 +73,11 @@ async def _metadata(client: httpx2.AsyncClient, share: Share, headers: dict) -> 
     token = result.get("bdstoken") if isinstance(result, dict) else None
     if auth["errno"] or not isinstance(token, str) or not token:
         raise _Refused("auth")
+    return token
+
+
+async def _metadata(client: httpx2.AsyncClient, share: Share, headers: dict) -> tuple[str, int, int]:
+    token = await _token(client, headers)
     if share.code:
         response = await client.post(
             _ORIGIN + "/share/verify", headers=headers,
@@ -105,18 +110,21 @@ async def _metadata(client: httpx2.AsyncClient, share: Share, headers: dict) -> 
     return token, _id(meta.get("shareid")), _id(meta.get("share_uk"))
 
 
-async def _roots(client: httpx2.AsyncClient, share: Share, headers: dict, token: str) -> tuple[list[int], tuple[str, ...]]:
-    # One request per page, then ONE write for all files and folders. Never split
-    # writes to get around transfer quotas or submit an incomplete enumeration.
-    ids: list[int] = []
-    names = []
+async def _listing(client: httpx2.AsyncClient, headers: dict, token: str, *,
+                   share: Share | None = None, directory: str = "") -> list[dict]:
+    """Read one complete share folder or destination, checking pagination and IDs."""
+    params = {**_WEB, "bdstoken": token, "num": _PAGE_SIZE}
+    if share:
+        params.update(web="5", shorturl=share.share_id[1:], root=int(not directory))
+    if directory:
+        params["dir"] = directory
+    entries = {}
     expected = None
     required = False
     for page in range(1, _MAX_ROOTS // _PAGE_SIZE + 2):
         listing = await _data(await client.get(
-            _ORIGIN + "/share/list", headers=headers,
-            params={**_WEB, "web": "5", "root": 1, "shorturl": share.share_id[1:],
-                    "bdstoken": token, "num": _PAGE_SIZE, "page": page},
+            _ORIGIN + ("/share/list" if share else "/api/list"), headers=headers,
+            params={**params, "page": page},
         ))
         rows = listing.get("list")
         if listing["errno"] or not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
@@ -130,27 +138,35 @@ async def _roots(client: httpx2.AsyncClient, share: Share, headers: dict, token:
             if total > _MAX_ROOTS:
                 raise _Refused("limit")
             expected = total
-        ids.extend(_id(row.get("fs_id")) for row in rows)
-        names.extend(row.get("server_filename") for row in rows)
-        if len(ids) > _MAX_ROOTS:
-            raise _Refused("limit")
-        if len(ids) != len(set(ids)):
+        if len(rows) > _PAGE_SIZE:
             raise ValueError
+        for row in rows:
+            fid = _id(row.get("fs_id"))
+            if fid in entries:
+                raise ValueError
+            entries[fid] = row
+        if len(entries) > _MAX_ROOTS:
+            raise _Refused("limit")
         more = listing.get("has_more", listing.get("hasmore"))
         if more not in (None, 0, 1, "0", "1"):
             raise ValueError
         required = more in (1, "1")
         # If the endpoint has no pagination flag we probe after a full page.
-        end = len(ids) == expected if expected is not None else len(rows) < _PAGE_SIZE
+        end = len(entries) == expected if expected is not None else len(rows) < _PAGE_SIZE
         if more in (0, "0") or (more is None and end):
-            if expected is not None and len(ids) != expected:
+            if expected is not None and len(entries) != expected:
                 raise ValueError
-            if not ids:
-                raise _Refused("empty")
-            return ids, root_names(names)
-        if not rows or (expected is not None and len(ids) >= expected):
+            return list(entries.values())
+        if not rows or (expected is not None and len(entries) >= expected):
             raise ValueError
     raise _Refused("limit")
+
+
+async def _roots(client: httpx2.AsyncClient, share: Share, headers: dict, token: str) -> tuple[list[int], tuple[str, ...]]:
+    rows = await _listing(client, headers, token, share=share)
+    if not rows:
+        raise _Refused("empty")
+    return [_id(row["fs_id"]) for row in rows], root_names(row.get("server_filename") for row in rows)
 
 
 def _outcome(data: dict, destination: str, count: int, expected: tuple[str, ...]) -> Outcome:

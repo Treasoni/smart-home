@@ -1,4 +1,4 @@
-"""Dedicated fnOS deployment. The search worker has no transfer or download clients."""
+"""Dedicated fnOS deployment. Only the administrator may authorize a file save."""
 import asyncio
 import os
 import sqlite3
@@ -88,7 +88,8 @@ class Edit(BaseModel):
 def _public(store: SetupStore):
     selected = _selection(store)
     return {
-        "mode": "simulation", "configured": selected is not None, "revision": store.revision,
+        "mode": "live" if store.values.get("FNOS_LIVE") else "simulation",
+        "live": bool(store.values.get("FNOS_LIVE")), "configured": selected is not None, "revision": store.revision,
         "libraries": fnos_catalog.LIBRARIES, "library_id": selected.library_id if selected else "family",
         "scenario": selected.scenario if selected else "normal", "imported": bool(selected and selected.imported),
         "family_port": os.getenv("CINEMA_LAN_PORT", "18622"),
@@ -117,6 +118,8 @@ async def _validate(request: Request, edit: Edit, *, retest: bool):
         raise HTTPException(422, "请选择可用的模拟片库和模拟场景") from None
     store = request.app.state.setup
     saved = store.values if _selection(store) else {}
+    if saved.get("FNOS_LIVE") and not edit.tmdb_enabled:
+        raise HTTPException(409, "请先切回模拟片库再停用 TMDB")
     password = token = ""
     if edit.family_enabled:
         password = edit.family_password or saved.get("FNOS_PASSWORD", "")
@@ -135,6 +138,8 @@ async def _validate(request: Request, edit: Edit, *, retest: bool):
 async def check(request: Request, edit: Edit):
     await _validate(request, edit, retest=True)
     _current(request, edit)
+    if request.app.state.setup.values.get("FNOS_LIVE"):
+        return {"message": "TMDB 和家庭入口设置已检查，飞牛连接请在管理自动找片中核对"}
     return {"message": "已获取 TMDB 周榜，模拟设置有效" if edit.tmdb_enabled else "模拟设置有效，未连接真实飞牛"}
 
 
@@ -187,8 +192,7 @@ async def search(body: cinema.TitleSearch, request: Request, response: Response)
 
 @wall.post("/api/cinema/fnos/availability")
 async def availability(request: Request, body: fnos_catalog.Batch):
-    with connect(request.app.state.setup.database) as db:
-        return request.app.state.jobs.availability(db, body)
+    return await request.app.state.jobs.lookup(body)
 
 
 app.include_router(wall)

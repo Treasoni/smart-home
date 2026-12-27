@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { AlertDialog, Button, IconButton, Spinner } from '@radix-ui/themes'
-import { BellPlus, Check, Clapperboard, RefreshCw, Tv } from 'lucide-react'
+import { BellPlus, BellRing, Check, Clapperboard, RefreshCw, Tv, X } from 'lucide-react'
 import { type Film, offlinePreview } from './catalog'
 import { Art } from './shelf'
 
 export type Target = Pick<Film, 'id' | 'kind' | 'title' | 'year'> & { season?: number; episode?: number }
 const labels = {
   queued: '已订阅', checking: '核对片库中', searching: '正在找片', waiting: '等待重试',
-  review: '等待核对', submitted: '等待收录', ready: '已入库', cancelled: '已取消',
+  transferring: '正在转存', verifying: '核对网盘', review: '等待核对', submitted: '等待收录', ready: '已入库', cancelled: '已取消',
 }
 type Subscription = {
   id: string; target: Target; status: keyof typeof labels; message: string
@@ -54,6 +54,8 @@ async function call(path = '', body?: object) {
 // Poll the shared, scoped list. Local bookmarks are never used as subscription input.
 export function useRequests(showList: boolean) {
   const [items, setItems] = useState<Subscription[]>()
+  const [live, setLive] = useState(false)
+  const lastLive = useRef<boolean | undefined>(undefined)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [revision, setRevision] = useState(0)
@@ -78,7 +80,13 @@ export function useRequests(showList: boolean) {
     try {
       const data = await call()
       if (!Array.isArray(data.items) || !data.items.every(valid)) throw new Error()
-      if (own === version.current) accept(data.items)
+      if (own === version.current) {
+        const mode = data.live === true
+        if (lastLive.current !== undefined && lastLive.current !== mode) setRevision(n => n + 1)
+        lastLive.current = mode
+        setLive(mode)
+        accept(data.items)
+      }
     } catch (cause) {
       if (own === version.current) {
         setItems(undefined)
@@ -123,7 +131,46 @@ export function useRequests(showList: boolean) {
       writing.current = false
     }
   }
-  return { items, error, busy, refresh, change, revision }
+  return { items, error, busy, refresh, change, revision, live }
+}
+
+// Store opaque IDs only. Acknowledging a notice on one device does not hide it from another.
+const readKey = 'cinema.fnos.read.v1'
+function readNotices(): string[] {
+  try {
+    const ids = JSON.parse(localStorage.getItem(readKey) || '[]')
+    return Array.isArray(ids) ? ids.filter(id => typeof id === 'string').slice(-500) : []
+  } catch { return [] }
+}
+
+export function Arrivals({ requests, view }: { requests: Requests; view: () => void }) {
+  const [read, setRead] = useState(readNotices)
+  useEffect(() => {
+    const sync = (event: StorageEvent) => { if (event.key === readKey) setRead(readNotices()) }
+    window.addEventListener('storage', sync)
+    return () => window.removeEventListener('storage', sync)
+  }, [])
+  const fresh = requests.items?.filter(item => item.status === 'ready' && !read.includes(item.id)) ?? []
+  if (!fresh.length) return null
+  const { title, episode, season } = fresh[0].target
+  function dismiss() {
+    const ids = [...new Set([...read, ...readNotices(), ...fresh.map(row => row.id)])].slice(-500)
+    setRead(ids)
+    try { localStorage.setItem(readKey, JSON.stringify(ids)) } catch { /* Current page only. */ }
+  }
+  return <div className="fn-arrivals" role="status">
+    <BellRing size={19} />
+    <div>
+      <strong>{requests.live ? '飞牛影视' : '模拟片库'} · {fresh.length === 1 ? '新入库' : fresh.length + ' 项新入库'}</strong>
+      <p>{title}{episode && ' 第' + season + '季第' + episode + '集'}</p>
+    </div>
+    <Button variant="soft" radius="full" onClick={() => { dismiss(); view() }}>查看订阅</Button>
+    <IconButton radius="full" color="gray" variant="ghost" aria-label="关闭入库提醒" onClick={dismiss}><X size={17} /></IconButton>
+  </div>
+}
+
+function progress(item: Subscription, live: boolean) {
+  return item.status === 'submitted' && !live ? '已收到模拟回执，尚未确认入库。' : item.message
 }
 
 export function Want({ requests, target }: { requests: Requests; target: Target }) {
@@ -134,11 +181,11 @@ export function Want({ requests, target }: { requests: Requests; target: Target 
     {error ? <><p role="alert">{error}</p>
       <Button radius="full" variant="soft" onClick={refresh}>刷新订阅</Button></>
       : item ? <p role="status"><Check size={17} />已加入家庭订阅 · {labels[item.status]}
-        <span>{item.status === 'submitted' ? '已收到模拟回执，尚未确认入库。' : '在「想看」里查看进度。'}</span></p>
+        <span>{progress(item, requests.live)}</span></p>
         : <>
           <p>{!target.year ? '年份不详，登记后等待核对。'
             : series ? '仅登记这部剧，等待核对季集。' : '家人共享订阅，关掉页面后仍会继续查找。'}
-            <span>仅模拟获取，不会下载或转存文件。</span></p>
+            <span>{requests.live ? '管理员确认转存后，片库会自动核对收录。' : '仅模拟获取，不会下载或转存文件。'}</span></p>
           <Button radius="full" className="fn-want-action" disabled={!items || busy} onClick={() => change(target)}>
             {!items || busy ? <Spinner /> : <BellPlus size={16} />}{target.episode ? '想看这集' : '想看'}
           </Button>
@@ -156,7 +203,7 @@ function Cancel({ item, requests }: { item: Subscription; requests: Requests }) 
       <AlertDialog.Title>取消家庭订阅？</AlertDialog.Title>
       <AlertDialog.Description size="2">
         《{title}》{episode && '第' + season + '季第' + episode + '集'}会从全家的订阅列表移除。
-        已入库的影片和本机收藏都会保留。
+        已入库的影片和本机收藏都会保留。{requests.live && '已提交的网盘转存无法撤回。'}
       </AlertDialog.Description>
       <div className="fn-request-actions">
         <AlertDialog.Cancel><Button radius="full" variant="soft" color="gray">保留订阅</Button></AlertDialog.Cancel>
@@ -183,7 +230,7 @@ export function FamilyList({ requests, films, term, preview }: {
     {error ? <p role="alert">{error}</p> : !rows ? <p role="status"><Spinner /> 正在读取订阅</p>
       : rows.length === 0 ? <p>{term ? '家庭订阅中没有匹配的影片。' : '在未入库影片的详情里点「想看」，就能在这里查看找片进度。'}</p>
       : <>
-        <p>关掉页面后仍会继续查找。当前使用模拟片库，不会下载或转存真实文件。</p>
+        <p>关掉页面后仍会继续查找。{requests.live ? '飞牛确认收录后会在这里提醒你。' : '当前使用模拟片库，不会下载或转存真实文件。'}</p>
         <ul>{rows.map(item => {
           const { title, kind, id, year, season, episode } = item.target
           const film = [...films, ...offlinePreview.items].find(row => row.id === id)
@@ -196,7 +243,7 @@ export function FamilyList({ requests, films, term, preview }: {
             </div>
             <div className="fn-request-progress">
               <span className="fn-state" data-status={ready ? 'present' : 'unverified'}>{labels[item.status]}</span>
-              <p>{item.status === 'submitted' ? '已收到模拟回执，尚未确认入库。' : item.message}</p>
+              <p>{progress(item, requests.live)}</p>
               {!ready && <small>已尝试 {item.attempts} 次{item.next_run != null && ' · 下次检查 ' + nextCheck.format(item.next_run * 1000)}</small>}
             </div>
             <div className="fn-request-actions">

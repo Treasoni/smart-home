@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Button, Dialog, IconButton, Select, Spinner, TextField, Theme } from '@radix-ui/themes'
 import {
@@ -7,7 +7,7 @@ import {
 } from 'lucide-react'
 import { type Feed, type Film, loadTrending, offlinePreview, readWatchlist } from './catalog'
 import { Art, useTitleSearch } from './shelf'
-import { FamilyList, Want, useRequests, type Target } from './FnosRequests'
+import { Arrivals, FamilyList, Want, useRequests, type Target } from './FnosRequests'
 import '@radix-ui/themes/styles.css'
 import './cinema.css'
 import './fnos-wall.css'
@@ -23,6 +23,8 @@ type Section = keyof typeof sections
 type Episode = { season: number; episode: number }
 type Result = {
   status: keyof typeof states
+  live?: boolean
+  home?: string
   reason: string
   entry: 'detail' | 'home' | 'none'
   episodes: Episode[]
@@ -40,8 +42,8 @@ async function lookup(targets: Target[], signal: AbortSignal): Promise<Result[]>
       body: JSON.stringify({ targets }), signal,
     })
     if (!response.ok) throw new Error()
-    const data: { mode: string; configured: boolean; results: Result[] } = await response.json()
-    if (data.mode !== 'simulation' || !Array.isArray(data.results) || data.results.length !== targets.length) throw new Error()
+    const data: { mode: string; configured: boolean; results: Result[]; home_url?: string } = await response.json()
+    if (!['simulation', 'live'].includes(data.mode) || !Array.isArray(data.results) || data.results.length !== targets.length) throw new Error()
     if (data.configured !== true) return targets.map(() => ({ ...uncertain, reason: '管理员尚未选择共享片库。' }))
     return data.results.map(item => {
       if (!item || !Object.hasOwn(states, item.status) || typeof item.reason !== 'string' ||
@@ -49,7 +51,7 @@ async function lookup(targets: Target[], signal: AbortSignal): Promise<Result[]>
           item.episodes.some(ep => !Number.isInteger(ep.season) || ep.season < 0 || !Number.isInteger(ep.episode) || ep.episode < 1)) {
         return uncertain
       }
-      return item
+      return { ...item, live: data.mode === 'live', home: item.home ?? data.home_url }
     })
   } catch {
     return targets.map(() => uncertain)
@@ -62,7 +64,7 @@ function useAvailability(targets: Target[]) {
   useEffect(() => {
     if (!targets.length) return
     const controller = new AbortController()
-    const timeout = window.setTimeout(() => controller.abort(), 8500)
+    const timeout = window.setTimeout(() => controller.abort(), 17000)
     let active = true
     const batches = []
     for (let start = 0; start < targets.length; start += 40) {
@@ -94,7 +96,19 @@ function Facts({ film }: { film: Film }) {
   </div>
 }
 
-function Preview({ name, home }: { name: string; home: boolean }) {
+// Family links only come from a verified availability lookup. Share URLs never reach this component.
+function Preview({ name, result }: { name: string; result: Result }) {
+  if (result.live) {
+    let url: URL
+    try {
+      url = new URL(result.home ?? '')
+      if (url.protocol !== 'https:' || url.pathname !== '/v/' || url.username || url.password || url.search || url.hash) throw new Error()
+    } catch { return <p>请打开飞牛影视，搜索《{name}》。</p> }
+    return <Button asChild className="fn-open" radius="full">
+      <a href={url.href} target="_blank" rel="noreferrer">打开飞牛影视<ChevronRight size={16} /></a>
+    </Button>
+  }
+  const home = result.entry === 'home'
   return <Dialog.Root>
     <Dialog.Trigger>
       <Button className="fn-open" radius="full">{home ? '打开模拟首页' : '查看模拟详情'}<ChevronRight size={16} /></Button>
@@ -111,7 +125,7 @@ function Preview({ name, home }: { name: string; home: boolean }) {
 }
 
 // The fictional show has two known seasons, including the episode awaiting indexing.
-// For TMDB titles the only available episode numbers come from the shared library.
+// TMDB titles also allow explicit season and episode lookup when the library has a gap.
 const orbit = [1, 2].flatMap(season => Array.from({ length: 13 }, (_, index) => ({ season, episode: index + 1 })))
 
 function ReadyPreview({ card }: { card: Target }) {
@@ -129,10 +143,28 @@ function ReadyPreview({ card }: { card: Target }) {
       <div className="fn-request-actions">
         <Dialog.Close><Button radius="full" color="gray" variant="soft">返回订阅</Button></Dialog.Close>
         {result?.status === 'present' && result.entry !== 'none' &&
-          <Preview name={name} home={result.entry === 'home'} />}
+          <Preview name={name} result={result} />}
       </div>
     </Dialog.Content>
   </Dialog.Root>
+}
+
+function EpisodeLookup({ select }: { select: (episode: Episode) => void }) {
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const fields = new FormData(event.currentTarget)
+    select({ season: Number(fields.get('season')), episode: Number(fields.get('episode')) })
+  }
+  return <details className="fn-lookup">
+    <summary>指定季集</summary>
+    <form onSubmit={submit}>
+      <label>第<input name="season" aria-label="指定季号" type="number" inputMode="numeric" required
+        defaultValue={1} min={0} max={9999} />季</label>
+      <label>第<input name="episode" aria-label="指定集号" type="number" inputMode="numeric" required
+        defaultValue={1} min={1} max={99999} />集</label>
+      <Button type="submit" radius="full" variant="soft">核对这集</Button>
+    </form>
+  </details>
 }
 
 function Connection({ film, requests }: Item) {
@@ -143,7 +175,9 @@ function Connection({ film, requests }: Item) {
   const title = useAvailability(whole)?.[0]
   const episodes = film.kind === 'tv' && title?.status === 'present'
     ? film.id === 'sample-orbit' ? orbit : title.episodes : []
-  const current = episodes.find(ep => ep.season === selected?.season && ep.episode === selected.episode) ?? episodes[0]
+  const explicit = film.id.startsWith('tv-') && selected && !episodes.some(ep =>
+    ep.season === selected.season && ep.episode === selected.episode)
+  const current = selected ?? episodes[0]
   const targets = useMemo(() => current ? [target(film, current)] : [], [film, current, retry, requests.revision])
   const episode = useAvailability(targets)?.[0]
   const result = current ? episode : title
@@ -151,10 +185,14 @@ function Connection({ film, requests }: Item) {
   const canOpen = result?.status === 'present' && result.entry !== 'none' && (film.kind === 'movie' || current)
   return <section className="fn-connection" aria-label="飞牛影视">
     <div className="fn-heading">
-      <h3>飞牛影视<small>模拟片库</small></h3>
+      <h3>飞牛影视<small>{result?.live || requests.live ? '家庭片库' : '模拟片库'}</small></h3>
       <span role="status"><Status value={result} /></span>
     </div>
-    {current && <div className="fn-episodes">
+    {film.id.startsWith('tv-') && title && <EpisodeLookup select={setSelected} />}
+    {explicit && <p className="fn-chosen">正在查看第 {selected.season} 季第 {selected.episode} 集
+      <Button radius="full" color="gray" variant="soft" onClick={() => setSelected(undefined)}>返回剧集</Button>
+    </p>}
+    {current && !explicit && <div className="fn-episodes">
       <select aria-label="季号" value={current.season} onChange={event =>
         setSelected(episodes.find(ep => ep.season === Number(event.target.value)))}>
         {Array.from(new Set(episodes.map(ep => ep.season))).map(season =>
@@ -168,12 +206,12 @@ function Connection({ film, requests }: Item) {
     </div>}
     {result && <div className="fn-result">
       <p>{result.reason}</p>
-      {canOpen && <Preview key={name} name={name} home={result.entry === 'home'} />}
+      {canOpen && <Preview key={name} name={name} result={result} />}
       {result.status === 'unverified' && <Button radius="full" variant="soft" onClick={() => setRetry(r => r + 1)}>
         <RefreshCw size={15} />重新核对
       </Button>}
     </div>}
-    {result && result.status !== 'present' && <Want requests={requests} target={target(film, current)} />}
+    {result && result.status !== 'present' && !(result.live && film.id.startsWith('sample-')) && <Want requests={requests} target={target(film, current)} />}
   </section>
 }
 
@@ -315,11 +353,12 @@ function Browse({ feed, reload }: { feed: Feed; reload: () => void }) {
           {query && <TextField.Slot side="right"><IconButton aria-label="清空搜索" size="1" variant="ghost"
             onClick={() => navigate(section)}><X size={16} /></IconButton></TextField.Slot>}
         </TextField.Root>
-        <span className="fn-simulation"><Library size={15} />飞牛模拟片库</span>
+        <span className="fn-simulation"><Library size={15} />{requests.live ? '飞牛影视' : '飞牛模拟片库'}</span>
         {!family && <a className="home" href="/setup" aria-label="影院设置" title="影院设置"><Settings size={18} /></a>}
       </div>
     </header>
     <main>
+      <Arrivals requests={requests} view={() => { navigate('saved'); window.scrollTo(0, 0) }} />
       {hero && <Spotlight items={featured} />}
       {section === 'saved' && <FamilyList requests={requests} films={feed.items} term={term}
         preview={card => <ReadyPreview card={card} />} />}
@@ -373,13 +412,14 @@ function Browse({ feed, reload }: { feed: Feed; reload: () => void }) {
       </section>
     </main>
     <footer className="wrap">
-      <span>{demo ? '示例影片与评分均为虚构' : '影视资料与图片来自 TMDB'}　/　飞牛片库为模拟数据　/　订阅全家共享，收藏仅在本机</span>
+      <span>{demo ? '示例影片与评分均为虚构' : '影视资料与图片来自 TMDB'}　/　{requests.live ? '飞牛影视' : '飞牛片库为模拟数据'}　/　订阅全家共享，收藏仅在本机</span>
       <Dialog.Root>
         <Dialog.Trigger><button>关于与数据来源</button></Dialog.Trigger>
         <Dialog.Content maxWidth="440px">
           <Dialog.Title>关于影视墙</Dialog.Title>
           <Dialog.Description>{demo ? '当前使用原创示例影片。' : '热榜与片名搜索由 TMDB 提供。'}
-            收录状态和详情来自飞牛模拟片库。「想看」会发起家庭订阅，后台持续找片，仅模拟获取。本机收藏不会自动订阅。</Dialog.Description>
+            {requests.live ? '收录状态来自已连接的飞牛影视。' : '收录状态和详情来自飞牛模拟片库。'}
+            「想看」会发起家庭订阅，后台持续找片。本机收藏不会自动订阅。</Dialog.Description>
           <a href="https://www.themoviedb.org/" target="_blank" rel="noreferrer"><img className="tmdb-logo" src="/tmdb.svg" width="110" alt="TMDB" /></a>
           <p className="credits" lang="en">This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
           <Dialog.Close><Button mt="4">关闭</Button></Dialog.Close>

@@ -126,3 +126,30 @@ test('片库待核实时允许登记，提交结果不明只读取进度，不�
   await expect(detail.getByRole('button', { name: '想看' })).toHaveCount(0)
   expect(state.writes).toBe(1)
 })
+
+test('网盘待核实时没有提醒，飞牛确认后才可打开家庭入口，已读提醒不重复出现', async ({ page }) => {
+  const state = await gateway(page)
+  const home = 'https://nas.example.test/v/'
+  state.status = 'verifying'
+  await page.route('**/api/cinema/requests', route => route.fulfill({ json: {
+    live: true, items: [{ id: 'movie', target: autumn, status: state.status, attempts: 1,
+      message: '等待确认', updated_at: 1800000000, next_run: null }],
+  } }))
+  await page.route('**/api/cinema/fnos/availability', route => route.fulfill({ json: {
+    mode: 'live', configured: true, home_url: home,
+    results: route.request().postDataJSON().targets.map(() => ({
+      status: state.status === 'ready' ? 'present' : 'missing', reason: '已检查', entry: 'home', episodes: [],
+    })),
+  } }))
+  await page.goto('/cinema?section=saved')
+  await expect(page.getByText('核对网盘')).toBeVisible()
+  await expect(button(page, '查看订阅')).toHaveCount(0)
+  state.status = 'ready'
+  await button(page, '刷新订阅').click()
+  await button(page, '查看订阅').click()
+  await button(page, '查看影片').click()
+  await expect(page.getByRole('link', { name: '打开飞牛影视' })).toHaveAttribute('href', home)
+  await page.reload()
+  await expect(button(page, '查看影片')).toBeVisible()
+  await expect(button(page, '查看订阅')).toHaveCount(0)
+})

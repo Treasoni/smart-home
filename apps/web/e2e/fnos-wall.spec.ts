@@ -130,3 +130,33 @@ test('示例片单内按季集核对，在手机窄屏区分跨季的第 13 集'
   await expect(button(page, '查看模拟详情')).toHaveCount(0)
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
 })
+
+test('TMDB 剧集可单独核对片库中缺少的集数后发起想看', async ({ page }) => {
+  await gateway(page, true)
+  const series = { ...movie, id: 'tv-200', title: '远方', kind: 'tv' }
+  const target = { id: series.id, title: series.title, kind: series.kind, year: movie.year, season: 3, episode: 8 }
+  await page.setViewportSize({ width: 320, height: 844 })
+  await page.route('**/api/cinema/trending', route => route.fulfill({ json: { source: 'tmdb', items: [series] } }))
+  await page.route('**/api/cinema/requests', route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: { live: true, items: [] } })
+    expect(route.request().postDataJSON()).toEqual(target)
+    return route.fulfill({ json: { id: 'episode', target, attempts: 0, status: 'queued', next_run: null, message: '等待复查' } })
+  })
+  await page.route('**/api/cinema/fnos/availability', route => {
+    const current = route.request().postDataJSON().targets[0]
+    const missing = current.season === target.season && current.episode === target.episode
+    return route.fulfill({ json: { mode: 'live', configured: true, results: [
+      { status: missing ? 'missing' : 'present', reason: '核对完成', entry: missing ? 'none' : 'home',
+        home: 'https://nas.example.test/v/', episodes: [{ season: 1, episode: 1 }] },
+    ] } })
+  })
+  await page.goto('/cinema')
+  await button(page, '查看远方详情').click()
+  await page.getByText('指定季集').click()
+  await field(page, '指定季号').fill('3')
+  await field(page, '指定集号').fill('8')
+  await button(page, '核对这集').click()
+  await button(page, '想看这集').click()
+  await expect(page.getByRole('dialog')).toContainText('已加入家庭订阅')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
+})

@@ -6,7 +6,8 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import fnos_catalog as catalog, fnos_sources, setup
+from . import fnos_acquire as acquire, fnos_catalog as catalog, fnos_live, fnos_sources, setup
+from .transfer_types import Drive
 
 admin = APIRouter(prefix="/fnos")
 family = APIRouter(prefix="/api/cinema/requests")
@@ -31,6 +32,41 @@ class Manual(Body):
     code: str = Field(default="", max_length=16)
 
 
+class Revision(Body):
+    revision: int = Field(ge=0)
+
+
+class Discovery(Revision):
+    url: str = Field(min_length=1, max_length=1024)
+    username: str = Field(default="", max_length=128)
+    password: str = Field(default="", max_length=256, repr=False)
+    token: str = Field(default="", max_length=4096, repr=False)
+
+
+class Connection(Revision):
+    enabled: bool
+    url: str = Field(default="", max_length=1024)
+    token: str = Field(default="", max_length=4096, repr=False)
+    ticket: str = Field(default="", max_length=32)
+    library: str = Field(default="", max_length=128)
+
+
+class Destination(Revision):
+    drive: Drive
+    enabled: bool
+    credential: str = Field(default="", max_length=16384, repr=False)
+    destination: str = Field(default="", max_length=512)
+
+
+class Save(Revision):
+    ticket: str = Field(pattern=r"^[0-9a-f]{32}$")
+    authorized: bool
+
+
+def _session(request):
+    return request.cookies.get(setup._cookie(request), "")
+
+
 def _current(request, edit):
     store = request.app.state.setup
     if not setup._signed_in(request):
@@ -42,7 +78,8 @@ def _current(request, edit):
 @admin.get("/search")
 async def search_settings(request: Request):
     store, jobs = request.app.state.setup, request.app.state.jobs
-    return {"revision": store.revision, "mode": jobs.mode, "url": store.values.get("FNOS_PANSOU_URL", ""),
+    return {**acquire.settings(store), "revision": store.revision,
+            "mode": jobs.mode, "url": store.values.get("FNOS_PANSOU_URL", ""),
             "has_token": bool(store.values.get("FNOS_PANSOU_TOKEN")), "items": jobs.listing(admin=True)}
 
 
@@ -52,6 +89,8 @@ async def configure(request: Request, edit: SourceConfig):
     store, jobs = request.app.state.setup, request.app.state.jobs
     if not store.values.get("FNOS_LIBRARY"):
         raise HTTPException(409, "请先配置片库")
+    if edit.mode == "demo" and acquire.live(store):
+        raise HTTPException(409, "请先切回模拟片库再使用离线演示")
     url = token = ""
     if edit.mode == "pansou":
         url = edit.url.strip().rstrip("/")
@@ -71,6 +110,88 @@ async def configure(request: Request, edit: SourceConfig):
         store.save({"FNOS_SEARCH_MODE": edit.mode, "FNOS_PANSOU_URL": url, "FNOS_PANSOU_TOKEN": token})
         jobs.changed(source=True)
         return await search_settings(request)
+
+
+@admin.post("/libraries")
+async def libraries(edit: Discovery, request: Request):
+    _current(request, edit)
+    store, jobs = request.app.state.setup, request.app.state.jobs
+    current = acquire.live(store)
+    url = edit.url.strip()
+    try:
+        if edit.username or edit.password:
+            token = await fnos_live.authorize(url, edit.username, edit.password)
+        else:
+            token = edit.token.strip() or (current.token if current and current.url == url else "")
+        if not token:
+            raise ValueError
+        rows = await fnos_live.libraries(url, token)
+    except ValueError:
+        raise HTTPException(422, "无法获取片库，请核对 HTTPS 地址、证书、影视账号及兼容服务") from None
+    _current(request, edit)
+    ticket = jobs.tickets.issue((_session(request), edit.revision, "login", url),
+                                (token, {row["id"] for row in rows}))
+    return {"ticket": ticket, "libraries": rows}
+
+
+@admin.post("/live")
+async def connection(edit: Connection, request: Request):
+    _current(request, edit)
+    store, jobs = request.app.state.setup, request.app.state.jobs
+    current, config = acquire.live(store), None
+    if edit.enabled:
+        if not store.values.get("FNOS_TOKEN") or jobs.mode == "demo":
+            raise HTTPException(409, "请先设置 TMDB 和非演示找片来源")
+        url = edit.url.strip()
+        token = edit.token.strip()
+        if edit.ticket:
+            token, ids = jobs.tickets.take(edit.ticket, (_session(request), edit.revision, "login", url))
+            if edit.library not in ids:
+                raise HTTPException(409, "请重新选择共享片库")
+        elif not token and current and (url, edit.library) == (current.url, current.library_id):
+            token = current.token
+        try:
+            config = fnos_live.Config(url=url, library_id=edit.library, token=token)
+            await fnos_live.probe(config)
+        except ValueError:
+            raise HTTPException(422, "无法核对指定片库，请检查地址、兼容服务和授权范围后重新连接") from None
+    async with store.lock:
+        _current(request, edit)
+        changes = {"FNOS_LIVE": config.model_dump_json() if config else ""}
+        if not config or not current or acquire.scope(current) != acquire.scope(config):
+            changes.update({acquire.key(provider): "" for provider in acquire.DRIVES})
+        store.save(changes)
+        jobs.changed()
+        return await search_settings(request)
+
+
+@admin.post("/drives")
+async def configure_drive(edit: Destination, request: Request):
+    store = request.app.state.setup
+    async with store.lock:
+        _current(request, edit)
+        changes = acquire.drive_change(store, edit)
+        if changes:
+            store.save(changes)
+            request.app.state.jobs.changed(source=False)
+        return await search_settings(request)
+
+
+@admin.post("/candidates/{candidate}/inspect")
+async def inspect(candidate: str, edit: Revision, request: Request):
+    _current(request, edit)
+    result = await request.app.state.jobs.inspect(candidate, edit.revision, _session(request))
+    _current(request, edit)
+    return result
+
+
+@admin.post("/candidates/{candidate}/save", status_code=202)
+async def save(candidate: str, edit: Save, request: Request):
+    _current(request, edit)
+    if not edit.authorized:
+        raise HTTPException(422, "请先核对文件和接收目录并确认授权")
+    request.app.state.jobs.enqueue(candidate, edit, _session(request))
+    return {"ok": True}
 
 
 @admin.post("/requests/{job}/manual")
@@ -112,7 +233,7 @@ async def _write(request: Request):
 
 @family.get("")
 async def subscriptions(request: Request):
-    return {"items": request.app.state.jobs.listing()}
+    return {"items": request.app.state.jobs.listing(), "live": bool(acquire.live(request.app.state.setup))}
 
 
 @family.get("/{job}")

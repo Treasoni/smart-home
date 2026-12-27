@@ -14,7 +14,7 @@ const scenarios = {
 }
 type Scenario = keyof typeof scenarios
 export type FnosConfig = {
-  revision: number; configured: boolean; mode: 'simulation'
+  revision: number; configured: boolean; mode: 'simulation' | 'live'; live?: boolean
   libraries: { id: string; name: string; description: string }[]
   library_id: string; scenario: Scenario; imported: boolean
   tmdb_enabled: boolean; family_enabled: boolean; family_port: string
@@ -23,7 +23,7 @@ type WizardProps = { config: FnosConfig; saved: (data: FnosConfig) => void; relo
 const steps = [
   { name: '共享片库', title: '选择共享片库', hint: '影视墙只在选中的片库查找影片。其他片库对家人不可见。' },
   { name: '影视资料', title: '选择影视资料', hint: '先用示例体验选片，也可以接入 TMDB 看热门电影和剧集。' },
-  { name: '家人入口', title: '设置家人入口', hint: '家人可以浏览影视墙、订阅想看和查看模拟详情。找片来源和候选分享仅管理员可见。' },
+  { name: '家人入口', title: '设置家人入口', hint: '家人可以浏览影视墙、订阅想看和查询收录情况。找片来源和候选分享仅管理员可见。' },
 ]
 
 function Choice({ title, description, icon: Icon, selected, choose }: {
@@ -44,11 +44,12 @@ function Ready({ config, edit, search }: { config: FnosConfig; edit: () => void;
   return <section className="fn-wizard-body">
     <p className="fn-ready"><CircleCheck size={18} /> 设置已保存</p>
     <h1>影视墙已就绪</h1>
-    <p className="intro">试着搜索《{example}》，打开详情查看模拟片库的收录状态。</p>
+    <p className="intro">{config.live ? '已连接飞牛影视。可继续配置网盘转存。'
+      : <>试着搜索《{example}》，打开详情查看模拟片库的收录状态。</>}</p>
     <dl className="fn-summary">
-      <div><dt>共享片库</dt><dd>{config.libraries.find(item => item.id === config.library_id)?.name}</dd></div>
+      <div><dt>共享片库</dt><dd>{config.live ? '已连接飞牛影视' : config.libraries.find(item => item.id === config.library_id)?.name}</dd></div>
       <div><dt>影视资料</dt><dd>{config.tmdb_enabled ? 'TMDB' : '示例影片'}</dd></div>
-      <div><dt>模拟场景</dt><dd>{scenarios[config.scenario]}{config.imported && ' · 已模拟补集'}</dd></div>
+      {!config.live && <div><dt>模拟场景</dt><dd>{scenarios[config.scenario]}{config.imported && ' · 已模拟补集'}</dd></div>}
       <div><dt>家人入口</dt><dd>{config.family_enabled ? '已开放' : '仅管理员使用'}</dd></div>
     </dl>
     {config.family_enabled && <div className="lan-address">
@@ -131,7 +132,7 @@ function WizardForm({ config, saved, reload, cancel }: WizardProps & { cancel: (
     <h1 ref={heading} tabIndex={-1}>{steps[step].title}</h1>
     <p className="intro">{steps[step].hint}</p>
     <fieldset key={step} disabled={busy || conflict} aria-label={steps[step].name}>
-      {step === 0 && <>
+      {step === 0 && (config.live ? <p className="intro">使用已连接的飞牛片库。要切换片库，请打开「管理自动找片」。</p> : <>
         {config.libraries.map(item => <Choice key={item.id} title={item.name}
           description={item.description} icon={LibraryBig} selected={item.id === library}
           choose={() => setLibrary(item.id)} />)}
@@ -145,10 +146,10 @@ function WizardForm({ config, saved, reload, cancel }: WizardProps & { cancel: (
             模拟第 2 季第 13 集已入库</label>
           <p>补集仅影响家庭片库中的示例剧集《回声航线》。模拟设置会改变家人看到的查库结果。</p>
         </details>
-      </>}
+      </>)}
       {step === 1 && <>
-        <Choice icon={Clapperboard} title="示例影片" description="使用内置片单，无需注册或联网。"
-          selected={!tmdb} choose={() => { setTmdb(false); setToken('') }} />
+        {!config.live && <Choice icon={Clapperboard} title="示例影片" description="使用内置片单，无需注册或联网。"
+          selected={!tmdb} choose={() => { setTmdb(false); setToken('') }} />}
         <Choice icon={Earth} title="TMDB" description="联网获取中文周榜、海报和搜索结果。"
           selected={tmdb} choose={() => setTmdb(true)} />
         {tmdb ? <div className="fn-wizard-input">
@@ -192,13 +193,14 @@ export function FnosWizard({ config, saved, reload }: WizardProps) {
   const [searching, setSearching] = useState(false)
   function finish() { setEditing(false); window.scrollTo(0, 0) }
   if (searching) return <FnosSearch revision={config.revision} reload={reload}
-    saved={revision => saved({ ...config, revision })}
+    saved={(revision, live) => saved({ ...config, revision, live })}
     back={() => { setSearching(false); window.scrollTo(0, 0) }} />
   return <main className="setup-width fn-wizard">
     <aside>
-      <div className="kicker"><MonitorPlay size={18} />飞牛影视 · 模拟片库</div>
+      <div className="kicker"><MonitorPlay size={18} />飞牛影视 · {config.live ? '家庭片库' : '模拟片库'}</div>
       <h2>从影视墙到片库</h2>
-      <p>选中影片后，影视墙会核对片名和季集。当前只预览模拟详情，无需连接 NAS，也不会播放真实视频。</p>
+      <p>选中影片后，影视墙会核对片名和季集。{config.live
+        ? '已收录的影片可以从飞牛影视入口观看。' : '当前只预览模拟详情，无需连接 NAS，也不会播放真实视频。'}</p>
     </aside>
     {editing ? <WizardForm config={config} saved={data => { saved(data); finish() }} reload={reload} cancel={finish} />
       : <Ready config={config} edit={() => setEditing(true)} search={() => setSearching(true)} />}

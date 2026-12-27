@@ -168,3 +168,29 @@
   .fs-candidate, .fs-manual { padding-inline: 12px }
   .fs-row .rt-Button { padding-inline: 11px }
 }
+
+.fs-settings { display: grid; gap: 18px; grid-template-columns: minmax(0, 1fr) }
+.fs-drives h2, .fs-destination, .fs-file-list label { display: flex; align-items: center; gap: 10px }
+.fs-drives h2 svg, .fs-file-list [data-picked=true], .fs-destination svg { color: var(--gold) }
+.fs-drives .fn-advanced summary { margin-top: 7px }
+.fs-drives .fn-advanced label { margin: 0 }
+.fs-drives form > .commit { margin-top: 19px; min-height: 42px }
+.fs-badge { padding: 3px 8px; font-size: 12px; font-weight: 500; border-radius: 6px; background: #ffffff0c; color: var(--muted) }
+.fs-drive-tabs { margin-top: 16px; display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 5px }
+.fs-drive-tabs button {
+  padding: 10px 0; border: 1px solid var(--line); border-radius: 10px; font-size: 13px; line-height: 1.65;
+}
+.fs-drive-tabs button[aria-pressed=true], .fs-file-list label[data-picked=true] {
+  color: var(--gold); background: #f3d3930b; border-color: #f3d393a0;
+}
+.fs-drive-tabs small, .fs-file-list small { display: block; color: var(--muted); font-size: 12px }
+.fs-drives [data-configured=true] { color: #a7e5c3 }
+.fs-transfer { margin-top: 12px; border-top: 1px solid var(--line); padding-block: 4px 5px; font-size: 14px }
+.fs-transfer .fs-row span { font-size: 13px; color: var(--muted) }
+.fs-file-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; max-height: 250px; overflow: auto; margin-top: 10px }
+.fs-file-list label { border-radius: 10px; border: 1px solid var(--line); cursor: pointer; padding: 11px; line-height: 1.55 }
+.fs-file-list label span { flex: 1; min-width: 0 }
+.fs-file-list svg, .fs-destination svg { flex: none }
+.fs-destination { margin-block: 13px; padding-left: 11px; color: var(--muted); font-size: 13px; line-height: 1.65 }
+.fs-destination bdi { display: block; color: #e2e4e6 }
+.fs-drives .fn-advanced .fs-library { display: block }

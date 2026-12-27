@@ -11,6 +11,9 @@ app/**
 !app/fnos_jobs.py
 !app/fnos_requests.py
 !app/fnos_sources.py
+!app/fnos_acquire.py
+!app/fnos_drive.py
+!app/fnos_live.py
 !app/setup_fnos.py
 !app/cloud.py
 !app/cloud_oauth.py

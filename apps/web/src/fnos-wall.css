@@ -88,3 +88,27 @@
   .fn-wall .bar .brand { font-size: 15px }
   .fn-result .rt-Button { width: 100% }
 }
+
+.fn-arrivals {
+  position: fixed; z-index: 4; bottom: max(20px,env(safe-area-inset-bottom)); right: max(5vw,16px);
+  display: flex; align-items: center; gap: 12px; padding: 14px 19px; max-width: calc(100% - 32px);
+  background: #1c2626f7; border: 1px solid #9ccfb242; box-shadow: 0 5px 28px #0006;
+  border-radius: 16px; color: #b1efd0; font-size: 13px; line-height: 1.65;
+}
+.fn-arrivals > div { min-width: 0; max-width: 19em }
+.fn-arrivals p { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: #edf7f0; font-size: 14px }
+.fn-arrivals > svg, .fn-arrivals > button { flex-shrink: 0 }
+.fn-arrivals .rt-Button { min-height: 38px }
+@media (max-width: 440px) {
+  .fn-arrivals { right: 16px; left: 16px; padding: 12px 16px; gap: 9px }
+  .fn-arrivals > div { flex: 1 }
+  .fn-arrivals > svg { display: none }
+}
+.fn-lookup { margin-top: 12px; font-size: 14px; color: var(--quiet) }
+.fn-lookup summary { cursor: pointer; color: var(--gold); width: fit-content; padding-block: 6px }
+.fn-lookup form, .fn-chosen { display: flex; gap: 9px; align-items: center; flex-wrap: wrap; padding-block: 8px }
+.fn-lookup input {
+  border: 1px solid #ffffff38; color: white; background: #24272b; font-size: 16px; min-height: 40px;
+  border-radius: 10px; width: 68px; margin-inline: 4px; padding: 6px; color-scheme: dark;
+}
+.fn-chosen { font-size: 14px; color: var(--gold) }

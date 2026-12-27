@@ -36,11 +36,19 @@ T-FNOS-03 · 第一阶段已提交并推送 `469d176`。第二阶段在飞牛研
 
 T-FNOS-04 · 第二阶段已提交推送 `1fe08ea`。第三阶段已完成[服务器订阅和自动找片](../../deploy/fnos.md#订阅一部影片)，P5 交接。家庭点片按片库和电影或季集去重，关掉页面仍能查找。管理员可选择来源、检查分享并模拟确认。保留本机收藏。
 
+T-FNOS-05 · P5 交接。第三阶段已提交推送 `eb544ed`。第四阶段完成[三家网盘单文件转存、飞牛兼容接口、收录复查和家人提醒](../../deploy/fnos.md#接入家里的飞牛影视)。仅在隔离模拟环境验证。
+
 ## 正在进行
 
 暂无。公开分发和真实账号验收由 T-MEDIA-08Q 跟踪。
 
 ## 验证记录
+
+T-FNOS-05 · `CINEMA_TEST_PORT=29561 python3.12 -B .ai/agent.py verify --run development T-FNOS-05` 四项通过，含 1164 项 API 测试、前端生产构建、77 项浏览器测试及 Compose 冒烟。原有 HLS 仍有包体积提示。验证后的外层日志汇总命令使用了 zsh 只读变量，已直接核对验证日志和工作流记录。`apps/api/.venv/bin/python -B deploy/check.py` 10 项通过。`python3.12 -B .ai/agent.py check` 和 `git diff --check` 通过。
+
+T-FNOS-05 · `apps/api/.venv/bin/python -B -m pytest -q apps/api/tests/test_fnos_acquire.py apps/api/tests/test_fnos_pipeline.py` 26 项通过。通过模拟 HTTP 服务验证 TMDB、PanSou、三家网盘和飞牛兼容接口。正常响应与丢失写入响应均只发起一次保存，跨进程状态按 SQLite 记录恢复。覆盖过期、换库、取消、目标冲突和权限隔离。
+
+另在隔离 Docker 环境运行 `docker compose -f deploy/compose.fnos.yaml up -d --build --wait`，用 Chrome 手机尺寸订阅《回声航线》第 2 季第 13 集。管理员核对 115 模拟合集，5 项中只提供 2 个符合季集的版本，确认 4K 后关闭所有页面，执行 `docker compose -f deploy/compose.fnos.yaml restart api`。独立家庭会话看到收录提醒和对应详情，数据库仅 1 张回执。已清理临时容器、测试卷和密钥。
 
 T-FNOS-04 · `CINEMA_TEST_PORT=29561 python3.12 -B .ai/agent.py verify --run development T-FNOS-04` 四项通过。1029 项 API 测试、生产构建、73 项浏览器测试、Compose 冒烟全部通过。原 HLS 包仍有体积提示。`apps/api/.venv/bin/python -B deploy/check.py` 十项通过。`python3.12 -B .ai/agent.py check` 与 `git diff --check` 通过。
 
@@ -104,6 +112,8 @@ T-MEDIA-10 于 2026-12-26 进入 P5。`CINEMA_TEST_PORT=28531 python3.12 -B .ai/
 
 ## 当前问题
 
+T-FNOS-05 · 未接入实际飞牛 NAS、实际 PanSou 或三家真实网盘。飞牛需挂载网盘目录并自行扫描。单文件获取使用另行授权的网页会话，需管理员逐项确认。未验证真实转存或播放，不能单选的合集继续寻找其他来源。
+
 T-FNOS-04 · 未连接实际 PanSou、真实网盘或飞牛影视。外部分享只筛选并交给管理员核对，入库结果均为模拟。没有自动整季追剧、真实写入或真实播放。
 
 T-FNOS-03 · 未使用真实 TMDB 凭据，未接入真实飞牛影视。NAS 文件管理器、电视客户端、实机查库、实际播放及自动入库尚未验证。请勿把固定模拟命中视为真实收藏。
@@ -128,7 +138,7 @@ T-MEDIA-07 实体 NAS、amd64、真实手机和新手试用尚未验证。自动
 
 ## 下一步
 
-T-FNOS-04 后续在真实环境验证 PanSou 返回结构、飞牛授权及逐集查库。T-FNOS-05 计划用一部获授权的影片验证单文件获取、飞牛收录和家人提醒。回退或停机时保留专属数据库卷及配套设置密钥。
+T-FNOS-05 后续使用本人有权保存的测试影片，分别验收三家网盘的真实授权、目录变化、飞牛扫描耗时、手机与电视播放。切回模拟前核对未完成的真实保存，回退或停机时保留专属数据库卷及配套设置密钥。
 
 T-MEDIA-11 在获准的环境中用本人账号和自有影片核验登录、过期重连、大文件与电视播放。关闭本机扫码可设置 `CINEMA_QUARK_LOCAL=0` 后按原项目重建 API，保留数据卷。撤销旧登录及停止共享需分别操作。
 

@@ -46,6 +46,14 @@
 !/apps/api/app/fnos_jobs.py
 !/apps/api/app/fnos_requests.py
 !/apps/api/app/fnos_sources.py
+!/apps/api/app/fnos_acquire.py
+!/apps/api/app/fnos_drive.py
+!/apps/api/app/fnos_live.py
+!/apps/api/tests/test_fnos_acquire.py
+!/apps/api/tests/test_fnos_pipeline.py
+!/apps/api/tests/test_fnos_drive.py
+!/apps/api/tests/test_fnos_live.py
+!/apps/web/src/FnosTransfer.tsx
 !/apps/api/tests/test_fnos_jobs.py
 !/apps/api/tests/test_fnos_sources.py
 !/apps/web/src/FnosRequests.tsx

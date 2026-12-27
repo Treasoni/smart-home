@@ -1,4 +1,4 @@
-"""Persistent, single-household subscriptions. All receipts and imports here are synthetic."""
+"""Persistent subscriptions, single-file drive saves and independent library checks."""
 import asyncio
 import logging
 import random
@@ -10,11 +10,11 @@ from uuid import uuid4
 from fastapi import HTTPException
 from pydantic import ValidationError
 
-from . import fnos_catalog as catalog, fnos_sources as sources
+from . import fnos_acquire as acquire, fnos_catalog as catalog, fnos_drive, fnos_live, fnos_sources as sources
 from .database import connect
 from .setup_store import SetupStore
 
-LEASE = 30
+LEASE = 110  # live library lookup plus a bounded drive preflight
 DEMO_RETRY = 6
 INDEX_DELAY = 7
 MAX_ACTIVE = 250
@@ -22,7 +22,7 @@ MAX_CANDIDATES = 12
 LOG = logging.getLogger(__name__)
 
 # One subscription represents exactly one target in this phase. Its job survives
-# cancellation and reactivation, as does any previously issued simulated receipt.
+# cancellation and reactivation, as does any previously issued receipt.
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS fn_jobs (
     id TEXT PRIMARY KEY, library TEXT NOT NULL, film TEXT NOT NULL, season INTEGER NOT NULL,
@@ -72,8 +72,9 @@ class Jobs:
         self.store = store
         self.wake = asyncio.Event()
         self.seen = OrderedDict()
+        self.tickets = acquire.Tickets()
         with connect(store.database) as db:
-            db.executescript(SCHEMA)
+            db.executescript(SCHEMA + acquire.SCHEMA)
 
     @contextmanager
     def transaction(self):
@@ -85,6 +86,9 @@ class Jobs:
 
     @property
     def scope(self):
+        config = acquire.live(self.store)
+        if config:
+            return acquire.scope(config)
         current = selection(self.store)
         if not current:
             raise HTTPException(409, "请先由管理员选择共享片库")
@@ -104,6 +108,9 @@ class Jobs:
         return feed
 
     def availability(self, db, batch):
+        # Never satisfy live checks with a simulated item or elapsed time.
+        if acquire.live(self.store):
+            return catalog.availability(None, batch)
         current = selection(self.store)
         if not current:
             return catalog.availability(None, batch)
@@ -113,6 +120,21 @@ class Jobs:
                                  WHERE j.library=? AND op.visible_at<=? AND j.film IN ({marks})""",
                               (current.library_id, int(time.time()), *ids))
         return catalog.availability(current, batch, tuple(catalog.Card.model_validate_json(r[0]) for r in imported))
+
+    async def lookup(self, batch):
+        config = acquire.live(self.store)
+        if not config:
+            with connect(self.store.database) as db:
+                return self.availability(db, batch)
+        revision = self.store.revision
+        result = await fnos_live.availability(config, batch)
+        if revision != self.store.revision:
+            raise HTTPException(409, "设置已变化，请刷新后重试")
+        return result
+
+    async def library_status(self, card):
+        result = await self.lookup(catalog.Batch(targets=[card]))
+        return result["results"][0]["status"]
 
     def _state(self, db, card):
         return self.availability(db, catalog.Batch(targets=[card]))["results"][0]["status"]
@@ -128,6 +150,8 @@ class Jobs:
             return public(self._get(db, job))
 
     def subscribe(self, card):
+        if acquire.live(self.store) and card.id in catalog.EXAMPLES:
+            raise HTTPException(422, "真实片库请使用 TMDB 条目")
         now = int(time.time())
         key = (self.scope, card.id, card.season if card.season is not None else -1, card.episode or 0)
         with self.transaction() as db:
@@ -163,6 +187,7 @@ class Jobs:
             row = self._get(db, job)
             _update(db, row, "cancelled", "已停止寻找，保留已收录影片", None)
             db.execute("DELETE FROM fn_candidates WHERE job=?", (job,))
+            db.execute("DELETE FROM fn_saves WHERE job=? AND phase='queued'", (job,))
             return public(self._get(db, job))
 
     def retry(self, job):
@@ -174,7 +199,9 @@ class Jobs:
 
     def changed(self, *, source=False):
         """Invalidate in-flight results and pause old scopes without losing subscriptions."""
+        self.tickets = acquire.Tickets()
         with self.transaction() as db:
+            db.execute("DELETE FROM fn_saves WHERE phase='queued'")
             if source:
                 db.execute("DELETE FROM fn_candidates WHERE origin='pansou'")
                 db.execute("""UPDATE fn_jobs SET attempts=0 WHERE status NOT IN ('ready','cancelled')
@@ -203,6 +230,7 @@ class Jobs:
                     candidate = self._evidence(offer)
                     items[offer["job"]]["candidates"].append({
                         "id": offer["id"], "expires_at": offer["expires_at"],
+                        "drive": candidate.key.split(":", 1)[0],
                         **candidate.model_dump(include={"label", "provider", "url", "files", "code", "reason"}),
                     })
         return list(items.values())
@@ -237,7 +265,8 @@ class Jobs:
         with self.transaction() as db:
             row = self._get(db, job)
             card = catalog.Card.model_validate_json(row["target"])
-            if row["status"] in ("cancelled", "ready", "submitted") or self._state(db, card) == "present":
+            if (row["status"] in ("cancelled", "ready", "submitted") or self._state(db, card) == "present"
+                    or self._save(db, job)):
                 raise HTTPException(409, "订阅已结束或已提交")
             try:
                 candidate = sources.manual(card, body.url, body.label, body.files, body.code)
@@ -250,6 +279,8 @@ class Jobs:
             _update(db, row, "review", "有候选待管理员核对，后台会继续寻找", _later(1))
 
     def _submit(self, db, row, confirmed_offer=None):
+        if acquire.live(self.store):
+            raise HTTPException(409, "真实片库不接受模拟回执")
         now = int(time.time())
         db.execute("INSERT OR IGNORE INTO fn_operations VALUES(?,?,?,?,?)",
                    (row["id"], uuid4().hex, now, now + INDEX_DELAY, confirmed_offer))
@@ -257,6 +288,8 @@ class Jobs:
         db.execute("DELETE FROM fn_candidates WHERE job=?", (row["id"],))
 
     def confirm(self, candidate_id):
+        if acquire.live(self.store):
+            raise HTTPException(409, "请先读取分享并确认单个文件")
         with self.transaction() as db:
             previous = db.execute("SELECT job FROM fn_operations WHERE confirmed_offer=?", (candidate_id,)).fetchone()
             if previous:
@@ -267,13 +300,134 @@ class Jobs:
                 raise HTTPException(409, "候选已变化或过期，请刷新")
             row = self._get(db, offer["job"])
             card = catalog.Card.model_validate_json(row["target"])
-            if (row["status"] in ("cancelled", "ready", "submitted") or self._state(db, card) != "missing"
+            if (self._save(db, row["id"]) or row["status"] in ("cancelled", "ready", "submitted")
+                    or self._state(db, card) != "missing"
                     or not card.year or (card.kind == "tv" and card.episode is None)):
                 raise HTTPException(409, "请先核实片库、年份和指定集数")
             candidate = self._evidence(offer)
             if candidate.verdict == "invalid":
                 raise HTTPException(409, "候选已失效")
             self._submit(db, row, candidate_id)
+
+    @staticmethod
+    def _save(db, job):
+        return db.execute("SELECT * FROM fn_saves WHERE job=?", (job,)).fetchone()
+
+    def _offer(self, db, candidate_id):
+        offer = db.execute("SELECT * FROM fn_candidates WHERE id=?", (candidate_id,)).fetchone()
+        if not offer or offer["expires_at"] <= time.time():
+            raise HTTPException(409, "分享已变化或过期，请重新核对")
+        row = self._get(db, offer["job"])
+        card = catalog.Card.model_validate_json(row["target"])
+        if (row["status"] in ("ready", "cancelled") or not card.year
+                or (card.kind == "tv" and card.episode is None) or self._save(db, row["id"])
+                or db.execute("SELECT 1 FROM fn_operations WHERE job=?", (row["id"],)).fetchone()):
+            raise HTTPException(409, "请核对订阅状态、年份和指定季集")
+        return offer, card
+
+    async def inspect(self, candidate_id, revision, session):
+        with connect(self.store.database) as db:
+            offer, card = self._offer(db, candidate_id)
+            candidate = self._evidence(offer)
+        if await self.library_status(card) != "missing":
+            raise HTTPException(409, "影片已收录或片库待核实，请先复查")
+        if revision != self.store.revision or not self.store.valid(session):
+            raise HTTPException(409, "设置或会话已变化，请重新读取")
+        with connect(self.store.database) as db:
+            self._offer(db, candidate_id)
+        destination, plans = await acquire.inspect(self.store, card, candidate, offer["expires_at"])
+        if revision != self.store.revision:
+            raise HTTPException(409, "设置已变化，请重新读取")
+        with connect(self.store.database) as db:
+            self._offer(db, candidate_id)
+        return {"demo": plans[0].demo, "provider": candidate.provider, "destination": destination,
+                "files": [{"name": plan.file.name, "size": plan.file.size, "path": plan.file.path,
+                           "ticket": self.tickets.issue((session, revision, candidate_id), plan)} for plan in plans]}
+
+    def enqueue(self, candidate_id, edit, session):
+        with self.transaction() as db:
+            previous = db.execute("SELECT job FROM fn_saves WHERE ticket=? AND offer=?",
+                                  (edit.ticket, candidate_id)).fetchone()
+            if previous:
+                self._get(db, previous["job"])
+                return
+            offer, card = self._offer(db, candidate_id)
+            plan = self.tickets.take(edit.ticket, (session, edit.revision, candidate_id))
+            row = self._get(db, offer["job"])
+            if plan.demo and self._state(db, card) != "missing":
+                raise HTTPException(409, "模拟片库已变化，请复查")
+            db.execute("INSERT INTO fn_saves(job,offer,ticket,phase,plan) VALUES(?,?,?,'queued',?)",
+                       (row["id"], candidate_id, edit.ticket, plan.encrypt(self.store)))
+            db.execute("DELETE FROM fn_candidates WHERE job=?", (row["id"],))
+            _update(db, row, "transferring", "已选定一个文件，等待转存前复查", int(time.time()))
+
+    def _writing(self, row, plan):
+        # Commit the write barrier immediately before the non-idempotent provider
+        # call. After any crash only destination reads and library checks are safe.
+        with connect(self.store.database) as db:
+            db.execute("BEGIN IMMEDIATE")
+            if (not self._owns(db, row) or plan.revision != self.store.revision
+                    or plan.expires <= time.time()):
+                return False
+            return bool(db.execute("UPDATE fn_saves SET phase='writing', plan=? WHERE job=? AND phase='queued'",
+                                   (plan.receipt(self.store), row["id"])).rowcount)
+
+    async def _advance(self, row, pending):
+        job = row["id"]
+        plan = acquire.Plan.read(self.store, pending)
+        account = plan.account(self.store)
+        phase = pending["phase"]
+        demo = "模拟" if plan.demo else ""
+        failure = None
+        arrived = False
+        if phase == "queued":
+            if (plan.revision != self.store.revision or plan.expires <= time.time()
+                    or not plan.demo and not account):
+                failure = "分享或授权有变化，请重新选择文件"
+            elif plan.demo:
+                if not self._writing(row, plan):
+                    return
+            else:
+                result = await fnos_drive.save(plan.provider, plan.share, account, plan.file,
+                                               before_write=lambda: self._writing(row, plan))
+                if result.status == "failed":
+                    failure = acquire.message(result.reason)
+            message = f"正在核对{demo}网盘是否收到文件，不会重复转存"
+        elif phase == "writing":
+            message = f"尚未在{demo}网盘确认目标文件，将继续核对，不会重复转存"
+            if plan.demo:
+                arrived = True
+            elif account:
+                try:
+                    arrived = await fnos_drive.arrived(plan.provider, account, plan.file)
+                except fnos_drive.DriveError as error:
+                    message = acquire.message(error.reason) + "，不会重复转存"
+            else:
+                message = "网盘授权有变化，请管理员核对原目录，后台只复查飞牛片库"
+
+        with self.transaction() as db:
+            if not self._owns(db, row):
+                return
+            now = int(time.time())
+            if failure:
+                # Only preflight failures may return to discovery. A write with
+                # an ambiguous result keeps its barrier, even on a manual retry.
+                db.execute("DELETE FROM fn_saves WHERE job=? AND phase='queued'", (job,))
+                _update(db, row, "waiting", failure + "，稍后继续查找", _later(1, True))
+                return
+            if arrived:
+                db.execute("UPDATE fn_saves SET phase='saved',checks=0 WHERE job=?", (job,))
+                if plan.demo:
+                    self._submit(db, row, pending["offer"])
+                    return
+            checks = 0 if arrived else pending["checks"]
+            db.execute("UPDATE fn_saves SET checks=checks+1 WHERE job=?", (job,))
+            if phase == "saved" or arrived:
+                _update(db, row, "submitted", "已核对网盘文件，等待飞牛扫描收录" if checks < 5
+                        else "网盘已保存，请检查飞牛挂载和自动扫描，后台会继续查库",
+                        now + min(1800, 15 * 2 ** min(checks, 7)))
+            else:
+                _update(db, row, "verifying", message, now + (2 if plan.demo else min(900, 5 * 2 ** min(checks, 8))))
 
     def claim(self):
         now = int(time.time())
@@ -290,12 +444,13 @@ class Jobs:
                           status='searching',message='正在核对片库和来源' WHERE id=?""", (now + LEASE, row["id"]))
             return self._get(db, row["id"])
 
-    def _check(self, db, row, card):
-        state = self._state(db, card)
+    def _check(self, db, row, card, live_state=None):
+        state = live_state or self._state(db, card)
         now = int(time.time())
         if state == "present":
-            _update(db, row, "ready", "已核对模拟片库，影片已入库", None)
+            _update(db, row, "ready", "飞牛影视已收录" if live_state else "已核对模拟片库，影片已入库", None)
             db.execute("DELETE FROM fn_candidates WHERE job=?", (row["id"],))
+            db.execute("DELETE FROM fn_saves WHERE job=? AND phase='queued'", (row["id"],))
         elif state == "unverified":
             _update(db, row, "checking", "片库待核实，暂不提交", now + 60)
         elif db.execute("SELECT 1 FROM fn_operations WHERE job=?", (row["id"],)).fetchone():
@@ -308,10 +463,15 @@ class Jobs:
         card = catalog.Card.model_validate_json(row["target"])
         mode = self.mode
         revision = self.store.revision
+        live_state = await self.library_status(card) if acquire.live(self.store) else None
         with connect(self.store.database) as db:
             db.execute("BEGIN IMMEDIATE")
-            if not self._owns(db, row) or self._check(db, row, card):
+            if not self._owns(db, row) or self._check(db, row, card, live_state):
                 return
+            pending = self._save(db, row["id"])
+        if pending:
+            await self._advance(row, pending)
+            return
         candidates = []
         failure = False
         try:
@@ -325,11 +485,12 @@ class Jobs:
             failure = True
         with connect(self.store.database) as db:
             db.execute("BEGIN IMMEDIATE")
-            if self.store.revision != revision or not self._owns(db, row) or self._check(db, row, card):
+            if self.store.revision != revision or not self._owns(db, row) or self._check(db, row, card, live_state):
                 return
             attempts = row["attempts"] + 1
             db.execute("UPDATE fn_jobs SET attempts=? WHERE id=?", (attempts, row["id"]))
             if mode == "pansou" and not failure:
+                candidates = acquire.prioritize(self.store, candidates)
                 # A withdrawn or expired share must not stay confirmable after a successful refresh.
                 keys = {c.key for c in candidates if c.verdict != "invalid"}
                 for old in db.execute("SELECT * FROM fn_candidates WHERE job=? AND origin='pansou'",

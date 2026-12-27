@@ -75,7 +75,7 @@ async def _listing(
 ) -> list[_Entry]:
     if share:
         url = f"{API}/share/snap"
-        params = {"share_code": share.share_id, "receive_code": share.code, "cid": "0", "limit": 100}
+        params = {"share_code": share.share_id, "receive_code": share.code, "cid": cid or "0", "limit": 100}
     else:
         url = f"{API}/files"
         params = {"cid": cid, "cur": 1, "show_dir": 1, "fc_mix": 1, "limit": 500}
