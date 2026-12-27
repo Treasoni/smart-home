@@ -7,7 +7,7 @@ import {
 import { admin, Alert, Input, RequestError } from './setup-client'
 import { FnosSearch } from './FnosSearch'
 import { LibraryPanel } from './FnosTransfer'
-import type { Player } from './PlayerGuide'
+import type { Player, PlayerPreferences } from './PlayerGuide'
 import { FnosWallSettings } from './FnosWallSettings'
 import './fnos-wizard.css'
 
@@ -16,7 +16,7 @@ const scenarios = {
   incomplete: '同步未完成', ambiguous: '同名目录待核对', no_deeplink: '详情链接失效',
 }
 type Scenario = keyof typeof scenarios
-export type FnosConfig = {
+export type FnosConfig = Partial<PlayerPreferences> & {
   player?: Player
   revision: number; configured: boolean; mode: 'simulation' | 'live'; live?: boolean
   libraries: { id: string; name: string; description: string }[]

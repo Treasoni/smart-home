@@ -26,7 +26,7 @@ test('选片墙保留 4K 订阅，只有家人明确选择才接受较低画质'
       return route.fulfill({ json: { mode: 'wall', configured: true, results } })
     }
     if (path === '/api/cinema/requests' && request.method() === 'GET') {
-      return route.fulfill({ json: { items: grade ? [item()] : [], wall_only: true, live: false, follows: [] } })
+      return route.fulfill({ json: { items: grade ? [item()] : [], player: 'quark', wall_only: true, live: false, follows: [] } })
     }
     if (!path.startsWith('/api/cinema/requests')) return route.fulfill({ status: 404 })
     expect(request.headers()['x-cinema-action']).toBe('request')
@@ -56,5 +56,9 @@ test('选片墙保留 4K 订阅，只有家人明确选择才接受较低画质'
   await expect(dialog).toContainText('最低画质 1080p')
   await expect(dialog.getByRole('button', { name: '接受 720p' })).toHaveCount(0)
   expect(writes).toEqual(['4k', '1080p'])
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: '想看', exact: true }).click()
+  await expect(page.getByRole('region', { name: '家庭订阅' })).toContainText('请用「夸克网盘 App」打开影片')
+  await expect(page.getByText('你有哪些网盘？')).toHaveCount(0)
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
 })

@@ -27,10 +27,10 @@ export function DeploymentHelp() {
 
 function DriveGuide() {
   return <details className="fw-help">
-    <summary><BookOpen size={17} />如何在飞牛连接百度网盘和夸克网盘？<ChevronDown size={16} /></summary>
+    <summary><BookOpen size={17} />如何在飞牛连接 115、夸克和百度网盘？<ChevronDown size={16} /></summary>
     <ol>
       <li>在飞牛桌面打开「文件管理 → 远程挂载 → 挂载网盘」。</li>
-      <li>选择「百度网盘」或「夸克网盘」，按网盘页面提示登录或扫码授权。回到文件管理，打开挂载目录确认能看到影片。需要使用百度网盘应用时，在飞牛「应用中心」安装并登录该应用。</li>
+      <li>选择 115、夸克或百度网盘，按提示登录或扫码授权。可选网盘以当前版本为准。需要百度网盘应用时，在飞牛「应用中心」安装并登录。回到文件管理，打开挂载目录确认能看到影片。</li>
       <li>在飞牛中给「影视」应用授予目标文件夹的访问权限。打开「飞牛影视」，把文件夹添加到对应媒体库，启用扫描和优先读取本地 NFO。远程目录若不能实时监控，可以设置定时扫描。</li>
     </ol>
     <p>网盘账号在飞牛中管理。无需在影视墙填写网盘密码或 Cookie。</p>

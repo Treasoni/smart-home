@@ -114,6 +114,8 @@ def _public(state):
     return {
         "bundled_pansou": bundled_available(), "cli_available": fnos_cli.available(),
         "player": store.values.get("FNOS_PLAYER", "fnos" if selected else state.default_player),
+        "player_drives": store.values.get("FNOS_PLAYER_DRIVES", "").split(),
+        "player_environment": store.values.get("FNOS_PLAYER_ENVIRONMENT", "direct"),
         "wall_only": state.jobs.wall_only, "proxy": store.values.get("FNOS_PROXY", ""),
         "organizer_enabled": state.organizer.enabled,
         "mode": "live" if store.values.get("FNOS_LIVE") else "simulation",
@@ -134,7 +136,9 @@ async def settings(request: Request):
 class WallEdit(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
     revision: int = Field(ge=0)
-    player: Literal["none", "fnos", "infuse", "filmly"] | None = None
+    player: Literal["none", "fnos", "infuse", "filmly", "quark"] | None = None
+    player_drives: list[Literal["115", "quark", "baidu"]] | None = Field(default=None, max_length=3)
+    player_environment: Literal["direct", "fnos", "apple_share"] | None = None
     wall_only: bool | None = None
     proxy: str | None = Field(default=None, max_length=128)
     tmdb_token: str = Field(default="", max_length=4096, repr=False)
@@ -222,6 +226,12 @@ async def configure_wall(request: Request, edit: WallEdit):
         if edit.player != "fnos" and not state.jobs.wall_only:
             raise HTTPException(409, "请先在高级设置切换到纯影视墙，已有片库和任务将保留")
         changes["FNOS_PLAYER"] = edit.player
+    if edit.player_drives is not None:
+        if len(set(edit.player_drives)) != len(edit.player_drives):
+            raise HTTPException(422, "请勿重复选择网盘")
+        changes["FNOS_PLAYER_DRIVES"] = " ".join(edit.player_drives)
+    if edit.player_environment is not None:
+        changes["FNOS_PLAYER_ENVIRONMENT"] = edit.player_environment
     if edit.wall_only is not None:
         if not edit.wall_only and (edit.player or saved.get("FNOS_PLAYER", "fnos")) != "fnos":
             raise HTTPException(409, "请先选择飞牛影视")

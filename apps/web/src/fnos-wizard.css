@@ -398,3 +398,28 @@ section.fw-setting {
 .fw-guide ol { margin: 8px 0; padding-left: 1.3em }
 .fw-guide li { margin-block: 6px }
 .fw-guide > a { margin: 4px 16px 10px 0 }
+.fw-drives label { flex: 1; border-radius: 12px; min-height: 50px; white-space: nowrap }
+.fw-drives label:has(:focus-visible) { outline: 2px solid var(--gold); outline-offset: 2px }
+.fw-recommend {
+  display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); padding: 16px;
+  background: #f0faf8; border-radius: 14px;
+}
+.fw-recommend label, .fw-recommend h3 { display: flex; align-items: center; flex-wrap: wrap; gap: 8px }
+.fw-recommend label { color: var(--muted); font-size: 13px }
+.fw-recommend select {
+  color: var(--navy); padding: 7px 8px; font: inherit; font-size: 14px; background: white;
+  border-radius: 9px; border: 1px solid #bfd8d6; min-height: 36px; max-width: 100%;
+}
+.fw-settings .fw-recommend h3 { margin: 0 0 4px; font-size: 17px; font-weight: 640 }
+.fw-recommend h3 :is(svg,small) { color: var(--gold) }
+.fw-recommend h3 small { font-size: 13px; font-weight: 540 }
+.fw-manual > summary span { color: var(--muted); font-weight: 400; margin-left: auto }
+.fw-manual > summary > svg:last-child { margin-left: 0 }
+.fw-manual .fw-player { padding-top: 8px }
+@media (max-width: 480px) {
+  .fw-drives { gap: 6px }
+  .fw-settings .fw-drives label { flex-direction: column; min-width: 0; padding-inline: 2px; gap: 4px; font-size: 13px }
+  .fw-recommend select { font-size: 16px }
+  .fw-recommend .fs-row { gap: 8px }
+  .fw-settings .fw-player button { padding-inline: 12px }
+}

@@ -6,6 +6,8 @@ smart-home 使用 Monorepo、模块化单体后端和 Docker Compose。Web 使�
 
 ## 目录与模块
 
+- T-FNOS-13 在 `PlayerGuide.tsx` 保留未确认的多选草稿，`FnosWallSettings.tsx` 经 `/api/admin/fnos/wall` 与配置版本号一起保存。网盘枚举与观看方式由 `fnos_main.py` 校验并存入加密配置，可单独清空。家庭订阅接口只返回已选播放器标识，不提供网盘列表或观看方式。
+
 - T-FNOS-12 的家庭入口由 `FnosWall.tsx` 展示横向片单和预告片入口，`FnosWallSettings.tsx` 与 `PlayerGuide.tsx` 按管理员保存的播放器显示教程。无片库的订阅使用独立的 `wall` 范围。固定片单与 TMDB 热榜、片名搜索都通过服务端登记影片信息。旧模拟与兼容片库仍按原范围隔离。
 - `fnos_proxy.py` 只为 TMDB 与公开补充网站设置出站代理，海报转发限服务端已经返回的图片。主源未满足画质要求时分批并行补搜，家庭接口仅返回分辨率和任务进度。管理员查看具体候选。
 - `compose.fnos-easy.yaml` 合并基础配置、飞牛 CLI 与同版本 Skill、私有 PanSou。只需网盘播放器时可省去 CLI。可选的 `compose.fnos-organize.yaml` 挂载独立的只读收件目录和可写片库。`fnos_organize.py` 核对任务、片名、年份、季集和画质，复制后排他发布，电影生成 movie.nfo，剧集生成剧和集的 NFO，保留原文件。

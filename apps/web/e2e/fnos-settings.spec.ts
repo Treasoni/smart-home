@@ -13,8 +13,9 @@ function post(route: Route, expected: object) {
   expect(route.request().postDataJSON()).toEqual(expected)
 }
 
-async function setup(page: Page, bundled = true, items: object[] = [], organizer = false, legacy = false) {
+async function setup(page: Page, bundled = true, items: object[] = [], organizer = false, legacy = false, player?: string) {
   const config = {
+    player,
     configured: legacy, wall_only: !legacy, revision: 0, mode: 'simulation', library_id: 'family', libraries: [],
     tmdb_enabled: false, family_enabled: false, family_port: '18622', proxy: '', organizer_enabled: organizer,
   }
@@ -46,7 +47,8 @@ async function setup(page: Page, bundled = true, items: object[] = [], organizer
   })
   await page.goto('/setup')
   await expect(page.getByText('已有 PanSou 吗？')).toBeVisible()
-  await expect(field(page, '飞牛 HTTPS 地址')).toBeVisible()
+  if (player && player !== 'fnos') await expect(field(page, '飞牛 HTTPS 地址')).toHaveCount(0)
+  else await expect(field(page, '飞牛 HTTPS 地址')).toBeVisible()
   return { config, search, snapshot }
 }
 
@@ -233,14 +235,117 @@ test('切换为网盘播放器只保存偏好，不再访问飞牛接口，刷�
   await page.setViewportSize({ width: 320, height: 800 })
   for (const [name, key] of [['Infuse', 'infuse'], ['网易爆米花', 'filmly'], ['暂不选择', 'none']]) {
     selected = key
+    await toggle(page, '手动选择播放器')
     await button(page, name).click()
     await expect(button(page, name)).toHaveAttribute('aria-pressed', 'true')
     await page.reload()
-    await expect(button(page, name)).toHaveAttribute('aria-pressed', 'true')
+    await expect(page.locator('.fw-manual summary span')).toHaveText(name)
     await expect(field(page, '飞牛 HTTPS 地址')).toHaveCount(0)
     await expect(page.locator('summary').filter({ hasText: '自动整理' })).toHaveCount(0)
     if (key !== 'none') await expect(page.getByText(/WebDAV 或 SMB/)).toBeVisible()
     await fits(page)
   }
   expect(unexpected).toBe(0)
+})
+
+test('三种网盘的七种组合立即更新推荐，按设备调整，确认之前不保存也不连接飞牛', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 780 })
+  let official = 0
+  page.on('request', request => { if (request.url().includes('/fnos/official')) official++ })
+  const { config } = await setup(page, true, [], false, false, 'none')
+  const suggestion = page.locator('.fw-recommend')
+  const player = suggestion.getByRole('heading')
+  await expect(suggestion).toHaveCount(0)
+  await page.route(api + 'wall', route => {
+    const changes = { player: 'quark', player_drives: ['quark'], player_environment: 'direct' }
+    post(route, { revision: 0, ...changes })
+    Object.assign(config, changes, { revision: 1 })
+    return route.fulfill({ json: config })
+  })
+  const all = ['115 网盘', '夸克网盘', '百度网盘']
+  for (const mask of [1, 5, 4, 6, 7, 3, 2]) {
+    for (const [index, name] of all.entries()) await field(page, name).setChecked(!!(mask & (1 << index)))
+    await expect(player).toHaveText(mask === 2 ? '推荐 夸克网盘 App' : '推荐 网易爆米花')
+    for (const [index, name] of all.entries()) {
+      if (mask & (1 << index)) await expect(suggestion).toContainText(name)
+      else await expect(suggestion).not.toContainText(name)
+    }
+    if ((mask & 2) && mask !== 2) await expect(suggestion).toContainText('请用夸克网盘 App')
+    await fits(page)
+  }
+  const mode = page.getByRole('combobox', { name: '观看方式' })
+  await mode.selectOption('fnos')
+  await expect(player).toHaveText('推荐 飞牛影视')
+  await expect(suggestion).toContainText('先在飞牛上挂载网盘')
+  await mode.selectOption('apple_share')
+  await expect(player).toHaveText('推荐 Infuse')
+  await expect(suggestion).toContainText('WebDAV 或 SMB')
+  await fits(page)
+  await mode.selectOption('direct')
+  await expect(page.locator('.fw-manual summary span')).toHaveText('暂不选择')
+  expect(config.revision).toBe(0)
+  await button(page, '使用推荐').click()
+  await expect(page.getByRole('heading', { name: '用夸克网盘 App 观看' })).toBeVisible()
+  await page.reload()
+  await expect(field(page, '夸克网盘')).toBeChecked()
+  await expect(page.locator('.fw-manual summary span')).toHaveText('夸克网盘 App')
+  await expect(suggestion).toContainText('已选用')
+  await fits(page)
+  expect(official).toBe(0)
+})
+
+test('可仅保存网盘与观看方式、切换推荐、清空偏好，互不覆盖', async ({ page }) => {
+  const { config } = await setup(page)
+  const updates = [
+    { player_drives: ['baidu', '115'], player_environment: 'apple_share' },
+    { player: 'infuse' },
+    { player_drives: [], player_environment: 'direct' },
+  ]
+  await page.route(api + 'wall', route => {
+    const changes = updates.shift()
+    post(route, { revision: config.revision, ...changes })
+    Object.assign(config, changes)
+    config.revision++
+    return route.fulfill({ json: config })
+  })
+  await field(page, '百度网盘').check()
+  await field(page, '115 网盘').check()
+  await page.getByRole('combobox', { name: '观看方式' }).selectOption('apple_share')
+  await button(page, '仅保存偏好').click()
+  await expect(button(page, '仅保存偏好')).toHaveCount(0)
+  await page.reload()
+  await expect(field(page, '百度网盘')).toBeChecked()
+  await expect(field(page, '115 网盘')).toBeChecked()
+  await expect(field(page, '飞牛 HTTPS 地址')).toBeVisible()
+  await expect(page.getByRole('combobox', { name: '观看方式' })).toHaveValue('apple_share')
+  await button(page, '使用推荐').click()
+  await expect(page.locator('.fw-manual summary span')).toHaveText('Infuse')
+  await expect(field(page, '飞牛 HTTPS 地址')).toHaveCount(0)
+  await field(page, '百度网盘').uncheck()
+  await field(page, '115 网盘').uncheck()
+  await button(page, '清除网盘偏好').click()
+  await expect(button(page, '清除网盘偏好')).toHaveCount(0)
+  await page.reload()
+  await expect(page.locator('.fw-manual summary span')).toHaveText('Infuse')
+  await expect(field(page, '百度网盘')).not.toBeChecked()
+  await expect(field(page, '115 网盘')).not.toBeChecked()
+  expect(updates).toHaveLength(0)
+})
+
+test('旧版片库推荐飞牛，版本冲突时保留草稿并提示重载', async ({ page }) => {
+  await setup(page, true, [], false, true)
+  await page.route(api + 'wall', route => {
+    post(route, { revision: 0, player_drives: ['115'], player_environment: 'direct' })
+    return route.fulfill({ status: 409, json: { detail: '其他页面已修改设置' } })
+  })
+  await field(page, '115 网盘').check()
+  await expect(page.locator('.fw-recommend')).toContainText('推荐 飞牛影视')
+  await toggle(page, '手动选择播放器')
+  await expect(button(page, '网易爆米花')).toBeDisabled()
+  await button(page, '保存偏好').click()
+  await expect(page.getByText('其他页面已修改设置')).toBeVisible()
+  await expect(field(page, '115 网盘')).toBeChecked()
+  await expect(button(page, '保存偏好')).toBeDisabled()
+  await button(page, '重新加载设置').click()
+  await expect(field(page, '115 网盘')).not.toBeChecked()
 })

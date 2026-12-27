@@ -88,7 +88,7 @@ test('首次设置前即可授权，只连接飞牛，不读取网盘容量或�
   expect(await page.evaluate(() => JSON.stringify([history.state, localStorage, sessionStorage]))).not.toContain('unique-secret')
   await expect(button(page, '查看文件夹')).toHaveCount(0)
   await expect(button(page, '检查百度网盘')).toHaveCount(0)
-  await page.getByText('如何在飞牛连接百度网盘和夸克网盘？').click()
+  await page.getByText('如何在飞牛连接 115、夸克和百度网盘？').click()
   await expect(page.getByText(/文件管理 → 远程挂载 → 挂载网盘/)).toBeVisible()
   await expect(page.getByRole('link', { name: '飞牛建库教程' })).toHaveAttribute('href', /help.fnnas.com/)
   await fits(page)

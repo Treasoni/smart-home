@@ -314,9 +314,49 @@ def test_player_preferences_never_require_nas_and_preserve_queue(admin, monkeypa
     film = {k: item[k] for k in ("id", "kind", "title", "year")}
     endpoint = "/api/cinema/requests"
     assert admin.post(endpoint, json=film, headers={"x-cinema-action": "request"}).status_code == 202
-    for revision, player in enumerate(("infuse", "filmly", "fnos", "none")):
+    for revision, player in enumerate(("infuse", "filmly", "quark", "fnos", "none")):
         result = admin.post(url, json=dict(revision=revision, player=player))
         assert result.json()["player"] == player and result.json()["wall_only"]
         family = admin.get(endpoint).json()
         assert family["player"] == player and family["items"][0]["target"] == film
         assert "proxy" not in family and "official" not in family
+
+
+def test_player_recommendation_preferences_are_private_and_survive_restart(home):
+    url = "/api/admin/fnos/wall"
+    drives = ["quark", "baidu", "115"]
+    with client() as owner:
+        owner.post("/api/admin/claim", json={"code": CODE, **LOGIN}).raise_for_status()
+        initial = owner.get(CONFIG).json()
+        assert initial["player_drives"] == [] and initial["player_environment"] == "direct"
+        for invalid in (["other"], [115], ["baidu", "baidu"], drives + ["quark"], "115"):
+            assert owner.post(url, json=dict(revision=0, player="quark", player_drives=invalid)).status_code == 422
+        assert owner.post(url, json=dict(revision=0, player_environment="other")).status_code == 422
+        assert owner.get(CONFIG).json() == initial
+        owner.post(url, json=dict(revision=0, player="infuse", family_enabled=True,
+                                  family_password=FAMILY[1])).raise_for_status()
+        saved = owner.post(url, json=dict(revision=1, player_drives=drives, player_environment="apple_share")).json()
+        assert saved["player"] == "infuse" and saved["player_drives"] == drives and saved["revision"] == 2
+        assert owner.post(url, json=dict(revision=1, player_drives=[])).status_code == 409
+        assert b"apple_share" not in (home / "wall.db").read_bytes()
+
+    with client() as browser:
+        assert browser.get(CONFIG, auth=FAMILY).status_code == 401
+        assert browser.post(url, auth=FAMILY, json=dict(revision=2, player_drives=[])).status_code == 401
+        family = browser.get("/api/cinema/requests", auth=FAMILY).json()
+        assert family["player"] == "infuse" and "player_drives" not in family and "player_environment" not in family
+        browser.post("/api/admin/login", json=LOGIN).raise_for_status()
+        assert browser.get(CONFIG).json() == saved
+        changed = browser.post(url, json=dict(revision=2, player="quark")).json()
+        assert changed["player_drives"] == drives and changed["player_environment"] == "apple_share"
+        cleared = browser.post(url, json=dict(revision=3, player_drives=[], player_environment="direct")).json()
+        assert cleared["player"] == "quark" and cleared["player_drives"] == [] and cleared["family_enabled"]
+
+
+def test_recommendation_cannot_switch_legacy_library_implicitly(admin):
+    url = "/api/admin/fnos/wall"
+    admin.post(CONFIG, json=EDIT).raise_for_status()
+    edit = dict(revision=1, player_drives=["quark"], player_environment="fnos")
+    assert admin.post(url, json=dict(edit, player="quark")).status_code == 409
+    saved = admin.post(url, json=edit).json()
+    assert saved["player"] == "fnos" and not saved["wall_only"] and saved["player_drives"] == ["quark"]

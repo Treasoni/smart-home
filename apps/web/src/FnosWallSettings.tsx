@@ -2,10 +2,10 @@ import { useState, type FormEvent, type ReactNode } from 'react'
 import { Button, Spinner } from '@radix-ui/themes'
 import {
   ArrowRight, ChevronDown, CircleCheck, Clapperboard, ExternalLink, FolderSync, Globe,
-  MonitorPlay, RefreshCw, Search, Server, SlidersHorizontal, Users, type LucideIcon,
+  Cloud, RefreshCw, Search, Server, SlidersHorizontal, Users, type LucideIcon,
 } from 'lucide-react'
 import { admin, Alert, Input, RequestError } from './setup-client'
-import { PlayerGuide, players, type Player } from './PlayerGuide'
+import { PlayerGuide, PlayerPicker } from './PlayerGuide'
 import { FnosOfficial } from './FnosOfficial'
 import { FnosSearch } from './FnosSearch'
 import type { FnosConfig, WizardProps } from './FnosWizard'
@@ -105,20 +105,15 @@ export function FnosWallSettings({ config, saved, reload, advanced, search }: Pr
         <a href="/cinema">打开影视墙<ArrowRight size={16} /></a>
       </Button>
     </div>
-    <Setting title="用什么看？" icon={MonitorPlay}>
+    <Setting title="你有哪些网盘？" icon={Cloud}>
       <div className="fw-block">
-        <div className="fw-player" role="group" aria-label="常用播放器">
-          {(Object.keys(players) as Player[]).map(key =>
-            <button type="button" key={key} aria-pressed={player === key}
-              disabled={!!pending || searchBusy || (!config.wall_only && key !== 'fnos')}
-              onClick={event => { if (player !== key) void save(event, 'player', { player: key }) }}>
-              {players[key]}
-            </button>)}
-        </div>
+        <PlayerPicker player={player} preferences={config} legacy={config.wall_only === false}
+          disabled={!!pending || searchBusy || !!(result?.panel === 'player' && result.conflict)}
+          save={(event, changes) => void save(event, 'player', changes)} />
         {result?.panel === 'player' && result.error && <Alert message={result.error} />}
         {result?.panel === 'player' && result.conflict &&
           <Button onClick={reload}>重新加载设置</Button>}
-        {!config.wall_only && <p>先在高级设置切换到纯影视墙，再选择其他播放器。</p>}
+        {config.wall_only === false && <p>先在高级设置切换到纯影视墙，再选择其他播放器。</p>}
         {config.organizer_enabled && <p>只有选中飞牛影视时才运行自动整理。切换会保留原来的授权、文件和想看记录。</p>}
         <PlayerGuide player={player} />
       </div>
