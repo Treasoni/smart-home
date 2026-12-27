@@ -34,6 +34,12 @@
 !/deploy/compose.fnos-demo.yaml
 !/deploy/compose.fnos.yaml
 !/deploy/compose.fnos-pansou.yaml
+!/deploy/compose.fnos-cli.yaml
+!/apps/api/app/fnos_official.py
+!/apps/api/app/fnos_cli.py
+!/apps/api/tests/test_fnos_official.py
+!/apps/web/src/FnosOfficial.tsx
+!/apps/web/e2e/fnos-official.spec.ts
 !/deploy/fnos-pansou.md
 !/deploy/fnos_cli_check.py
 !/deploy/test_fnos_cli_check.py

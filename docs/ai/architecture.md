@@ -6,6 +6,9 @@ smart-home 使用 Monorepo、模块化单体后端和 Docker Compose。Web 使�
 
 ## 目录与模块
 
+- T-FNOS-10 的 `compose.fnos-cli.yaml` 为飞牛 API 单独选择 Docker 构建阶段，按架构下载和核验官方 CLI，在容器内提供仅 API 用户可用的内存工作区。`fnos_cli.py` 只允许登录、百度授权状态、容量与目录查询。不会传入宿主机登录态、代理或跳过 TLS 的选项。
+- `fnos_official.py` 挂在管理路由 `/api/admin/fnos/official`。一次性请求绑定管理会话与连接版本，内存保留五分钟。连接成功后在 `fn_official` 表中加密保存独立配置，查询完成后记录 CLI 更新的会话。连接更改不会重置媒体订阅或转存任务。管理页 `FnosOfficial.tsx` 独立于 TMDB 和片库向导，不向家庭端返回网盘数据。
+
 - T-FNOS-09 在 `fnos_main.py` 首次配置中复用 `fnos_requests.py` 的登录票据和连接核对，TMDB、可选 PanSou 与片库全部通过后一次保存。配套 PanSou 只与 API 共享专用网络。管理页另有外接模式，切换服务时清除旧凭据并停用原插件。
 - `FNOS_MOUNTS` 只登记当前共享库已有的网盘种类。`fn_watches` 按订阅保存跟踪状态，管理端确认已保存后收回该任务其他候选，重启后继续只读查库，不进入网盘写入队列。`fnos_live.py` 仅给已确认可读的电影、剧集和单集拼接受限相对路径，家庭端再以所配 HTTPS 站点为准核对。
 - `deploy/fnos_cli_check.py` 是可选的管理员本地工具，不运行在 Web 或 API 进程内。只检查授权用户的飞牛百度应用状态，影视墙不保管 CLI 配置，也不提供通用命令入口。

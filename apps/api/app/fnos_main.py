@@ -15,6 +15,7 @@ from . import cinema, fnos_catalog, fnos_jobs, fnos_requests, lan, setup, setup_
 from .database import connect
 from .fnos_jobs import selection as _selection
 from .fnos_discovery import BUNDLED_URL, bundled_available
+from . import fnos_official
 from .settings import using
 from .setup_store import SetupStore
 
@@ -33,6 +34,7 @@ async def lifespan(app: FastAPI):
     if not store.enabled:
         raise RuntimeError("飞牛专属部署需要启用网页向导")
     app.state.setup = store
+    app.state.official = fnos_official.Official(store)
     app.state.setup_cookie = "fnos_setup_session"
     app.state.active_media = 0
     app.state.trending = _trending(store.values.get("FNOS_TOKEN", "") if _selection(store) else "")
@@ -46,6 +48,7 @@ async def lifespan(app: FastAPI):
         with suppress(asyncio.CancelledError):
             await worker
         store.sessions.clear()
+        app.state.official.pending.clear()
 
 
 app = FastAPI(title="飞牛影视墙", lifespan=lifespan, openapi_url=None)
@@ -54,6 +57,7 @@ app.include_router(setup.internal)
 admin = APIRouter(prefix="/api/admin", dependencies=[Depends(setup._guard)])
 admin.include_router(setup.auth)
 admin.include_router(fnos_requests.admin)
+admin.include_router(fnos_official.router)
 
 
 @app.exception_handler(RequestValidationError)

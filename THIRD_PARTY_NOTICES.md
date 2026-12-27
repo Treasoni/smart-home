@@ -30,7 +30,31 @@ SOFTWARE.
 
 [PanSou](https://github.com/fish2018/pansou) 由可选的 Compose 配置从上游镜像仓库拉取，使用前请阅读上游的学习研究和非营利使用说明。基础部署不启动该服务。
 
-[fnOS CLI 与 Skill](https://github.com/fnnas-labs/fnos-cli-skill) 由管理员自行安装和授权。独立诊断工具仅调用本机已有的命令行程序，不分发其二进制文件或登录信息。
+[fnOS CLI 与 Skill](https://github.com/fnnas-labs/fnos-cli-skill) 的[上游许可](https://github.com/fnnas-labs/fnos-cli-skill/blob/main/LICENSE)为 MIT。可选部署从上游下载并校验官方 v0.9.0 命令行程序，基础部署不包含 CLI。独立诊断工具只调用本机已有的程序。NAS 和应用服务需要另行授权。
+
+### fnOS CLI
+
+MIT License
+
+Copyright (c) 2026 Guangzhou TR Intelligent Manufacturing Technology Co., Ltd.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 
 ## qrypt
 

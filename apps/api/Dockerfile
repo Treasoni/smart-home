@@ -1,4 +1,4 @@
-FROM python:3.12-slim
+FROM python:3.12-slim AS api-base
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /srv
 COPY requirements.txt .
@@ -9,3 +9,39 @@ COPY app/ ./app/
 USER 10001:10001
 EXPOSE 8000
 CMD ["python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+
+# Optional fnOS target. Digests cover the compressed GitHub release assets.
+# https://github.com/fnnas-labs/fnos-cli-skill/blob/v0.9.0/release.json
+FROM scratch AS cli-archive
+FROM python:3.12-slim AS cli-fetch
+ARG TARGETARCH
+RUN --mount=type=bind,from=cli-archive,target=/offline python - <<'PY'
+import gzip
+import hashlib
+import os
+from pathlib import Path
+from urllib.request import urlopen
+
+assets = {
+    "amd64": ("x64", 3145531, "944c005a8250efd134077a8b98633c23cebbd1308376678e1e4dfabc15ecf25e"),
+    "arm64": ("arm64", 2994318, "cf140e20a5aa05d5ceb294873fd5ddf05e32e332c41c01fd09b36d10428c4f3e"),
+}
+arch = os.getenv("TARGETARCH")
+if arch not in assets:
+    raise SystemExit("fnOS CLI v0.9.0 requires Linux amd64 or arm64")
+suffix, size, digest = assets[arch]
+filename = f"fnos-cli-0.9.0-linux-{suffix}.gz"
+url = f"https://github.com/fnnas-labs/fnos-cli-skill/releases/download/v0.9.0/{filename}"
+offline = Path("/offline") / filename
+with (offline.open("rb") if offline.exists() else urlopen(url, timeout=90)) as source:
+    archive = source.read(size + 1)
+if len(archive) != size or hashlib.sha256(archive).hexdigest() != digest:
+    raise SystemExit("fnOS CLI archive size or SHA-256 mismatch")
+Path("/fnos-cli").write_bytes(gzip.decompress(archive))
+PY
+
+FROM api-base AS fnos-cli
+COPY --from=cli-fetch --chmod=0555 /fnos-cli /usr/local/bin/fnos-cli
+
+# Keep the default API and init images independent of the optional CLI.
+FROM api-base AS standard

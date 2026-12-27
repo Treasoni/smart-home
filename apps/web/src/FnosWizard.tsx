@@ -2,11 +2,12 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Button, Spinner } from '@radix-ui/themes'
 import {
   ArrowLeft, ArrowRight, Check, ChevronDown, CircleCheck, Clapperboard, Earth, ExternalLink,
-  LibraryBig, LockKeyhole, MonitorPlay, Search, SlidersHorizontal, Users, type LucideIcon,
+  LibraryBig, LockKeyhole, MonitorPlay, Search, ShieldCheck, SlidersHorizontal, Users, type LucideIcon,
 } from 'lucide-react'
 import { admin, Alert, Input, RequestError } from './setup-client'
 import { FnosSearch } from './FnosSearch'
 import { LibraryPanel } from './FnosTransfer'
+import { FnosOfficial } from './FnosOfficial'
 import './fnos-wizard.css'
 
 const scenarios = {
@@ -36,6 +37,14 @@ function Choice({ title, description, icon: Icon, selected, choose }: {
     <span><strong>{title}</strong><small>{description}</small></span>
     <input type="radio" name="choice" aria-label={title} checked={selected} onChange={choose} />
   </label>
+}
+
+const officialHash = '#fnos-official'
+
+function OfficialEntry() {
+  return <a className="fn-official-entry" href={officialHash} aria-label="飞牛官方授权">
+    <ShieldCheck size={20} /><span>飞牛官方授权<small>检查百度网盘状态、容量和文件夹</small></span><ArrowRight size={17} />
+  </a>
 }
 
 function Ready({ config, edit, search }: { config: FnosConfig; edit: () => void; search: () => void }) {
@@ -70,6 +79,7 @@ function Ready({ config, edit, search }: { config: FnosConfig; edit: () => void;
     <Button variant="ghost" radius="full" className="fn-manage-search" onClick={search}>
       <Search size={16} />管理自动找片
     </Button>
+    <OfficialEntry />
   </section>
 }
 
@@ -224,6 +234,7 @@ function WizardForm({ config, saved, reload, cancel, direct, chooseDirect }: Wiz
         </Button>
       </>}
     </div>
+    {!config.configured && step === 0 && <OfficialEntry />}
   </form>
 }
 
@@ -231,7 +242,18 @@ export function FnosWizard({ config, saved, reload }: WizardProps) {
   const [editing, setEditing] = useState(!config.configured)
   const [direct, chooseDirect] = useState(!config.configured)
   const [searching, setSearching] = useState(false)
+  const [official, setOfficial] = useState(location.hash === officialHash)
+  useEffect(() => {
+    function navigate() { setOfficial(location.hash === officialHash) }
+    window.addEventListener('hashchange', navigate)
+    return () => window.removeEventListener('hashchange', navigate)
+  }, [])
   function finish() { setEditing(false); chooseDirect(false); window.scrollTo(0, 0) }
+  if (official) return <FnosOfficial reload={reload} back={() => {
+    history.replaceState(null, '', location.pathname)
+    setOfficial(false)
+    window.scrollTo(0, 0)
+  }} />
   if (searching) return <FnosSearch revision={config.revision} reload={reload}
     saved={(revision, live) => saved({ ...config, revision, live })}
     back={() => { setSearching(false); window.scrollTo(0, 0) }} />

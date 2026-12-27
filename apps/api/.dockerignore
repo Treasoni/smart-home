@@ -7,6 +7,8 @@ app/**
 !app/setup_jellyfin.py
 !app/fnos.py
 !app/fnos_main.py
+!app/fnos_official.py
+!app/fnos_cli.py
 !app/fnos_catalog.py
 !app/fnos_jobs.py
 !app/fnos_schedule.py

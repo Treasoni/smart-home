@@ -21,6 +21,7 @@ src/**
 !src/Setup.tsx
 !src/FnosProbe.tsx
 !src/FnosWizard.tsx
+!src/FnosOfficial.tsx
 !src/fnos-wizard.css
 !src/FnosWall.tsx
 !src/FnosRequests.tsx

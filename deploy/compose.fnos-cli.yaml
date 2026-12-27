@@ -1,0 +1,9 @@
+# Optional overlay for compose.fnos.yaml. Only the API gets the official CLI.
+services:
+  api:
+    build:
+      target: fnos-cli
+    environment:
+      FNOS_CLI_BIN: /usr/local/bin/fnos-cli
+    tmpfs:
+      - /run/fnos-cli:rw,noexec,nosuid,nodev,size=16m,uid=10001,gid=10001,mode=0700

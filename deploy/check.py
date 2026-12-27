@@ -91,6 +91,30 @@ class Deploy(unittest.TestCase):
         self.assertIn("http://127.0.0.1:8888/api/health", search["healthcheck"]["test"])
         self.assertEqual({mount.partition(":")[0] for mount in search["tmpfs"]}, {"/app/cache", "/tmp"})
 
+    def test_fnos_cli_is_opt_in_and_compatible_with_pansou(self):
+        env = {**os.environ, "FNOS_CLI_BIN": "do-not-inherit", "FNOS_ACCESS_TOKEN": "do-not-inherit",
+               "FNOS_SESSION": "do-not-inherit", "FNOS_PASSWORD": "do-not-inherit"}
+
+        def project(*options):
+            config = subprocess.check_output(
+                [*COMPOSE, "-f", "compose.fnos.yaml", *options, "config", "--format", "json"],
+                cwd=ROOT, env=env,
+            )
+            self.assertNotIn(b"do-not-inherit", config)
+            self.assertNotIn(b"docker.sock", config)
+            return json.loads(config)
+
+        for options in ((), ("-f", "compose.fnos-pansou.yaml")):
+            with self.subTest(options=options):
+                expected = project(*options)
+                api = expected["services"]["api"]
+                self.assertNotIn("FNOS_CLI_BIN", api["environment"])
+                self.assertNotIn("target", api["build"])
+                api["build"]["target"] = "fnos-cli"
+                api["environment"]["FNOS_CLI_BIN"] = "/usr/local/bin/fnos-cli"
+                api["tmpfs"] = ["/run/fnos-cli:rw,noexec,nosuid,nodev,size=16m,uid=10001,gid=10001,mode=0700"]
+                self.assertEqual(project(*options, "-f", "compose.fnos-cli.yaml"), expected)
+
     def test_fnos_wall_gateway(self):
         nginx = (ROOT / "nginx.fnos.conf").read_text()
         shared, admin, family = nginx.split("server {")

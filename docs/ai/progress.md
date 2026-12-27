@@ -46,11 +46,21 @@ T-FNOS-08 · P5 交接。第七阶段完成[多来源找片](../../deploy/fnos.m
 
 T-FNOS-09 · P5 交接。第六、七阶段已合并提交并推送至飞牛研究分支 `2975060`。第八阶段在同一工作树实现[配套部署](../../deploy/fnos-pansou.md)、首次连接真实片库、挂载登记与自动跟踪、播放直达和[可选的官方 CLI 本地诊断](../../deploy/fnos-cli.md)。第八阶段保留在工作树，未提交或推送。
 
+T-FNOS-10 · P5 交接。第八阶段已提交并推送至飞牛研究分支 `e24f7ad`。本轮新增飞牛官方 OAuth、百度网盘应用授权检查、容量及文件夹浏览，修正剩余空间计算，实机读取与回归通过。本轮改动尚未提交。
+
 ## 正在进行
 
-暂无。公开分发和真实账号验收由 T-MEDIA-08Q 跟踪。
+公开分发和独立模式真实账号验收由 T-MEDIA-08Q 跟踪。
 
 ## 验证记录
+
+T-FNOS-10 · P4 实机只读检查。先在飞牛自带百度应用核对容量和文件列表。用户完成管理配对及官方授权后，使用影视墙「重新检查」读取百度授权和容量，查看根目录，进入一个目录再返回，确认列表一致。发现网页把免费额度当成剩余空间，已按原始字节计算差值。隔离测试机执行 `docker compose up --wait -d --build --pull never --no-deps web` 仅重建网页，核对 API 容器不变。重新打开管理页后仍可查到授权，复测容量差值与列表一致。`docker compose exec -T api` 只读核对已配对、已保存连接和 CLI 临时目录清空。未读取文件内容，未写入网盘或改变 NAS 配置。
+
+T-FNOS-10 · 修正容量展示后再次执行 `CINEMA_TEST_PORT=29571 python3.12 -B .ai/agent.py verify --run development T-FNOS-10` 四项通过，包括 1504 项 API、生产构建、100 项浏览器和 Compose 冒烟。覆盖免费额度与剩余量不同、满额、缺值及超额。原有 HLS 包有体积提示。`git diff --check` 和 `python3.12 -B .ai/agent.py check` 通过。临时管理入口仅监听测试机回环地址。
+
+T-FNOS-10 · `apps/api/.venv/bin/python -B -m pytest -p no:cacheprovider -q apps/api/tests/test_fnos_{official,main}.py --tb=short` 共 24 项通过。`CINEMA_TEST_PORT=29589 npm --prefix apps/web run test:e2e -- fnos-official.spec.ts fnos-integration.spec.ts fnos-search.spec.ts --reporter=list --timeout=12000` 共 14 项通过。`apps/api/.venv/bin/python -B deploy/check.py` 12 项通过。覆盖取消、过期、重启、授权失败、续签、独立设置版本、隐藏敏感数据、手机浏览及部署隔离。
+
+T-FNOS-10 · 隔离 Docker 使用基础、PanSou、CLI 及本地已校验发行包的临时构建配置执行 `docker compose up -d --build --pull never --wait`。Linux ARM64 容器中运行官方 v0.9.0，CLI 只在飞牛 API 中启用。实测官方 CLI 生成指定实机的同源授权链接、验证参数和取消待授权，访问实机公开登录页返回 HTTPS 200。隔离容器自定义网络 DNS 异常，临时使用正常网络解析且通过 TLS 校验的主机映射，不改变 NAS 配置。未把链接、地址、用户身份或凭据写进仓库。
 
 T-FNOS-09 · `CINEMA_TEST_PORT=29561 python3.12 -B .ai/agent.py verify --run development T-FNOS-09` 四项通过，包含 1487 项 API 测试、前端生产构建、94 项浏览器回归和 Docker Compose 冒烟。原有 HLS 包仍有体积提示。`apps/api/.venv/bin/python -B deploy/check.py` 11 项通过，`python3.12 -B -m unittest deploy.test_fnos_cli_check` 4 项通过。`git diff --check` 和 `python3.12 -B .ai/agent.py check` 通过。
 
@@ -146,6 +156,8 @@ T-MEDIA-10 于 2026-12-26 进入 P5。`CINEMA_TEST_PORT=28531 python3.12 -B .ai/
 
 ## 当前问题
 
+T-FNOS-10 · 实机只验收一个已授权环境的百度账号状态、容量、目录读取及返回。未实测跨页、授权到期、续签或撤销。未进行转存、下载、挂载、扫描或播放。
+
 T-FNOS-09 · 尚未在实机核对兼容接口条目编号、实际分享保存、自动收录延迟和全链路跳转。挂载复用限于飞牛读取与播放，独立写入仍需授权。官方 CLI 本机未安装和授权，诊断仅通过合约测试。配套搜索只验证运行和健康状态，未验证外网检索。隔离虚拟机直拉镜像遇到 DNS 问题，实际安装还需 Docker 主机可访问上游仓库。
 
 T-FNOS-08 · 未调用真实外站、个人 AI、网盘或飞牛实机。静态模板的识别范围和实际命中率有待用获准的样片验证。PanSou 仍由管理员自管，个人 AI 可选，使用前需自行提供兼容服务和密钥。
@@ -179,6 +191,8 @@ T-MEDIA-03、T-MEDIA-04 未接入真实网盘账号。自动挂载仅对配置�
 T-MEDIA-07 实体 NAS、amd64、真实手机和新手试用尚未验证。自动转存仍依赖已授权会话，网页只做格式检查。首次设置需能读取安装目录内的证书指纹和配对码。未接入真实第三方账号。
 
 ## 下一步
+
+T-FNOS-10 · 保留本机隔离测试环境和加密授权。后续可用专门的测试账号验证多页目录、续签与撤销。停用时由设备持有人在飞牛撤销授权，再从本机管理页解除连接。
 
 T-FNOS-09 · 优先由管理员用独立授权验证官方 CLI 的百度应用状态，明确保存到 NAS 与云内转存的区别，再以仅有目标片库访问权限的影视账号核对条目编号。任何实机下载或写入前确认专用目录、可用空间和授权。停用时先恢复原找片来源，再停止配套服务，保留持久卷和密钥。
 

@@ -20,6 +20,8 @@ docker compose -f deploy/compose.fnos.yaml up -d --build --wait
 
 两种安装方式都需要已有的飞牛影视才能接入真实片库。初始化容器正常完成后会退出，基础版常驻 API 和 Web，配套版另有 PanSou。默认对主机所有 IPv4 地址开放两个 HTTPS 端口，请勿转发到公网。仅本机试用可在启动前设置 `FNOS_BIND_IP=127.0.0.1`。
 
+**可选的百度网盘连接**　如果已在飞牛的百度网盘应用里登录，可在上面的命令中、`up` 之前追加 `-f deploy/compose.fnos-cli.yaml`。完成配对后，在管理员页面点「飞牛官方授权」。[授权范围及接入步骤](fnos-cli.md)请先读完。该功能与飞牛影视的媒体库登录、PanSou 和网盘转存相互独立。
+
 ### 首次配对
 
 1. 在部署目录查看 `deploy/fnos-setup/tls.sha256`。打开 `https://主机地址:18621/setup`，将主机地址换成 NAS 的局域网地址，本机可用 [127.0.0.1](https://127.0.0.1:18621/setup)。使用默认自签证书时，先在浏览器核对 SHA-256 指纹，指纹不一致时停止输入。
