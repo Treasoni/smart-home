@@ -11,6 +11,8 @@ from .fnos_skill_types import Entry, SkillError
 from .transfer_types import name_key, root_names
 
 SKILL = Path(__file__).parent / "skills/drive-organize/SKILL.md"
+# Update with the reviewed instructions when the bundled Skill changes.
+_SKILL_SHA256 = "00da5544e2c680e8d88a7fb7fda8810e99c084d00eca0ac4f392ca9e5a2cfc49"
 LIMIT = 20
 _EXTRA = re.compile(r"预告|花絮|片段|先导|特辑|合集|解说|广告|预览|样片|幕后|trailer|teaser|sample|bonus|extras?|behind.the.scenes", re.I)
 _BAD = re.compile(r"""[/\\:*?"<>|%]|\.{2}""")
@@ -20,6 +22,16 @@ _SEASON = re.compile(r"(?i)S\d{1,2}E|第\s*\d+\s*[集季]|E[Pp]?\d{1,4}\b")
 
 def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=True).encode()).hexdigest()
+
+
+def instructions():
+    try:
+        text = SKILL.read_text(encoding="utf-8")
+        if hashlib.sha256(text.encode()).hexdigest() == _SKILL_SHA256:
+            return text
+    except (OSError, UnicodeError):
+        pass
+    raise SkillError("安装包中的整理指令缺失或不完整，请更新影视墙后重试。")
 
 
 def safe(name):
@@ -79,14 +91,14 @@ def _parse(entry, row):
     return Plan(entry, folders, base)
 
 
-async def classify(config, entries):
+async def classify(config, entries, *, prompt=None):
     if not entries:
         return []
     if len(entries) > LIMIT or not all(map(eligible, entries)):
         raise SkillError("候选视频数量或名称不符合要求，请检查待整理目录。")
     try:
         payload = [{"index": i, "name": item.name} for i, item in enumerate(entries)]
-        answer = await fnos_advisor._chat(config, SKILL.read_text(encoding="utf-8"), payload, batch=True)
+        answer = await fnos_advisor._chat(config, prompt or instructions(), payload, batch=True)
         if (set(answer) != {"items"} or not isinstance(answer["items"], list)
                 or len(answer["items"]) > len(entries)):
             raise ValueError

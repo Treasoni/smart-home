@@ -51,8 +51,8 @@ async function boot(page: Page, live = false) {
     available: true, connected: false, revision: 0, origin: '',
   } }))
   await page.goto('/setup')
-  await page.getByText('高级设置', { exact: true }).click()
-  await button(page, '旧版片库设置').click()
+  await page.locator('summary').filter({ hasText: '飞牛片库' }).click()
+  await button(page, '管理飞牛片库').click()
   await button(page, '管理自动找片').click()
   await expect(button(page, '刷新')).toBeVisible()
   return data

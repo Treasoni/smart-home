@@ -19,6 +19,7 @@ from .database import connect
 from .fnos_jobs import selection as _selection
 from .fnos_discovery import BUNDLED_URL, bundled_available
 from . import fnos_cli, fnos_cloud, fnos_official, fnos_organize, fnos_picks, fnos_proxy, fnos_skills
+from . import fnos_online
 from .settings import using
 from .setup_store import SetupStore
 
@@ -80,6 +81,7 @@ admin.include_router(fnos_requests.admin)
 admin.include_router(fnos_official.router)
 admin.include_router(fnos_cloud.router)
 admin.include_router(fnos_skills.router)
+admin.include_router(fnos_online.admin)
 
 
 @app.exception_handler(RequestValidationError)
@@ -107,7 +109,7 @@ class Edit(BaseModel):
     scenario: setup_fnos.Scenario
     imported: bool
     tmdb_enabled: bool
-    tmdb_token: str = Field(default="", max_length=4096)
+    tmdb_token: str = Field(default="", max_length=4096, repr=False)
     family_enabled: bool
     family_password: str = Field(default="", max_length=128)
     connect: fnos_requests.Connection | None = None
@@ -182,9 +184,7 @@ async def _validate(request: Request, edit: Edit, *, retest: bool):
         password = edit.family_password or saved.get("FNOS_PASSWORD", "")
         await setup_checks.verify("lan", {"CINEMA_LAN_PASSWORD": password, "CINEMA_LAN_IP": ""})
     if edit.tmdb_enabled:
-        token = edit.tmdb_token.strip() or saved.get("FNOS_TOKEN", "")
-        if not token or not token.isascii() or not token.isprintable() or " " in token:
-            raise HTTPException(422, "请填写 TMDB 的 API Read Access Token")
+        token = setup_checks.tmdb_token(edit.tmdb_token or saved.get("FNOS_TOKEN", ""))
         # A TMDB outage must not prevent disabling the family listener or changing scope.
         if retest or token != saved.get("FNOS_TOKEN"):
             await setup_checks.verify("tmdb", {"TMDB_READ_TOKEN": token, "FNOS_PROXY": saved.get("FNOS_PROXY", "")})
@@ -206,7 +206,21 @@ async def check(request: Request, edit: Edit):
     _current(request, edit)
     if request.app.state.setup.values.get("FNOS_LIVE"):
         return {"message": "TMDB 和家庭入口设置已检查，飞牛连接请在管理自动找片中核对"}
-    return {"message": "已获取 TMDB 周榜，模拟设置有效" if edit.tmdb_enabled else "模拟设置有效，未连接真实飞牛"}
+    return {"message": "已连接 TMDB，模拟设置有效" if edit.tmdb_enabled else "模拟设置有效，未连接真实飞牛"}
+
+
+class TmdbCheck(fnos_requests.Revision):
+    tmdb_token: str = Field(default="", max_length=4096, repr=False)
+
+
+@admin.post("/fnos/tmdb/test")
+async def test_tmdb(request: Request, edit: TmdbCheck):
+    fnos_requests._current(request, edit)
+    saved = request.app.state.setup.values
+    token = setup_checks.tmdb_token(edit.tmdb_token or saved.get("FNOS_TOKEN", ""))
+    message = await setup_checks.verify("tmdb", {"TMDB_READ_TOKEN": token, "FNOS_PROXY": saved.get("FNOS_PROXY", "")})
+    fnos_requests._current(request, edit)
+    return {"message": message}
 
 
 @admin.post("/fnos/config")
@@ -230,7 +244,7 @@ async def configure_wall(request: Request, edit: WallEdit):
     changes = {}
     if edit.player is not None:
         if edit.player != "fnos" and not state.jobs.wall_only:
-            raise HTTPException(409, "请先在高级设置切换到纯影视墙，已有片库和任务将保留")
+            raise HTTPException(409, "请先在「飞牛片库」查看如何暂停片库查找，已有文件和任务将保留")
         changes["FNOS_PLAYER"] = edit.player
     if edit.player_drives is not None:
         if len(set(edit.player_drives)) != len(edit.player_drives):
@@ -260,9 +274,7 @@ async def configure_wall(request: Request, edit: WallEdit):
             raise HTTPException(409, "请先断开旧片库，且不要同时提交新密钥")
         changes["FNOS_TOKEN"] = ""
     elif edit.tmdb_token:
-        token = edit.tmdb_token.strip()
-        if not token or not token.isascii() or not token.isprintable() or " " in token:
-            raise HTTPException(422, "请核对 TMDB API Key 或读取令牌")
+        token = setup_checks.tmdb_token(edit.tmdb_token)
         proxy = changes.get("FNOS_PROXY", saved.get("FNOS_PROXY", ""))
         await setup_checks.verify("tmdb", {"TMDB_READ_TOKEN": token, "FNOS_PROXY": proxy})
         changes["FNOS_TOKEN"] = token
@@ -309,6 +321,7 @@ async def _audience(request: Request):
 
 wall = APIRouter(dependencies=[Depends(_audience)])
 wall.include_router(fnos_requests.family)
+wall.include_router(fnos_online.family)
 
 
 def _wall_feed(state, feed, *, curated=False):

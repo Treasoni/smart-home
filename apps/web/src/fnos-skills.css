@@ -1,5 +1,20 @@
 .ns-panel svg { flex-shrink: 0 }
 .ns-panel fieldset { min-width: 0 }
+.ns-drives { display: grid; gap: 8px }
+.ns-drives > div {
+  display: flex; align-items: center; gap: 10px; padding-right: 10px;
+  border-radius: 13px; border: 1px solid #c7d8e0;
+}
+.ns-drives > div[data-selected=true] { background: #effdf9; border-color: var(--gold) }
+.ns-drives button[aria-pressed] {
+  flex: 1; display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center;
+  text-align: left; row-gap: 3px; padding: 11px 12px; cursor: pointer; border-radius: 12px;
+}
+.ns-drives button[aria-pressed]:focus-visible { outline: 2px solid var(--gold) }
+.ns-drives strong { font-size: 15px; font-weight: 600 }
+.ns-drives small { grid-column: 1; color: var(--muted); font-size: 13px }
+.ns-drives span { grid-area: 1 / 2 / 3 / 3; display: flex; align-items: center; gap: 5px; color: #006751 }
+.ns-drives .commit.rt-Button { font-size: 14px; flex: none; padding-inline: 14px }
 .ns-line, .ns-model span, .ns-path, .ns-list button, .ns-qr {
   display: flex; align-items: center; gap: 8px;
 }
@@ -34,6 +49,10 @@
 .ns-panel .fs-check { line-height: 1.65 }
 .ns-panel .fs-check input { margin-top: 3px }
 @media (max-width: 480px) {
+  .ns-drives > div { gap: 0; padding-right: 6px }
+  .ns-drives button[aria-pressed] { padding-inline: 10px }
+  .ns-drives button[aria-pressed] span, .ns-drives small { font-size: 12px }
+  .ns-drives .commit.rt-Button { font-size: 13px; padding-inline: 10px }
   .ns-model { padding-inline: 10px }
   .ns-qr { gap: 12px; text-align: center }
   .ns-panel .fs-row .rt-Button { flex: 1 1 auto }

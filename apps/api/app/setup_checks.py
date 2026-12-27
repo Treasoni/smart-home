@@ -1,16 +1,66 @@
 """Validate a single service draft without mutating the running configuration."""
 import asyncio
+import http.client
 import ipaddress
 import re
+import socket
+import ssl
 from contextlib import contextmanager
 from urllib.parse import urlsplit
 
 from fastapi import HTTPException
 
-from . import cinema, lan, providers, setup_jellyfin, transfers
+from . import cinema, fnos_proxy, lan, providers, setup_jellyfin, transfers
 from .media_types import Selection
 from .settings import PRIVATE, SERVICES, using
 from .webdav import PATHS, WebDAV
+
+
+def tmdb_token(raw: str) -> str:
+    """Normalize common copies of the two TMDB application credentials before saving."""
+    value = raw.strip()
+    if not value:
+        raise HTTPException(422, "请填写 TMDB API Key 或 API Read Access Token，任选一个即可。")
+    if re.match(r"(?i)^api_key\s*=", value):
+        match = re.fullmatch(r"(?i)api_key[ \t]*=[ \t]*([0-9a-f]{32})", value)
+        if not match:
+            raise HTTPException(422, "请从 TMDB 的 API 设置页重新复制完整的 API Key。")
+        return match[1]
+    value = re.sub(r"(?i)^(?:authorization:[ \t]*)?bearer[ \t]+", "", value)
+    if (value.lower() == "bearer" or len(value) > 4096
+            or not re.fullmatch(r"[A-Za-z0-9._~+/-]+=*", value)):
+        raise HTTPException(422, "TMDB 凭据格式不正确。请只复制 API Key 或读取令牌，避免复制整行网址或说明。")
+    return value
+
+
+def _tmdb_error(exc: Exception) -> str:
+    # Use only exception classes and numeric status, never the upstream reason or URL.
+    if isinstance(exc, cinema.TMDBStatus):
+        if exc.status == 401:
+            return "TMDB 未接受该凭据（401）。请确认已获 API 权限，重新复制完整的 API Key 或读取令牌。"
+        if exc.status == 403:
+            return "TMDB 拒绝访问（403）。请检查账号 API 权限及服务器网络是否受限。"
+        if exc.status == 429:
+            return "TMDB 请求过于频繁（429），请稍后重试，无需更换凭据。"
+        if exc.status == 407:
+            return "代理要求身份验证（407），请检查网络代理设置。"
+        if 500 <= exc.status < 600:
+            return f"TMDB 服务暂时不可用（{exc.status}），请稍后重试。"
+        if 300 <= exc.status < 400:
+            return "连接 TMDB 时遇到重定向，已停止请求。请检查服务器网络或代理。"
+        return "TMDB 未能处理请求，请检查 API 权限和服务器网络。"
+    if isinstance(exc, ssl.SSLCertVerificationError):
+        return "TMDB 证书验证失败，请检查服务器日期、根证书和代理设置。"
+    if isinstance(exc, ssl.SSLError):
+        return "与 TMDB 建立安全连接失败，请检查服务器 TLS 和代理设置。"
+    if isinstance(exc, socket.gaierror):
+        return "服务器无法解析 api.themoviedb.org，请检查 NAS 或 Docker 的 DNS 设置。"
+    if isinstance(exc, (OSError, http.client.HTTPException)):
+        problem = "连接超时" if isinstance(exc, TimeoutError) else "连接失败"
+        if fnos_proxy.proxy():
+            return f"通过代理访问 TMDB 时{problem}。请检查代理地址、端口及是否允许 NAS 或 Docker 访问。"
+        return f"服务器访问 api.themoviedb.org 时{problem}。请检查 NAS 或 Docker 网络，必要时配置网络代理。"
+    return "TMDB 未返回可识别的周榜数据，请检查服务器网络或代理后重试。"
 
 
 def draft(service: str, changes: dict[str, str], old: dict[str, str], disable: bool) -> dict[str, str]:
@@ -21,6 +71,8 @@ def draft(service: str, changes: dict[str, str], old: dict[str, str], disable: b
         values = dict.fromkeys(fields, "")
     else:
         values = {k: changes.get(k, old.get(k, "")) for k in fields}
+        if service == "tmdb":
+            values["TMDB_READ_TOKEN"] = tmdb_token(values["TMDB_READ_TOKEN"])
         for key in set(fields) - PRIVATE:
             values[key] = values[key].strip()
         for key, value in values.items():
@@ -84,10 +136,9 @@ async def verify(service: str, values: dict[str, str]) -> str:
             if service == "jellyfin":
                 return await setup_jellyfin.check_jellyfin(values)
             if service == "tmdb":
-                if not values["TMDB_READ_TOKEN"].strip():
-                    raise HTTPException(422, "请填写 TMDB 的 API Read Access Token")
-                if not await asyncio.to_thread(cinema._fetch, "movie", values["TMDB_READ_TOKEN"].strip()):
-                    raise ValueError()
+                token = tmdb_token(values["TMDB_READ_TOKEN"])
+                if not await asyncio.to_thread(cinema._fetch, "movie", token):
+                    return "已连接 TMDB，当前电影周榜没有可展示的影片"
                 return "已获取 TMDB 中文周榜"
             if service == "tvbox":
                 urls = [u.strip() for u in re.split(r"[,\n]", values["TVBOX_API_URL"]) if u.strip()]
@@ -130,14 +181,15 @@ def _errors(service: str):
         yield
     except HTTPException:
         raise
-    except TimeoutError:
-        raise HTTPException(504, "连接超时，请检查网络与服务地址后重试") from None
     except Exception as exc:
+        if service == "tmdb":
+            raise HTTPException(504 if isinstance(exc, TimeoutError) else 422, _tmdb_error(exc)) from None
+        if isinstance(exc, TimeoutError):
+            raise HTTPException(504, "连接超时，请检查网络与服务地址后重试") from None
         # Only this local adapter deliberately emits end-user messages.
         if service in ("jellyfin", "builtin") and isinstance(exc, setup_jellyfin._Problem):
             raise HTTPException(422, str(exc)) from None
         message = {
-            "tmdb": "无法获取周榜，请核对 TMDB 令牌及服务器网络",
             "webdav": "读取失败，请检查 WebDAV 账号、目录和读取权限",
             "tvbox": "无法读取片源，请检查是否为有效的苹果 CMS 接口",
             "pansou": "搜索测试失败，请核对 PanSou 地址和访问令牌",

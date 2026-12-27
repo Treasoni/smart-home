@@ -28,8 +28,8 @@ test.beforeEach(async ({ page }) => {
     revision: 4, mode: 'manual', url: '', has_token: false, items: [],
   } }))
   await page.goto('/setup')
-  await page.getByText('高级设置', { exact: true }).click()
-  await button(page, '旧版片库设置').click()
+  await page.locator('summary').filter({ hasText: '飞牛片库' }).click()
+  await button(page, '管理飞牛片库').click()
   await expect(button(page, '管理自动找片')).toBeVisible()
 })
 

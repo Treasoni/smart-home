@@ -2,19 +2,20 @@ import { expect, test, type Page } from '@playwright/test'
 
 const endpoint = '**/api/admin/fnos/skills'
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
-const toggle = (page: Page) => page.locator('summary').filter({ hasText: '原生网盘 Skill 管理中心' }).click()
+const heading = (page: Page) => page.locator('summary').filter({ hasText: /网盘自动整理.*一键安装 Skill/ })
+const toggle = (page: Page) => heading(page).click()
 const tab = (page: Page, name: string) => page.getByRole('group', { name: '原生整理网盘' })
-  .getByRole('button', { name: new RegExp(name) })
+  .locator('button[aria-pressed]').filter({ hasText: name })
 const consent = (page: Page) => page.getByLabel(/同意将「待整理」/)
 const image = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII='
 
 async function setup(page: Page) {
   const state = { revision: 1, ai_enabled: true,
     drives: ['quark', 'baidu', '115'].map(drive => ({
-      drive, app_ready: drive === 'quark', connected: false,
+      drive, app_ready: drive === 'quark', installed: false, connected: false,
       inbox: '', library: '', running: false, automatic: false,
     })) }
-  const stats = { gets: 0, starts: [] as object[], cancels: 0, saves: [] as object[], runs: 0 }
+  const stats = { gets: 0, installs: [] as string[], starts: [] as object[], cancels: 0, saves: [] as object[], runs: 0 }
   await page.route('**/setup', async route => {
     const response = await route.fetch()
     await route.fulfill({ response, body: (await response.text()).replace('<html ', '<html data-fnos ') })
@@ -41,7 +42,14 @@ async function setup(page: Page) {
     expect(revision).toBe(state.revision)
     const profile = state.drives.find(item => item.drive === drive)!
     switch (request.url().split('/').pop()) {
+      case 'install':
+        expect(fields).toEqual({})
+        stats.installs.push(drive)
+        profile.installed = true
+        state.revision++
+        break
       case 'start':
+        expect(profile.installed).toBe(true)
         stats.starts.push({ drive, ...fields })
         return route.fulfill({ json: { ticket: 'qr', interval: 1, expires_in: 20, image } })
       case 'poll':
@@ -79,7 +87,7 @@ async function setup(page: Page) {
     return route.fulfill({ json: state })
   })
   await page.goto('/setup')
-  await expect(page.getByText('已有 PanSou 吗？')).toBeVisible()
+  await expect(heading(page)).toBeVisible()
   expect(stats.gets).toBe(0)
   return { state, stats }
 }
@@ -90,6 +98,13 @@ test('优先已有网盘，取消授权后清除凭据，配置模型回到现�
   state.ai_enabled = false
   await toggle(page)
   await expect(tab(page, '百度')).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByLabel('百度 API Key')).toHaveCount(0)
+  await button(page, '安装百度网盘 Skill').click()
+  await expect(page.getByText('百度网盘 Skill 已安装，请完成授权。')).toBeVisible()
+  await expect(button(page, '安装百度网盘 Skill')).toHaveCount(0)
+  expect(stats.starts).toHaveLength(0)
+  await toggle(page)
+  await toggle(page)
   await button(page, '去配置模型').click()
   await expect(page.getByLabel('AI 接口地址')).toBeFocused()
   await page.getByLabel('百度 API Key').fill('app-test')
@@ -100,7 +115,8 @@ test('优先已有网盘，取消授权后清除凭据，配置模型回到现�
   await button(page, '取消授权').click()
   await expect(page.getByLabel('百度 Secret Key', { exact: true })).toHaveValue('')
   expect(stats.cancels).toBe(1)
-  await tab(page, '115').click()
+  await button(page, '安装115 网盘 Skill').click()
+  await expect(tab(page, '115')).toHaveAttribute('aria-pressed', 'true')
   await page.getByLabel('115 App ID').fill('abc')
   await expect(button(page, '扫码授权115 网盘')).toBeDisabled()
   await page.getByLabel('115 App ID').fill('123')
@@ -108,6 +124,7 @@ test('优先已有网盘，取消授权后清除凭据，配置模型回到现�
   await expect(page.getByAltText('115 网盘授权二维码')).toBeVisible()
   await toggle(page)
   await expect.poll(() => stats.cancels).toBe(2)
+  expect(stats.installs).toEqual(['baidu', '115'])
   expect(stats.starts).toEqual([{ drive: 'baidu', client_id: 'app-test', client_secret: 'secret-test' },
     { drive: '115', client_id: '123' }])
   expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toContain('secret-test')
@@ -117,7 +134,7 @@ test('夸克扫码，不能选根目录或同目录，仅显式同意后同盘�
   await page.setViewportSize({ width: 320, height: 820 })
   const { state, stats } = await setup(page)
   await toggle(page)
-  await tab(page, '夸克').click()
+  await button(page, '安装夸克网盘 Skill').click()
   await button(page, '扫码授权夸克网盘').click()
   await expect(button(page, '选择待整理文件夹')).toBeVisible()
   expect(stats.starts).toEqual([{ drive: 'quark' }])
@@ -155,11 +172,13 @@ test('夸克扫码，不能选根目录或同目录，仅显式同意后同盘�
   await button(page, '断开夸克网盘').click()
   await button(page, '确认断开').click()
   await expect(button(page, '扫码授权夸克网盘')).toBeVisible()
+  expect(stats.installs).toEqual(['quark'])
 })
 
 test('预配应用免填密钥，拒绝外站二维码，版本冲突后不能再操作', async ({ page }) => {
   const { state } = await setup(page)
   state.drives[1].app_ready = true
+  state.drives[1].installed = true
   await page.route(endpoint + '/start', route => route.fulfill({
     json: { ticket: 'q', interval: 1, expires_in: 15, image: 'https://evil.example/image.png' },
   }))
@@ -174,4 +193,23 @@ test('预配应用免填密钥，拒绝外站二维码，版本冲突后不能�
   await expect(page.getByRole('alert')).toContainText('设置冲突')
   await expect(start).toBeDisabled()
   await expect(button(page, '重新加载设置')).toBeVisible()
+})
+
+test('安装失败可重试，授权不会随安装启动，已有网盘保留连接', async ({ page }) => {
+  const { state, stats } = await setup(page)
+  Object.assign(state.drives[0], { installed: true, connected: true })
+  await page.route(endpoint + '/install', route => route.fulfill({
+    status: 422, json: { detail: '安装包不完整，请更新影视墙后重试。' },
+  }), { times: 1 })
+  await toggle(page)
+  const install = button(page, '安装百度网盘 Skill')
+  await install.click()
+  await expect(page.getByRole('alert')).toContainText('安装包不完整')
+  await expect(button(page, '扫码授权百度网盘')).toHaveCount(0)
+  await install.click()
+  await expect(page.getByLabel('百度 API Key')).toBeVisible()
+  await tab(page, '夸克').click()
+  await expect(button(page, '选择待整理文件夹')).toBeVisible()
+  expect(stats.installs).toEqual(['baidu'])
+  expect(stats.starts).toHaveLength(0)
 })

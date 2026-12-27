@@ -489,12 +489,16 @@ async def confirm(candidate: str, body: Body, request: Request):
 
 
 async def _write(request: Request):
+    guard_action(request, "request")
+
+
+def guard_action(request: Request, action: str):
     headers = request.headers
     host = headers.get("host", "").lower()
     origin = ("https://" if setup._https(request) else "http://") + host
     if (not host or headers.get("origin", "").lower() != origin
             or headers.get("sec-fetch-site", "same-origin") != "same-origin"
-            or headers.get("x-cinema-action") != "request"
+            or headers.get("x-cinema-action") != action
             or headers.get("content-type", "").split(";")[0].strip().lower() != "application/json"):
         raise HTTPException(403, "请从当前影视墙操作")
     # One household, one budget. Never trust a user-provided device or forwarding header.

@@ -56,11 +56,15 @@ T-FNOS-14 · P5 交接。先将 T-FNOS-13 提交并推送至飞牛分支 `09db74
 
 T-FNOS-15 · P5 交接。先将 T-FNOS-14 提交并推送至飞牛分支 `85df4f3`，已核对远端。新增原生网盘 Skill 管理中心，支持三盘扫码、本机加密保存、目录选择、个人模型识别、单次和半小时自动整理。复制保留原件，独立于想看和播放器。暂停中的 T-FNOS-11 草稿未提交、未部署。
 
+T-FNOS-16 · P5 交接。T-FNOS-15 已提交并推送至飞牛分支 `cb01648`。新增 TMDB 申请指引、独立测试及分项诊断。夸克、百度、115 可各自安装内置整理 Skill，WebDAV 收入高级设置。影视墙支持在线搜索、切换线路与集数、浏览器播放及网盘观影。新用户不显示兼容片库，已有配置仍可管理。预览镜像排除 T-FNOS-11 草稿，未改动 NAS 或网盘。
+
 ## 正在进行
 
 公开分发和独立模式真实账号验收由 T-MEDIA-08Q 跟踪。
 
 ## 验证记录
+
+T-FNOS-16 · `python3.12 -B .ai/agent.py verify --run development T-FNOS-16` 通过，API 1851 项、前端生产构建、浏览器 128 项及 Compose。`apps/api/.venv/bin/python -B deploy/check.py` 13 项通过。另在排除暂停草稿的快照执行 `python -B -m pytest -p no:cacheprovider -q tests/test_fnos_{online,tmdb,main,skills,skill_plan}.py tests/test_providers.py`，123 项通过。禁网容器用内存中的三盘与模型替身核对安装、扫码、目录、复制、保留原件及在线查找。Playwright 离线使用自制静音 WebM，手机尺寸实测播放进度和关闭。更新空闲本机预览，管理配置版本和关联数量未变，确认两端访问限制。仅为预览 API 指定虚拟机提供的 DNS，未改宿主网络。未带凭据的 TMDB 请求复测连续三次返回 401。
 
 T-FNOS-15 · `python3.12 -B .ai/agent.py verify --run development T-FNOS-15` 通过，API 1802 项、生产构建、浏览器 121 项及 Compose。另运行 `apps/api/.venv/bin/python -B -m pytest -q -p no:cacheprovider apps/api/tests/test_fnos_skill*.py` 通过 109 项，排除暂停草稿后副本通过 157 项针对性测试。`apps/api/.venv/bin/python -B deploy/check.py` 13 项、`git diff --check` 和 `python3.12 -B .ai/agent.py check` 通过。在 `docker run --rm -i --network none --read-only` 内用模拟授权、模型和 HTTP 网盘响应逐盘验证选目录、自动整理、复制复查及断开。核对模拟页面桌面和手机截图。确认任务为空后以 `docker compose up -d --no-build --pull never --wait --no-deps api web` 更新本机试用，原配置版本与已有授权记录数未变。管理入口 200，未登录管理接口 401，家人端管理入口与接口 404。
 
@@ -172,6 +176,8 @@ T-MEDIA-10 于 2026-12-26 进入 P5。`CINEMA_TEST_PORT=28531 python3.12 -B .ai/
 
 ## 当前问题
 
+T-FNOS-16 · 预览曾出现容器 DNS 失效及上游间歇超时，未用个人密钥验证周榜。未测试真实网盘、付费模型或公网 HLS。既有构建分块体积提示仍存在。
+
 T-FNOS-15 · 未使用真实账号、付费模型或 NAS 文件。夸克使用实验性网页接口，百度和 115 需要有效开放平台应用。保留构建时既有的 HLS 分块体积提示。
 
 T-FNOS-14 · 未向真实模型、网盘或 NAS 发送请求，未实测三家网关的条件复制能力。第三方 Skill 依赖外部助手及单独授权。前端构建仍提示原有分块体积偏大。
@@ -215,6 +221,8 @@ T-MEDIA-03、T-MEDIA-04 未接入真实网盘账号。自动挂载仅对配置�
 T-MEDIA-07 实体 NAS、amd64、真实手机和新手试用尚未验证。自动转存仍依赖已授权会话，网页只做格式检查。首次设置需能读取安装目录内的证书指纹和配对码。未接入真实第三方账号。
 
 ## 下一步
+
+T-FNOS-16 · 可在管理页测试自己的 TMDB 凭据，再验证有权使用的 TVBox JSON 订阅与跨域播放，留意网络超时。网盘实测先选独立测试目录。T-FNOS-11 仍暂停。
 
 T-FNOS-15 · 优先在单独的测试目录以自有小样本核对实际授权、目录结构、真实副本与播放器识别，随后评估定时运行。T-FNOS-11 继续暂停。
 

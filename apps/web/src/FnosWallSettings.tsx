@@ -10,6 +10,8 @@ import { FnosOfficial } from './FnosOfficial'
 import { FnosSearch } from './FnosSearch'
 import { FnosCloud } from './FnosCloud'
 import { FnosSkills } from './FnosSkills'
+import { OnlineSettings } from './FnosOnline'
+import { TmdbHelp } from './FnosTmdbHelp'
 import type { FnosConfig, WizardProps } from './FnosWizard'
 
 type Props = WizardProps & { advanced: () => void; search: () => void }
@@ -66,17 +68,25 @@ export function FnosWallSettings({ config, saved, reload, advanced, search }: Pr
   const [finding, setFinding] = useState(false)
   const [cloudBusy, setCloudBusy] = useState(false)
   const [skillBusy, setSkillBusy] = useState(false)
-  const searchBusy = finding || cloudBusy || skillBusy
+  const [onlineBusy, setOnlineBusy] = useState(false)
+  const searchBusy = finding || cloudBusy || skillBusy || onlineBusy
   const [pending, setPending] = useState<Panel>()
-  const [result, setResult] = useState<{ panel: Panel; error?: string; conflict?: boolean }>()
+  const [testing, setTesting] = useState(false)
+  const [result, setResult] = useState<{ panel: Panel; message?: string; error?: string; conflict?: boolean }>()
   const familyUrl = 'https://' + location.hostname + ':' + config.family_port + '/cinema'
 
-  async function save(event: FormEvent, panel: Panel, update: object) {
+  async function save(event: FormEvent, panel: Panel, update: object, test = false) {
     event.preventDefault()
     if (pending || searchBusy) return
     setPending(panel)
+    setTesting(test)
     setResult(undefined)
     try {
+      if (test) {
+        const check = await admin<{ message: string }>('fnos/tmdb/test', { revision: config.revision, ...update })
+        setResult({ panel, message: check.message + (token.trim() ? '。请点「保存 TMDB」使新凭据生效。' : '。') })
+        return
+      }
       const data = await admin<FnosConfig>('fnos/wall', { revision: config.revision, ...update })
       saved(data)
       if (panel === 'proxy') setProxy(data.proxy ?? '')
@@ -88,18 +98,25 @@ export function FnosWallSettings({ config, saved, reload, advanced, search }: Pr
       if (cause instanceof RequestError && cause.status === 401) { reload(); return }
       setResult({ panel, error: cause instanceof Error ? cause.message : '保存失败，请重试。',
         conflict: cause instanceof RequestError && cause.status === 409 })
-    } finally { setPending(undefined) }
+    } finally { setPending(undefined); setTesting(false) }
   }
 
   function actions(panel: Panel, label: string, disabled = false) {
     return <>
       {result?.panel === panel && (result.error ? <Alert message={result.error} /> :
-        <p className="fw-ok" role="status"><CircleCheck size={16} />已保存</p>)}
+        <p className="fw-ok" role="status"><CircleCheck size={16} />{result.message || '已保存'}</p>)}
       {result?.panel === panel && result.conflict
         ? <Button type="button" radius="full" onClick={reload}>重新加载设置</Button>
-        : <Button className="commit" radius="full" type="submit" disabled={disabled || !!pending || searchBusy}>
-          {pending === panel ? <Spinner /> : label}
-        </Button>}
+        : <div className="tmdb-actions">
+          <Button className="commit" radius="full" type="submit" disabled={disabled || !!pending || searchBusy}>
+            {pending === panel && !testing ? <Spinner /> : label}
+          </Button>
+          {panel === 'tmdb' && !clear && <Button type="button" radius="full" variant="soft"
+            disabled={!!pending || searchBusy || (!token.trim() && !config.tmdb_enabled)}
+            onClick={event => void save(event, 'tmdb', { tmdb_token: token.trim() }, true)}>
+            {testing ? <Spinner /> : '测试连接'}
+          </Button>}
+        </div>}
     </>
   }
 
@@ -110,6 +127,8 @@ export function FnosWallSettings({ config, saved, reload, advanced, search }: Pr
         <a href="/cinema">打开影视墙<ArrowRight size={16} /></a>
       </Button>
     </div>
+    <OnlineSettings revision={config.revision} locked={!!pending || finding || cloudBusy || skillBusy}
+      reload={reload} onBusy={setOnlineBusy} saved={revision => saved({ ...config, revision })} />
     <Setting title="你有哪些网盘？" icon={Cloud}>
       <div className="fw-block">
         <PlayerPicker player={player} preferences={config} legacy={config.wall_only === false}
@@ -118,7 +137,7 @@ export function FnosWallSettings({ config, saved, reload, advanced, search }: Pr
         {result?.panel === 'player' && result.error && <Alert message={result.error} />}
         {result?.panel === 'player' && result.conflict &&
           <Button onClick={reload}>重新加载设置</Button>}
-        {config.wall_only === false && <p>先在高级设置切换到纯影视墙，再选择其他播放器。</p>}
+        {config.wall_only === false && <p>如需改用其他播放器，请先在「飞牛片库」暂停片库查找。</p>}
         {config.organizer_enabled && <p>只有选中飞牛影视时才运行 NAS 本地整理。切换会保留原来的授权、文件和想看记录。</p>}
         <PlayerGuide player={player} />
       </div>
@@ -127,20 +146,15 @@ export function FnosWallSettings({ config, saved, reload, advanced, search }: Pr
       <FnosOfficial reload={reload} />
     </Setting>}
     <FnosSearch key={String(config.wall_only)} revision={config.revision} reload={reload}
-      locked={!!pending || cloudBusy || skillBusy} onBusy={setFinding} saved={revision => saved({ ...config, revision })} />
+      locked={!!pending || cloudBusy || skillBusy || onlineBusy} onBusy={setFinding} saved={revision => saved({ ...config, revision })} />
     <FnosSkills revision={config.revision} drives={config.player_drives ?? []}
-      locked={!!pending || finding || cloudBusy} onBusy={setSkillBusy} reload={reload}
+      locked={!!pending || finding || cloudBusy || onlineBusy} onBusy={setSkillBusy} reload={reload}
       saved={revision => saved({ ...config, revision })} />
-    <Setting title="网盘自动整理" icon={FolderSync} summary="高级 · WebDAV">
-      <FnosCloud revision={config.revision} drives={config.player_drives ?? []}
-        locked={!!pending || finding || skillBusy} onBusy={setCloudBusy} reload={reload}
-        saved={revision => saved({ ...config, revision })} />
-    </Setting>
     <Setting title="网络代理" icon={Globe} summary={config.proxy || '直连'}>
       <form className="fs-fields" onChange={() => setResult(undefined)}
         onSubmit={event => save(event, 'proxy', { proxy: proxy.trim() })}>
         <Input field={{ key: 'wall-proxy', label: 'HTTP 代理地址', example: '192.168.1.20:7890', optional: true,
-          hint: '填写服务器可访问的 IPv4，可加端口，默认 7890。用于 TMDB、补充网站和 AI 模型，不改变飞牛、网盘整理或 PanSou 的网络。留空保存恢复直连。', max: 128 }}
+          hint: '输入服务器能访问的代理 IPv4，默认端口 7890。用于 TMDB、在线片源检索、补充网站和 AI 模型。视频由设备直连。留空保存恢复直连。', max: 128 }}
           value={proxy} change={setProxy} />
         {actions('proxy', '保存代理')}
       </form>
@@ -148,14 +162,17 @@ export function FnosWallSettings({ config, saved, reload, advanced, search }: Pr
     <Setting title="TMDB 影视资料" icon={Clapperboard} summary={config.tmdb_enabled ? '已连接' : '可选'}>
       <form className="fs-fields" onChange={() => setResult(undefined)}
         onSubmit={event => save(event, 'tmdb', clear ? { clear_token: true } : { tmdb_token: token.trim() })}>
-        {!clear && <Input field={{ key: 'wall-tmdb', label: 'TMDB API Key 或读取令牌', secret: true, max: 4096,
-          hint: '不填也可看精选、选电影、登记整部剧。连接后可更新榜单并搜索更多影片。请去掉 Bearer 前缀。' }}
-          saved={config.tmdb_enabled} value={token} change={setToken} />}
-        <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noreferrer">
-          前往 TMDB 获取凭据<ExternalLink size={14} />
-        </a>
+        {!clear && <>
+          <TmdbHelp />
+          <fieldset disabled={pending === 'tmdb'}>
+            <Input field={{ key: 'wall-tmdb', label: 'TMDB API Key 或读取令牌', secret: true, max: 4096,
+              hint: '任选一种即可。测试只检查连接，不会保存或覆盖原设置。' }}
+              saved={config.tmdb_enabled} value={token} change={setToken} />
+          </fieldset>
+        </>}
+        {proxy.trim() !== (config.proxy ?? '') && <p>正在使用已保存的网络设置。要使用新代理，请先保存代理。</p>}
         {config.tmdb_enabled && <label className="fs-check"><input type="checkbox" checked={clear}
-          onChange={e => { setClear(e.target.checked); setToken('') }} />清除已保存的 TMDB 凭据</label>}
+          disabled={pending === 'tmdb'} onChange={e => { setClear(e.target.checked); setToken('') }} />清除已保存的 TMDB 凭据</label>}
         {actions('tmdb', clear ? '确认清除' : '保存 TMDB', !clear && !token.trim())}
       </form>
     </Setting>
@@ -186,25 +203,34 @@ export function FnosWallSettings({ config, saved, reload, advanced, search }: Pr
         {config.organizer_enabled && <OrganizerHistory key={String(config.wall_only)} reload={reload} />}
       </div>
     </Setting>}
-    <Setting title="高级设置" icon={SlidersHorizontal} summary="">
+    {player === 'fnos' && (config.configured || config.wall_only == null) &&
+    <Setting title="飞牛片库" icon={Server} summary={config.wall_only ? '已暂停' : '管理连接'}>
       <fieldset disabled={!!pending || searchBusy}>
-        <div className="fs-row">
-          <Button radius="full" variant="soft" onClick={search}>管理自动找片</Button>
-          {!config.wall_only && <Button radius="full" variant="soft" onClick={advanced}>旧版片库设置</Button>}
-        </div>
-        {config.configured && config.live && <p>如需切换到纯影视墙，请先在「管理自动找片」中断开旧片库的兼容连接。</p>}
+        {!config.wall_only && <Button radius="full" variant="soft" onClick={advanced}>管理飞牛片库</Button>}
+        {config.live && <p>如需暂停查库，请在「管理自动找片」中断开片库连接。</p>}
         {player === 'fnos' && config.configured && !config.live && config.wall_only != null && <>
-          <p>当前使用{config.wall_only ? '纯影视墙' : '旧版片库'}模式。</p>
+          <p>{config.wall_only ? '片库查找已暂停。' : '查找资源前先核对已配置的片库。'}</p>
           {confirmMode ? <form className="fs-fields"
             onSubmit={event => save(event, 'mode', { wall_only: !config.wall_only })}>
             <p>切换后，当前模式的任务将暂停并保留，原有文件不会删除。切换回来即可继续。</p>
             {actions('mode', '确认切换')}
             <button className="fw-text" type="button" onClick={() => setConfirmMode(false)}>取消</button>
           </form> : <button className="fw-text" type="button" onClick={() => { setResult(undefined); setConfirmMode(true) }}>
-            {config.wall_only ? '切回旧版片库' : '切换到纯影视墙'}
+            {config.wall_only ? '恢复片库查找' : '暂停片库查找'}
           </button>}
         </>}
       </fieldset>
+    </Setting>}
+    <Setting title="高级设置" icon={SlidersHorizontal} summary="">
+      <div className="fw-block">
+        <Button disabled={!!pending || searchBusy} radius="full" variant="soft" onClick={search}>管理自动找片</Button>
+        <details className="fw-help fw-webdav">
+          <summary><FolderSync size={17} />WebDAV 手动整理<ChevronDown size={16} /></summary>
+          <FnosCloud revision={config.revision} drives={config.player_drives ?? []}
+            locked={!!pending || finding || skillBusy || onlineBusy} onBusy={setCloudBusy} reload={reload}
+            saved={revision => saved({ ...config, revision })} />
+        </details>
+      </div>
     </Setting>
   </main>
 }

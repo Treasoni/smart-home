@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Button, Spinner } from '@radix-ui/themes'
 import {
-  ArrowUp, ChevronDown, ChevronRight, CircleCheck, ExternalLink, Folder, FolderOpen, FolderSync,
+  ArrowUp, ChevronDown, ChevronRight, CircleCheck, Download, ExternalLink, Folder, FolderOpen, FolderSync,
   QrCode, RefreshCw, Sparkles, WandSparkles,
 } from 'lucide-react'
 import { admin, Alert, type Drive, Input, RequestError } from './setup-client'
@@ -13,7 +13,7 @@ type Props = {
   locked: boolean; onBusy: (busy: boolean) => void; drives: Drive[]
 }
 type Profile = {
-  drive: Drive; app_ready: boolean; connected: boolean; inbox: string; library: string
+  drive: Drive; app_ready: boolean; installed: boolean; connected: boolean; inbox: string; library: string
   automatic: boolean; running: boolean
   report?: { message: string; at: number; copied: number; skipped: number }
 }
@@ -23,7 +23,7 @@ type Poll = { status: 'waiting' | 'scanned' | 'connected'; state?: State; interv
 type Entry = { label: string; ticket: string }
 type Listing = { current: Entry; parent: string | null; folders: Entry[] }
 type Slot = 'inbox' | 'library'
-type Action = 'start' | 'cancel' | 'poll' | 'folders' | 'run' | 'save' | 'disconnect'
+type Action = 'install' | 'start' | 'cancel' | 'poll' | 'folders' | 'run' | 'save' | 'disconnect'
 type Request = <T>(action: Action, fields?: object) => Promise<T | undefined>
 const endpoint = 'fnos/skills'
 const options: Drive[] = ['quark', 'baidu', '115']
@@ -88,11 +88,15 @@ function Folders({ profile, ai, request, update }: {
     }
   }
   if (disconnect) return <>
-    <p>断开后会清除本机的{providers[profile.drive]}授权和目录设置，保留网盘中的原件及副本。需要撤销权限时，请在网盘内操作。</p>
+    <p>断开后会清除本机的{providers[profile.drive]}授权和目录设置，保留已安装的 Skill、网盘原件和副本。需要撤销权限时，请在网盘内操作。</p>
     <div className="fs-row">
       <Button radius="full" color="red" disabled={running} onClick={() => void act('disconnect')}>确认断开</Button>
       <button className="fw-text" onClick={() => setDisconnect(false)}>取消</button>
     </div>
+  </>
+  if (!profile.installed) return <>
+    <p role="status">整理工具需要更新，请重新安装。已保存的授权和文件夹会保留。</p>
+    <button className="fw-text" disabled={running} onClick={() => setDisconnect(true)}>断开{providers[profile.drive]}</button>
   </>
   if (picker) {
     const { slot, page } = picker
@@ -220,13 +224,13 @@ function Panel({ drives, revision, saved, reload, locked, onBusy }: Props) {
     return () => { live = false; clearTimeout(timer) }
   }, [revision, locked, refresh, running, conflict, state, action, qr])
 
-  async function request<T>(path: Action, fields: object = {}) {
+  async function request<T>(path: Action, fields: object = {}, target = drive) {
     if (!profile || disabled || pending.current) return
     pending.current = true
     setAction(path)
     setError('')
     try {
-      const data = await admin<T>(endpoint + '/' + path, { drive, revision, ...fields })
+      const data = await admin<T>(endpoint + '/' + path, { drive: target, revision, ...fields })
       if (mounted.current) return data
     } catch (cause) {
       if (mounted.current) fail(cause)
@@ -234,6 +238,12 @@ function Panel({ drives, revision, saved, reload, locked, onBusy }: Props) {
       pending.current = false
       if (mounted.current) setAction(undefined)
     }
+  }
+
+  async function install(option: Drive) {
+    select(option)
+    const result = await request<State>('install', {}, option)
+    if (result) update(result)
   }
 
   async function start(fields: object) {
@@ -275,19 +285,33 @@ function Panel({ drives, revision, saved, reload, locked, onBusy }: Props) {
     section.querySelector('input')?.focus({ preventScroll: true })
   }
   return <div className="fw-block ns-panel">
-    <p>选一个网盘，授权后指定文件夹。AI 按影片和剧集归类，识别不清的会跳过。只在原网盘创建副本，不覆盖或删除原件。</p>
+    <p>点「安装 Skill」，再扫码授权、选文件夹。安装时不会访问网盘。</p>
     {profile && valid && <>
-      <div className="fs-drive-tabs" role="group" aria-label="原生整理网盘">
+      <div className="ns-drives" role="group" aria-label="原生整理网盘">
         {order.map(option => {
           const item = valid.drives.find(row => row.drive === option)
-          return <button key={option} type="button" disabled={disabled || !!qr} aria-pressed={drive === option}
-            onClick={() => { select(option); setError('') }}>
-            {providers[option]}<small>{item?.running ? '整理中' : item?.automatic ? '自动整理中'
-              : item?.connected ? '已授权' : '待授权'}</small>
-          </button>
+          if (!item) return null
+          const actionName = item.connected ? '重新安装' : '安装'
+          return <div key={option} data-selected={drive === option}>
+            <button type="button" disabled={disabled || !!qr} aria-pressed={drive === option}
+              onClick={() => { select(option); setError('') }}>
+              <strong>{providers[option]}</strong>
+              <small>{item.running ? '整理中' : item.automatic ? '自动整理中' : item.connected
+                ? '已授权' : item.installed ? '待授权' : item.app_ready ? '支持直接扫码' : '需开放平台应用'}</small>
+              {item.installed && <span><CircleCheck size={15} />已安装<ChevronRight size={16} /></span>}
+            </button>
+            {!item.installed && <Button type="button" radius="full" className="commit"
+              disabled={disabled || !!qr} aria-label={actionName + providers[option] + ' Skill'}
+              onClick={() => void install(option)}>
+              {action === 'install' && drive === option ? <Spinner /> : <Download size={15} />}{actionName} Skill
+            </Button>}
+          </div>
         })}
       </div>
-      <fieldset disabled={disabled} aria-label={providers[drive] + '原生整理'}>
+      {profile.installed && !profile.connected && !qr && <p className="fw-ok" role="status">
+        <CircleCheck size={16} />{providers[drive]} Skill 已安装，请完成授权。
+      </p>}
+      {(profile.installed || profile.connected) && <fieldset disabled={disabled} aria-label={providers[drive] + '原生整理'}>
         {qr ? <div className="ns-qr">
           <img src={qr.image} alt={providers[drive] + '授权二维码'} />
           <div>
@@ -301,15 +325,15 @@ function Panel({ drives, revision, saved, reload, locked, onBusy }: Props) {
             }}>取消授权</Button>
           </div>
         </div> : <>
-          <div className="ns-line ns-model">
+          {profile.installed && <div className="ns-line ns-model">
             <span><Sparkles size={16} />个人 AI {valid.ai_enabled ? '已设置' : '待设置'}</span>
             {!valid.ai_enabled && <button className="fw-text" onClick={showModel}>去配置模型<ChevronRight size={15} /></button>}
-          </div>
+          </div>}
           {profile.connected
             ? <Folders key={drive + '-' + revision} profile={profile} ai={valid.ai_enabled} request={request} update={update} />
             : <Authorize key={drive} profile={profile} start={start} />}
         </>}
-      </fieldset>
+      </fieldset>}
     </>}
     {(!valid && !error || action && action !== 'poll') && <p role="status" className="fs-empty"><Spinner />正在处理…</p>}
     {error && <Alert message={error} />}
@@ -326,7 +350,7 @@ function Panel({ drives, revision, saved, reload, locked, onBusy }: Props) {
 export function FnosSkills(props: Props) {
   const [open, setOpen] = useState(false)
   return <details className="fw-setting" onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary><FolderSync size={21} />原生网盘 Skill 管理中心<small>AI 整理</small><ChevronDown size={17} /></summary>
+    <summary><FolderSync size={21} />网盘自动整理<small>一键安装 Skill</small><ChevronDown size={17} /></summary>
     {open && <Panel {...props} />}
   </details>
 }

@@ -54,8 +54,8 @@ test('网页向导可改正错误令牌，切换片库并设置独立家庭入�
     revision: 0, mode: 'manual', url: '', has_token: false, items: [],
   } }))
   await page.goto('/setup')
-  await page.getByText('高级设置', { exact: true }).click()
-  await button(page, '旧版片库设置').click()
+  await page.locator('summary').filter({ hasText: '飞牛片库' }).click()
+  await button(page, '管理飞牛片库').click()
   await field(page, '动画片库').check()
   await button(page, '下一步').click()
   await field(page, 'TMDB').check()

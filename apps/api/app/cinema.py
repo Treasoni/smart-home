@@ -29,6 +29,14 @@ CACHE_SECONDS = 900
 RETRY_SECONDS = 20
 
 
+class TMDBStatus(ValueError):
+    """Only the HTTP number is safe to surface. URLs and response bodies may contain keys."""
+
+    def __init__(self, status: int):
+        self.status = status
+        super().__init__("TMDB request failed")
+
+
 class Film(BaseModel):
     id: str
     kind: Kind
@@ -107,16 +115,20 @@ def _request(path: str, token: str) -> list:
         connection.request("GET", path, headers=headers)
         response = connection.getresponse()
         if response.status != 200:
-            raise ValueError("TMDB request failed")
+            raise TMDBStatus(response.status)
         body = response.read(MAX_RESPONSE_BYTES + 1)
     finally:
         connection.close()
     if len(body) > MAX_RESPONSE_BYTES:
         raise ValueError("Oversized TMDB response")
     payload = json.loads(body)
-    if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
+    if (not isinstance(payload, dict) or payload.get("success") is False
+            or not isinstance(payload.get("results"), list)):
         raise ValueError("Invalid TMDB response")
-    return payload["results"]
+    rows = payload["results"]
+    if rows and not any(isinstance(row, dict) and type(row.get("id")) is int and row["id"] > 0 for row in rows):
+        raise ValueError("Invalid TMDB results")
+    return rows
 
 
 def _fetch(kind: Kind, token: str) -> list[Film]:

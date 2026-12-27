@@ -9,6 +9,7 @@ import { FnosSearch } from './FnosSearch'
 import { LibraryPanel } from './FnosTransfer'
 import type { Player, PlayerPreferences } from './PlayerGuide'
 import { FnosWallSettings } from './FnosWallSettings'
+import { TmdbHelp } from './FnosTmdbHelp'
 import './fnos-wizard.css'
 
 const scenarios = {
@@ -196,11 +197,9 @@ function WizardForm({ config, saved, reload, cancel, direct, chooseDirect }: Wiz
           selected={tmdb || direct} choose={() => setTmdb(true)} />
         {tmdb || direct ? <div className="fn-wizard-input">
           <Input field={{ key: 'tmdb-token', label: 'TMDB 读取令牌', secret: true,
-            hint: '复制 API Read Access Token，不要添加 Bearer 前缀。' }}
+            hint: '可填写 API Key 或 API Read Access Token，任选一种。' }}
             saved={config.tmdb_enabled} value={token} change={setToken} />
-          <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noreferrer">
-            前往 TMDB 获取令牌<ExternalLink size={14} />
-          </a>
+          <TmdbHelp />
         </div> : config.tmdb_enabled && <p className="safety">保存后会清除已存的 TMDB 令牌。</p>}
       </>}
       {step === 2 && <>

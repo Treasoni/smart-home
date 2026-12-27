@@ -13,7 +13,8 @@ from . import cloud_oauth, quark_local
 from .fnos_requests import Revision, _current, _session
 from .fnos_skill_plan import digest, safe
 from .fnos_skill_types import SkillError
-from .fnos_skill_worker import (DRIVES, Worker, adapter, consent, key, profile, refresh_at, root, verify_path)
+from .fnos_skill_worker import (DRIVES, Worker, adapter, bundle, consent, installed, key, profile,
+                                refresh_at, root, skill_key, verify_path)
 from .transfer_types import Drive
 
 router = APIRouter(prefix="/fnos/skills")
@@ -85,9 +86,10 @@ class Center(Worker):
         drives = []
         for drive in DRIVES:
             p = profile(self.store, drive)
-            row = dict(drive=drive, app_ready=_ready(drive), connected=bool(p),
+            active = bool(installed(self.store, drive))
+            row = dict(drive=drive, app_ready=_ready(drive), connected=bool(p), installed=active,
                        inbox=_label(p.get("inbox")), library=_label(p.get("library")),
-                       automatic=bool(model and p.get("auto") == model), running=drive in self.running)
+                       automatic=bool(active and model and p.get("auto") == model), running=drive in self.running)
             if p:
                 data = self.journal.read(p["slot"])
                 result = data.get("report")
@@ -132,7 +134,7 @@ class Center(Worker):
 
 
 @asynccontextmanager
-async def _idle(request, edit, *, connected=True):
+async def _idle(request, edit, *, connected=True, require_skill=True):
     center = request.app.state.skills
     drive = edit.drive
     _current(request, edit)
@@ -140,8 +142,10 @@ async def _idle(request, edit, *, connected=True):
         raise HTTPException(422, "网盘正在处理中，请稍后再试。")
     async with center.busy[drive]:
         current = profile(center.store, drive)
-        if connected != bool(current):
+        if connected is not None and connected != bool(current):
             raise HTTPException(422, "请先断开旧授权。" if current else "请先扫码授权网盘。")
+        if require_skill and not installed(center.store, drive):
+            raise HTTPException(422, "请先为这个网盘安装整理 Skill。")
         try:
             yield center, current
         except SkillError as exc:
@@ -151,6 +155,20 @@ async def _idle(request, edit, *, connected=True):
 @router.get("")
 async def status(request: Request):
     return request.app.state.skills.public()
+
+
+@router.post("/install")
+async def install(request: Request, edit: Select):
+    async with _idle(request, edit, connected=None, require_skill=False) as (center, current), center.store.lock:
+        _current(request, edit)
+        drive = edit.drive
+        if not installed(center.store, drive):
+            changes = {skill_key(drive): json.dumps(bundle(drive), ensure_ascii=False)}
+            # A repair must not re-enable a stale automatic job on its own.
+            if current.get("auto"):
+                changes[key(drive)] = json.dumps(dict(current, auto=""))
+            center.store.save(changes)
+        return center.public()
 
 
 @router.post("/start")
@@ -279,9 +297,13 @@ async def run(request: Request, edit: Select):
 
 @router.post("/disconnect")
 async def disconnect(request: Request, edit: Select):
-    async with _idle(request, edit) as (center, current), center.store.lock:
+    async with _idle(request, edit, require_skill=False) as (center, current), center.store.lock:
         _current(request, edit)
-        center.store.save({key(edit.drive): ""})
+        changes = {key(edit.drive): ""}
+        package = installed(center.store, edit.drive)
+        if package and skill_key(edit.drive) not in center.store.values:
+            changes[skill_key(edit.drive)] = json.dumps(package, ensure_ascii=False)
+        center.store.save(changes)
         center.journal.remove(current["slot"])
         center.folders.clear()
     return center.public()

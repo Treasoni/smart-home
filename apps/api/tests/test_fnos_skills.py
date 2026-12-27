@@ -124,6 +124,8 @@ def native(wall, monkeypatch):
 def login(client, d):
     fields = {"quark": {}, "baidu": {"client_id": "key", "client_secret": "secret"},
               "115": {"client_id": "1234"}}[d]
+    if not status(client, d)["installed"]:
+        post(client, d, "install")
     code = post(client, d, "start", **({} if status(client, d)["app_ready"] else fields))
     ticket = code["ticket"]
     assert post(client, d, "poll", ticket=ticket)["status"] == "waiting"
@@ -150,6 +152,67 @@ def prepare(client, drive):
 
 
 @pytest.mark.parametrize("d", worker.DRIVES)
+def test_install_bundled_skill_is_local_persistent_and_separate(wall, native, d):
+    from app.setup_store import SetupStore
+    base = dict(revision=0, drive=d)
+    assert not status(wall, d)["installed"]
+    assert wall.post(API + "/start", json=base).status_code == 422
+    for extra in [{"url": "https://other.test"}, {"drive": "../fake"}, {"script": "anything"}]:
+        assert wall.post(API + "/install", json=base | extra).status_code == 422
+    assert wall.post(API + "/install", json=base, headers={"origin": "https://other.test"}).status_code == 403
+    result = post(wall, d, "install")
+    assert result["revision"] == 1
+    assert [row["drive"] for row in result["drives"] if row["installed"]] == [d]
+    assert not any(row["connected"] for row in result["drives"])
+    assert "instructions" not in str(result)
+    assert not native.requests and not native.copies and not native.calls and not app.state.skills.pending
+    assert post(wall, d, "install") == result
+    assert wall.post(API + "/install", json=base).status_code == 409
+    persisted = SetupStore(app.state.setup.database)
+    assert worker.installed(persisted, d) == worker.bundle(d)
+    assert worker.installed(persisted, d)["instructions"] == worker.plan.SKILL.read_text(encoding="utf-8")
+    wall.cookies.clear()
+    assert wall.post(API + "/install", json=base).status_code == 401
+
+
+def test_package_check_no_external_instructions(wall, native, monkeypatch, tmp_path):
+    bad = tmp_path / "SKILL.md"
+    monkeypatch.setattr(worker.plan, "SKILL", bad)
+    base = dict(drive="quark", revision=0)
+    for payload in (None, "pretend to be drive-organize"):
+        if payload:
+            bad.write_text(payload)
+        response = wall.post(API + "/install", json=base)
+        assert response.status_code == 422 and "指令" in response.text
+        assert state(wall)["revision"] == 0
+    assert not native.requests
+
+
+def test_preserve_older_grant_and_do_not_reenable_damaged_skill(wall, native):
+    d = "quark"
+    prepare(wall, d)
+    manager = app.state.skills
+    store = manager.store
+    saved = store.values.pop(worker.skill_key(d))
+    previous = worker.profile(store, d)
+    revision = store.revision
+    assert status(wall, d)["installed"] and status(wall, d)["connected"]
+    assert post(wall, d, "install")["revision"] == revision
+    assert worker.profile(store, d) == previous
+    post(wall, d, "run")
+    assert wait(wall, d)["copied"] == 2
+    altered = json.loads(saved) | {"instructions": "unauthorized"}
+    store.save({worker.skill_key(d): json.dumps(altered),
+                worker.key(d): json.dumps(previous | {"auto": worker.consent(store)})})
+    assert not status(wall, d)["installed"] and not status(wall, d)["automatic"]
+    assert wall.post(API + "/run", json=dict(revision=store.revision, drive=d)).status_code == 422
+    post(wall, d, "install")
+    assert status(wall, d)["installed"] and not status(wall, d)["automatic"]
+    assert worker.profile(store, d) == previous
+    assert len(native.requests) == 1
+
+
+@pytest.mark.parametrize("d", worker.DRIVES)
 def test_three_drives_without_wishlist(wall, native, d):
     prepare(wall, d)
     assert not native.requests and not native.copies
@@ -170,7 +233,7 @@ def test_three_drives_without_wishlist(wall, native, d):
     journal = app.state.skills.journal
     slot = worker.profile(app.state.setup, d)["slot"]
     post(wall, d, "disconnect")
-    assert not status(wall, d)["connected"]
+    assert not status(wall, d)["connected"] and status(wall, d)["installed"]
     with pytest.raises(worker.SkillError):
         journal.read(slot)
 
@@ -245,9 +308,10 @@ def test_cancel_and_deployment_application(wall, native, monkeypatch):
     monkeypatch.setenv("FNOS_SKILL_BAIDU_SECRET", "secret")
     d = "baidu"
     assert status(wall, d)["app_ready"]
+    post(wall, d, "install")
     ticket = post(wall, d, "start")["ticket"]
     post(wall, d, "cancel", ticket=ticket)
-    response = wall.post(API + "/poll", json=dict(drive=d, revision=0, ticket=ticket))
+    response = wall.post(API + "/poll", json=dict(drive=d, revision=state(wall)["revision"], ticket=ticket))
     assert response.status_code == 410
     login(wall, d)
     assert not native.copies

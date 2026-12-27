@@ -34,8 +34,8 @@ test.beforeEach(async ({ page }) => {
     revision: 4, mode: 'manual', url: '', has_token: false, items: [],
   } }))
   await page.goto('/setup')
-  await page.getByText('高级设置', { exact: true }).click()
-  await button(page, '旧版片库设置').click()
+  await page.locator('summary').filter({ hasText: '飞牛片库' }).click()
+  await button(page, '管理飞牛片库').click()
 })
 
 test('首次安装可直接核对已有飞牛，开通搜索需要另行勾选', async ({ page }) => {
@@ -62,8 +62,8 @@ test('首次安装可直接核对已有飞牛，开通搜索需要另行勾选',
     revision: 0, mode: 'manual', url: '', has_token: false, items: [],
   } }))
   await page.reload()
-  await page.getByText('高级设置', { exact: true }).click()
-  await button(page, '旧版片库设置').click()
+  await page.locator('summary').filter({ hasText: '飞牛片库' }).click()
+  await button(page, '管理飞牛片库').click()
   await expect(field(page, '连接家里的飞牛影视')).toBeChecked()
   await button(page, '下一步').click()
   await expect(field(page, '示例影片')).toHaveCount(0)

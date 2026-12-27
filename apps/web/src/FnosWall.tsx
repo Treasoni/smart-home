@@ -13,6 +13,7 @@ import '@radix-ui/themes/styles.css'
 import './cinema.css'
 import './fnos-wall.css'
 import './fnos-discover.css'
+import { ModeSwitch, OnlineResults, preferOnline } from './FnosOnline'
 
 const family = document.documentElement.hasAttribute('data-cinema-lan')
 const sections = { all: '发现', movie: '电影', tv: '剧集', saved: '想看' }
@@ -249,7 +250,7 @@ function Connection({ film, requests, collection }: Item) {
   </section>
 }
 
-type Item = { film: Film; collection: boolean; result?: Result; saved: boolean; toggle: () => void; requests: ReturnType<typeof useRequests> }
+type Item = { film: Film; collection: boolean; online: boolean; result?: Result; saved: boolean; toggle: () => void; requests: ReturnType<typeof useRequests> }
 function Save({ saved, toggle }: Item) {
   return <Button className="save" radius="full" color="gray" variant="soft" aria-pressed={saved}
     title={saved ? '移出本机收藏' : '仅收藏到本机'} onClick={toggle}>
@@ -259,7 +260,9 @@ function Save({ saved, toggle }: Item) {
 
 function Details({ item, children }: { item: Item; children: React.ReactElement }) {
   const { film } = item
-  return <Dialog.Root>
+  const [mode, setMode] = useState<boolean>()
+  const online = mode ?? item.online
+  return <Dialog.Root onOpenChange={open => { if (open) setMode(undefined) }}>
     <Dialog.Trigger>{children}</Dialog.Trigger>
     <Dialog.Content className="film-detail fn-detail" maxWidth="640px">
       <Dialog.Close>
@@ -275,7 +278,8 @@ function Details({ item, children }: { item: Item; children: React.ReactElement 
         </div>
       </div>
       <Dialog.Description className="story">{film.overview || '暂无中文简介'}</Dialog.Description>
-      <Connection {...item} />
+      <ModeSwitch online={online} choose={setMode} />
+      {online ? <OnlineResults film={film} /> : <Connection {...item} />}
     </Dialog.Content>
   </Dialog.Root>
 }
@@ -375,9 +379,16 @@ function Discover({ items, collection, week, switchWeek, busy }: {
   </>
 }
 
-function Browse({ feed, reload }: { feed: Feed; reload: () => void }) {
+const waitingFeed: Feed = { source: 'unavailable', items: [] }
+
+function Browse({ feed = waitingFeed, reload }: { feed?: Feed; reload: () => void }) {
+  const loading = feed === waitingFeed
   const collection = feed.source === 'collection'
   const demo = feed.source === 'unconfigured'
+  const unavailable = feed.source === 'unavailable'
+  const [mode, setMode] = useState<boolean | undefined>(() => preferOnline() || undefined)
+  const online = mode ?? (!loading && unavailable)
+  const [submitted, setSubmitted] = useState('')
   const [week, setWeek] = useState(false)
   const [weekly, setWeekly] = useState<Film[]>()
   const [loadingWeek, setLoadingWeek] = useState(false)
@@ -403,6 +414,8 @@ function Browse({ feed, reload }: { feed: Feed; reload: () => void }) {
   const [temporary, setTemporary] = useState(false)
   const [revision, setRevision] = useState(0)
   useEffect(() => {
+    if (loading) return
+    setSaved(readWatchlist(storageKey))
     function sync(event: StorageEvent) {
       if (event.key !== null && event.key !== storageKey) return
       setSaved(readWatchlist(storageKey))
@@ -410,17 +423,17 @@ function Browse({ feed, reload }: { feed: Feed; reload: () => void }) {
     }
     window.addEventListener('storage', sync)
     return () => window.removeEventListener('storage', sync)
-  }, [storageKey])
+  }, [storageKey, loading])
   const term = query.trim().toLowerCase()
-  const searching = feed.source === 'tmdb' && section !== 'saved' && !!term
+  const searching = !online && feed.source === 'tmdb' && section !== 'saved' && !!term
   const matches = useTitleSearch(searching ? query.trim() : '', section)
   const waiting = searching && matches === undefined
-  const pool = matches ?? (section === 'saved' ? saved : week && weekly ? weekly : feed.items)
-  const targets = useMemo(() => pool.map(film => target(film)), [pool, revision, requests.revision])
+  const pool = matches ?? (section === 'saved' ? saved : unavailable ? waitingFeed.items : week && weekly ? weekly : feed.items)
+  const targets = useMemo(() => online ? [] : pool.map(film => target(film)), [online, pool, revision, requests.revision])
   const results = useAvailability(targets)
   const items: Item[] = pool.map((film, i) => {
     const active = saved.some(other => other.id === film.id)
-    return { film, collection, result: results?.[i], saved: active, requests, toggle() {
+    return { film, collection, online, result: results?.[i], saved: active, requests, toggle() {
       const latest = temporary ? saved : readWatchlist(storageKey)
       const rest = latest.filter(other => other.id !== film.id)
       const next = active ? rest : [film, ...rest]
@@ -432,7 +445,8 @@ function Browse({ feed, reload }: { feed: Feed; reload: () => void }) {
       } catch { setTemporary(true) }
     } }
   })
-  const discover = section === 'all' && !term && !demo
+  const discover = section === 'all' && !term && !demo && !unavailable
+  const direct = online && section !== 'saved' && !!term
   const candidates = items.filter(({ film }) =>
     (section === 'all' || section === 'saved' || section === film.kind) &&
     (matches != null || [film.title, film.original].some(title => title.toLowerCase().includes(term))))
@@ -446,7 +460,15 @@ function Browse({ feed, reload }: { feed: Feed; reload: () => void }) {
     history.replaceState(null, '', url)
     setSection(next)
     setQuery('')
+    setSubmitted('')
     setGenre('all')
+  }
+  function chooseMode(next: boolean) {
+    setMode(next)
+    if (online === next) return
+    setSubmitted('')
+    setGenre('all')
+    if (section === 'saved') navigate('all')
   }
 
   return <>
@@ -460,10 +482,15 @@ function Browse({ feed, reload }: { feed: Feed; reload: () => void }) {
             <button key={key} aria-current={section === key ? 'page' : undefined}
               onClick={() => navigate(key)}>{sections[key]}</button>)}
         </nav>
+        <ModeSwitch online={online} choose={chooseMode} persist />
         <TextField.Root className="film-search" type="search" radius="full" size="3" variant="soft"
-          aria-label="搜索片名" placeholder={section === 'saved' ? '在想看中搜索' : collection ? '搜索精选片名' : '搜索片名'}
-          maxLength={120} value={query} onChange={event => { setQuery(event.target.value); setGenre('all') }}
-          onKeyDown={event => { if (event.key === 'Escape') navigate(section) }}>
+          aria-label="搜索片名" placeholder={section === 'saved' ? '在想看中搜索' : online ? '搜索在线片源' : collection ? '搜索精选片名' : '搜索片名'}
+          enterKeyHint="search" maxLength={120} value={query}
+          onChange={event => { setQuery(event.target.value); setSubmitted(''); setGenre('all') }}
+          onKeyDown={event => {
+            if (event.key === 'Escape') navigate(section)
+            if (direct && event.key === 'Enter' && !event.nativeEvent.isComposing) setSubmitted(query.trim())
+          }}>
           <TextField.Slot><Search size={17} /></TextField.Slot>
           {query && <TextField.Slot side="right"><IconButton aria-label="清空搜索" size="1" variant="ghost"
             onClick={() => navigate(section)}><X size={16} /></IconButton></TextField.Slot>}
@@ -472,7 +499,16 @@ function Browse({ feed, reload }: { feed: Feed; reload: () => void }) {
       </div>
     </header>
     <main>
-      <Arrivals requests={requests} view={() => { navigate('saved'); window.scrollTo(0, 0) }} />
+      {!loading && !online && <Arrivals requests={requests} view={() => { navigate('saved'); window.scrollTo(0, 0) }} />}
+      {direct ? <section className="wrap fo-search" aria-label="在线搜索">
+        <h2>{query.trim()}</h2>
+        {submitted ? <OnlineResults key={submitted} film={{ title: submitted }} fallback={() => chooseMode(false)} />
+          : <Button radius="full" onClick={() => setSubmitted(query.trim())}><Search size={16} />搜索在线片源</Button>}
+      </section> : loading ? <div className="loading" role="status"><Spinner />正在载入影视墙</div>
+      : unavailable && section !== 'saved' ? <div className="loading" role="status">
+        {online ? '影视墙暂时无法载入，可直接搜索在线片源。' : '暂时无法载入影视墙'}
+        <Button onClick={reload}><RefreshCw size={14} />重新加载</Button>
+      </div> : <>
       {discover && <>
         {(failedWeek || feed.offline) && <p className="fn-network" role="status">{failedWeek ? '本周趋势暂不可用' : '热榜暂不可用，先看看精选片单'}
           <button onClick={reload}>重新加载</button></p>}
@@ -486,7 +522,7 @@ function Browse({ feed, reload }: { feed: Feed; reload: () => void }) {
           <h2 id="shelf-title">{section === 'saved' ? '本机收藏' : term ? '搜索结果'
             : section === 'all' ? '示例片目' : sections[section]}</h2>
           <span className="source-note">{demo ? '模拟片库' : collection ? '精选' : 'TMDB'}</span>
-          {!requests.wallOnly && <IconButton aria-label="刷新片库" title="刷新片库" ml="auto" radius="full" color="gray" variant="soft"
+          {!online && !requests.wallOnly && <IconButton aria-label="刷新片库" title="刷新片库" ml="auto" radius="full" color="gray" variant="soft"
             disabled={waiting || !pool.length || !results} onClick={() => setRevision(r => r + 1)}><RefreshCw size={16} /></IconButton>}
           {!waiting && genres.length > 0 && <Select.Root value={genre} onValueChange={setGenre} size="2">
             <Select.Trigger ml="auto" className="genre" aria-label="筛选类型" radius="full" variant="soft">
@@ -510,6 +546,7 @@ function Browse({ feed, reload }: { feed: Feed; reload: () => void }) {
             </Button>
           </div>}
       </section>}
+      </>}
     </main>
     <footer className="wrap">
       <span>{demo ? '示例影片与评分均为虚构' : '影视资料与图片来自 TMDB'}</span>
@@ -517,7 +554,8 @@ function Browse({ feed, reload }: { feed: Feed; reload: () => void }) {
         <Dialog.Trigger><button>关于与数据来源</button></Dialog.Trigger>
         <Dialog.Content maxWidth="440px">
           <Dialog.Title>关于影视墙</Dialog.Title>
-          <Dialog.Description>{demo ? '当前使用原创示例影片。' : collection ? '当前为精选片单，搜索范围仅限本页影片。' : '热榜与片名搜索由 TMDB 提供。'}
+          <Dialog.Description>{demo ? '当前使用原创示例影片。' : collection ? '当前为精选片单。' : '热榜与片名搜索由 TMDB 提供。'}
+            在线观影使用管理员配置的片源，浏览器直接播放，不会自动订阅。
             {requests.live ? '收录状态来自已连接的飞牛影视。' : requests.wallOnly ? '请在常用播放器中观看已保存的影片。' : '收录状态和详情来自飞牛模拟片库。'}
             「想看」会发起家庭订阅，后台持续找片。本机收藏不会自动订阅。</Dialog.Description>
           <a href="https://www.themoviedb.org/" target="_blank" rel="noreferrer"><img className="tmdb-logo" src="/tmdb.svg" width="110" alt="TMDB" /></a>
@@ -544,11 +582,7 @@ function FnosWall() {
     return () => { active = false; controller.abort(); clearTimeout(timer) }
   }, [feed])
   return <Theme accentColor="amber" grayColor="sand" radius="large" appearance="dark" className="cinema fn-wall">
-    {feed?.source === 'unavailable' ? <div className="loading" role="status">
-      暂时无法载入影视墙
-      <Button onClick={() => setFeed(undefined)}><RefreshCw size={14} />重新加载</Button>
-    </div> : feed ? <Browse feed={feed} reload={() => setFeed(undefined)} />
-      : <div className="loading" role="status"><Spinner />正在载入影视墙</div>}
+    <Browse feed={feed} reload={() => setFeed(undefined)} />
   </Theme>
 }
 

@@ -378,3 +378,11 @@ data/
 !/apps/web/src/fnos-skills.css
 !/apps/web/e2e/fnos-skills.spec.ts
 !/deploy/fnos-skills.md
+!/apps/api/tests/test_fnos_tmdb.py
+!/apps/api/app/fnos_online.py
+!/apps/api/tests/test_fnos_online.py
+!/apps/web/src/FnosOnline.tsx
+!/apps/web/src/fnos-online.css
+!/apps/web/e2e/fnos-online.spec.ts
+!/apps/web/src/FnosTmdbHelp.tsx
+!/apps/web/src/fnos-tmdb.css

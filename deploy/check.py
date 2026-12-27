@@ -140,7 +140,7 @@ class Deploy(unittest.TestCase):
         shared, admin, family = nginx.split("server {")
         self.assertIn("ssl_certificate_key /tls/server.key;", shared)
         for listener in (admin, family):
-            self.assertIn("location ~ ^/api/cinema/(?:trending|search|art/(?:w500|w1280)/[A-Za-z0-9_-]+[.](?:jpg|jpeg|png|webp)|fnos/availability|requests(?:/[a-f0-9]+(?:/(?:cancel|quality))?|/episodes|/follows(?:/[a-f0-9]+/(?:refresh|cancel))?)?)$", listener)
+            self.assertIn("location ~ ^/api/cinema/(?:trending|search|online|art/(?:w500|w1280)/[A-Za-z0-9_-]+[.](?:jpg|jpeg|png|webp)|fnos/availability|requests(?:/[a-f0-9]+(?:/(?:cancel|quality))?|/episodes|/follows(?:/[a-f0-9]+/(?:refresh|cancel))?)?)$", listener)
             self.assertIn("location / { return 404; }", listener)
             self.assertIn("internal;", listener)
             self.assertIn("access_log off;", listener)

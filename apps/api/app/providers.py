@@ -169,7 +169,7 @@ def _without_credentials(matches: list[Ranked], secrets: list[str]) -> list[Rank
     ]
 
 
-async def _cms(address: str, selection: Selection, number: int) -> list[Ranked] | None:
+async def _cms(address: str, selection: Selection, number: int, *, read_rows=None) -> list[Ranked] | None:
     matches = []
     secrets = []
     try:
@@ -179,7 +179,8 @@ async def _cms(address: str, selection: Selection, number: int) -> list[Ranked] 
                 value for key, value in url.params.multi_items()
                 if value and re.search(r"key|token|auth|secret|pass|pwd|sign|cookie|credential", key, re.I)
             ]
-            rows = await _cms_rows(client, url, ac="list", wd=selection.title)
+            read = read_rows or _cms_rows
+            rows = await read(client, url, ac="list", wd=selection.title)
             missing = {}
             for row in rows:
                 title = _label(row.get("vod_name"))
@@ -193,7 +194,7 @@ async def _cms(address: str, selection: Selection, number: int) -> list[Ranked] 
                         missing[key] = row
             if missing:
                 ids = ",".join(missing)
-                for row in await _cms_rows(client, url, ac="detail", ids=ids):
+                for row in await read(client, url, ac="detail", ids=ids):
                     original = missing.get(str(row.get("vod_id", "")))
                     if original:
                         matches.extend(_streams(original | row, selection, number, url))

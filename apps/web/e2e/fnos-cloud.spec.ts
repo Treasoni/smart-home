@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises'
 const cloud = '**/api/admin/fnos/cloud'
 const field = (page: Page, name: string) => page.getByLabel(name, { exact: true })
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
-const toggle = (page: Page) => page.locator('summary').filter({ hasText: '网盘自动整理' }).click()
+const toggle = (page: Page) => page.locator('summary').filter({ hasText: 'WebDAV 手动整理' }).click()
 const url = 'https://example.test/dav/家庭电影'
 
 async function setup(page: Page) {
@@ -40,6 +40,7 @@ async function setup(page: Page) {
     return route.fulfill({ json: { revision: state.revision, drives, ai_enabled: state.ai } })
   })
   await page.goto('/setup')
+  await page.locator('summary').filter({ hasText: '高级设置' }).click()
   await expect(page.getByText('已有 PanSou 吗？')).toBeVisible()
   expect(state.reads).toBe(0)
   return state

@@ -12,6 +12,7 @@ from .fnos_skill_types import Entry, SkillError
 from .transfer_types import name_key
 
 DRIVES = ("quark", "baidu", "115")
+_ADAPTERS = {"quark": "quark-web", "baidu": "baidu-xpan", "115": "115-open"}
 INTERVAL = 1800
 CHANGED = "目录或模型设置已变更，请重新核对后再整理。"
 INTERRUPTED = "上次任务中断，请核对网盘。已提交的文件不会自动重试。"
@@ -32,6 +33,34 @@ def key(drive):
 
 def profile(store, drive):
     return json.loads(store.values.get(key(drive)) or "{}")
+
+
+def skill_key(drive):
+    return "FNOS_DRIVE_SKILL_" + drive
+
+
+def bundle(drive):
+    """Only the fixed adapters bundled with this service can be installed."""
+    backend = adapter(drive)
+    if not all(callable(getattr(backend, name, None)) for name in ("listing", "mkdir", "copy")):
+        raise SkillError("缺少网盘组件，请更新影视墙后再安装。")
+    return {"adapter": _ADAPTERS[drive], "version": 1, "instructions": plan.instructions()}
+
+
+def installed(store, drive):
+    # Before per-drive installation, a native grant already included this exact
+    # Skill. Recognize it without modifying tokens, preferences, or the revision.
+    saved = store.values.get(skill_key(drive))
+    if saved is None and not profile(store, drive):
+        return None
+    try:
+        current = bundle(drive)
+        package = current if saved is None else json.loads(saved)
+        if package == current:
+            return package
+    except (ValueError, RecursionError, SkillError):
+        pass
+    return None
 
 
 def consent(store):
@@ -177,6 +206,9 @@ class Batch:
         return True
 
     async def process(self):
+        package = installed(self.store, self.drive)
+        if not package:
+            raise SkillError("请先为这个网盘安装最新的整理 Skill。")
         self.data = await self.center.journal.authorized(self.drive, self.slot)
         self.auth = self.data["auth"]
         for path in ("inbox", "library"):
@@ -203,7 +235,7 @@ class Batch:
         chosen = queue[:plan.LIMIT]
         self.check()
         with settings.using(self.store.values):
-            items = await plan.classify(self.model, chosen)
+            items = await plan.classify(self.model, chosen, prompt=package["instructions"])
         self.check()
         selected = {i.source for i in items}
         for f in chosen:
@@ -279,7 +311,7 @@ class Worker:
         for drive in DRIVES:
             p = profile(self.store, drive)
             if (drive in self.running or self.busy[drive].locked() or not p.get("auto")
-                    or p["auto"] != consent(self.store)):
+                    or p["auto"] != consent(self.store) or not installed(self.store, drive)):
                 continue
             data = self.journal.read(p["slot"])
             if not data.get("paused") and data.get("due", 0) <= time.time():
