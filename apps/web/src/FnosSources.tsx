@@ -86,8 +86,9 @@ export function Assistant({ ai, revision, run, request }: Controls & {
     void run('sources/ai', body, disable ? '已停用个人 AI 并清除设置' : '已保存个人 AI 设置，使用时会尝试连接')
   }
   return <form className="fs-fields" onSubmit={submit} onChange={() => setResult(undefined)}>
-    <p>找片时只发送表单结构和候选特征，片名、分享链接、提取码和网盘账号不会发给模型。未配置或服务不可用时仍按规则找片。</p>
-    <p>在原生网盘 Skill 管理中心同意整理后，模型还会收到待整理视频的文件名。</p>
+    <p>自动找片和新片归档无需 AI。接入 PanSou 或其他来源后，系统会按片名、年份、季集和画质筛选。开启网盘自动转存后，匹配的影片会按片目归档。</p>
+    <p>配置模型后可辅助推荐来源和候选。找片时只发送表单结构和候选特征，片名、分享链接、提取码和网盘账号不会发给模型。模型不可用时仍按规则找片。</p>
+    <p>「用 AI 整理已有影片」需要模型。单独同意后，模型会收到待整理视频的文件名。</p>
     {!disable && <>
       <Input field={{ key: 'ai-url', label: 'AI 接口地址', max: 1024, example: 'https://example.com/v1/chat/completions',
         hint: '请填写可信服务的完整公网 HTTPS 地址，需兼容 Chat Completions。' }}

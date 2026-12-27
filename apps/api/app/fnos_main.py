@@ -17,9 +17,9 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from . import cinema, fnos_catalog, fnos_jobs, fnos_requests, lan, setup, setup_checks, setup_fnos
 from .database import connect
 from .fnos_jobs import selection as _selection
-from .fnos_discovery import BUNDLED_URL, bundled_available
+from .fnos_discovery import BUNDLED_URL, bundled_available, receiving_drives
 from . import fnos_cli, fnos_cloud, fnos_official, fnos_organize, fnos_picks, fnos_proxy, fnos_skills
-from . import fnos_online
+from . import fnos_online, fnos_receive, fnos_trailers
 from .settings import using
 from .setup_store import SetupStore
 
@@ -29,6 +29,7 @@ def _refresh(state):
     with using({"TMDB_READ_TOKEN": state.setup.values.get("FNOS_TOKEN", "")}):
         state.trending = cinema.TrendingCache()
         state.today = cinema.TrendingCache(daily=True)
+    state.trailers = fnos_trailers.Trailers(state.trending.token)
     state.art.clear()
 
 
@@ -50,6 +51,7 @@ async def lifespan(app: FastAPI):
     app.state.organizer = fnos_organize.Organizer(app.state.jobs)
     app.state.cloud_plans = fnos_cloud.Tickets()
     app.state.skills = fnos_skills.Center(store)
+    app.state.receiver = fnos_receive.Receiver(app.state.jobs, app.state.skills)
     # Preserve the preferred player of pre-existing installations without querying the NAS.
     with connect(store.database) as db:
         linked = db.execute("SELECT profile IS NOT NULL FROM fn_official WHERE id=1").fetchone()[0]
@@ -57,6 +59,7 @@ async def lifespan(app: FastAPI):
     app.state.request_times = deque()
     workers = [asyncio.create_task(app.state.jobs.run(), name="fnos-subscriptions")]
     workers.append(asyncio.create_task(app.state.skills.schedule(), name="native-drive-skills"))
+    workers.append(asyncio.create_task(app.state.receiver.run(), name="receive-wall-shares"))
     if app.state.organizer.enabled:
         workers.append(asyncio.create_task(app.state.organizer.run(), name="fnos-organizer"))
     try:
@@ -123,6 +126,7 @@ def _public(state):
         "bundled_pansou": bundled_available(), "cli_available": fnos_cli.available(),
         "player": store.values.get("FNOS_PLAYER", "fnos" if selected else state.default_player),
         "player_drives": store.values.get("FNOS_PLAYER_DRIVES", "").split(),
+        "receiving_drives": receiving_drives(store),
         "player_environment": store.values.get("FNOS_PLAYER_ENVIRONMENT", "direct"),
         "wall_only": state.jobs.wall_only, "proxy": store.values.get("FNOS_PROXY", ""),
         "organizer_enabled": state.organizer.enabled,
@@ -322,6 +326,7 @@ async def _audience(request: Request):
 wall = APIRouter(dependencies=[Depends(_audience)])
 wall.include_router(fnos_requests.family)
 wall.include_router(fnos_online.family)
+wall.include_router(fnos_trailers.family)
 
 
 def _wall_feed(state, feed, *, curated=False):
@@ -329,6 +334,8 @@ def _wall_feed(state, feed, *, curated=False):
     items = []
     for film in feed.items:
         row = film.model_dump() | {"released": film.released}
+        if curated and not state.trending.token:
+            row["trailer"] = film.id in fnos_trailers.PRESETS
         if fnos_proxy.proxy():
             for key in ("poster", "backdrop"):
                 if row[key]:

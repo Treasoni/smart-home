@@ -19,6 +19,7 @@ const modes = {
 type Mode = keyof typeof modes
 const bundled = { name: '配套 PanSou', Icon: Server, hint: '使用随影视墙部署的服务，免填地址和令牌。搜索时会向资源网站发送片名。' }
 const states = {
+  cloud_saved: '已存到网盘', cloud_check: '请核对网盘',
   queued: '排队中', checking: '核对片库', searching: '正在查找', waiting: '等待复查',
   transferring: '正在转存', verifying: '核对网盘', review: '待核对', submitted: '等待模拟收录', ready: '已入库', cancelled: '已取消',
 }
@@ -221,7 +222,7 @@ function CandidateReview({ candidate, canConfirm, context, minimum }: {
     {expired ? <p>候选已过期，请重新查找。</p> : !canConfirm
       ? <p>请先核对影片年份和指定集数，再确认来源。</p>
       : !meets ? <p>未确认达到最低画质 {qualityName(minimum)}，请等待家人调整画质或核对实际文件。</p>
-      : context.wall_only ? <p>请在网盘中核对并保存有权使用的影片，选择播放器能访问的目录。</p>
+      : context.wall_only ? <p>已开启自动转存的新增想看会核对分享中的实际文件。请先查看转存结果，避免重复保存。</p>
       : drives || live?.enabled ? <>
         <p>{time(candidate.expires_at)} 前可确认。</p>
         {!drive && <p>此网盘暂不支持单文件转存。</p>}
@@ -250,7 +251,7 @@ function Job({ item, context, busy }: { item: Item; context: Context; busy: bool
   const [drive, setDrive] = useState<Drive>('115')
   const { target, status } = item
   const active = !item.watching && ['queued', 'checking', 'searching', 'waiting', 'review'].includes(status)
-  const processing = item.watching || ['verifying', 'transferring', 'submitted'].includes(status)
+  const processing = item.watching || (!context.wall_only && ['verifying', 'transferring', 'submitted'].includes(status))
   const canConfirm = !!target.year && (target.kind === 'movie' || target.episode != null)
   const grouped = item.candidates.some(candidate => candidate.preference)
   const groups = [
@@ -482,7 +483,7 @@ export function FnosSearch({ revision, saved, reload, back, onBusy, locked = fal
   return <main className="setup-width fs-page">
     <button className="return" onClick={back} disabled={busy}><ArrowLeft size={16} />返回影视墙设置</button>
     <h1>管理自动找片</h1>
-    <p className="intro">{data?.wall_only ? '在「家庭想看」中核对候选。使用网盘 App 保存影片，再从常用播放器打开。'
+    <p className="intro">{data?.wall_only ? '在「连接网盘」中开启自动转存后，新增想看的电影和指定剧集将按片目整理。未开启时可用网盘 App 手动保存。'
       : '家人订阅想看后，服务器会持续核对当前共享片库。网盘文件需要管理员逐个核对，片库收录后家人会在影视墙收到提醒。'}</p>
     {feedbackArea}
     {data && <div className="fs-layout">

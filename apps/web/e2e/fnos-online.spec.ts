@@ -16,7 +16,7 @@ const fit = async (page: Page) => expect(await page.evaluate(
   () => document.documentElement.scrollWidth <= window.innerWidth)).toBeTruthy()
 
 async function gateway(page: Page, options: { admin?: boolean; unavailable?: boolean; waitFor?: Promise<void> } = {}) {
-  const state = { requests: [] as object[], status: 'found', media: [] as string[] }
+  const state = { requests: [] as object[], status: 'found', media: [] as string[], items: choices }
   await page.route(/^https:\/\//, req => {
     state.media.push(req.request().url())
     return req.abort()
@@ -45,7 +45,7 @@ async function gateway(page: Page, options: { admin?: boolean; unavailable?: boo
     expect(request.method()).toBe('POST')
     expect(request.headers()['x-cinema-action']).toBe('online')
     state.requests.push(request.postDataJSON())
-    return req.fulfill({ json: { status: state.status, items: state.status === 'found' ? choices : [] } })
+    return req.fulfill({ json: { status: state.status, items: state.status === 'found' ? state.items : [] } })
   })
   await page.goto('/cinema')
   return state
@@ -58,7 +58,8 @@ test('家庭在线模式按影片查找，选线路和集数才播放，切回�
   await fit(page)
   const menu = await page.getByRole('navigation').boundingBox()
   const modes = await page.getByRole('group', { name: '观影方式' }).boundingBox()
-  expect(menu!.x + menu!.width).toBeLessThanOrEqual(modes!.x)
+  expect(menu!.x + menu!.width <= modes!.x || modes!.x + modes!.width <= menu!.x ||
+    menu!.y + menu!.height <= modes!.y || modes!.y + modes!.height <= menu!.y).toBeTruthy()
   expect(state.requests).toEqual([])
   await button(page, '查看回声航线详情').first().click()
   const dialog = page.getByRole('dialog')
@@ -73,6 +74,8 @@ test('家庭在线模式按影片查找，选线路和集数才播放，切回�
   await expect(dialog.getByRole('alert')).toContainText('无法播放')
   await dialog.getByLabel('播放线路').selectOption(choices[2].provider)
   await expect(dialog.locator('video')).toHaveCount(0)
+  await expect(dialog.getByText(/请手动选择/)).toBeVisible()
+  expect(await page.evaluate(() => localStorage.getItem('cinema.fnos.progress.v1'))).toBeNull()
   await button(page, '播放 回声航线 · 第1集').click()
   await expect(dialog.locator('video')).toHaveAttribute('src', choices[2].url)
   await expect(dialog.getByRole('alert')).toContainText('无法播放')
@@ -190,4 +193,120 @@ test('在线观影设置按需读取，校验地址，保存后不回显，清�
   await expect(page.getByText('已停用在线片源')).toBeVisible()
   await page.goto('/setup#online')
   await expect(field).toBeVisible()
+})
+
+// One minute of silent 16×16 VP8 black frames. Each cluster starts one second later.
+const header = Buffer.from('GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwH/////////FUmpZqAq17GDD0JATYCETGF2ZldBhExhdmZEiYhA7UwAAAAAABZUrmvMrgEAAAAAAABD14EBc8WIAAAAAAAAAAGcgQAitZyDdW5kiIEAhoVWX1ZQOIOBASPjg4Q7msoA4JSwgRC6gRCagQJVsIhVt4ECVbiBAg==', 'base64')
+const video = Buffer.concat([header, ...Array.from({ length: 60 }, (_, second) => {
+  const frame = Buffer.from('H0O2dannggAAo6OBAACAEAIAnQEqEAAQAABHCIWFiIWEiAICAAwNYAD+/6tQgA==', 'base64')
+  frame.writeUInt16BE(second * 1000, 7)
+  return frame
+})])
+
+async function serveClip(page: Page) {
+  await page.route('https://video.example.org/**', req => {
+    const range = req.request().headers().range?.match(/^bytes=(\d+)-(\d*)$/)
+    const from = Number(range?.[1] || 0)
+    const to = range?.[2] ? Math.min(Number(range[2]), video.length - 1) : video.length - 1
+    return req.fulfill({
+      status: range ? 206 : 200, body: video.subarray(from, to + 1), contentType: 'video/webm',
+      headers: { 'Access-Control-Allow-Origin': '*', 'Accept-Ranges': 'bytes',
+        ...(range && { 'Content-Range': 'bytes ' + from + '-' + to + '/' + video.length }) },
+    })
+  })
+}
+
+async function pauseAt(page: Page, seconds: number) {
+  const player = page.locator('video')
+  await expect.poll(() => player.evaluate((el: HTMLVideoElement) => !el.paused && el.readyState >= 3)).toBeTruthy()
+  await player.evaluate(async (el: HTMLVideoElement, time) => {
+    el.pause()
+    const seeked = new Promise(resolve => el.addEventListener('seeked', resolve, { once: true }))
+    el.currentTime = time
+    await seeked
+  }, seconds)
+  await expect(player).toHaveJSProperty('currentTime', seconds)
+}
+
+test('连续播放按集号，换线保留位置，重开后只记住成功的线路和本机进度', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 })
+  const state = await gateway(page)
+  await serveClip(page)
+  const secondLine = { ...choices[2], label: '回声航线 · EP02', url: 'https://video.example.org/2.mp4?sign=private-test' }
+  state.items = [choices[1], choices[0], choices[2], secondLine]
+  await button(page, '在线观影').click()
+  await button(page, '查看回声航线详情').first().click()
+  await button(page, '播放 回声航线 · 第1集').click()
+  const player = page.locator('video')
+  await expect(player).toHaveAttribute('src', choices[0].url)
+  await expect(button(page, '上一集')).toHaveCount(0)
+  await button(page, '下一集').click()
+  await expect(player).toHaveAttribute('src', choices[1].url)
+  await expect(button(page, '下一集')).toHaveCount(0)
+  await expect(button(page, '上一集')).toBeVisible()
+  await pauseAt(page, 32)
+  const line = page.getByLabel('播放线路', { exact: true })
+  await line.selectOption(secondLine.provider)
+  await expect(player).toHaveAttribute('src', secondLine.url)
+  await expect.poll(() => player.evaluate((el: HTMLVideoElement) => el.currentTime)).toBeGreaterThanOrEqual(32)
+  await pauseAt(page, 36)
+  await button(page, '关闭详情').click()
+  const log = await page.evaluate(() => localStorage.getItem('cinema.fnos.progress.v1'))
+  expect(log).toContain('"seconds":36')
+  expect(log).not.toMatch(/video\.example|private-test|回声航线|https|线路|EP02/)
+  await page.reload()
+  await button(page, '查看回声航线详情').first().click()
+  await expect(line).toHaveValue(secondLine.provider)
+  await expect(player).toHaveCount(0)
+  await fit(page)
+  await page.getByRole('button', { name: /继续观看.*EP02.*00:36/ }).click()
+  await expect.poll(() => player.evaluate((el: HTMLVideoElement) => el.currentTime)).toBeGreaterThanOrEqual(36)
+  await player.evaluate((el: HTMLVideoElement) => { el.currentTime = el.duration - 0.2 })
+  await expect(page.getByText('已播完', { exact: true })).toBeVisible()
+  await button(page, '关闭播放器').click()
+  await expect(page.getByRole('button', { name: /继续观看/ })).toHaveCount(0)
+  await button(page, '清除进度').click()
+  expect(await page.evaluate(() => localStorage.getItem('cinema.fnos.progress.v1'))).toBeNull()
+})
+
+test('不同季、同名重复和不连续的集数均需用户选择', async ({ page }) => {
+  const state = await gateway(page)
+  await serveClip(page)
+  state.items = ['S01E01', 'S02E02', 'S01E03', '第1集', 'S02E01', 'S01E01', '第1季第1集'].map((label, i) => ({
+    provider: choices[i < 4 ? 0 : 2].provider, label: film.title + ' · ' + label,
+    url: 'https://video.example.org/season' + i + '.mp4',
+  }))
+  await button(page, '在线观影').click()
+  await button(page, '查看回声航线详情').first().click()
+  await button(page, '播放 回声航线 · S01E01').click()
+  await expect(page.locator('video')).toHaveAttribute('src', state.items[0].url)
+  await expect(button(page, '下一集')).toHaveCount(0)
+  await page.getByLabel('播放线路', { exact: true }).selectOption(choices[2].provider)
+  await expect(page.getByText(/请手动选择/)).toBeVisible()
+  await expect(page.locator('video')).toHaveCount(0)
+})
+
+test('无法跳转的线路保留原进度，不把开头几秒当作续播位置', async ({ page }) => {
+  await gateway(page)
+  await serveClip(page)
+  await page.evaluate(() => {
+    const prototype = HTMLMediaElement.prototype
+    const property = Object.getOwnPropertyDescriptor(prototype, 'currentTime')!
+    Object.defineProperty(prototype, 'currentTime', {
+      ...property,
+      set(this: HTMLMediaElement, seconds: number) {
+        if (this.src.endsWith('/first.webm')) throw new Error('Seek unavailable')
+        property.set!.call(this, seconds)
+      },
+    })
+  })
+  await button(page, '在线观影').click()
+  await button(page, '查看回声航线详情').first().click()
+  await button(page, '播放 回声航线 · 第1集').click()
+  await pauseAt(page, 24)
+  await page.getByLabel('播放线路', { exact: true }).selectOption(choices[2].provider)
+  await expect(page.getByText(/已保留原进度/)).toBeVisible()
+  await button(page, '关闭详情').click()
+  await button(page, '查看回声航线详情').first().click()
+  await expect(page.getByRole('button', { name: /继续观看.*第1集.*00:24/ })).toBeVisible()
 })

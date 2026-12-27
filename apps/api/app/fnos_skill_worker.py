@@ -23,6 +23,24 @@ def adapter(drive):
     return fnos_skill_quark if drive == "quark" else fnos_skill_open
 
 
+def web_adapter(drive):
+    if drive == "baidu":
+        from . import fnos_baidu_qr
+        return fnos_baidu_qr
+    if drive == "115":
+        from . import fnos_115_qr
+        return fnos_115_qr
+    return adapter(drive)
+
+
+def for_session(drive, auth):
+    return web_adapter(drive) if auth.get("cookie") else adapter(drive)
+
+
+def supports_copy(drive, web):
+    return not web or getattr(web_adapter(drive), "SUPPORTS_COPY", True)
+
+
 def root(drive):
     return "/" if drive == "baidu" else "0"
 
@@ -106,7 +124,7 @@ class Journal:
 
     async def authorized(self, drive, slot):
         data = self.read(slot)
-        if drive != "quark" and time.time() >= data["refresh"]:
+        if drive != "quark" and not data["auth"].get("cookie") and time.time() >= data["refresh"]:
             auth = await fnos_skill_open.refresh(drive, data["auth"])
             data.update(auth=auth, refresh=refresh_at(auth.get("_expires_in")))
             self.put(slot, data)
@@ -122,11 +140,41 @@ async def verify_path(drive, auth, path):
         raise SkillError(CHANGED)
     parent = root(drive)
     for fid, name, identity in path:
-        children = await adapter(drive).listing(drive, auth, parent)
+        children = await for_session(drive, auth).listing(drive, auth, parent)
         if Entry(fid, name, True, identity=identity) not in children:
             raise SkillError(CHANGED)
         parent = fid
     return parent
+
+
+async def prepare_folder(drive, auth, base, folders, check, avoid=None):
+    # Existing parents may be reused, but never a pre-existing leaf, even when empty.
+    api = for_session(drive, auth)
+    parent = base[-1][0]
+    path = list(base)
+    ancestors = {avoid, root(drive), parent}
+    for index, name in enumerate(folders):
+        rows = await api.listing(drive, auth, parent)
+        matches = [row for row in rows if name_key(row.name) == name_key(name)]
+        if matches:
+            if (len(matches) != 1 or not matches[0].folder or matches[0].name != name
+                    or index == len(folders) - 1):
+                return None
+            child = matches[0].id
+            entry = matches[0]
+        else:
+            check()
+            child = await api.mkdir(drive, auth, parent, name)
+            new = [r for r in await api.listing(drive, auth, parent) if r.id == child and r.name == name and r.folder]
+            if not child or any(row.id == child for row in rows) or len(new) != 1:
+                raise SkillError(UNCERTAIN)
+            entry = new[0]
+        if child in ancestors:
+            raise SkillError(CHANGED)
+        ancestors.add(child)
+        path.append([child, name, entry.identity])
+        parent = child
+    return path
 
 
 class Batch:
@@ -137,7 +185,6 @@ class Batch:
         self.profile = profile(self.store, drive)
         self.slot = self.profile["slot"]
         self.model = fnos_discovery.personal(self.store)
-        self.api = adapter(drive)
         self.inbox = self.profile["inbox"][-1][0]
         self.library = self.profile["library"][-1][0]
         self.copied = self.skipped = 0
@@ -153,42 +200,13 @@ class Batch:
     def persist(self):
         self.center.journal.put(self.slot, self.data)
 
-    async def destination(self, folders):
-        # A leaf is exclusively for one film or episode. Even a pre-existing empty
-        # leaf is not ours to write into. Never guess the outcome of an old attempt.
-        parent = self.library
-        path = list(self.profile["library"])
-        ancestors = {self.inbox, root(self.drive), parent}
-        for index, name in enumerate(folders):
-            rows = await self.ls(parent)
-            matches = [row for row in rows if name_key(row.name) == name_key(name)]
-            if matches:
-                if (len(matches) != 1 or not matches[0].folder or matches[0].name != name
-                        or index == len(folders) - 1):
-                    return None
-                child = matches[0].id
-                entry = matches[0]
-            else:
-                self.check()
-                child = await self.api.mkdir(self.drive, self.auth, parent, name)
-                new = [r for r in await self.ls(parent) if r.id == child and r.name == name and r.folder]
-                if not child or any(row.id == child for row in rows) or len(new) != 1:
-                    raise SkillError(UNCERTAIN)
-                entry = new[0]
-            if child in ancestors:
-                raise SkillError(CHANGED)
-            ancestors.add(child)
-            path.append([child, name, entry.identity])
-            parent = child
-        return path
-
     async def publish(self, item):
         source = item.source
         for field in ("inbox", "library"):
             await verify_path(self.drive, self.auth, self.profile[field])
         if source not in await self.ls(self.inbox):
             return False
-        path = await self.destination(item.folders)
+        path = await prepare_folder(self.drive, self.auth, self.profile["library"], item.folders, self.check, self.inbox)
         if not path:
             return False
         await verify_path(self.drive, self.auth, self.profile["inbox"])
@@ -211,6 +229,9 @@ class Batch:
             raise SkillError("请先为这个网盘安装最新的整理 Skill。")
         self.data = await self.center.journal.authorized(self.drive, self.slot)
         self.auth = self.data["auth"]
+        self.api = for_session(self.drive, self.auth)
+        if not supports_copy(self.drive, bool(self.auth.get("cookie"))):
+            raise SkillError("当前连接仅支持分享转存，请改用开放平台授权整理已有文件。")
         for path in ("inbox", "library"):
             await verify_path(self.drive, self.auth, self.profile[path])
         files = [f for f in await self.ls(self.inbox) if plan.eligible(f)]

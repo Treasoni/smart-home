@@ -304,18 +304,19 @@ class Organizer:
         # Reuse the scheduler lease so a new search cannot invalidate a long copy.
         # No DB lock while transferring bytes. Restarts can reclaim pending rows.
         job = row["id"]
+        now = int(time.time())
         with connect(self.database) as db:
             held = db.execute("""UPDATE fn_jobs SET lease_until=?
-                                 WHERE id=? AND library=? AND generation=? AND status=?""",
-                              (int(time.time()) + 1800, job, self.jobs.scope, row["generation"], row["status"]))
+                                 WHERE id=? AND library=? AND generation=? AND status=? AND lease_until<=?""",
+                              (now + 1800, job, self.jobs.scope, row["generation"], row["status"], now))
             if not held.rowcount:
                 raise Refused("想看记录有变化，已暂停整理")
         try:
             yield
         finally:
             with connect(self.database) as db:
-                db.execute("UPDATE fn_jobs SET lease_until=0 WHERE id=? AND generation=?",
-                           (job, row["generation"]))
+                db.execute("UPDATE fn_jobs SET lease_until=0 WHERE id=? AND generation=? AND lease_until=?",
+                           (job, row["generation"], now + 1800))
 
     def _publish(self, row, publish):
         # Do the lengthy copy before this short commit. Cancellation, a library

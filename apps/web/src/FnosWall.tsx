@@ -2,18 +2,19 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Button, Dialog, IconButton, Select, Spinner, TextField, Theme } from '@radix-ui/themes'
 import {
-  Aperture, ArrowLeft, Bookmark, BookmarkCheck, Check, ChevronLeft, ChevronRight, CircleCheck,
-  CircleHelp, CircleMinus, Library, ListFilter, Play, RefreshCw, Search, Settings, Star, X,
+  ArrowLeft, Bookmark, BookmarkCheck, Check, ChevronLeft, ChevronRight, CircleCheck,
+  CircleHelp, CircleMinus, Info, Library, ListFilter, Play, RefreshCw, Search, Settings, Sparkles, Star, X,
 } from 'lucide-react'
 import { type Feed, type Film, loadTrending, offlinePreview, readWatchlist } from './catalog'
 import { Art, useTitleSearch } from './shelf'
 import { Arrivals, FamilyList, Want, useRequests, type Target } from './FnosRequests'
 import { FollowPicker } from './FnosFollows'
+import { Trailer, hasTrailer } from './FnosTrailer'
 import '@radix-ui/themes/styles.css'
 import './cinema.css'
 import './fnos-wall.css'
-import './fnos-discover.css'
 import { ModeSwitch, OnlineResults, preferOnline } from './FnosOnline'
+import './fnos-discover.css'
 
 const family = document.documentElement.hasAttribute('data-cinema-lan')
 const sections = { all: '发现', movie: '电影', tv: '剧集', saved: '想看' }
@@ -261,8 +262,9 @@ function Save({ saved, toggle }: Item) {
 function Details({ item, children }: { item: Item; children: React.ReactElement }) {
   const { film } = item
   const [mode, setMode] = useState<boolean>()
+  const [preview, setPreview] = useState(false)
   const online = mode ?? item.online
-  return <Dialog.Root onOpenChange={open => { if (open) setMode(undefined) }}>
+  return <Dialog.Root onOpenChange={open => { if (open) { setMode(undefined); setPreview(false) } }}>
     <Dialog.Trigger>{children}</Dialog.Trigger>
     <Dialog.Content className="film-detail fn-detail" maxWidth="640px">
       <Dialog.Close>
@@ -274,28 +276,26 @@ function Details({ item, children }: { item: Item; children: React.ReactElement 
           <Dialog.Title>{film.title}</Dialog.Title>
           {film.original !== film.title && <p className="original">{film.original}</p>}
           <Facts film={film} />
-          <Save {...item} />
+          <div className="fn-detail-actions"><Trailer film={film} change={setPreview} /><Save {...item} /></div>
         </div>
       </div>
       <Dialog.Description className="story">{film.overview || '暂无中文简介'}</Dialog.Description>
       <ModeSwitch online={online} choose={setMode} />
-      {online ? <OnlineResults film={film} /> : <Connection {...item} />}
+      {online ? !preview && <OnlineResults film={film} /> : <Connection {...item} />}
     </Dialog.Content>
   </Dialog.Root>
 }
 
-function Card({ item }: { item: Item }) {
+function Card({ item, wide = false }: { item: Item; wide?: boolean }) {
   const { film, result } = item
-  const date = film.released?.split('-')
   return <div className="film">
     <Details item={item}>
       <button className="open-film" aria-label={'查看' + film.title + '详情'}>
-        <span className="poster"><Art film={film} />
+        <span className="poster"><Art film={film} wide={wide && !!film.backdrop} lazy />
           {result?.status === 'present' && <Status value={result} />}
         </span>
-        <span className="caption"><strong>{film.title}</strong></span>
-        <span className="meta">{date?.length === 3 ? date[0] + ' 年 ' + date[1] + ' 月 ' + date[2] + ' 日'
-          : [film.year, sections[film.kind]].filter(Boolean).join(' · ')}</span>
+        <span className="caption"><strong>{film.title}</strong><Score film={film} /></span>
+        <span className="meta">{[film.year, ...(film.genres.length ? film.genres.slice(0, 2) : [sections[film.kind]])].filter(Boolean).join(' · ')}</span>
       </button>
     </Details>
     <IconButton className="pin" radius="full" aria-label={(item.saved ? '移出本机收藏 ' : '加入本机收藏 ') + film.title}
@@ -305,8 +305,68 @@ function Card({ item }: { item: Item }) {
   </div>
 }
 
-function Strip({ title, items, controls, wide = false, wave = false }: {
-  title: string; items: Item[]; controls?: React.ReactNode; wide?: boolean; wave?: boolean
+function Spotlight({ items, collection }: { items: Item[]; collection: boolean }) {
+  const [index, setIndex] = useState(0)
+  const gesture = useRef<{ x: number; y: number } | null>(null)
+  const list = items.filter(i => i.film.backdrop).slice(0, 5)
+  if (!list.length) return null
+  const current = index < list.length ? index : 0
+  const item = list[current]
+  const { film } = item
+  const move = (by: number) => setIndex((current + by + list.length) % list.length)
+  const trailer = hasTrailer(film)
+  return <section className="fn-focus" aria-label="焦点推荐"
+    onTouchStart={event => {
+      const touch = event.touches[0]
+      gesture.current = event.touches.length === 1 ? { x: touch.clientX, y: touch.clientY } : null
+    }}
+    onTouchEnd={event => {
+      const start = gesture.current
+      gesture.current = null
+      if (!start) return
+      const dx = start.x - event.changedTouches[0].clientX
+      const dy = start.y - event.changedTouches[0].clientY
+      if (Math.abs(dx) > Math.max(55, Math.abs(dy) * 1.6)) move(dx > 0 ? 1 : -1)
+    }}>
+    <div key={film.id} className="fn-scene" aria-hidden="true"><Art film={film} wide /></div>
+    <div className="wrap fn-billboard">
+      <div className="fn-copy" aria-live="polite" aria-atomic="true">
+        <span className="fn-eyeline"><Sparkles size={15} />{collection ? '编辑精选' : '热门推荐'}</span>
+        <h1 className={film.title.length > 9 ? 'long-title' : ''}>{film.title}</h1>
+        <Facts film={film} />
+        {film.overview && <p>{film.overview}</p>}
+      </div>
+      <div className="fn-focus-bottom">
+        <div className="fn-focus-actions">
+          <Trailer key={'preview-' + film.id} film={film} />
+          <Details key={film.id} item={item}>
+            <button className="fn-more" data-primary={!trailer} type="button">
+              <Info size={18} />{item.online ? film.kind === 'movie' ? '选择片源' : '在线选集' : '影片详情'}
+            </button>
+          </Details>
+          <button type="button" className="fn-save" aria-pressed={item.saved}
+            aria-label={item.saved ? '取消收藏推荐影片' : '收藏推荐影片'} title={item.saved ? '移出本机收藏' : '收藏到本机'}
+            onClick={item.toggle}>{item.saved ? <BookmarkCheck size={20} /> : <Bookmark size={20} />}</button>
+        </div>
+        {list.length > 1 && <div className="fn-stills" role="group" aria-label="切换推荐"
+          onKeyDown={event => {
+            if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return
+            event.preventDefault()
+            const next = (current + (event.key === 'ArrowLeft' ? -1 : 1) + list.length) % list.length
+            setIndex(next)
+            event.currentTarget.querySelectorAll('button')[next]?.focus()
+          }}>
+          {list.map(({ film: pick }, i) =>
+            <button key={pick.id} type="button" title={pick.title} aria-label={'推荐 ' + pick.title}
+              aria-pressed={i === current} onClick={() => setIndex(i)}><Art film={pick} wide lazy /></button>)}
+        </div>}
+      </div>
+    </div>
+  </section>
+}
+
+function Strip({ title, items, controls, wide = false }: {
+  title: string; items: Item[]; controls?: React.ReactNode; wide?: boolean
 }) {
   const content = useRef<HTMLDivElement>(null)
   const [edges, setEdges] = useState({ start: true, end: false })
@@ -329,8 +389,6 @@ function Strip({ title, items, controls, wide = false, wave = false }: {
   }
   if (!items.length) return null
   return <section className={'fn-strip' + (wide ? ' fn-wide' : '')} aria-label={title}>
-    {wave && <div className="fn-waves" aria-hidden="true">{Array.from({ length: 180 }, (_, i) =>
-      <i key={i} style={{ height: (28 + 42 * Math.abs(Math.sin(i * .19)) + 25 * Math.abs(Math.sin(i * .6))) + '%' }} />)}</div>}
     <div className="fn-strip-title">
       <h2>{title}</h2>{controls}
       {!(edges.start && edges.end) && <div className="fn-shift">
@@ -339,16 +397,7 @@ function Strip({ title, items, controls, wide = false, wave = false }: {
       </div>}
     </div>
     <div ref={content} className="fn-rail" data-end={edges.end}>
-      {items.map(item => {
-        const film = item.film
-        return wide ? <div key={film.id} className="fn-video">
-          <a href={'https://www.themoviedb.org/' + film.id.replace('-', '/') + '/videos?language=zh-CN'}
-            aria-label={'在 TMDB 查看' + film.title + '预告片'} target="_blank" rel="noreferrer">
-            <Art film={film} wide lazy /><Play fill="white" size={43} strokeWidth={1.2} />
-          </a>
-          <Details item={item}><button aria-label={'选择' + film.title}>{film.title}</button></Details>
-        </div> : <Card item={item} key={film.id} />
-      })}
+      {items.map(item => <Card item={item} key={item.film.id} wide={wide} />)}
     </div>
   </section>
 }
@@ -356,26 +405,19 @@ function Strip({ title, items, controls, wide = false, wave = false }: {
 function Discover({ items, collection, week, switchWeek, busy }: {
   items: Item[]; collection: boolean; week: boolean; switchWeek: (next: boolean) => void; busy: boolean
 }) {
-  const [kind, setKind] = useState<'all' | Film['kind']>('all')
-  const trailers = items.filter(({ film }) => !!film.backdrop && /^(movie|tv)-[0-9]+$/.test(film.id))
   const movies = items.filter(({ film }) => film.kind === 'movie')
   const shows = items.filter(({ film }) => film.kind === 'tv')
-  const first = collection && shows.length && movies.length ? movies : items
-  const selection = collection && week ? [...first].sort((a, b) => b.film.year.localeCompare(a.film.year)) : first
+  const sort = (rows: Item[]) => collection && week
+    ? [...rows].sort((a, b) => b.film.year.localeCompare(a.film.year)) : rows
+  const period = <div className="fn-toggle" role="group" aria-label={collection ? '片单排序' : '榜单时间'}>
+    <button aria-pressed={!week} disabled={busy} onClick={() => switchWeek(false)}>{collection ? '推荐' : '今日'}</button>
+    <button aria-pressed={week} disabled={busy} onClick={() => switchWeek(true)}>{collection ? '按年份' : '本周'}</button>
+  </div>
   return <>
-    <Strip title={collection ? '精选电影' : '趋势'} wave items={selection}
-      controls={<div className="fn-toggle">
-        <button aria-pressed={!week} disabled={busy} onClick={() => switchWeek(false)}>{collection ? '推荐' : '今日'}</button>
-        <button aria-pressed={week} disabled={busy} onClick={() => switchWeek(true)}>{collection ? '按年份' : '本周'}</button>
-      </div>} />
-    {trailers.length > 0 && <Strip title="预告片" wide
-      items={trailers.filter(i => kind === 'all' || i.film.kind === kind)}
-      controls={<div className="fn-toggle">
-        {(['all', 'movie', 'tv'] as const).map(key =>
-          (key === 'all' || trailers.some(i => i.film.kind === key)) && <button key={key}
-            aria-pressed={kind === key} onClick={() => setKind(key)}>{key === 'all' ? '全部' : sections[key]}</button>)}
-      </div>} />}
-    {collection && !!movies.length && <Strip title="精选剧集" items={shows} />}
+    <Spotlight items={items} collection={collection} />
+    <Strip title={collection ? '精选电影' : '热门电影'} items={sort(movies)} controls={period} />
+    <Strip title={collection ? '精选剧集' : '热门剧集'} wide items={sort(shows)}
+      controls={movies.length ? undefined : period} />
   </>
 }
 
@@ -472,10 +514,13 @@ function Browse({ feed = waitingFeed, reload }: { feed?: Feed; reload: () => voi
   }
 
   return <>
-    <header>
+    <header className={discover && items.some(i => i.film.backdrop) ? 'fn-overlay' : ''}>
       <div className="wrap bar">
         <button className="brand" aria-label="家庭影视墙" onClick={() => navigate('all')}>
-          <Aperture /><span>影视墙</span>
+          <svg viewBox="0 0 40 34" aria-hidden="true" fill="currentColor">
+            <path d="M7 5Q7.6 2 11 2H16L9 32H5Q1 32 2 28Z" />
+            <path d="M19 3Q19.7 0 23 2L38 14Q41 17 37 20L16 32Q11 34 12 30Z" />
+          </svg><span>影视墙</span>
         </button>
         <nav aria-label="影视分类">
           {(Object.keys(sections) as Section[]).map(key =>
@@ -510,10 +555,10 @@ function Browse({ feed = waitingFeed, reload }: { feed?: Feed; reload: () => voi
         <Button onClick={reload}><RefreshCw size={14} />重新加载</Button>
       </div> : <>
       {discover && <>
-        {(failedWeek || feed.offline) && <p className="fn-network" role="status">{failedWeek ? '本周趋势暂不可用' : '热榜暂不可用，先看看精选片单'}
-          <button onClick={reload}>重新加载</button></p>}
         <Discover key={week ? 'week' : 'day'} items={items} collection={collection} week={week}
           switchWeek={switchWeek} busy={loadingWeek} />
+        {(failedWeek || feed.offline) && <p className="fn-network" role="status">{failedWeek ? '本周趋势暂不可用' : '热榜暂不可用，先看看精选片单'}
+          <button onClick={reload}>重新加载</button></p>}
       </>}
       {section === 'saved' && <FamilyList requests={requests} films={feed.items} term={term}
         preview={card => <ReadyPreview card={card} />} />}

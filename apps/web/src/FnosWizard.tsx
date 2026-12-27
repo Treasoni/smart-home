@@ -19,6 +19,7 @@ const scenarios = {
 type Scenario = keyof typeof scenarios
 export type FnosConfig = Partial<PlayerPreferences> & {
   player?: Player
+  receiving_drives?: PlayerPreferences['player_drives']
   revision: number; configured: boolean; mode: 'simulation' | 'live'; live?: boolean
   libraries: { id: string; name: string; description: string }[]
   library_id: string; scenario: Scenario; imported: boolean

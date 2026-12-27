@@ -103,7 +103,7 @@ def _films(rows: list, kind: Kind) -> list[Film]:
     return films
 
 
-def _request(path: str, token: str) -> list:
+def _payload(path: str, token: str) -> dict:
     # A fixed HTTPS origin and no automatic redirects keep the bearer token on TMDB.
     connection = fnos_proxy.https("api.themoviedb.org")
     headers = {"Accept": "application/json"}
@@ -125,7 +125,11 @@ def _request(path: str, token: str) -> list:
     if (not isinstance(payload, dict) or payload.get("success") is False
             or not isinstance(payload.get("results"), list)):
         raise ValueError("Invalid TMDB response")
-    rows = payload["results"]
+    return payload
+
+
+def _request(path: str, token: str) -> list:
+    rows = _payload(path, token)["results"]
     if rows and not any(isinstance(row, dict) and type(row.get("id")) is int and row["id"] > 0 for row in rows):
         raise ValueError("Invalid TMDB results")
     return rows

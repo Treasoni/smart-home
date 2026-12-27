@@ -8,6 +8,7 @@ import { isQuality, QualityPicker, QualityResult, type Quality } from './FnosQua
 
 export type Target = Pick<Film, 'id' | 'kind' | 'title' | 'year'> & { season?: number; episode?: number; quality?: Quality }
 const labels = {
+  cloud_saved: '已存到网盘', cloud_check: '请核对网盘',
   queued: '已订阅', checking: '核对片库中', searching: '正在找片', waiting: '等待重试',
   transferring: '正在转存', verifying: '核对网盘', review: '等待核对', submitted: '等待收录', ready: '已入库', cancelled: '已取消',
 }
@@ -114,7 +115,7 @@ export function useRequests(showList: boolean) {
       if (reading.current === own) reading.current = null
     }
   }, [accept])
-  const active = items?.some(row => row.status !== 'ready')
+  const active = items?.some(row => !['ready', 'cloud_saved', 'cloud_check'].includes(row.status))
     || follows?.some(row => row.status === 'tracking' || row.status === 'checking')
   const looking = items?.some(row => row.status === 'queued' || row.status === 'searching')
   useEffect(() => {
@@ -214,7 +215,7 @@ export function Arrivals({ requests, view }: { requests: Requests; view: () => v
     return () => window.removeEventListener('storage', sync)
   }, [])
   // Keep the notification window within the local acknowledgement budget for long series.
-  const fresh = requests.items?.filter(item => item.status === 'ready').slice(0, 500)
+  const fresh = requests.items?.filter(item => item.status === 'ready' || item.status === 'cloud_saved').slice(0, 500)
     .filter(item => !read.includes(item.id)) ?? []
   if (!fresh.length) return null
   const { title, episode, season } = fresh[0].target
@@ -226,7 +227,8 @@ export function Arrivals({ requests, view }: { requests: Requests; view: () => v
   return <div className="fn-arrivals" role="status">
     <BellRing size={19} />
     <div>
-      <strong>{requests.live ? '飞牛影视' : '模拟片库'} · {fresh.length === 1 ? '新入库' : fresh.length + ' 项新入库'}</strong>
+      <strong>{requests.wallOnly ? '已存到网盘 · ' + fresh.length + ' 项'
+        : (requests.live ? '飞牛影视' : '模拟片库') + ' · ' + (fresh.length === 1 ? '新入库' : fresh.length + ' 项新入库')}</strong>
       <p>{title}{episode && ' 第' + season + '季第' + episode + '集'}</p>
     </div>
     <Button variant="soft" radius="full" onClick={() => { dismiss(); view() }}>查看订阅</Button>
@@ -271,7 +273,7 @@ function Cancel({ item, requests }: { item: Subscription; requests: Requests }) 
       <AlertDialog.Title>取消家庭订阅？</AlertDialog.Title>
       <AlertDialog.Description size="2">
         《{title}》{episode && '第' + season + '季第' + episode + '集'}会从全家的订阅列表移除。
-        已入库的影片和本机收藏都会保留。{requests.live && '已提交的网盘转存无法撤回。'}
+        已入库的影片和本机收藏都会保留。{(requests.live || requests.wallOnly) && '已提交的网盘转存无法撤回。'}
       </AlertDialog.Description>
       <div className="fn-request-actions">
         <AlertDialog.Cancel><Button radius="full" variant="soft" color="gray">保留订阅</Button></AlertDialog.Cancel>
@@ -309,7 +311,7 @@ export function FamilyList({ requests, films, term, preview }: {
         {!!rows.length && <ul>{rows.map(item => {
           const { title, kind, id, year, season, episode } = item.target
           const film = [...films, ...offlinePreview.items].find(row => row.id === id)
-          const ready = item.status === 'ready'
+          const ready = item.status === 'ready' || item.status === 'cloud_saved'
           return <li key={item.id} aria-label={title + (episode ? ' 第' + season + '季第' + episode + '集' : '')}>
             <div className="poster">{film ? <Art film={film} /> : kind === 'movie' ? <Clapperboard /> : <Tv />}</div>
             <div className="fn-request-info">
@@ -323,7 +325,7 @@ export function FamilyList({ requests, films, term, preview }: {
               {!ready && <small>已尝试 {item.attempts} 次{item.next_run != null && ' · 下次检查 ' + nextCheck.format(item.next_run * 1000)}</small>}
             </div>
             <div className="fn-request-actions">
-              {ready && preview(item.target)}
+              {item.status === 'ready' && preview(item.target)}
               <Cancel item={item} requests={requests} />
             </div>
           </li>

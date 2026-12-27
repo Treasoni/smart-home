@@ -5,6 +5,17 @@
   display: flex; align-items: center; gap: 10px; padding-right: 10px;
   border-radius: 13px; border: 1px solid #c7d8e0;
 }
+.ns-drives .ns-name { flex: 1; padding: 18px 12px }
+.ns-advanced > summary { min-height: 42px }
+.ns-advanced > .fw-block { margin-top: 8px }
+.ns-panel .fw-text { justify-self: start }
+.fw-settings .fw-player button { display: inline-flex; align-items: center; gap: 6px; min-height: 42px }
+.fw-settings .fw-player button[aria-pressed=true] { background: var(--navy); color: #67f5d4; border-color: var(--navy) }
+.fw-player button:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px }
+.fw-player small {
+  background: #cef7ed; color: #006751; font-weight: 550;
+  font-size: 11px; padding: 1px 5px; border-radius: 5px;
+}
 .ns-drives > div[data-selected=true] { background: #effdf9; border-color: var(--gold) }
 .ns-drives button[aria-pressed] {
   flex: 1; display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center;

@@ -1,4 +1,5 @@
 """Administrator-only QR pairing, opaque folder selection, and native organizer control."""
+import asyncio
 import json
 import os
 import secrets
@@ -14,7 +15,7 @@ from .fnos_requests import Revision, _current, _session
 from .fnos_skill_plan import digest, safe
 from .fnos_skill_types import SkillError
 from .fnos_skill_worker import (DRIVES, Worker, adapter, bundle, consent, installed, key, profile,
-                                refresh_at, root, skill_key, verify_path)
+                                refresh_at, root, skill_key, supports_copy, verify_path, web_adapter)
 from .transfer_types import Drive
 
 router = APIRouter(prefix="/fnos/skills")
@@ -29,6 +30,15 @@ class Select(Revision):
 class Start(Select):
     client_id: str = Field(default="", max_length=128, repr=False)
     client_secret: str = Field(default="", max_length=128, repr=False)
+
+
+class Connect(Start):
+    oauth: bool = False
+
+
+class Receive(Select):
+    library: str = Field(default="", max_length=32, repr=False)
+    enabled: bool
 
 
 class Code(Select):
@@ -73,6 +83,9 @@ class Pending:
     challenge: cloud_oauth.Challenge
     expires: float
     poll_at: float
+    web: bool
+    prepare: bool
+    inflight: asyncio.Task | None = None
 
 
 class Center(Worker):
@@ -88,10 +101,17 @@ class Center(Worker):
             p = profile(self.store, drive)
             active = bool(installed(self.store, drive))
             row = dict(drive=drive, app_ready=_ready(drive), connected=bool(p), installed=active,
+                       web_session=False, destination=_label(p.get("destination")), receiving=False,
+                       ai_supported=True,
                        inbox=_label(p.get("inbox")), library=_label(p.get("library")),
                        automatic=bool(active and model and p.get("auto") == model), running=drive in self.running)
             if p:
                 data = self.journal.read(p["slot"])
+                web = bool(data["auth"].get("cookie"))
+                row.update(web_session=web, receiving=bool(web and active and p.get("receive")),
+                           ai_supported=supports_copy(drive, web))
+                if data.get("receipt"):
+                    row["receipt"] = data["receipt"]
                 result = data.get("report")
                 if data.get("paused") and not row["running"]:
                     row["automatic"] = False
@@ -165,7 +185,8 @@ async def install(request: Request, edit: Select):
         if not installed(center.store, drive):
             changes = {skill_key(drive): json.dumps(bundle(drive), ensure_ascii=False)}
             # A repair must not re-enable a stale automatic job on its own.
-            if current.get("auto"):
+            if current.get("auto") or current.get("receive"):
+                current.pop("receive", None)
                 changes[key(drive)] = json.dumps(dict(current, auto=""))
             center.store.save(changes)
         return center.public()
@@ -173,20 +194,39 @@ async def install(request: Request, edit: Select):
 
 @router.post("/start")
 async def start(request: Request, edit: Start):
-    async with _idle(request, edit, connected=False) as (center, _):
+    return await _begin(request, edit, web=edit.drive == "quark", prepare=False)
+
+
+@router.post("/connect")
+async def connect_drive(request: Request, edit: Connect):
+    if edit.oauth and edit.drive == "quark":
+        raise HTTPException(422, "夸克请直接扫码连接。")
+    return await _begin(request, edit, web=not edit.oauth, prepare=True)
+
+
+def _login(drive):
+    return quark_local if drive == "quark" else web_adapter(drive)
+
+
+async def _begin(request, edit, *, web, prepare):
+    async with _idle(request, edit, connected=False, require_skill=not prepare) as (center, _):
         drive = edit.drive
+        if prepare:
+            bundle(drive)
         info = (edit.client_id.strip(), edit.client_secret.strip())
-        if _ready(drive):
+        if web and any(info):
+            raise HTTPException(422, "直接扫码无需填写应用信息。")
+        if not web and _ready(drive):
             if any(info):
                 raise HTTPException(422, "此网盘已预设扫码方式，无需另填应用信息。")
             info = _apps(drive)
-        challenge = (await quark_local.start() if drive == "quark"
-                     else await cloud_oauth.start(drive, *info))
+        center.pending.pop(drive, None)
+        challenge = await _login(drive).start() if web else await cloud_oauth.start(drive, *info)
         _current(request, edit)
         ticket = secrets.token_hex(16)
         now = time.monotonic()
         center.pending[drive] = Pending(ticket, _binding(request, edit), challenge, now + challenge.expires_in,
-                                        now + challenge.interval)
+                                        now + challenge.interval, web, prepare)
         return dict(ticket=ticket, interval=challenge.interval, expires_in=challenge.expires_in,
                     image=challenge.image, user_code=challenge.user_code)
 
@@ -203,36 +243,53 @@ def _find(center, request, edit):
 async def cancel(request: Request, edit: Code):
     _current(request, edit)
     center = request.app.state.skills
-    _find(center, request, edit)
+    pending = _find(center, request, edit)
     del center.pending[edit.drive]
+    if pending.inflight:
+        pending.inflight.cancel()
     return {"ok": True}
 
 
 @router.post("/poll")
 async def poll(request: Request, edit: Code):
-    async with _idle(request, edit, connected=False) as (center, _):
+    async with _idle(request, edit, connected=False, require_skill=False) as (center, _):
         pending = _find(center, request, edit)
         drive, challenge = edit.drive, pending.challenge
         if time.monotonic() < pending.poll_at:
             return dict(status="waiting", interval=challenge.interval)
+        # A long poll can take over 30 seconds. A cancelled QR must release the
+        # drive lock promptly, without cancelling the ASGI request itself.
         try:
-            auth = await (quark_local.poll(challenge) if drive == "quark" else cloud_oauth.poll(challenge))
+            pending.inflight = asyncio.create_task((_login(drive) if pending.web else cloud_oauth).poll(challenge))
+            auth = await pending.inflight
+        except asyncio.CancelledError:
+            if center.pending.get(drive) is pending or asyncio.current_task().cancelling():
+                raise
+            raise HTTPException(410, _EXPIRED) from None
         except HTTPException:
             center.pending.pop(drive, None)
             raise
+        finally:
+            pending.inflight = None
         _current(request, edit)
         _find(center, request, edit)
         if isinstance(auth, str):
             pending.poll_at = time.monotonic() + challenge.interval
             return dict(status=auth, interval=challenge.interval)
+        if pending.prepare and pending.web and not auth.get("cookie"):
+            center.pending.pop(drive, None)
+            raise HTTPException(422, "未确认网盘登录状态，请重新扫码。")
         async with center.store.lock:
             _current(request, edit)
             _find(center, request, edit)
             del center.pending[drive]
             slot = secrets.token_hex(16)
+            changes = {key(drive): json.dumps(dict(slot=slot))}
+            if pending.prepare:
+                changes[skill_key(drive)] = json.dumps(bundle(drive), ensure_ascii=False)
             center.journal.put(slot, dict(auth=auth, refresh=refresh_at(challenge.token_ttl)))
             try:
-                center.store.save({key(drive): json.dumps(dict(slot=slot))})
+                center.store.save(changes)
             except Exception:
                 center.journal.remove(slot)
                 raise
@@ -245,13 +302,58 @@ async def folders(request: Request, edit: Browse):
         drive, binding = edit.drive, _binding(request, edit)
         path = center.resolve(binding, edit.ticket)
         auth = (await center.journal.authorized(drive, current["slot"]))["auth"]
-        rows = await adapter(drive).listing(drive, auth, path[-1][0] if path else root(drive))
+        api = web_adapter(drive) if auth.get("cookie") else adapter(drive)
+        rows = await api.listing(drive, auth, path[-1][0] if path else root(drive))
         _current(request, edit)
         ancestors = {root(drive), *(part[0] for part in path)}
         options = [dict(label=row.name, ticket=center.issue(binding, [*path, [row.id, row.name, row.identity]]))
                    for row in rows if row.folder and row.id not in ancestors and safe(row.name) and len(path) < 10]
         return dict(current=dict(ticket=center.issue(binding, path), label=_label(path) or "网盘根目录"),
                     parent=center.issue(binding, path[:-1]) if path else None, folders=options)
+
+
+def _overlap(first, second):
+    return bool(first and second and (first[-1][0] in {part[0] for part in second}
+                                     or second[-1][0] in {part[0] for part in first}))
+
+
+def _check_destination(destination, inbox, library):
+    if _overlap(destination, inbox) or _overlap(destination, library):
+        raise HTTPException(422, "自动转存目录不能与已有文件整理的两个目录相同或互相包含。")
+
+
+@router.post("/receive")
+async def receive(request: Request, edit: Receive):
+    drive = edit.drive
+    if not edit.enabled:
+        # Revocation must take effect even during a slow, read-only share inspection.
+        center = request.app.state.skills
+        async with center.store.lock:
+            _current(request, edit)
+            current = profile(center.store, drive)
+            if current.pop("receive", None):
+                center.store.save({key(drive): json.dumps(current)})
+        return center.public()
+    async with _idle(request, edit) as (center, current):
+        if not request.app.state.jobs.wall_only:
+            raise HTTPException(409, "当前启用了飞牛查库，请先在「飞牛片库」暂停查库。")
+        auth = center.journal.read(current["slot"])["auth"]
+        if not auth.get("cookie"):
+            raise HTTPException(422, "现有授权仅支持整理，请直接扫码连接后再开启转存。")
+        path = (center.resolve(_binding(request, edit), edit.library)
+                if edit.library else current.get("destination"))
+        if not path:
+            raise HTTPException(422, "请选择一个专用影视子目录，不能使用网盘根目录。")
+        _check_destination(path, current.get("inbox"), current.get("library"))
+        await verify_path(drive, auth, path)
+        if current.get("destination") == path and current.get("receive"):
+            _current(request, edit)
+            return center.public()
+        current.update(destination=path, receive=secrets.token_hex(16))
+        async with center.store.lock:
+            _current(request, edit)
+            center.store.save({key(drive): json.dumps(current)})
+    return center.public()
 
 
 @router.post("/save")
@@ -261,10 +363,12 @@ async def save(request: Request, edit: Save):
         if edit.inbox or edit.library:
             inbox = center.resolve(binding, edit.inbox)
             library = center.resolve(binding, edit.library)
-            if (not inbox or not library or inbox[-1][0] in {part[0] for part in library}
-                    or library[-1][0] in {part[0] for part in inbox}):
+            if not inbox or not library or _overlap(inbox, library):
                 raise HTTPException(422, "请选两个互不包含的专用子目录。")
+            _check_destination(current.get("destination"), inbox, library)
             auth = (await center.journal.authorized(drive, current["slot"]))["auth"]
+            if not supports_copy(drive, bool(auth.get("cookie"))):
+                raise HTTPException(422, "当前连接仅支持分享转存。")
             for path in (inbox, library):
                 await verify_path(drive, auth, path)
             current.update(inbox=inbox, library=library)

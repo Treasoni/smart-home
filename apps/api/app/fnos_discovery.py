@@ -41,8 +41,15 @@ def personal(store):
     return json.loads(store.values.get(AI) or "null")
 
 
+def receiving_drives(store):
+    return tuple(d for d in acquire.DRIVES if json.loads(store.values.get("FNOS_NATIVE_" + d) or "{}").get("receive"))
+
+
 def preferred_drives(store):
-    return tuple(d for d in store.values.get("FNOS_PLAYER_DRIVES", "").split() if d in acquire.DRIVES)
+    selected = tuple(d for d in store.values.get("FNOS_PLAYER_DRIVES", "").split() if d in acquire.DRIVES)
+    if selected or store.values.get("FNOS_LIBRARY") and store.values.get("FNOS_WALL_ONLY") != "1":
+        return selected
+    return receiving_drives(store)
 
 
 def settings(store):

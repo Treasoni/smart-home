@@ -10,6 +10,7 @@ export interface Film {
   rating: number | null
   poster: string | null
   backdrop: string | null
+  trailer?: boolean
   // Only local examples use the contact sheet and simulated availability.
   artwork?: number
   example?: { library?: string; online?: string; drive?: string }

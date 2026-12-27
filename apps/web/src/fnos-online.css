@@ -6,7 +6,7 @@
 .fo-results > p { display: flex; align-items: center }
 .fo-mode {
   max-width: 100%; width: fit-content; flex-shrink: 0; gap: 2px; border-radius: 999px; padding: 3px;
-  background: #fff1; box-shadow: inset 0 0 0 1px #ffffff32; color: #e2edf3;
+  background: #fff1; box-shadow: inset 0 0 0 1px #ffffff32; color: #eee9e0;
 }
 .fn-wall .fo-mode button, .fn-detail .fo-mode button {
   justify-content: center; gap: 6px; padding: 7px 13px; font: inherit; font-weight: 570; font-size: 14px;
@@ -14,30 +14,28 @@
 }
 .fn-wall .fo-mode button:hover, .fn-detail .fo-mode button:hover { color: white; background: #fff1 }
 .fn-wall .fo-mode button[aria-pressed=true], .fn-detail .fo-mode button[aria-pressed=true] {
-  background: #65efd1; color: #052842;
+  background: var(--gold, #ffc46b); color: #261b0b;
 }
-.fn-wall .bar .fo-mode { margin-left: auto }
-.fn-wall .bar .film-search { margin-left: 0 }
 .fn-detail .fo-mode { margin-bottom: 14px }
 .fn-detail .fo-mode button:focus-visible, .fn-detail .fo-episodes button:focus-visible {
-  outline: 2px solid #65efd1; outline-offset: 2px;
+  outline: 2px solid var(--gold, #ffc46b); outline-offset: 2px;
 }
 .fn-wall .fo-search { padding-block: 26px; min-height: 340px; overflow-wrap: anywhere }
 .fn-wall .fo-search h2 { margin-bottom: 17px; font-size: 23px }
-.fo-search > .rt-Button, .fo-search .fo-actions .rt-Button { background: #cff9ee; color: #084e44 }
+.fo-search > .rt-Button, .fo-search .fo-actions .rt-Button { background: var(--gold, #ffc46b); color: #261b0b }
 .fo-search .fo-results {
-  border-radius: 18px; padding: clamp(16px, 3vw, 26px); background: var(--navy); max-width: 1000px;
+  border-radius: 18px; padding: clamp(16px, 3vw, 26px); background: #181a1d; max-width: 1000px;
 }
 .fo-results {
-  display: grid; grid-template-columns: minmax(0,1fr); gap: 14px; color: #e7eef3;
+  display: grid; grid-template-columns: minmax(0,1fr); gap: 14px; color: #f0ede6;
   overflow-wrap: anywhere; font-size: 14px; line-height: 1.65;
 }
 .fo-actions, .fo-results > p { flex-wrap: wrap; gap: 10px }
 .fo-toolbar, .fo-playing > div { justify-content: space-between; gap: 12px; flex-wrap: wrap }
-.fo-toolbar span { color: #9fe9dc }
+.fo-toolbar > span { color: #d9d4c8 }
 .fo-toolbar select {
   max-width: 100%; min-width: 0; font-size: 16px; color-scheme: dark;
-  border: 1px solid #fff5; background: #192837; color: white; border-radius: 12px; padding: 7px;
+  border: 1px solid #fff5; background: #202124; color: white; border-radius: 12px; padding: 7px;
 }
 .fo-episodes {
   display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%, 175px),1fr));
@@ -48,9 +46,12 @@
   background: #ffffff0e; border-radius: 12px; min-height: 44px;
   font: inherit; text-align: left; color: inherit; cursor: pointer;
 }
-.fo-episodes button svg { flex-shrink: 0; color: #65efd1 }
+.fo-episodes button svg { flex-shrink: 0; color: var(--gold, #ffc46b) }
 .fo-episodes button span { min-width: 0 }
-.fo-results .fo-episodes button:is(:hover,[aria-pressed=true]) { border-color: #65efd1; background: #65efd11a }
+.fo-episodes[data-compact=true] { grid-template-columns: repeat(auto-fit,minmax(min(100%, 90px),1fr)) }
+.fo-results .fo-episodes[data-compact=true] button { justify-content: center; padding-inline: 6px; gap: 4px }
+.fo-results .fo-episodes button:focus-visible { outline: 2px solid var(--gold, #ffc46b); outline-offset: 1px }
+.fo-results .fo-episodes button:is(:hover,[aria-pressed=true]) { border-color: var(--gold, #ffc46b); background: #ffc46b1a }
 .fo-playing video { display: block; margin-block: 10px; width: 100%; max-height: 58vh; aspect-ratio: 16/9; background: #000; border-radius: 10px }
 .fo-playing [role=alert] { color: #ffcfbc }
 .fo-playing > div:first-child { flex-wrap: nowrap }
@@ -63,27 +64,22 @@
 }
 .fw-settings .fo-urls textarea:focus { outline: 2px solid var(--gold); outline-offset: 1px }
 .fw-settings .fo-urls textarea::placeholder { color: #667c8b }
-@media (max-width: 960px) {
-  .fn-wall .bar {
-    display: grid; grid-template-columns: auto minmax(0, 1fr) 32px;
-    gap: 0 9px; padding-block: 8px 3px;
-  }
-  [data-cinema-lan] .fn-wall .bar { grid-template-columns: auto minmax(0,1fr) }
-  .fn-wall .bar nav[aria-label], .fn-wall .bar .fo-mode { grid-area: 2 / 1 / 3 / -1; justify-self: start }
-  .fn-wall .bar nav[aria-label] { padding-inline: 0; gap: clamp(8px, 3.8vw, 28px) }
-  .fn-wall .bar .fo-mode { justify-self: end }
-  .fn-wall .bar .film-search { width: 100%; max-width: 420px; justify-self: end }
-  .fn-wall .bar .home { justify-content: center }
+
+.fo-resume .rt-Button:not(.rt-variant-ghost) {
+  display: flex; align-items: center; max-width: 100%; height: auto; padding: 10px 16px;
+  background: var(--gold, #ffc46b); color: #231a0f; white-space: normal; text-align: left;
 }
+.fo-resume svg { flex-shrink: 0 }
+.fo-resume .rt-Button span { min-width: 0; overflow-wrap: anywhere }
+.fo-resume .rt-Button.rt-variant-ghost { margin: 0 }
+.fo-playing .fo-skip { gap: 8px }
+.fo-playing .fo-skip span { color: #d9d4c8 }
+.fo-skip .rt-Button:last-child:not(:first-child) { margin-left: auto }
 @media (max-width: 510px) {
-  .fn-wall .bar .fo-mode button { font-size: 13px; padding: 6px 10px }
+  .fn-wall .fo-mode button { font-size: 13px; padding: 6px 10px }
   .fn-wall .fo-mode button svg { display: none }
-  .fn-wall .bar nav[aria-label] { gap: 3vw }
-  .fn-wall .bar nav button { font-size: 14px }
 }
 @media (max-width: 355px) {
-  .fn-wall .bar nav[aria-label] { gap: 8px }
-  .fn-wall .bar .fo-mode button { padding-inline: 7px }
-  .fn-wall .bar nav button { font-size: 13px }
+  .fn-wall .fo-mode button { padding-inline: 7px }
   .fn-detail .fo-mode button { font-size: 13px; padding-inline: 9px }
 }

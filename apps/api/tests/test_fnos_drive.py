@@ -167,6 +167,22 @@ def test_single_root_video_ignores_zero_bytes_and_non_video(api):
     assert len(api.writes) == 1
 
 
+def test_empty_only_rejects_unrelated_destination_file(api):
+    api.destination = [OTHER]
+    assert asyncio.run(drive.save(api.key, SHARE, api.account, TARGET, empty_only=True)) == Outcome("failed", "conflict")
+    assert not api.writes
+
+
+def test_replaced_destination_never_receives_a_file(api):
+    async def moved():
+        assert api.requests
+        return "other"
+
+    assert asyncio.run(drive.save(api.key, SHARE, api.account, TARGET,
+                                  verify_destination=moved)) == Outcome("failed", "conflict")
+    assert not api.writes
+
+
 def test_duplicate_names_do_not_confirm_arrival(api):
     api.destination = [TARGET, replace(TARGET, id="345", name=TARGET.name.upper())]
     assert not asyncio.run(drive.arrived(api.key, api.account, TARGET))

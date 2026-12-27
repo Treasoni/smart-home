@@ -12,7 +12,7 @@ const labels = { present: '已入库', missing: '缺集', upcoming: '待播', un
 type Mode = keyof typeof modes
 type Episode = {
   season: number; episode: number; air_date: string | null; aired: boolean
-  status: keyof typeof labels; job?: string
+  status: keyof typeof labels; job?: string; cloud_saved?: boolean
 }
 export type Follow = {
   id: string; target: Target; mode: Mode; season?: number; episodes: Episode[]
@@ -53,11 +53,11 @@ function Episodes({ rows, season, change, selected, toggle }: {
       <select aria-label="追剧季号" value={season} onChange={e => change(Number(e.target.value))}>
         {seasons.map(n => <option key={n} value={n}>第 {n} 季</option>)}
       </select>
-      <span>已播 {current.filter(ep => ep.aired).length} 集 · 已入库 {ready(current)} 集</span>
+      <span>已播 {current.filter(ep => ep.aired).length} 集 · {current.some(ep => ep.cloud_saved) ? '已存网盘' : '已入库'} {ready(current)} 集</span>
     </div>
     <div key={season} className="fn-grid" aria-label={'第 ' + season + ' 季集数'} role="group">
       {current.map(ep => {
-        const description = episodeName(ep) + ' · ' + labels[ep.status]
+        const description = episodeName(ep) + ' · ' + (ep.cloud_saved ? '已存网盘' : labels[ep.status])
         const contents = <>{String(ep.episode).padStart(2, '0')}
           {ep.status === 'present' ? <Check size={12} /> : ep.status === 'upcoming' ? <Clock3 size={11} /> : <i />}</>
         return toggle ? <button className="rt-reset fn-ep" key={ep.episode} type="button" data-state={ep.status}
@@ -67,7 +67,8 @@ function Episodes({ rows, season, change, selected, toggle }: {
       })}
     </div>
     <div className="fn-key">{(Object.keys(labels) as Array<keyof typeof labels>).map(status =>
-      current.some(ep => ep.status === status) && <span key={status} data-state={status}>{labels[status]}</span>)}</div>
+      current.some(ep => ep.status === status) && <span key={status} data-state={status}>
+        {status === 'present' && current.some(ep => ep.cloud_saved) ? '已存网盘' : labels[status]}</span>)}</div>
   </>
 }
 
@@ -192,12 +193,12 @@ function FollowDetails({ rule, requests, preview }: {
     <Episodes rows={rows} season={selected.season} change={n => setChoice(rows.find(ep => ep.season === n))}
       selected={ep => key(ep) === key(selected)} toggle={setChoice} />
     <div className="fn-follow-item">
-      <div><strong>{episodeName(selected)} · {labels[selected.status]}</strong>
+      <div><strong>{episodeName(selected)} · {selected.cloud_saved ? '已存网盘' : labels[selected.status]}</strong>
         <p>{selected.status === 'upcoming' ? (selected.air_date ? selected.air_date + ' 预计播出' : '播出日期待定')
-          : selected.status !== 'present' && item ? item.message : ''}</p>
+          : (selected.status !== 'present' || selected.cloud_saved) && item ? item.message : ''}</p>
         {item && <QualityResult item={item} requests={requests} />}
       </div>
-      {selected.status === 'present' && <div key={key(selected)}>
+      {selected.status === 'present' && !selected.cloud_saved && <div key={key(selected)}>
         {preview({ ...rule.target, season: selected.season, episode: selected.episode })}
       </div>}
     </div>
@@ -239,7 +240,7 @@ export function FollowProgress({ rule, requests, preview, film }: {
       </span>
     </div>
     <div className="fn-follow-summary">
-      <div><strong>{aired ? '已入库 ' + count + ' / ' + aired + ' 集' : upcoming ? '等待播出' : '待核实'}</strong>
+      <div><strong>{aired ? (requests.wallOnly ? '已存网盘 ' : '已入库 ') + count + ' / ' + aired + ' 集' : upcoming ? '等待播出' : '待核实'}</strong>
         {upcoming > 0 && <span>{aired ? '另有 ' : '共 '}{upcoming} 集待播</span>}</div>
       {aired > 0 && <progress max={aired} value={count} aria-label="已播集数收录进度" />}
       <p>{rule.message}</p>

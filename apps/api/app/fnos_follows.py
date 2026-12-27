@@ -88,15 +88,18 @@ def _describe(row, jobs):
         job = jobs.get(number(ep))
         if job and ep["aired"]:
             ep["job"] = job["id"]
-            if job["status"] == "ready" and ep["status"] == "missing":
+            if job["status"] in ("ready", "cloud_saved") and ep["status"] == "missing":
                 ep["status"] = "present"
+                if job["status"] == "cloud_saved":
+                    ep["cloud_saved"] = True
     counts = [ep["status"] for ep in episodes]
     if row["error"] or "unverified" in counts:
         status, message = "checking", row["error"] or "部分集数待核实，稍后自动复查"
     elif "missing" in counts:
         status, message = "tracking", f"正在补齐 {counts.count('missing')} 集，入库后会提醒你"
     elif row["mode"] == "episodes" and "upcoming" not in counts:
-        status, message = "complete", "选中的剧集已全部入库"
+        status, message = "complete", ("选中的剧集已全部保存到网盘" if any(ep.get("cloud_saved") for ep in episodes)
+                                        else "选中的剧集已全部入库")
     elif "upcoming" in counts:
         status, message = "caught_up", "等待播出，更新后会自动查库"
     else:
@@ -217,7 +220,7 @@ class Follows:
             children = self._children(db, card.id)
             for ep in selected:
                 child = children.get(number(ep))
-                if child and child["status"] != "ready" and not fnos_quality.accepts(
+                if child and child["status"] not in ("ready", "cloud_saved") and not fnos_quality.accepts(
                         card.quality, catalog.Card.model_validate_json(child["target"]).quality):
                     raise HTTPException(409, "部分集数已订阅较低画质，请先核对已有订阅")
             total = db.execute("SELECT COUNT(*) FROM fn_follows WHERE library=?", (key[0],)).fetchone()[0]
@@ -264,7 +267,7 @@ class Follows:
             child = children.get((s, e))
             if state == "upcoming":
                 # Broadcast dates may be moved after a job was originally created.
-                if child and child["managed"] and child["status"] != "ready":
+                if child and child["managed"] and child["status"] not in ("ready", "cloud_saved"):
                     self.jobs.stop(db, child)
                 continue
             if state == "unverified":

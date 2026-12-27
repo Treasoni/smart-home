@@ -7,7 +7,7 @@ import asyncio
 import json
 import logging
 import re
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -266,7 +266,8 @@ async def inspect(drive: Drive, share: Share, account: Account) -> list[File]:
 
 
 async def save(drive: Drive, share: Share, account: Account, file: File, *,
-               before_write: Callable[[], bool] | None = None) -> Outcome:
+               before_write: Callable[[], bool] | None = None, empty_only: bool = False,
+               verify_destination: Callable[[], Awaitable[str]] | None = None) -> Outcome:
     """Re-enumerate before writing. A lost response is never permission to repeat a write."""
     writing = False
     try:
@@ -274,8 +275,10 @@ async def save(drive: Drive, share: Share, account: Account, file: File, *,
             files = await session.files(share)
             if file not in files:
                 return Outcome("failed", "invalid")
+            if verify_destination and await verify_destination() != account.destination:
+                return Outcome("failed", "conflict")
             destination = await session.listing(account.destination)
-            if any(name_key(row.name) == name_key(file.name) for row in destination):
+            if (empty_only and destination) or any(name_key(row.name) == name_key(file.name) for row in destination):
                 return Outcome("failed", "conflict")
             # The subscription may have changed during the read-only checks.
             # Persist the write intent without yielding before dispatch.

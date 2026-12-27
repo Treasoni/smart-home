@@ -386,3 +386,12 @@ data/
 !/apps/web/e2e/fnos-online.spec.ts
 !/apps/web/src/FnosTmdbHelp.tsx
 !/apps/web/src/fnos-tmdb.css
+!/apps/api/app/fnos_baidu_qr.py
+!/apps/api/app/fnos_115_qr.py
+!/apps/api/app/fnos_receive.py
+!/apps/api/tests/test_fnos_baidu_qr.py
+!/apps/api/tests/test_fnos_115_qr.py
+!/apps/api/tests/test_fnos_receive.py
+!/apps/api/app/fnos_trailers.py
+!/apps/api/tests/test_fnos_trailers.py
+!/apps/web/src/FnosTrailer.tsx

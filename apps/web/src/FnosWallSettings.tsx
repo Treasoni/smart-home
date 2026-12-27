@@ -2,7 +2,7 @@ import { useState, type FormEvent, type ReactNode } from 'react'
 import { Button, Spinner } from '@radix-ui/themes'
 import {
   ArrowRight, ChevronDown, CircleCheck, Clapperboard, ExternalLink, FolderSync, Globe,
-  Cloud, RefreshCw, Server, SlidersHorizontal, Users, type LucideIcon,
+  MonitorPlay, RefreshCw, Server, SlidersHorizontal, Users, type LucideIcon,
 } from 'lucide-react'
 import { admin, Alert, Input, RequestError } from './setup-client'
 import { PlayerGuide, PlayerPicker } from './PlayerGuide'
@@ -129,9 +129,13 @@ export function FnosWallSettings({ config, saved, reload, advanced, search }: Pr
     </div>
     <OnlineSettings revision={config.revision} locked={!!pending || finding || cloudBusy || skillBusy}
       reload={reload} onBusy={setOnlineBusy} saved={revision => saved({ ...config, revision })} />
-    <Setting title="你有哪些网盘？" icon={Cloud}>
+    <FnosSkills revision={config.revision} drives={config.player_drives ?? []} legacy={config.wall_only === false}
+      receiving={config.receiving_drives ?? []}
+      locked={!!pending || finding || cloudBusy || onlineBusy} onBusy={setSkillBusy} reload={reload}
+      saved={(revision, receiving_drives) => saved({ ...config, revision, receiving_drives })} />
+    <Setting title="常用播放器" icon={MonitorPlay}>
       <div className="fw-block">
-        <PlayerPicker player={player} preferences={config} legacy={config.wall_only === false}
+        <PlayerPicker player={player} preferences={config} receiving={config.receiving_drives ?? []} legacy={config.wall_only === false}
           disabled={!!pending || searchBusy || !!(result?.panel === 'player' && result.conflict)}
           save={(event, changes) => void save(event, 'player', changes)} />
         {result?.panel === 'player' && result.error && <Alert message={result.error} />}
@@ -147,9 +151,6 @@ export function FnosWallSettings({ config, saved, reload, advanced, search }: Pr
     </Setting>}
     <FnosSearch key={String(config.wall_only)} revision={config.revision} reload={reload}
       locked={!!pending || cloudBusy || skillBusy || onlineBusy} onBusy={setFinding} saved={revision => saved({ ...config, revision })} />
-    <FnosSkills revision={config.revision} drives={config.player_drives ?? []}
-      locked={!!pending || finding || cloudBusy || onlineBusy} onBusy={setSkillBusy} reload={reload}
-      saved={revision => saved({ ...config, revision })} />
     <Setting title="网络代理" icon={Globe} summary={config.proxy || '直连'}>
       <form className="fs-fields" onChange={() => setResult(undefined)}
         onSubmit={event => save(event, 'proxy', { proxy: proxy.trim() })}>

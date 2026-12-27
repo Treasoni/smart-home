@@ -15,6 +15,7 @@ from . import fnos_acquire as acquire, fnos_catalog as catalog, fnos_drive, fnos
 from .database import connect
 from . import fnos_bundles, fnos_discovery as discovery, fnos_quality as quality, providers, settings
 from .fnos_follows import Follows, SCHEMA as FOLLOW_SCHEMA
+from . import fnos_receive
 from .setup_store import SetupStore
 
 LEASE = 110  # live library lookup plus a bounded drive preflight
@@ -92,7 +93,8 @@ class Jobs:
         self.batch = sources.SeriesBatch()
         self.tickets = acquire.Tickets()
         with connect(store.database) as db:
-            db.executescript(SCHEMA + acquire.SCHEMA + FOLLOW_SCHEMA + fnos_bundles.SCHEMA + discovery.SCHEMA)
+            db.executescript(SCHEMA + acquire.SCHEMA + FOLLOW_SCHEMA + fnos_bundles.SCHEMA + discovery.SCHEMA
+                             + fnos_receive.SCHEMA)
         self.follows = Follows(self)
         self.bundles = fnos_bundles.Bundles(self)
 
@@ -247,6 +249,7 @@ class Jobs:
             updated = card.model_copy(update={"quality": grade})
             db.execute("UPDATE fn_jobs SET target=? WHERE id=?", (updated.model_dump_json(), job))
             _update(db, row, "review", "已接受较低画质，等待管理员核对", row["next_run"])
+            db.execute("UPDATE fn_receive SET due=0 WHERE job=? AND receipt IS NULL", (job,))
             managed = db.execute("SELECT 1 FROM fn_managed WHERE job=?", (job,)).fetchone()
             return {**self._summary(db, self._get(db, job)), "managed": bool(managed)}
 
@@ -255,7 +258,7 @@ class Jobs:
         # household's pending queue budget indefinitely.
         count = db.execute("""SELECT COUNT(*) FROM fn_jobs j LEFT JOIN fn_managed m ON j.id=m.job
                               WHERE library=? AND status!='cancelled'
-                              AND (m.job IS NULL OR status!='ready')""", (self.scope,)).fetchone()[0]
+                              AND (m.job IS NULL OR status NOT IN ('ready','cloud_saved'))""", (self.scope,)).fetchone()[0]
         return count < MAX_ACTIVE
 
     def _start(self, db, card, *, managed):
@@ -284,9 +287,14 @@ class Jobs:
             db.execute("""INSERT INTO fn_jobs(id,library,film,season,episode,target,status,message,updated_at)
                           VALUES(?,?,?,?,?,?,'queued','',?)""", (job, *key, card.model_dump_json(), now))
         row = self._get(db, job)
+        if self.wall_only:
+            fnos_receive.register(db, self.store, job, card)
         if managed:
             db.execute("INSERT OR IGNORE INTO fn_managed(job) VALUES(?)", (job,))
-        if not managed and self._state(db, card) == "present":
+        if self.wall_only and db.execute("""UPDATE fn_receive SET due=0,checks=0
+                                           WHERE job=? AND receipt IS NOT NULL""", (job,)).rowcount:
+            _update(db, row, "verifying", "正在核对之前的转存，不会重复提交", None)
+        elif not managed and self._state(db, card) == "present":
             self.mark_ready(db, row)
         else:
             _update(db, row, "queued", "已保存想看，正在找片" if self.wall_only else "已保存想看，等待后台查库", now)
@@ -318,6 +326,7 @@ class Jobs:
         for table in ("fn_candidates", "fn_managed", "fn_search_log", "fn_search_exclusions", "fn_watches"):
             db.execute(f"DELETE FROM {table} WHERE job=?", (row["id"],))
         db.execute("DELETE FROM fn_saves WHERE job=? AND phase='queued'", (row["id"],))
+        db.execute("DELETE FROM fn_receive WHERE job=? AND receipt IS NULL", (row["id"],))
 
     def cancel(self, job):
         with self.transaction() as db:
@@ -335,7 +344,8 @@ class Jobs:
     def retry(self, job):
         with self.transaction() as db:
             row = self._get(db, job)
-            if row["status"] in ("cancelled", "ready") or (self.wall_only and row["status"] == "submitted"):
+            if row["status"] in ("cancelled", "ready", "cloud_saved", "cloud_check") or (
+                    self.wall_only and row["status"] in ("submitted", "verifying")):
                 raise HTTPException(409, "订阅已结束")
             self.recheck(db, row)
 
@@ -352,12 +362,13 @@ class Jobs:
             if source:
                 db.execute("DELETE FROM fn_search_log")
                 db.execute("DELETE FROM fn_candidates WHERE origin='pansou'")
-                db.execute("""UPDATE fn_jobs SET attempts=0 WHERE status NOT IN ('ready','cancelled')
+                db.execute("""UPDATE fn_jobs SET attempts=0 WHERE status NOT IN ('ready','cancelled','cloud_saved')
                               AND NOT EXISTS (SELECT 1 FROM fn_operations WHERE job=fn_jobs.id)""")
             db.execute("""UPDATE fn_jobs SET generation=generation+1, lease_until=0, next_run=?,
                           status='queued', message='设置有变化，正在重新核对'
                           WHERE status!='cancelled' AND NOT
-                          (library='wall' AND status='submitted' AND next_run IS NULL)""", (int(time.time()),))
+                          (library='wall' AND status IN ('submitted','cloud_saved','cloud_check','verifying')
+                           AND next_run IS NULL)""", (int(time.time()),))
         if not source:
             self.seen.clear()
 
@@ -454,7 +465,8 @@ class Jobs:
         with self.transaction() as db:
             row = self._get(db, job)
             card = catalog.Card.model_validate_json(row["target"])
-            if (row["status"] in ("cancelled", "ready", "submitted") or self._state(db, card) == "present"
+            if (row["status"] in ("cancelled", "ready", "submitted", "cloud_saved", "cloud_check")
+                    or self.wall_only and row["status"] == "verifying" or self._state(db, card) == "present"
                     or self._save(db, job) or self._watch(db, job)):
                 raise HTTPException(409, "订阅已结束或已提交")
             try:
@@ -465,6 +477,7 @@ class Jobs:
                 raise HTTPException(422, "该分享无效或与目标影片不符")
             db.execute("DELETE FROM fn_candidates WHERE expires_at<=?", (int(time.time()),))
             self._add(db, job, candidate, "manual")
+            db.execute("UPDATE fn_receive SET due=0 WHERE job=? AND receipt IS NULL", (job,))
             _update(db, row, "review", "有候选待管理员核对，后台会继续寻找",
                     _later(1, wall_search=self.wall_only and self.mode in ("sites", "pansou")))
 
@@ -845,6 +858,9 @@ class Jobs:
             if db.execute("SELECT 1 FROM fn_candidates WHERE job=? AND expires_at>?",
                           (row["id"], time.time())).fetchone():
                 state, message = "review", "有候选待管理员核对，后台会继续寻找"
+                if result.refreshed and db.execute(
+                        "UPDATE fn_receive SET due=0 WHERE job=? AND receipt IS NULL", (row["id"],)).rowcount:
+                    message = "已找到候选，正在核对可自动转存的文件"
             _update(db, row, state, message, due)
 
     def _owns(self, db, row):

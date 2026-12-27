@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Button, IconButton, Spinner } from '@radix-ui/themes'
-import { Check, ChevronDown, Cloud, MonitorPlay, Play, RefreshCw, X } from 'lucide-react'
+import { Check, ChevronDown, Cloud, MonitorPlay, Play, RefreshCw, SkipBack, SkipForward, X } from 'lucide-react'
 import { admin, Alert, RequestError } from './setup-client'
 import type { Film } from './catalog'
 import './fnos-online.css'
@@ -139,7 +139,7 @@ export function ModeSwitch({ online, choose, persist = false }: {
 
 type Stream = { label: string; provider: string; url: string }
 type Result = { status: 'found' | 'unconfigured' | 'empty' | 'error'; items: Stream[] }
-type Title = Pick<Film, 'title'> & Partial<Pick<Film, 'year' | 'original' | 'kind'>>
+type Title = Pick<Film, 'title'> & Partial<Pick<Film, 'id' | 'year' | 'original' | 'kind'>>
 
 function playable(item: Stream) {
   try {
@@ -151,61 +151,242 @@ function playable(item: Stream) {
   } catch { return false }
 }
 
-function Video({ stream, close }: { stream: Stream; close: () => void }) {
+// The API returns "title (year) · episode". A line can contain several titles.
+// Advance only through unique, consecutive numbers of the same title and season.
+type Track = Stream & { id: string; part?: { series: string; number: number } }
+type Progress = { group: string; id: string; seconds: number; done: boolean }
+const historyKey = 'cinema.fnos.progress.v1'
+
+function episode(label: string) {
+  const i = label.lastIndexOf(' · ')
+  if (i <= 0) return
+  const name = label.slice(0, i).normalize('NFKC').trim()
+  const part = label.slice(i + 3).normalize('NFKC').trim()
+  const match = /^(?:S(\d{1,2})\s*E|第(\d{1,2})季\s*第|第|EP?)?(\d{1,3})(?:集|话)?$/i.exec(part)
+  if (match && +match[3] > 0) {
+    const season = match[1] ?? match[2]
+    return { series: JSON.stringify([name, season ? +season : null]), number: +match[3] }
+  }
+}
+
+function unique<T>(rows: T[], test: (row: T) => boolean) {
+  const found = rows.filter(test)
+  if (found.length === 1) return found[0]
+}
+
+function relative(rows: Track[], track: Track, offset: number) {
+  const part = track.part
+  if (part) return unique(rows, row => row.part?.series === part.series && row.part.number === part.number + offset)
+}
+
+// Persist fixed-length identifiers and playback state only. URLs often contain
+// short-lived access tokens, and search text and CMS labels can also be private.
+async function identifier(fields: unknown[]) {
+  try {
+    const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(fields)))
+    return Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, '0')).join('')
+  } catch { return '' }
+}
+
+function readHistory(): Progress[] {
+  try {
+    const rows = JSON.parse(localStorage.getItem(historyKey) || '[]')
+    const valid = (id: unknown) => typeof id === 'string' && /^[0-9a-f]{64}$/.test(id)
+    return rows.slice(0, 100).filter((row: Progress) => row && valid(row.group) && valid(row.id)
+      && Number.isSafeInteger(row.seconds) && row.seconds >= 0 && row.seconds <= 604800 && typeof row.done === 'boolean')
+      .map(({ group, id, seconds, done }: Progress) => ({ group, id, seconds, done }))
+  } catch { return [] }
+}
+
+function clock(seconds: number) {
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return (seconds >= 3600 ? Math.floor(seconds / 3600) + ':' : '') + pad(Math.floor(seconds / 60) % 60) + ':' + pad(seconds % 60)
+}
+
+type Selection = { stream: Track; start: number }
+type VideoProps = Selection & {
+  close: () => void; save: (id: string, seconds: number, done: boolean) => void
+  position: React.RefObject<number>; previous?: () => void; next?: () => void
+}
+
+function Video({ stream, start, close, save, position, previous, next }: VideoProps) {
   const ref = useRef<HTMLVideoElement>(null)
   const [error, setError] = useState(false)
   const [blocked, setBlocked] = useState(false)
+  const [finished, setFinished] = useState(false)
+  const [missed, setMissed] = useState(false)
   const [retry, setRetry] = useState(0)
   useEffect(() => {
     let active = true
+    let started = false
+    let last = -1
     let release: (() => void) | undefined
     const video = ref.current!
+    if (!retry) position.current = start
+    let target = position.current
     video.scrollIntoView({ block: 'nearest' })
+    function seek() {
+      if (target > 0 && target < video.duration && Number.isFinite(video.duration)) {
+        try { video.currentTime = target } catch { /* Native controls remain available. */ }
+      }
+    }
+    function remember(force: boolean) {
+      if (!started || video.ended || !Number.isFinite(video.currentTime)) return
+      // Some direct links ignore range requests. Don't overwrite a good
+      // checkpoint with the opening seconds of a failed seek.
+      if (target && video.currentTime + 2 < target) return
+      if (target) { target = 0; setMissed(false) }
+      position.current = Math.floor(video.currentTime)
+      if (last !== position.current && (force || Math.abs(position.current - last) >= 5)) {
+        last = position.current
+        save(stream.id, last, false)
+      }
+    }
+    const checkpoint = () => remember(true)
+    const progress = () => remember(false)
+    function play() {
+      started = true
+      setMissed(target > video.currentTime + 2)
+      setBlocked(false); setFinished(false)
+      checkpoint()
+    }
+    function end() {
+      if (!started) return
+      started = false
+      target = 0
+      position.current = 0
+      last = -1
+      save(stream.id, 0, true)
+      setMissed(false)
+      setFinished(true)
+    }
     function fail() { if (active) setError(true) }
+    video.addEventListener('loadedmetadata', seek)
+    video.addEventListener('playing', play)
+    video.addEventListener('pause', checkpoint)
+    video.addEventListener('seeked', checkpoint)
+    video.addEventListener('timeupdate', progress)
+    video.addEventListener('ended', end)
+    window.addEventListener('pagehide', checkpoint)
     void import('./Playback').then(({ playMedia }) => {
       if (active) release = playMedia(video, stream.url, fail, () => setBlocked(true))
     }).catch(fail)
-    return () => { active = false; release?.() }
-  }, [stream, retry])
+    return () => {
+      active = false
+      checkpoint()
+      video.removeEventListener('loadedmetadata', seek)
+      video.removeEventListener('playing', play)
+      video.removeEventListener('pause', checkpoint)
+      video.removeEventListener('seeked', checkpoint)
+      video.removeEventListener('timeupdate', progress)
+      video.removeEventListener('ended', end)
+      window.removeEventListener('pagehide', checkpoint)
+      release?.()
+    }
+  }, [stream, start, retry, position, save])
   return <div className="fo-playing">
     <div><strong>{stream.label}</strong>
       <IconButton variant="soft" color="gray" radius="full" aria-label="关闭播放器" onClick={close}><X size={16} /></IconButton>
     </div>
     <video aria-label={stream.label} ref={ref} playsInline controls crossOrigin="anonymous" />
+    {missed && !error && <p role="status">这条线路未能跳到上次的位置，已保留原进度。</p>}
     {error ? <div role="alert">此线路暂时无法播放。请切换线路，或检查片源是否允许跨域播放。
       <Button radius="full" size="1" variant="soft" onClick={() => { setBlocked(false); setError(false); setRetry(n => n + 1) }}>
         重试播放
       </Button></div> : blocked && <p role="status">请点击视频中的播放按钮。</p>}
+    {(previous || next || finished) && <div className="fo-skip">
+      {previous && <Button radius="full" variant="soft" color="gray" onClick={previous}><SkipBack size={15} />上一集</Button>}
+      {finished && <span role="status">已播完</span>}
+      {next && <Button radius="full" variant={finished ? 'solid' : 'soft'} onClick={next}>下一集<SkipForward size={15} /></Button>}
+    </div>}
   </div>
 }
 
-function Choices({ items }: { items: Stream[] }) {
-  const [source, setSource] = useState(items[0].provider)
-  const [playing, setPlaying] = useState<Stream>()
+function Choices({ items, group, kind }: { items: Track[]; group: string; kind?: Film['kind'] }) {
+  const [records, setRecords] = useState(() => readHistory().filter(row => row.group === group))
+  const [temporary, setTemporary] = useState(false)
+  const [manual, setManual] = useState(false)
+  const last = records.find(row => items.some(item => item.id === row.id))
+  const recent = last && items.find(item => item.id === last.id)
+  const [source, setSource] = useState(recent?.provider ?? items[0].provider)
+  const [playing, setPlaying] = useState<Selection>()
+  const position = useRef(0)
   const providers = [...new Set(items.map(item => item.provider))]
   const rows = items.filter(item => item.provider === source)
+  const compact = rows.length > 1 && rows.every(row => row.part && row.part.series === rows[0].part?.series)
+    && new Set(rows.map(row => row.part?.number)).size === rows.length
+  const sorted = compact ? [...rows].sort((a, b) => a.part!.number - b.part!.number) : rows
+  const current = playing?.stream
+  const previous = current && relative(rows, current, -1)
+  const next = current && relative(rows, current, 1)
+  const save = useCallback((id: string, seconds: number, done: boolean) => {
+    if (!group || !id || !Number.isSafeInteger(seconds) || seconds < 0 || seconds > 604800) {
+      setTemporary(true); return
+    }
+    const other = readHistory().filter(row => row.group !== group || row.id !== id)
+    const updated = [{ group, id, seconds, done }, ...other].slice(0, 100)
+    setRecords(updated.filter(row => row.group === group))
+    try { localStorage.setItem(historyKey, JSON.stringify(updated)) } catch { setTemporary(true) }
+  }, [group])
+
+  function clear() {
+    try {
+      const other = readHistory().filter(row => row.group !== group)
+      if (other.length) localStorage.setItem(historyKey, JSON.stringify(other))
+      else localStorage.removeItem(historyKey)
+      setRecords([])
+    } catch { setTemporary(true) }
+  }
+
+  function play(stream: Track, start = records.find(row => row.id === stream.id)?.seconds ?? 0) {
+    setManual(false)
+    setSource(stream.provider)
+    setPlaying({ stream, start })
+  }
+
+  function changeLine(provider: string) {
+    setSource(provider)
+    if (!current) return
+    const options = items.filter(item => item.provider === provider)
+    const same = current.part ? relative(options, current, 0) :
+      kind === 'movie' && current.label.endsWith(' · 正片') && unique(options, item => item.label === current.label)
+    if (same) play(same, position.current)
+    else { setManual(true); setPlaying(undefined) }
+  }
+
   return <>
-    {playing && <Video key={playing.url} stream={playing} close={() => setPlaying(undefined)} />}
+    {playing && <Video key={playing.stream.url} {...playing} close={() => setPlaying(undefined)} save={save}
+      position={position} previous={previous && (() => play(previous))} next={next && (() => play(next))} />}
+    {!playing && records.length > 0 && <div className="fo-toolbar fo-resume">
+      {recent && last && !last.done && last.seconds > 0 && !manual && recent.provider === source
+        ? <Button radius="full" onClick={() => play(recent)}><Play size={15} fill="currentColor" />
+          <span>继续观看 · {recent.label} · {clock(last.seconds)}</span></Button>
+        : <span>{last?.done && recent?.provider === source ? '上次已播完' : '本机有观看记录'}</span>}
+      <Button radius="full" color="gray" variant="ghost" onClick={clear}>清除进度</Button>
+    </div>}
+    {manual && <p role="status">新线路没有唯一匹配的内容，请手动选择。</p>}
+    {temporary && <p role="status">浏览器无法保存观看进度。</p>}
     <div className="fo-toolbar">
-      <strong>选择播放{rows.length > 1 ? '内容' : '线路'}</strong>
+      <strong>{compact ? rows[0].label.slice(0, rows[0].label.lastIndexOf(' · ')) : rows.length > 1 ? '选择播放内容' : '选择播放线路'}</strong>
       {providers.length > 1
-        ? <select value={source} aria-label="播放线路" onChange={e => { setSource(e.target.value); setPlaying(undefined) }}>
+        ? <select value={source} aria-label="播放线路" onChange={e => changeLine(e.target.value)}>
           {providers.map(name => <option key={name} value={name}>{name}</option>)}</select>
         : <span>{source}</span>}
     </div>
-    <div className="fo-episodes">
-      {rows.map((item, index) => <button key={index} type="button" aria-label={'播放 ' + item.label}
-        aria-pressed={playing === item} onClick={() => setPlaying(item)}>
-        <Play size={15} fill="currentColor" /><span>{item.label}</span>
+    <div className="fo-episodes" data-compact={compact}>
+      {sorted.map((item, index) => <button key={index} type="button" aria-label={'播放 ' + item.label}
+        aria-pressed={current === item} onClick={() => { if (current !== item) play(item) }}>
+        {(!compact || current === item) && <Play size={15} fill="currentColor" />}
+        <span>{compact ? item.label.slice(item.label.lastIndexOf(' · ') + 3) : item.label}</span>
       </button>)}
     </div>
   </>
 }
 
 export function OnlineResults({ film, fallback }: { film: Title; fallback?: () => void }) {
-  const { title, original, year, kind } = film
+  const { title, original, year, kind, id } = film
   const [retry, setRetry] = useState(0)
-  const [data, setData] = useState<Result>()
+  const [data, setData] = useState<{ status: Result['status']; items: Track[]; group: string }>()
   useEffect(() => {
     const controller = new AbortController()
     const timer = window.setTimeout(() => controller.abort(), 20000)
@@ -220,16 +401,23 @@ export function OnlineResults({ film, fallback }: { film: Title; fallback?: () =
       if (!response.ok) throw new Error()
       const result: Result = await response.json()
       if (!Array.isArray(result?.items) || !['found', 'empty', 'unconfigured', 'error'].includes(result.status)) throw new Error()
-      if (active) setData({ status: result.status, items: result.items.filter(playable) })
+      const group = await identifier(id ? [id] : [title, original, year, kind])
+      const rows = result.items.filter(playable).slice(0, 200)
+      const items = await Promise.all(rows.map(async row => {
+        const uniqueLabel = unique(rows, other => other.provider === row.provider && other.label === row.label)
+        return { ...row, id: uniqueLabel ? await identifier([row.provider, row.label]) : '',
+          part: kind === 'movie' || !uniqueLabel ? undefined : episode(row.label) }
+      }))
+      if (active) setData({ status: result.status, items, group })
     }
-    void load().catch(() => { if (active) setData({ status: 'error', items: [] }) })
+    void load().catch(() => { if (active) setData({ status: 'error', items: [], group: '' }) })
       .finally(() => clearTimeout(timer))
     return () => { active = false; clearTimeout(timer); controller.abort() }
-  }, [title, original, year, kind, retry])
+  }, [title, original, year, kind, id, retry])
 
   return <section className="fo-results" aria-label="在线片源">
     {!data ? <p role="status"><Spinner /> 正在查找在线片源…</p>
-      : data.status === 'found' && data.items.length ? <Choices items={data.items} />
+      : data.status === 'found' && data.items.length ? <Choices items={data.items} group={data.group} kind={kind} />
         : <>
           <p role="status">{data.status === 'unconfigured'
             ? family ? '还没有在线片源，请联系管理员添加。' : '请先在影院设置中添加在线片源。'

@@ -19,6 +19,10 @@ app/**
 !app/fnos_skill_plan.py
 !app/fnos_skill_worker.py
 !app/fnos_skills.py
+!app/fnos_baidu_qr.py
+!app/fnos_115_qr.py
+!app/fnos_receive.py
+!app/fnos_trailers.py
 !app/skills/drive-organize/
 !app/skills/drive-organize/SKILL.md
 !app/fnos_quality.py
