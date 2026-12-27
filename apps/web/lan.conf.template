@@ -1,0 +1,15 @@
+# Only the LAN overlay enables this template and mounts the server credentials.
+map "${SMART_HOME_HTTPS_PORT}" $lan_authority {
+    443     "${SMART_HOME_LAN_IP}";
+    default "${SMART_HOME_LAN_IP}:${SMART_HOME_HTTPS_PORT}";
+}
+
+server {
+    listen 8443 ssl;
+    server_name ${SMART_HOME_LAN_IP};
+    ssl_certificate /etc/nginx/tls/tls.crt;
+    ssl_certificate_key /etc/nginx/tls/tls.key;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    if ($http_host != $lan_authority) { return 400; }
+    include /etc/nginx/smart-home.inc;
+}

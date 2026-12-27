@@ -1,4 +1,4 @@
-"""Local-only request checks and persistent, revocable sessions."""
+"""Loopback and opt-in LAN request checks, with revocable sessions."""
 
 import hashlib
 import re
@@ -7,6 +7,7 @@ import sqlite3
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+from ipaddress import IPv4Address, IPv4Network
 from typing import Annotated, Literal
 from uuid import uuid4
 
@@ -19,6 +20,7 @@ from .database import connect
 COOKIE = "smart_home_session"
 SESSION_SECONDS = 12 * 60 * 60
 LOCAL_HOST = re.compile(r"(?:localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?", re.I)
+PRIVATE_IPV4 = tuple(IPv4Network(block) for block in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
 
 Role = Literal["admin", "member"]
 Password = Annotated[str, Field(min_length=10, max_length=128)]
@@ -38,17 +40,43 @@ class User(BaseModel):
     enabled: bool
 
 
+def lan_host(address: str | None, port: str | None) -> str | None:
+    """Return the single external HTTPS authority. Invalid settings fail startup."""
+    if address is None and port is None:
+        return None
+    try:
+        ip = IPv4Address(address or "")
+    except ValueError:
+        raise ValueError("SMART_HOME_LAN_IP 必须是家庭局域网的 IPv4 地址") from None
+    if not any(ip in network for network in PRIVATE_IPV4):
+        raise ValueError("SMART_HOME_LAN_IP 必须是 RFC 1918 私网地址")
+    if port is None:
+        port = "8443"
+    if not re.fullmatch(r"[1-9][0-9]{0,4}", port) or int(port) > 65535:
+        raise ValueError("SMART_HOME_HTTPS_PORT 必须是 1 至 65535 的端口号")
+    return str(ip) if port == "443" else f"{ip}:{port}"
+
+
 async def local_requests(request: Request, call_next):
     headers = request.headers
     host = headers.get("host", "")
-    if len(headers.getlist("host")) != 1 or not LOCAL_HOST.fullmatch(host):
-        return JSONResponse({"detail": "请从本机地址访问"}, status_code=400)
+    lan = host == request.app.state.lan_host
+    if len(headers.getlist("host")) != 1 or not (lan or LOCAL_HOST.fullmatch(host)):
+        return JSONResponse({"detail": "访问地址无效"}, status_code=400)
+    # Only the Web proxy can reach this internal port. It overwrites the
+    # protocol header and Uvicorn does not process client-sent proxy headers.
+    protocols = headers.getlist("x-forwarded-proto")
+    scheme = "https" if lan else request.scope["scheme"]
+    if (lan or protocols) and protocols != [scheme]:
+        return JSONResponse({"detail": "访问协议无效"}, status_code=400)
+    request.state.lan = lan
+    request.scope["scheme"] = scheme
     if request.method not in {"GET", "HEAD", "OPTIONS"}:
         origins = headers.getlist("origin")
         if (
             headers.getlist("x-smart-home") != ["1"]
-            or headers.get("sec-fetch-site") not in {None, "none", "same-origin"}
-            or (origins and origins != [f"{request.url.scheme}://{host}"])
+            or headers.getlist("sec-fetch-site") not in ([], ["none"], ["same-origin"])
+            or ((lan or origins) and origins != [f"{scheme}://{host}"])
         ):
             return JSONResponse({"detail": "请求来源无效"}, status_code=403)
     response = await call_next(request)
@@ -77,8 +105,13 @@ def create_user(db: sqlite3.Connection, data: Credentials, role: Role) -> User:
     return user
 
 
-def cookie_digest(request: Request) -> bytes:
-    return hashlib.sha256(request.cookies.get(COOKIE, "").encode()).digest()
+def cookie_digest(request: Request, token: str | None = None) -> bytes:
+    if token is None:
+        token = request.cookies.get(COOKIE, "")
+    # Preserve local digests. The leading 0xff cannot occur in a UTF-8 cookie,
+    # and each HTTPS authority gets a separate session scope.
+    scope = b"\xff" + request.app.state.lan_host.encode() + b"\0" if request.state.lan else b""
+    return hashlib.sha256(scope + token.encode()).digest()
 
 
 def issue_session(db: sqlite3.Connection, request: Request, response: Response, user_id: str) -> None:
@@ -87,11 +120,17 @@ def issue_session(db: sqlite3.Connection, request: Request, response: Response, 
     token = secrets.token_urlsafe(32)
     db.execute(
         "INSERT INTO sessions (digest, user_id, expires_at) VALUES (?, ?, ?)",
-        (hashlib.sha256(token.encode()).digest(), user_id, now + SESSION_SECONDS),
+        (cookie_digest(request, token), user_id, now + SESSION_SECONDS),
     )
     response.set_cookie(
         COOKIE, token, path="/api", max_age=SESSION_SECONDS, httponly=True,
         secure=request.url.scheme == "https", samesite="strict",
+    )
+
+
+def clear_session_cookie(request: Request, response: Response) -> None:
+    response.delete_cookie(
+        COOKIE, path="/api", httponly=True, secure=request.url.scheme == "https", samesite="strict",
     )
 
 

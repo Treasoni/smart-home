@@ -7,6 +7,7 @@ from pathlib import Path
 import secrets
 import struct
 import subprocess
+import sys
 import time
 import zlib
 from urllib.error import HTTPError
@@ -586,3 +587,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+    subprocess.run([sys.executable, "-B", str(ROOT / "tests" / "lan_smoke.py")], cwd=ROOT, check=True)

@@ -147,7 +147,9 @@ export function Auth({ children }: {
     }
   }, [])
 
-  const title = session?.user ? '' : session?.setup_required ? '创建管理员' : '本地登录'
+  const needsHost = session?.setup_required && location.protocol === 'https:' &&
+    !['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
+  const title = session?.user ? '' : needsHost ? '等待家庭初始化' : session?.setup_required ? '创建管理员' : '本地登录'
   useEffect(() => { if (title) document.title = title + ' · Smart Home' }, [title])
 
   if (session?.user && !(locked && offline)) return <div className="app-shell" hidden={locked} inert={locked}>
@@ -160,7 +162,11 @@ export function Auth({ children }: {
         <img className="welcome-room" src="/interior.webp" fetchPriority="high" alt="" />
       </div>
       <div className="welcome-body">
-        {session && !session.user ? <Login key={title} setup={session.setup_required} message={message} refresh={refresh} onLogin={user => {
+        {needsHost ? <div>
+          <h1>请先在服务主机上创建管理员</h1>
+          <p className="subtitle">在运行中控的电脑上打开本机入口，完成初始设置后再回到这里登录。</p>
+          <button className="secondary" onClick={() => void refresh()}><RotateCw />已设置，重新检查</button>
+        </div> : session && !session.user ? <Login key={title} setup={session.setup_required} message={message} refresh={refresh} onLogin={user => {
           ++generation.current
           setMessage('')
           setSession({ user, setup_required: false })

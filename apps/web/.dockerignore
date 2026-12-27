@@ -5,6 +5,8 @@
 !tsconfig.json
 !index.html
 !nginx.conf
+!smart-home.inc
+!lan.conf.template
 !public/
 public/**
 !public/favicon.svg

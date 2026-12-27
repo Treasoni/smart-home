@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .database import connect
 from .security import (
-    COOKIE, Credentials, Password, User, authorized, cookie_digest, create_user,
+    Credentials, Password, User, authorized, clear_session_cookie, cookie_digest, create_user,
     current_user, hash_password, issue_session,
 )
 
@@ -67,6 +67,8 @@ def session(request: Request) -> Session:
 
 @router.post("/setup", status_code=201)
 def setup(data: Credentials, request: Request, response: Response) -> User:
+    if request.state.lan:
+        raise HTTPException(403, "请先在服务主机上通过本机地址创建管理员")
     with connect(request.app.state.db_path) as db:
         db.execute("BEGIN IMMEDIATE")
         if not needs_setup(db):
@@ -89,7 +91,7 @@ def login(data: Credentials, request: Request, response: Response) -> User:
 def logout(request: Request, response: Response) -> None:
     with authorized(request) as (db, _):
         db.execute("DELETE FROM sessions WHERE digest = ?", (cookie_digest(request),))
-    response.delete_cookie(COOKIE, path="/api")
+    clear_session_cookie(request, response)
 
 
 @router.post("/password", status_code=204)
@@ -98,4 +100,4 @@ def change_password(data: ChangePassword, request: Request, response: Response) 
         verify_credentials(db, user.username, data.current_password, changing_password=True)
         db.execute("UPDATE users SET password_hash = ? WHERE id = ?", (hash_password(data.new_password), user.id))
         db.execute("DELETE FROM sessions WHERE user_id = ?", (user.id,))
-    response.delete_cookie(COOKIE, path="/api")
+    clear_session_cookie(request, response)

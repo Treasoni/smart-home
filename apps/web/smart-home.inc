@@ -1,0 +1,38 @@
+root /usr/share/nginx/html;
+
+resolver 127.0.0.11 valid=10s ipv6=off;
+set $backend api:8000;
+proxy_connect_timeout 3s;
+proxy_read_timeout 20s;
+proxy_http_version 1.1;
+proxy_set_header Host $http_host;
+# Only the Web listener knows which transport accepted the request.
+proxy_set_header X-Forwarded-Proto $scheme;
+proxy_set_header X-Forwarded-Host "";
+proxy_set_header X-Forwarded-Port "";
+proxy_set_header X-Forwarded-For "";
+proxy_set_header Forwarded "";
+
+location = /api/models {
+    client_max_body_size 20m;
+    proxy_request_buffering off;
+    proxy_pass http://$backend;
+    add_header Cache-Control "no-store" always;
+}
+
+location = /api/textures {
+    client_max_body_size 8m;
+    proxy_request_buffering off;
+    proxy_pass http://$backend;
+    add_header Cache-Control "no-store" always;
+}
+
+location /api/ {
+    proxy_pass http://$backend;
+    add_header Cache-Control "no-store" always;
+}
+
+location / {
+    add_header Content-Security-Policy "frame-ancestors 'none'" always;
+    try_files $uri $uri/ /index.html;
+}

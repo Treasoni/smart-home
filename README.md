@@ -13,10 +13,23 @@ docker compose ps
 
 打开 [本地中控](http://127.0.0.1:8080)。首次进入时创建管理员。若端口已占用，可将 [端口配置示例](deploy/compose.env.example) 的内容写入根目录的本地 `.env` 文件，调整 `SMART_HOME_PORT` 后重新启动。
 
-- Web 是唯一的宿主机入口，绑定在 `127.0.0.1`，通过 Nginx 转发 `/api`。当前仅供本机使用，服务端只接受本机地址。请勿转发到公网或局域网。
+- Web 是唯一的宿主机入口，默认绑定在 `127.0.0.1`，通过 Nginx 转发 `/api`。同一家庭 Wi-Fi 内的手机和平板可按下方步骤开启 HTTPS。请勿在路由器上做公网端口转发。
 - API 使用 SQLite，数据存储在 Compose 管理的 `room_data` 卷内。重建时沿用同一 Compose 项目名和数据卷。
 - 用 `docker compose logs --tail=60 web api` 排查错误。检查 [API 健康状态](http://127.0.0.1:8080/api/health) 时，正常结果为 `{"status":"ok"}`。
 - 用 `docker compose down` 停止并移除容器，保留数据卷。添加 `--volumes` 会删除账号、房间、户型、家具模型、装修贴图、Home Assistant 连接、密钥和同步清单。
+
+## 在手机和平板上使用
+
+先在服务主机上完成上面的构建，打开本机入口创建管理员。让主机和移动设备接入同一个可信家庭网络。以下示例中的 `192.168.1.20` 要替换为**运行中控的主机的内网 IPv4 地址**。
+
+```sh
+python3 deploy/lan.py init 192.168.1.20
+python3 deploy/lan.py enable
+```
+
+将主机上的 **`workspace/lan/ca.crt`** 单独传给手机、平板。核对根证书指纹，按[设备信任步骤](deploy/lan.md)安装并信任。浏览器打开命令显示的 HTTPS 地址，使用自己的家庭账号登录。不要发送任何 `.key` 文件，也不要跳过浏览器的证书警告。
+
+运行 `python3 deploy/lan.py check` 诊断连接。运行 `python3 deploy/lan.py disable` 恢复仅本机访问，保留数据。详细步骤见[家庭 Wi-Fi 部署与真机验收](deploy/lan.md)，含自定义端口、证书续签、访问失败排查及停用方法。
 
 ## 本地账号与权限
 
@@ -262,6 +275,8 @@ python3.12 tests/compose_smoke.py
 [容器测试](tests/compose_smoke.py) 用随机项目名、回环端口和独立卷启动服务，检查空库、健康状态、管理员设置、登录退出、默认隐藏、即时授权与撤权、成员越权拒绝、房间增删改查、设备同步、绑定、按房间控灯、断开清理，以及容器重建后账号、房间、权限、绑定、离线清单与连接恢复，再清理该测试项目。默认重新构建镜像，已有本地测试镜像时可传 `--no-build`。
 
 户型验收覆盖拖墙时的 3D 同步、移动端触控模拟、无 WebGL 的预览、保存冲突和灯具关联。容器测试还会验证重建后的户型与灯具位置、成员隔离和断开 HA 时的关联清理。
+
+容器测试最后运行 [HTTPS 验收](tests/lan_smoke.py)，需要 Docker 可以挂载 `workspace/tls-tests/`。若要额外验证两个独立浏览器的触摸灯控，安装 Playwright Firefox 和 NSS 的 `certutil` 后运行 `python3.12 tests/lan_smoke.py --browser`。测试在独立卷内运行，端口只发布到回环地址，临时根证书仅导入测试浏览器配置。
 
 ### 3D 家庭与单灯基线（T-24）
 

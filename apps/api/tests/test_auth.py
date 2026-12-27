@@ -1,6 +1,8 @@
 import secrets
 from concurrent.futures import ThreadPoolExecutor
 
+import pytest
+
 from app.database import connect
 from app.security import COOKIE
 
@@ -234,3 +236,122 @@ def test_local_origin_and_custom_header_required_for_writes(browser, owner):
         assert c.delete(f"{ROOMS}/unknown").status_code == 403
         assert c.patch(f"{USERS}/unknown", json={"enabled": True}).status_code == 403
         assert "access-control-allow-origin" not in c.options(USERS).headers
+
+
+@pytest.mark.parametrize("address, port", [
+    (None, "8443"), ("", None), ("0.0.0.0", None), ("127.0.0.1", None),
+    ("172.32.1.1", None), ("100.64.0.1", None), ("169.254.2.1", None),
+    ("home.local", None), ("::1", None), ("192.168.0.1:8443", None),
+    ("10.1.1.2", ""), ("10.1.1.2", "0443"), ("10.1.1.2", "0"), ("10.1.1.2", "65536"),
+])
+def test_invalid_lan_settings_fail_before_initialization(browser, database, monkeypatch, address, port):
+    for key, value in (("SMART_HOME_LAN_IP", address), ("SMART_HOME_HTTPS_PORT", port)):
+        if value is None:
+            monkeypatch.delenv(key, raising=False)
+        else:
+            monkeypatch.setenv(key, value)
+    with pytest.raises(ValueError, match="SMART_HOME_"), browser():
+        pytest.fail("invalid settings reached startup")
+    assert not database.exists()
+
+
+def test_lan_requires_opt_in_exact_host_tls_and_origin(browser, owner, monkeypatch):
+    monkeypatch.delenv("SMART_HOME_LAN_IP", raising=False)
+    monkeypatch.delenv("SMART_HOME_HTTPS_PORT", raising=False)
+    host = "192.168.10.15:8443"
+    origin = "https://" + host
+    proxy = {"x-forwarded-proto": "https"}
+    with browser(origin) as disabled:
+        assert disabled.get("/api/health", headers=proxy).status_code == 400
+    monkeypatch.setenv("SMART_HOME_LAN_IP", "192.168.10.15")
+    # The reverse proxy talks plain HTTP to the API even when serving HTTPS.
+    with browser("http://" + host) as lan:
+        for headers in (
+            {}, {"x-forwarded-proto": "http"}, {"x-forwarded-proto": "https,http"},
+            {"forwarded": "proto=https"}, {"x-forwarded-host": host},
+            [("x-forwarded-proto", "https")] * 2,
+            [("host", host), ("host", host), ("x-forwarded-proto", "https")],
+        ):
+            assert lan.get("/api/health", headers=headers).status_code == 400
+        lan.headers.update(proxy)
+        for other in ("192.168.10.15", "192.168.10.15:8444", "192.168.10.16:8443", "localhost"):
+            assert lan.get("/api/health", headers={"host": other}).status_code == 400
+        assert lan.get("/api/health").status_code == 200
+        assert lan.get(ROOMS).status_code == 401
+        for headers in (
+            {}, {"origin": "null"}, {"origin": "http://" + host},
+            {"origin": "https://192.168.10.15"}, {"origin": "https://localhost"},
+            {"origin": origin, "sec-fetch-site": "cross-site"},
+            {"origin": origin, "x-smart-home": "0"},
+            [("origin", origin)] * 2,
+            [("origin", origin), ("x-smart-home", "1"), ("x-smart-home", "1")],
+            [("origin", origin), ("sec-fetch-site", "same-origin"), ("sec-fetch-site", "same-site")],
+        ):
+            assert lan.post(ROOMS, json={"name": "书房"}, headers=headers).status_code == 403
+        lan.headers.update({"origin": origin, "sec-fetch-site": "same-origin"})
+        assert lan.post(ROOMS, json={"name": "书房"}).status_code == 401
+        setup = lan.post(f"{AUTH}/setup", json=owner)
+        assert setup.status_code == 403 and "本机" in setup.json()["detail"]
+        assert lan.get(f"{AUTH}/session").json() == {"setup_required": True, "user": None}
+
+
+@pytest.mark.parametrize("ip, port", [("10.2.0.5", "443"), ("172.31.2.1", "9443")])
+def test_lan_sessions_bound_to_entry_and_secure_on_issue_and_clear(browser, owner, monkeypatch, ip, port):
+    monkeypatch.setenv("SMART_HOME_LAN_IP", ip)
+    monkeypatch.setenv("SMART_HOME_HTTPS_PORT", port)
+    origin = f"https://{ip}" + ("" if port == "443" else f":{port}")
+    proxy = {"origin": origin, "x-forwarded-proto": "https"}
+
+    def check_cookie(response, status):
+        assert response.status_code == status
+        cookie = response.headers["set-cookie"].lower()
+        for attr in ("secure", "httponly", "samesite=strict", "path=/api"):
+            assert attr in cookie
+        assert ("max-age=0" in cookie) == (status == 204)
+
+    with browser() as local, browser(origin) as lan:
+        user = local.post(f"{AUTH}/setup", json=owner).json()
+        lan.headers.update(proxy)
+        # Check Set-Cookie on the internal hop where request.url initially uses HTTP.
+        with browser(origin.replace("https:", "http:")) as upstream:
+            check_cookie(upstream.post(f"{AUTH}/login", json=owner, headers=proxy), 200)
+        check_cookie(lan.post(f"{AUTH}/login", json=owner), 200)
+        assert lan.get(f"{AUTH}/session").json()["user"] == user
+        token = lan.cookies[COOKIE]
+        assert local.get(ROOMS, headers={"cookie": f"{COOKIE}={token}"}).status_code == 401
+        local_token = local.cookies[COOKIE]
+        assert lan.get(ROOMS, headers={"cookie": f"{COOKIE}={local_token}"}).status_code == 401
+        assert lan.post(ROOMS, json={"name": "客厅"}, headers={"origin": "https://other"}).status_code == 403
+        assert local.get(ROOMS).json() == []
+        assert lan.post(ROOMS, json={"name": "客厅"}).status_code == 201
+        assert local.get(ROOMS).json() == lan.get(ROOMS).json()
+        check_cookie(lan.post(f"{AUTH}/logout"), 204)
+        assert COOKIE not in lan.cookies
+        assert lan.get(ROOMS, headers={"cookie": f"{COOKIE}={token}"}).status_code == 401
+        assert local.get(ROOMS).status_code == 200
+        check_cookie(lan.post(f"{AUTH}/login", json=owner), 200)
+        change = {"current_password": owner["password"], "new_password": secrets.token_urlsafe(16)}
+        check_cookie(lan.post(f"{AUTH}/password", json=change), 204)
+        assert local.get(ROOMS).status_code == 401
+        assert COOKIE not in lan.cookies
+
+
+def test_lan_port_change_keeps_only_the_local_session_valid(browser, owner, monkeypatch):
+    ip = "10.2.0.9"
+    monkeypatch.setenv("SMART_HOME_LAN_IP", ip)
+    monkeypatch.setenv("SMART_HOME_HTTPS_PORT", "8443")
+    with browser() as local:
+        assert local.post(f"{AUTH}/setup", json=owner).status_code == 201
+        local_cookie = local.cookies[COOKIE]
+    origin = f"https://{ip}:8443"
+    with browser(origin) as phone:
+        headers = {"origin": origin, "x-forwarded-proto": "https"}
+        assert phone.post(f"{AUTH}/login", json=owner, headers=headers).status_code == 200
+        phone_cookie = phone.cookies[COOKIE]
+    # Browsers share cookies across ports on the same host.
+    monkeypatch.setenv("SMART_HOME_HTTPS_PORT", "9443")
+    with browser(f"https://{ip}:9443") as moved, browser() as local:
+        moved.cookies.set(COOKIE, phone_cookie, path="/api")
+        local.cookies.set(COOKIE, local_cookie, path="/api")
+        assert moved.get(ROOMS, headers={"x-forwarded-proto": "https"}).status_code == 401
+        assert local.get(ROOMS).status_code == 200
