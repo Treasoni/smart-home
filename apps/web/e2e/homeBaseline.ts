@@ -6,7 +6,7 @@ const production = process.env.SMART_HOME_BASELINE === '1'
 const loads = production ? 20 : 1
 const pairs = production ? 50 : 1
 const fixture = 'http://127.0.0.1:18733'
-const pin = '[aria-label="选择客厅的落地灯1"]'
+const pin = '[aria-label="切换客厅的落地灯1"]'
 const toggle = '[role="switch"][aria-label="落地灯"]'
 
 function observeStartup() {

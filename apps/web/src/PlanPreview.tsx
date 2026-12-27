@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState, type ButtonHTMLAttributes } from 'react'
-import { Layers3, Lightbulb, Minus, Plus, Scan } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { CircleHelp, Layers3, Lightbulb, LoaderCircle, Minus, Plus, Scan } from 'lucide-react'
+import { useTap } from './useTap'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { createImmersiveMaterials, roomLights } from './immersiveMaterials'
@@ -16,6 +17,8 @@ import { defaultFinish, wallFinish } from './surfaces'
 import { createSurfaceMaterials } from './surfaceMaterials'
 import { LightingPresets, type Lighting } from './LightingControls'
 import { createLightAccents, createPreviewLighting, lampOn, lightLimit, type Bulb } from './previewLighting'
+
+export type LampAction = { entity: string; name: string; feedback: string; toggle: () => void }
 
 type Props = {
   levelId: string
@@ -36,6 +39,7 @@ type Props = {
   onLightingChange: (lighting: Lighting) => void
   onRenderer: (webgl: boolean) => void
   onItem?: (roomId: string, index: number) => void
+  lampAction?: (roomId: string, bindingId: string) => LampAction | undefined
   daily?: boolean
   immersive?: boolean
   onEmpty?: () => void
@@ -634,9 +638,9 @@ const pinOffsets = [[0, 0], ...[16, 32, 48].flatMap(d => [
 ])]
 
 // Keep real buttons outside the renderer so they remain focusable in both WebGL and SVG.
-function SceneMarkers({ pins, rooms, roomNames, roomStatus, selected, selectedItem, lit, onItem, onRoom, layers, immersive, structureLevels }:
+function SceneMarkers({ pins, rooms, roomNames, roomStatus, selected, selectedItem, lit, onItem, onRoom, layers, immersive, structureLevels, lampAction }:
   Props & { pins: ScenePins }) {
-  const press = useRef<THREE.Vector2 | null>(null)
+  const tap = useTap()
   const floors = new Map(layers?.flatMap(l => l.level.rooms.map(r => [r.room_id, l] as const)))
   const cuts = structureCuts(structureLevels ?? [], rooms)
   function anchorAt(point: THREE.Vector3) {
@@ -644,23 +648,6 @@ function SceneMarkers({ pins, rooms, roomNames, roomStatus, selected, selectedIt
       if (!node) return
       pins.set(node, point)
       return () => { pins.delete(node) }
-    }
-  }
-  function marker(point: THREE.Vector3, select: () => void):
-    ButtonHTMLAttributes<HTMLButtonElement> & { ref: React.RefCallback<HTMLButtonElement> } {
-    return {
-      ref: anchorAt(point),
-      onPointerDown(e) {
-        press.current = e.isPrimary && e.button === 0 ? new THREE.Vector2(e.clientX, e.clientY) : null
-      },
-      onPointerMove(e) {
-        if (press.current && Math.hypot(e.clientX - press.current.x, e.clientY - press.current.y) > 4) press.current = null
-      },
-      onPointerCancel() { press.current = null },
-      onClick(e) {
-        if (!e.detail || press.current) select()
-        press.current = null
-      },
     }
   }
 
@@ -671,17 +658,28 @@ function SceneMarkers({ pins, rooms, roomNames, roomStatus, selected, selectedIt
       let number = 0
       return room.items.map((item, index) => {
         if (item.kind !== 'lamp') return null
-        const name = '选择' + (roomNames?.get(room.room_id) ?? '房间') + '的落地灯' + ++number
+        const label = (roomNames?.get(room.room_id) ?? '房间') + '的落地灯' + ++number
         if (immersive && !item.binding_id) return null
+        const action = item.binding_id ? lampAction?.(room.room_id, item.binding_id) : undefined
+        const name = (action ? '切换' : '选择') + label
         const state = lampOn(item, lit, false) ? 'on' : item.binding_id ? 'linked' : 'unlinked'
+        const hint = action ? action.name + ' · ' + (action.feedback || (state === 'on' ? '点击关闭' : '点击开启')) :
+          item.binding_id ? '查看设备' : '尚未关联设备'
+        const uncertain = action?.feedback === '状态待确认'
+        const key = JSON.stringify([room.room_id, index, item.binding_id, action?.entity, action && state, action?.feedback])
         const layer = floors.get(room.room_id)
         const point = new THREE.Vector3(room.x + item.x, (layer?.base ?? 0) + itemSize(item).height, room.y + item.y)
         return <button className="fp-lamp-pin" key={room.room_id + '-' + index} type="button"
-          aria-label={name} aria-pressed={selected === room.room_id && selectedItem === index}
-          data-state={state} data-base={layer?.base}
-          title={(layer ? layer.level.name + ' · ' : '') + name + (item.binding_id ? ' · 查看设备' : ' · 尚未关联设备')}
-          {...marker(point, () => onItem?.(room.room_id, index))}>
-          <span><Lightbulb size={18} /></span>
+          aria-label={name} aria-description={hint} aria-pressed={action ? state === 'on' : selected === room.room_id && selectedItem === index}
+          aria-busy={action && !!action.feedback && !uncertain} aria-disabled={action && !!action.feedback}
+          data-state={state} data-base={layer?.base} data-switch={action ? 'true' : undefined}
+          title={(layer ? layer.level.name + ' · ' : '') + label + ' · ' + hint}
+          ref={anchorAt(point)} {...tap(key, () => {
+            if (!action) onItem?.(room.room_id, index)
+            else if (!action.feedback) action.toggle()
+          })}>
+          <span>{uncertain ? <CircleHelp size={18} /> : action?.feedback ?
+            <LoaderCircle size={18} className="rotating" /> : <Lightbulb size={18} />}</span>
         </button>
       })
     })}
@@ -700,7 +698,8 @@ function SceneMarkers({ pins, rooms, roomNames, roomStatus, selected, selectedIt
       return <button key={id} className="fp-room-pin" type="button" data-room-marker={id} data-tone={status.tone}
         data-base={layer?.base} data-compact={layer && status.empty}
         aria-label={'查看' + name + '的设备'} aria-description={status.text} aria-pressed={selected === id}
-        title={(layer ? layer.level.name + ' · ' : '') + name + ' · ' + status.text} {...marker(point, () => onRoom?.(id))}>
+        title={(layer ? layer.level.name + ' · ' : '') + name + ' · ' + status.text}
+        ref={anchorAt(point)} {...tap(id, () => onRoom?.(id))}>
         <strong><i /><span>{name}</span></strong>
         <small>{status.text}</small>
       </button>
@@ -896,6 +895,9 @@ function createView(host: HTMLDivElement, pins: ScenePins, stacked: boolean, imm
     if (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 4) start = undefined
   }
   function cancel() { start = undefined }
+  function otherPointer(e: PointerEvent) {
+    if (!e.isPrimary || !host.contains(e.target as Node)) cancel()
+  }
   function up(e: PointerEvent) {
     const origin = start
     cancel()
@@ -925,6 +927,7 @@ function createView(host: HTMLDivElement, pins: ScenePins, stacked: boolean, imm
     }
     latest.onEmpty?.()
   }
+  window.addEventListener('pointerdown', otherPointer, true)
   host.addEventListener('pointerdown', down)
   host.addEventListener('pointermove', move)
   host.addEventListener('pointercancel', cancel)
@@ -979,6 +982,7 @@ function createView(host: HTMLDivElement, pins: ScenePins, stacked: boolean, imm
     },
     dispose() {
       observer.disconnect()
+      window.removeEventListener('pointerdown', otherPointer, true)
       host.removeEventListener('pointerdown', down)
       host.removeEventListener('pointermove', move)
       host.removeEventListener('pointercancel', cancel)
@@ -1014,7 +1018,9 @@ export default function PlanPreview(props: Props) {
     {props.daily ? !props.hideMarkers && <SceneMarkers {...props} pins={pins.current} /> :
       <LightingPresets value={props.lighting} change={props.onLightingChange} />}
     <span className="fp-grid-label">{limited ? '部分复杂模型以方块显示' :
-      lampsLimited ? (props.immersive ? '实时投影上限为 ' + lightLimit + ' 盏灯' : '仅 ' + lightLimit + ' 盏灯照亮周围') : '拖动旋转 · 双指或滚轮缩放'}</span>
+      lampsLimited ? (props.immersive ? '实时投影上限为 ' + lightLimit + ' 盏灯' : '仅 ' + lightLimit + ' 盏灯照亮周围') :
+      props.immersive && !props.hideMarkers && props.rooms.some(r => r.items.some(i => i.kind === 'lamp' &&
+        i.binding_id && props.lampAction?.(r.room_id, i.binding_id))) ? '轻点灯泡开关 · 拖动旋转' : '拖动旋转 · 双指或滚轮缩放'}</span>
     {!props.daily && <button type="button" aria-label="显示天花板" aria-pressed={props.showCeiling}
       title={props.showCeiling ? '隐藏天花板' : '显示天花板'} onClick={() => props.onCeilingChange(!props.showCeiling)}>
       <Layers3 size={15} />天花板 · {props.showCeiling ? '开' : '关'}

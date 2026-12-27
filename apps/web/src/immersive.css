@@ -26,7 +26,7 @@ dialog.immersive-home { height: 100dvh }
 .im-divider { width: 1px; height: 16px; background: #ffffff36 }
 .im-title { flex: 1; font-size: 15px; white-space: nowrap; text-overflow: ellipsis; overflow: hidden }
 .im-bar button {
-  height: 40px; min-width: 40px; border-radius: 20px; border: 1px solid var(--stroke); background: #ffffff07;
+  height: 44px; min-width: 44px; border-radius: 22px; border: 1px solid var(--stroke); background: #ffffff07;
 }
 .im-bar button[aria-pressed] { padding-inline: 15px; font-size: 13px }
 .im-stage {
@@ -96,6 +96,37 @@ dialog.immersive-home { height: 100dvh }
 .im-stage .fp-room-pin:not([data-size=dot]) i { display: none }
 .im-stage .fp-lamp-pin span { border-color: #fff6; background: #181d27cc }
 .im-stage .fp-lamp-pin[data-state=on] span { background: #ffe3a5; box-shadow: 0 0 25px #ffbf4e88 }
+.im-stage .fp-lamp-pin[data-switch] span { width: 36px; height: 36px; border: 2px solid #ffe5a5; color: #ffe5a5 }
+.im-stage .fp-lamp-pin[data-switch][data-state=on] span { color: #774514; border-color: #fff3d8 }
+.im-stage .fp-lamp-pin[aria-busy=true] span { border-style: dashed }
+.im-stage .fp-lamp-pin:not([data-switch]) span { border-style: dashed }
+.im-stage .fp-zoom button { width: 44px; height: 44px }
+.im-stage .fp-zoom { bottom: 7px; right: 6px }
+.im-stage button { touch-action: manipulation; -webkit-tap-highlight-color: transparent }
+.im-stage .im-data { min-width: 0; overscroll-behavior: contain }
+.im-stage .im-back { min-height: 44px }
+.im-stage .im-with-lights { margin-bottom: 5px }
+.im-quick { margin-bottom: 16px }
+.im-quick .im-heading { padding: 11px 4px }
+.im-quick h2 svg { color: var(--accent) }
+.im-switches { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr) }
+.im-light {
+  border-radius: 16px; border: 1px solid #dceaff24; background: #e6edff0a; color: var(--text); padding: 8px 12px;
+  scroll-margin-block: 4px;
+}
+.im-light[data-lit=true] { background: linear-gradient(107deg,#ffe0a324,#f3c16d0a); border-color: #f7d49350 }
+.im-light[data-active=true] { border-color: var(--accent) }
+.im-light .room-reading { display: grid; grid-template-columns: auto minmax(0,1fr) auto; gap: 2px 10px }
+.im-light .reading-icon, .im-light .light-switch { grid-row: 1 / 3 }
+.im-light .light-switch { grid-column: 3 }
+.im-light .reading-icon { width: 36px; height: 36px; border-radius: 50% }
+.im-light .reading-name { font-size: 15px; font-weight: 570; line-height: 1.5; min-width: 0 }
+.im-light .reading-name small { color: var(--muted); margin-right: 7px; font-size: 12px; font-weight: 400 }
+.im-light .reading-value { grid-column: 2; max-width: none; font-size: 12px; font-weight: 450; color: var(--muted); align-self: start }
+.im-light[data-lit=true] .reading-value, .im-light .reading-unknown .reading-value { color: var(--accent) }
+.im-light .reading-query { grid-column: 1 / -1; border-top: 1px solid var(--stroke); margin-top: 4px }
+.im-light .light-switch[aria-checked=false]::before { background: #586475 }
+.im-light .light-switch:disabled { opacity: .72 }
 @media (max-width: 800px) and (orientation: portrait), (max-width: 610px) {
   .app-shell:not([hidden]):has(> .im-home) { grid-template-rows: auto minmax(420px, 1fr) }
   .im-home .im-bar h1 { font-size: 15px }
@@ -106,7 +137,7 @@ dialog.immersive-home { height: 100dvh }
   .im-home .im-data .im-metric { margin-bottom: 8px }
   .im-home .im-data .im-metric strong { font-size: 22px }
   .im-home .im-section { padding-inline: 14px }
-  .im-home .im-data .im-row { min-height: 38px }
+  .im-home .im-data .im-row { min-height: 44px }
   .im-home .im-data .room-device h4 { margin: 0; font-size: 12px }
   .im-home .im-data .im-heading { padding-block: 9px }
   .im-bar { gap: 10px; padding: max(8px,env(safe-area-inset-top)) 16px 6px }
@@ -118,11 +149,21 @@ dialog.immersive-home { height: 100dvh }
     padding: 0 10px max(12px,env(safe-area-inset-bottom)); gap: 4px;
   }
   .im-floors { flex-direction: row; max-height: none; margin: 0 5px }
-  .im-floors button { min-height: 40px; min-width: 58px; max-width: 146px; font-size: 14px }
+  .im-floors button { min-height: 44px; min-width: 58px; max-width: 146px; font-size: 14px }
   .im-floors button[aria-pressed=true] { background: linear-gradient(0deg,#ffd67813,transparent) }
   .im-floors button[aria-pressed=true]::before { top: auto; bottom: 0; left: 25%; width: 50%; height: 2px }
   .im-stage .fp-view { grid-area: 2 / 1 }
   .im-data { grid-area: 3 / 1; max-height: 34svh; overflow: auto; padding: 0 6px 4px }
+  .im-data:has(.im-quick) .im-metric { display: none }
+  .im-quick { margin-bottom: 12px }
+  .im-switches {
+    display: flex; align-items: flex-start; overflow-x: auto; scroll-snap-type: x mandatory;
+    scrollbar-width: none; overscroll-behavior-x: contain;
+  }
+  .im-light { flex: none; width: min(82%, 320px); scroll-snap-align: start }
+  /* The last snap must not expose the previous switch without its name. */
+  .im-light:last-child { width: 100% }
+  .im-stage .fp-grid-label { font-size: 12px; left: 6px; max-width: calc(100% - 154px) }
   .im-metric { margin: 0 0 11px; gap: 5px }
   .im-metric strong { font-size: 28px }
   .im-metric svg { width: 20px; height: 20px }
@@ -133,6 +174,12 @@ dialog.immersive-home { height: 100dvh }
   .im-back { margin: 0 }
   .im-heading { padding: 10px 0 }
   .im-row, .im-data .room-reading { font-size: 13px }
+}
+@media (max-height: 650px) and (orientation: portrait) {
+  .immersive-home .im-stage .im-data { max-height: 25svh }
+  .im-stage .im-quick .im-heading { padding-block: 4px }
+  .im-stage .im-light { padding-block: 5px }
+  .im-stage .im-back { min-height: 40px }
 }
 @media (max-height: 540px) and (orientation: landscape) {
   .im-stage { padding: 0 10px 6px; gap: 4px }

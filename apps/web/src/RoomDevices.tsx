@@ -1,25 +1,45 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { CircleAlert, Cpu, Lightbulb, LoaderCircle, RotateCw, Thermometer } from 'lucide-react'
-import { devicesApi, type RoomEntity, type RoomInventory } from './devices'
+import { controllableLight, devicesApi, type RoomEntity, type RoomInventory } from './devices'
+import { useTap } from './useTap'
 import { formatState } from './ha'
 import { ApiError } from './http'
 import './room-devices.css'
 
-export function Reading({ item, stale, busy, pending, control, change }: {
-  item: RoomEntity; stale: boolean; busy: boolean; pending: boolean; control: boolean
-  change: () => void
+type Operation = {
+  roomId: string; bindingId: string; target: 'on' | 'off'
+  phase: 'sending' | 'checking' | 'unknown' | 'query'
+}
+
+export function lightFeedback(op?: Operation) {
+  if (!op) return ''
+  if (op.phase === 'unknown') return '状态待确认'
+  if (op.phase === 'query') return '查询中'
+  return op.target === 'on' ? '开启中' : '关闭中'
+}
+
+export function Reading({ item, stale, state, control, change, roomName }: {
+  item: RoomEntity; stale: boolean; control: boolean; roomName?: string
+  state: Pick<ReturnType<typeof useInventory>, 'pending' | 'query'>; change: () => void
 }) {
+  const tap = useTap()
   const lamp = item.entity_id.startsWith('light.')
   const on = item.state === 'on'
+  const enabled = control && !stale && controllableLight(item)
+  const op = state.pending.get(item.entity_id)
+  const unknown = op?.phase === 'unknown'
   const Icon = lamp ? Lightbulb : item.unit === '°C' || item.unit === '°F' ? Thermometer : Cpu
-  return <div className="room-reading">
+  return <div className={'room-reading' + (unknown ? ' reading-unknown' : '')}>
     <span className={'reading-icon' + (lamp && on && !stale ? ' lit' : '')}><Icon size={18} /></span>
-    <span className="reading-name">{item.name}</span>
-    <span className="reading-value">{formatState(item)}</span>
-    {control && item.can_control && !stale && <button role="switch" aria-label={item.name}
-      className="light-switch" aria-checked={on} aria-busy={pending} disabled={busy} onClick={change}>
-      <span>{pending && <LoaderCircle size={15} className="rotating" />}</span>
+    <span className="reading-name">{roomName && <small>{roomName}</small>}{item.name}</span>
+    <span className="reading-value" aria-live={lamp ? 'polite' : undefined}>{lightFeedback(op) || formatState(item)}</span>
+    {enabled && <button role="switch" aria-label={item.name}
+      className="light-switch" aria-checked={on} aria-busy={!!op && !unknown} disabled={!!op}
+      {...tap(item.entity_id + ':' + item.state, change)}>
+      <span>{op && !unknown && <LoaderCircle size={15} className="rotating" />}</span>
     </button>}
+    {unknown && <button className="reading-query" title="读取最近同步的状态，不重发指令"
+      onClick={() => state.query(item.entity_id)}><RotateCw size={15} />查询状态</button>}
   </div>
 }
 
@@ -39,12 +59,16 @@ export function useFloorDevices(ids: string[]) {
 function useInventory(scope: string, single: boolean, interval: number) {
   const [data, setData] = useState<Record<string, RoomInventory>>()
   const [unreachable, setUnreachable] = useState(false)
-  const [pending, setPending] = useState('')
+  // Both the scene and panel can activate one entity before React repaints.
+  const operations = useRef(new Map<string, Operation>())
+  const [pending, setPending] = useState(new Map<string, Operation>())
   const [warning, setWarning] = useState('')
-  const awaiting = useRef<{ roomId: string; bindingId: string; entityId: string; state: string } | null>(null)
   const sequence = useRef(0)
   const timer = useRef<number | undefined>(undefined)
   const alive = useRef(false)
+  const publish = useCallback(() => {
+    setPending(new Map(Array.from(operations.current, ([id, op]) => [id, { ...op }])))
+  }, [])
 
   const read = useCallback(async () => {
     if (document.hidden || !alive.current || !scope) return
@@ -53,16 +77,20 @@ function useInventory(scope: string, single: boolean, interval: number) {
     try {
       const next = single ? { [scope]: await devicesApi.inRoom(scope) } : await devicesApi.overview(scope)
       if (id !== sequence.current || document.hidden) return
-      const expected = awaiting.current
-      if (expected) {
-        const current = next[expected.roomId]
-        const item = current?.devices.find(d => d.binding_id === expected.bindingId)?.entities
-          .find(e => e.entity_id === expected.entityId)
-        if (!item || (!current.stale && item.state === expected.state)) {
-          setWarning('')
-          awaiting.current = null
+      for (const [entity, op] of operations.current) {
+        const room = next[op.roomId]
+        const item = room?.devices.find(d => d.binding_id === op.bindingId)?.entities.find(e => e.entity_id === entity)
+        if (!item || room.access !== 'control') {
+          operations.current.delete(entity)
+        } else if (op.phase !== 'sending') {
+          // Only a fresh, permission-filtered snapshot can settle a change.
+          // An explicit query accepts the actual value even when it differs.
+          if (!room.stale && controllableLight(item) && (op.target === item.state || op.phase === 'query')) {
+            operations.current.delete(entity)
+          } else op.phase = 'unknown'
         }
       }
+      publish()
       setData(next)
       setUnreachable(false)
     } catch {
@@ -77,11 +105,13 @@ function useInventory(scope: string, single: boolean, interval: number) {
         timer.current = window.setTimeout(read, interval)
       }
     }
-  }, [scope, single, interval])
+  }, [scope, single, interval, publish])
 
   useEffect(() => {
     alive.current = true
     setData(undefined)
+    setWarning('')
+    setPending(new Map())
     function visibility() {
       if (document.hidden) {
         ++sequence.current
@@ -95,6 +125,7 @@ function useInventory(scope: string, single: boolean, interval: number) {
     window.addEventListener('focus', read)
     return () => {
       alive.current = false
+      operations.current.clear()
       ++sequence.current
       window.clearTimeout(timer.current)
       document.removeEventListener('visibilitychange', visibility)
@@ -102,35 +133,48 @@ function useInventory(scope: string, single: boolean, interval: number) {
     }
   }, [read])
 
-  async function change(roomId: string, bindingId: string, item: RoomEntity) {
-    const room = data?.[roomId]
-    if (pending || room?.access !== 'control' || !item.can_control || room.stale || document.hidden) return
-    const state = item.state === 'on' ? 'off' : 'on'
-    awaiting.current = { roomId, bindingId, entityId: item.entity_id, state }
-    setPending(item.entity_id)
-    setWarning('')
-    try {
-      const result = await devicesApi.light(roomId, bindingId, item.entity_id, state)
-      if (result.confirmed) awaiting.current = null
-      if (alive.current && !result.confirmed) setWarning('尚未确认灯光变化，请核对实际状态。')
-    } catch (error) {
-      if (!alive.current) return
-      if (error instanceof ApiError && [401, 403, 404].includes(error.status)) setData(undefined)
-      setWarning(error instanceof ApiError && error.status ? error.message : '操作结果未知，请核对实际状态。')
-    } finally {
-      // Only the current, permission-filtered room response may update the switch.
-      await read()
-      if (alive.current) setPending('')
-    }
+  function query(entity: string) {
+    const op = operations.current.get(entity)
+    if (op?.phase !== 'unknown') return
+    op.phase = 'query'
+    publish()
+    void read()
   }
 
-  return { data, pending, warning, unreachable, read, change }
+  async function change(roomId: string, bindingId: string, item: RoomEntity) {
+    const room = data?.[roomId]
+    const entity = item.entity_id
+    if (!alive.current || document.hidden || operations.current.has(entity) || room?.access !== 'control' ||
+        room.stale || !controllableLight(item) || !room.devices.some(d => d.binding_id === bindingId && d.entities.includes(item))) return
+    const op: Operation = { roomId, bindingId, target: item.state === 'on' ? 'off' : 'on', phase: 'sending' }
+    operations.current.set(entity, op)
+    publish()
+    setWarning('')
+    try {
+      const result = await devicesApi.light(roomId, bindingId, entity, op.target)
+      if (operations.current.get(entity) !== op) return
+      op.phase = result.confirmed ? 'checking' : 'unknown'
+    } catch (error) {
+      if (operations.current.get(entity) !== op) return
+      if (error instanceof ApiError && error.status >= 400 && error.status < 500 && error.status !== 408) {
+        operations.current.delete(entity)
+        setData(undefined)
+        setWarning(error.message)
+      } else op.phase = 'unknown'
+    }
+    if (!alive.current) return
+    publish()
+    await read()
+  }
+
+  return { data, pending, warning, unreachable, read, change, query }
 }
 
 export function RoomDevices({ roomId, control, manage }: {
   roomId: string; control: boolean; manage?: () => void
 }) {
-  const { data, pending, warning, unreachable, read, change } = useRoomDevices(roomId, control)
+  const state = useRoomDevices(roomId, control)
+  const { data, warning, unreachable, read, change } = state
   return <section className="room-devices" aria-label="房间设备">
     <div className="room-devices-head">
       <h3>房间设备{data && <span>{data.devices.length}</span>}</h3>
@@ -147,7 +191,7 @@ export function RoomDevices({ roomId, control, manage }: {
       {data.devices.map(device => <div key={device.binding_id} className="room-device">
         {(device.entities.length > 1 || device.name !== device.entities[0]?.name) && <h4>{device.name}</h4>}
         {device.entities.map(item => <Reading key={item.entity_id} item={item} stale={data.stale}
-          control={control && data.access === 'control'} busy={!!pending} pending={item.entity_id === pending}
+          control={control && data.access === 'control'} state={state}
           change={() => void change(device.binding_id, item)} />)}
       </div>)}
       {data.last_sync && <p className="device-sync-note">上次同步 {new Date(data.last_sync).toLocaleString('zh-CN', { hour12: false })}</p>}

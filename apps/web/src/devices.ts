@@ -32,6 +32,10 @@ export type RoomInventory = {
   devices: { binding_id: string; name: string; entities: RoomEntity[] }[]
 }
 
+export function controllableLight(item: RoomEntity) {
+  return item.entity_id.startsWith('light.') && item.can_control && (item.state === 'on' || item.state === 'off')
+}
+
 export function litBindings(data?: RoomInventory) {
   if (!data || data.stale) return []
   return data.devices.filter(d => d.entities.some(e => e.entity_id.startsWith('light.') && e.state === 'on'))

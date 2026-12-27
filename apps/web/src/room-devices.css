@@ -22,6 +22,11 @@ dialog:has(.room-devices) dl div { padding-block: 11px }
 .light-switch span { position: absolute; left: 3px; background: #fff; color: var(--action); width: 21px; height: 21px; display: grid; place-items: center; border-radius: 50%; box-shadow: 0 1px 4px #32211324 }
 .light-switch[aria-checked=true]::before { background: var(--action) }
 .light-switch[aria-checked=true] span { transform: translateX(19px) }
+.light-switch, .reading-query { touch-action: manipulation }
+.reading-unknown { flex-wrap: wrap; row-gap: 0 }
+.reading-unknown .reading-name { min-width: 3em }
+.reading-unknown .reading-query { flex-basis: 100%; min-height: 44px; color: var(--accent); font-size: 14px; display: flex; align-items: center; justify-content: center; gap: 6px }
+.reading-unknown .reading-value { color: var(--accent) }
 @media (prefers-reduced-motion: no-preference) {
   .light-switch span { transition: transform .16s ease }
 }

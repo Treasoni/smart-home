@@ -120,6 +120,7 @@
 !/apps/web/e2e/spatial-home-control.spec.ts
 !/apps/web/e2e/homeBaseline.ts
 !/apps/web/e2e/home-entry.spec.ts
+!/apps/web/e2e/quick-lights.spec.ts
 !/apps/web/src/LevelBar.tsx
 !/apps/web/src/levels.css
 !/apps/web/e2e/spatial-levels.spec.ts
@@ -169,6 +170,7 @@
 !/apps/web/src/BindingEditor.tsx
 !/apps/web/src/bindings.css
 !/apps/web/src/RoomDevices.tsx
+!/apps/web/src/useTap.ts
 !/apps/web/src/devices.ts
 !/apps/web/src/room-devices.css
 !/apps/web/src/permissions.css

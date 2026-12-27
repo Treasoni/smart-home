@@ -6,6 +6,7 @@ import type { RoomInventory } from './devices'
 import { useCustomModels } from './customModels'
 import { useTextures } from './textures'
 import { presetLighting } from './LightingControls'
+import type { LampAction } from './PlanPreview'
 
 const Preview = lazy(() => import('./PlanPreview'))
 const daylight = presetLighting('day')
@@ -44,6 +45,7 @@ export function summary(data: RoomInventory | undefined, unavailable: boolean): 
 export type SceneProps = {
   level: Level; names: Map<string, string>; admin: boolean; revision: number; item?: number
   immersive?: boolean; onEmpty?: () => void
+  lampAction?: (roomId: string, bindingId: string) => LampAction | undefined
   selected: string; pick: (id: string, index?: number) => void; lit: string[]
   summaries: Map<string, Summary>; lazyLoad: boolean
   layers?: Layer[]; hideMarkers?: boolean; structureLevels: Level[]
@@ -65,13 +67,13 @@ export function Scene(props: SceneProps) {
 }
 
 function SceneModel({ level, names, admin, revision, selected, item, pick, lit, summaries, layers, hideMarkers,
-  immersive, onEmpty, structureLevels }: SceneProps) {
+  immersive, onEmpty, lampAction, structureLevels }: SceneProps) {
   const rooms = layers ? layers.flatMap(l => l.level.rooms) : level.rooms
   const models = useCustomModels(admin ? rooms : [], admin ? revision : undefined, false)
   const textures = useTextures(admin && !immersive ? rooms : [])
   return <Suspense fallback={<div className="fp-empty">正在加载模型…</div>}>
     <Preview daily rooms={rooms} levelId={layers && (!immersive || layers.length > 1) ? 'all' : 'level-' + level.id} selected={selected} selectedItem={item}
-      immersive={immersive} onEmpty={onEmpty} layers={layers} structureLevels={structureLevels}
+      immersive={immersive} onEmpty={onEmpty} lampAction={lampAction} layers={layers} structureLevels={structureLevels}
       hideMarkers={hideMarkers} roomNames={names} roomStatus={summaries}
       onRoom={id => pick(id)} onItem={pick} lighting={layers ? buildingLight : daylight} lit={lit}
       customModels={models.models} textures={textures.images} onRenderer={noop} onLightingChange={noop}
@@ -88,7 +90,7 @@ export function DeviceCard({ device, control, roomId, stale, state, linked }: {
   return <div className={'room-device' + (linked ? ' live-linked' : '')}>
     {!linked && (device.entities.length > 1 || device.name !== device.entities[0]?.name) && <h4>{device.name}</h4>}
     {device.entities.map(e => <Reading key={e.entity_id} item={e} stale={stale}
-      control={control} busy={!!state.pending} pending={state.pending === e.entity_id}
+      control={control} state={state}
       change={() => void state.change(roomId, device.binding_id, e)} />)}
   </div>
 }

@@ -97,6 +97,7 @@ src/**
 !src/BindingEditor.tsx
 !src/bindings.css
 !src/RoomDevices.tsx
+!src/useTap.ts
 !src/devices.ts
 !src/room-devices.css
 !src/permissions.css

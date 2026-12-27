@@ -10,6 +10,7 @@ const read = async (page: Page): Promise<HousePlan> => (await page.request.get(a
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
 const view = (page: Page) => page.getByRole('img', { name: '3D 户型预览' })
 const marker = (page: Page) => button(page, '选择客厅的落地灯1')
+const lampControl = (page: Page) => button(page, '切换客厅的落地灯1')
 const link = (page: Page) => page.getByLabel('选择真实灯具', { exact: true })
 const command = { entity_id: 'light.floor_lamp', service: 'turn_off' }
 const visible = '/api/floor-plan/visible'
@@ -100,7 +101,105 @@ async function saveLink(page: Page) {
   return (await result).status()
 }
 
+async function exerciseGestures(page: Page) {
+  const pin = lampControl(page)
+  const lamp = (await pin.boundingBox())!
+  const point = { x: lamp.x + lamp.width / 2, y: lamp.y + lamp.height / 2, id: 1 }
+  const scene = (await view(page).boundingBox())!
+  const cdp = await page.context().newCDPSession(page)
+  const touch = (type: 'touchStart' | 'touchMove' | 'touchCancel' | 'touchEnd', ...touchPoints: typeof point[]) =>
+    cdp.send('Input.dispatchTouchEvent', { type, touchPoints })
+  try {
+    // A drag ending on its starting target can still generate a browser click.
+    await page.mouse.move(point.x, point.y)
+    await page.mouse.down()
+    await page.mouse.move(point.x - 50, point.y)
+    await page.mouse.move(point.x, point.y)
+    await page.mouse.up()
+    await touch('touchStart', point)
+    await touch('touchCancel')
+    await pin.dispatchEvent('click', { detail: 1 })
+
+    // Keep the first finger stationary on the tag while the second lands outside.
+    const second = { x: point.x, y: scene.y + 60, id: 2 }
+    await touch('touchStart', point)
+    await touch('touchStart', point, second)
+    await touch('touchMove', point, { ...second, y: scene.y + 20 })
+    await touch('touchEnd')
+    await pin.dispatchEvent('click', { detail: 1 })
+
+    // A real two-finger zoom on the model should move the projected lamp.
+    const finger = (dx: number) => ({ x: scene.x + scene.width / 2 + dx, y: scene.y + 32, id: dx < 0 ? 1 : 2 })
+    const displacement = () => pin.evaluate((node, start) => Math.abs(node.getBoundingClientRect().x - start), lamp.x)
+    await touch('touchStart', finger(-45), finger(45))
+    await touch('touchMove', finger(-65), finger(65))
+    await touch('touchEnd')
+    await expect.poll(displacement).toBeGreaterThan(3)
+    await button(page, '重置 3D 视角').tap()
+    await expect.poll(displacement).toBeLessThan(2)
+  } finally {
+    await cdp.detach()
+  }
+}
+
 for (const viewport of [{ width: 390, height: 844 }, { width: 1180, height: 820 }]) {
+  test.describe('T-26 ' + viewport.width, () => {
+    test.use({ viewport, hasTouch: true, reducedMotion: 'reduce' })
+    test('点灯一次写入，选房、拖动、取消、双指缩放和已达目标不写入 HA', async ({ page }) => {
+      await withHome(page, true, async home => {
+        const saved = await read(page)
+        const attempts: unknown[] = []
+        page.on('request', req => {
+          if (req.method() === 'POST' && req.url().endsWith('/control')) attempts.push(req.postDataJSON())
+        })
+        await openHome(page)
+        const pin = lampControl(page)
+        const toggle = page.getByRole('switch', { name: '落地灯' })
+        await expect(toggle).toBeChecked()
+        await expect(pin).toHaveAttribute('aria-pressed', 'true')
+        await expect(pin).toBeInViewport({ ratio: 1 })
+        await expect(toggle).toBeInViewport({ ratio: 1 })
+        const panel = (await page.getByRole('complementary', { name: '家中状态' }).boundingBox())!
+        const scene = (await view(page).boundingBox())!
+        if (viewport.width < viewport.height) expect(panel.y).toBeGreaterThanOrEqual(scene.y + scene.height)
+        else expect(panel.x).toBeGreaterThanOrEqual(scene.x + scene.width)
+        await exerciseGestures(page)
+        await roomButton(page, '客厅').tap()
+        await expect(roomButton(page, '客厅')).toHaveAttribute('aria-pressed', 'true')
+        await button(page, '返回本层').tap()
+        expect(attempts).toEqual([])
+        expect(await home.calls()).toEqual([])
+
+        await pin.tap()
+        await expect(toggle).not.toBeChecked()
+        await expect(pin).toHaveAttribute('aria-pressed', 'false')
+        await expect(button(page, '返回本层')).toHaveCount(0)
+        expect(await home.calls()).toEqual([command])
+        await expect(toggle).toBeEnabled()
+        await pin.click()
+        await expect(toggle).toBeChecked()
+        await expect(pin).toHaveAttribute('aria-pressed', 'true')
+        await expect(toggle).toBeEnabled()
+
+        // The physical lamp reaches the requested state after the tap but before
+        // the API checks HA. The authorized request must not call the service again.
+        await page.route('**/control', async route => {
+          await page.request.get(fixture + '/external/off', { failOnStatusCode: true })
+          await route.continue()
+        }, { times: 1 })
+        const [response] = await Promise.all([page.waitForResponse('**/control'), pin.press('Enter')])
+        expect(response.status()).toBe(200)
+        expect(response.headers()['x-test-ha-writes']).toBe('0')
+        await expect(toggle).not.toBeChecked()
+        await expect(pin).toHaveAttribute('data-state', 'linked')
+        expect(attempts).toEqual(['off', 'on', 'off'].map(state => ({ entity_id: command.entity_id, state })))
+        expect(await home.calls()).toEqual([command, { ...command, service: 'turn_on' }])
+        expect(await read(page)).toEqual(saved)
+        expect(await page.pageErrors()).toEqual([])
+      })
+    })
+  })
+
   test.describe('T-24 ' + viewport.width, () => {
     test.use({ viewport, hasTouch: true })
     test('模拟家庭的冷启动、热启动、灯控与外部回报基线', async ({ page, browser }, info) => {
@@ -156,7 +255,7 @@ test('T-24 两层户型重开后保留三类跨层结构和原有单灯绑定', 
   })
 })
 
-test('3D 家庭可直接关联模型，只有明确点击开关才会发出灯控指令', async ({ page }) => {
+test('3D 家庭详细视图可关联模型，选择灯具不发出指令，点击开关才控制', async ({ page }) => {
   await page.setViewportSize({ width: 1420, height: 950 })
   await withHome(page, false, async ({ binding, living, calls }) => {
     const original = await read(page)
@@ -177,6 +276,8 @@ test('3D 家庭可直接关联模型，只有明确点击开关才会发出灯�
 
     await button(page, '房间').click()
     await button(page, '3D 家庭').click()
+    await expect(lampControl(page)).toBeVisible()
+    await button(page, '详细视图').click()
     await marker(page).click()
     const toggle = page.getByRole('switch')
     await expect(toggle).toBeChecked()
@@ -210,7 +311,12 @@ test('3D 家庭的成员只看已授权房间，权限变化后开关与模型�
         const url = new URL(request.url())
         paths.push(url.pathname + url.search)
       })
-      await openControl(phone)
+      await openHome(phone)
+      await expect(phone.getByRole('switch')).toHaveCount(0)
+      await marker(phone).tap()
+      await expect(button(phone, '返回本层')).toBeVisible()
+      await expect(lampControl(phone)).toHaveCount(0)
+      await button(phone, '详细视图').tap()
       await marker(phone).tap()
       await expect(button(phone, '户型设计')).toHaveCount(0)
       await expect(button(phone, '设备中心')).toHaveCount(0)
@@ -525,19 +631,19 @@ test('T-25 单层首页忽略空楼层，整层可控，切换详细视图及重
     await expect(toggle).toBeChecked()
     await expect(toggle).toBeInViewport()
     await page.screenshot({ path: 'test-results/home-phone.png' })
-    await marker(page).click()
-    await expect(marker(page)).toHaveAttribute('aria-pressed', 'true')
+    await roomButton(page, '客厅').click()
+    await expect(roomButton(page, '客厅')).toHaveAttribute('aria-pressed', 'true')
     await expect(roomMarkers(page)).toHaveCount(2)
     expect(await home.calls()).toEqual([])
     await toggle.click()
-    await expect(marker(page)).toHaveAttribute('data-state', 'linked')
+    await expect(lampControl(page)).toHaveAttribute('data-state', 'linked')
     await button(page, '详细视图').click()
     await expect(page.getByLabel('选择房间', { exact: true })).toHaveValue(home.living)
     await button(page, '返回首页').click()
     await expect(roomMarkers(page)).toHaveCount(2)
     await page.reload()
     await expect(button(page, '详细视图')).toBeVisible()
-    await expect(marker(page)).toHaveAttribute('data-state', 'linked')
+    await expect(lampControl(page)).toHaveAttribute('data-state', 'linked')
     expect(await home.calls()).toEqual([command])
     expect(await read(page)).toEqual(saved)
   })
@@ -561,7 +667,7 @@ test('T-25 多层首页默认分层展开，模型与楼层栏选层，点空白
     const first = button(page, '聚焦楼层 1F')
     await expect(first).toHaveAttribute('aria-pressed', 'true')
     await expect(roomMarkers(page)).toHaveCount(2)
-    await marker(page).click()
+    await roomButton(page, '客厅').click()
     await expect(button(page, '返回本层')).toBeVisible()
     const empty = () => view(page).click({ position: { x: 16, y: 22 } })
     await empty()
@@ -738,7 +844,9 @@ test('成员立体分层仅显示有权访问的楼层，收回灯具所在楼�
       await marker(guest).click()
       await expect(guest.getByRole('switch')).toBeChecked()
       await button(guest, '返回首页').click()
-      await marker(guest).click()
+      await expect(lampControl(guest)).toBeVisible()
+      await roomButton(guest, '客厅').click()
+      await roomButton(guest, '客厅').click()
       await expect(button(guest, '返回本层')).toBeVisible()
       await page.request.patch(path + '/room-permissions', {
         ...write, data: { changes: [{ room_id: home.living, previous: 'control', access: 'none' }] },
@@ -746,6 +854,7 @@ test('成员立体分层仅显示有权访问的楼层，收回灯具所在楼�
       await expect(button(guest, '全屋')).toHaveCount(0, { timeout: 9000 })
       await expect(guest.getByText('书房温度', { exact: true })).toBeVisible()
       await expect(guest.getByText(/客厅|落地灯/)).toHaveCount(0)
+      await expect(lampControl(guest)).toHaveCount(0)
       await expect(guest.getByRole('switch')).toHaveCount(0)
       await button(guest, '详细视图').click()
       await expect(button(guest, '立体分层')).toHaveCount(0)
@@ -763,7 +872,7 @@ test('成员立体分层仅显示有权访问的楼层，收回灯具所在楼�
   })
 })
 
-test('沉浸预览从全屋聚焦到楼层和灯具，点空白逐级返回，Esc 退出恢复原楼层', async ({ page }) => {
+test('T-26 沉浸预览全屋点灯不切层，选房后点空白逐级返回，Esc 退出恢复原楼层', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 960 })
   await withHome(page, true, async home => {
     const { saved } = await addLevels(page, home)
@@ -780,22 +889,29 @@ test('沉浸预览从全屋聚焦到楼层和灯具，点空白逐级返回，Es
     await expect(view(page)).toHaveCount(1)
     await expect(preview.locator('canvas, svg')).toBeVisible()
     await expect(all).toHaveAttribute('aria-pressed', 'true')
-    await expect(toggle).toHaveCount(0)
+    await expect(toggle).toBeChecked()
     await page.mouse.move(0, 0)
     await page.screenshot({ path: 'test-results/control-immersive.png' })
 
+    await lampControl(page).click()
+    await expect(toggle).not.toBeChecked()
+    await expect(all).toHaveAttribute('aria-pressed', 'true')
+    await expect(button(page, '返回本层')).toHaveCount(0)
+    expect(await home.calls()).toEqual([command])
+
     await button(page, '聚焦楼层 1F').click()
     await expect(all).toHaveAttribute('aria-pressed', 'false')
-    await expect(marker(page)).toHaveAttribute('data-state', 'on')
+    await expect(lampControl(page)).toHaveAttribute('data-state', 'linked')
     await expect(roomButton(page, '私人书房')).toHaveCount(0)
-    await marker(page).click()
-    await expect(toggle).toBeChecked()
+    await roomButton(page, '客厅').click()
+    await expect(button(page, '返回本层')).toBeVisible()
+    await expect(toggle).not.toBeChecked()
     await expect(dialog.getByText('书房温度', { exact: true })).toHaveCount(0)
     await page.screenshot({ path: 'test-results/control-immersive-lamp.png' })
-    expect(await home.calls()).toEqual([])
+    expect(await home.calls()).toEqual([command])
     await toggle.click()
-    await expect(toggle).not.toBeChecked()
-    await expect(marker(page)).toHaveAttribute('data-state', 'linked')
+    await expect(toggle).toBeChecked()
+    await expect(lampControl(page)).toHaveAttribute('data-state', 'on')
 
     // Upper left of the scene is clear of the controls and the fitted model.
     async function clickBackground() {
@@ -803,7 +919,8 @@ test('沉浸预览从全屋聚焦到楼层和灯具，点空白逐级返回，Es
       await preview.click({ position: { x: box.width * .2, y: box.height * .17 } })
     }
     await clickBackground()
-    await expect(toggle).toHaveCount(0)
+    await expect(button(page, '返回本层')).toHaveCount(0)
+    await expect(toggle).toBeChecked()
     await expect(all).toHaveAttribute('aria-pressed', 'false')
     await clickBackground()
     await expect(all).toHaveAttribute('aria-pressed', 'true')
@@ -812,7 +929,7 @@ test('沉浸预览从全屋聚焦到楼层和灯具，点空白逐级返回，Es
     await expect(original).toHaveAttribute('aria-pressed', 'true')
     await expect(page.getByText('书房温度', { exact: true })).toBeVisible()
     await expect(page.locator('html')).toHaveCSS('color-scheme', 'light')
-    expect(await home.calls()).toEqual([command])
+    expect(await home.calls()).toEqual([command, { ...command, service: 'turn_on' }])
     expect(await read(page)).toEqual(saved)
     expect(await page.pageErrors()).toEqual([])
   })
@@ -841,14 +958,14 @@ test('沉浸预览切层和复位有镜头过渡，连续切换后灯位恢复�
     await openControl(page)
     await button(page, '沉浸预览').click()
     await expect(button(page, '全屋')).toHaveAttribute('aria-pressed', 'true')
-    await expect(marker(page)).toHaveAttribute('data-state', 'on')
+    await expect(lampControl(page)).toHaveAttribute('data-state', 'on')
     const history = await cameraHistory(page)
     const ground = button(page, '聚焦楼层 1F')
     await ground.click()
     await expect.poll(history).toEqual(['moving', null])
-    const fitted = (await marker(page).boundingBox())!
+    const fitted = (await lampControl(page).boundingBox())!
     async function distanceFromFit() {
-      const box = (await marker(page).boundingBox())!
+      const box = (await lampControl(page).boundingBox())!
       return Math.hypot(box.x - fitted.x, box.y - fitted.y)
     }
     await button(page, '缩小 3D 视图').click()
@@ -864,20 +981,21 @@ test('沉浸预览切层和复位有镜头过渡，连续切换后灯位恢复�
     await expect(ground).toHaveAttribute('aria-pressed', 'true')
     await expect(view(page)).not.toHaveAttribute('data-camera-motion')
     await expect.poll(distanceFromFit).toBeLessThan(2)
-    await marker(page).click()
+    await roomButton(page, '客厅').click()
     const toggle = page.getByRole('dialog').getByRole('switch')
     await expect(toggle).toBeChecked()
     await page.request.get(fixture + '/external/off', { failOnStatusCode: true })
-    await expect(marker(page)).toHaveAttribute('data-state', 'linked', { timeout: 9000 })
+    await expect(lampControl(page)).toHaveAttribute('data-state', 'linked', { timeout: 9000 })
     await expect(toggle).not.toBeChecked()
-    await expect(marker(page)).toHaveAttribute('aria-pressed', 'true')
+    await expect(lampControl(page)).toHaveAttribute('aria-pressed', 'false')
+    await expect(roomButton(page, '客厅')).toHaveAttribute('aria-pressed', 'true')
     expect(await home.calls()).toEqual([])
     expect(await read(page)).toEqual(saved)
     expect(await page.pageErrors()).toEqual([])
   })
 })
 
-test('沉浸预览在减少动态效果的窄屏 SVG 下立即切层和复位，选灯不误控', async ({ page }) => {
+test('沉浸预览在减少动态效果的窄屏 SVG 下立即切层和复位，选房不误控', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.setViewportSize({ width: 390, height: 844 })
   await page.addInitScript(() => { HTMLCanvasElement.prototype.getContext = () => null })
@@ -889,13 +1007,14 @@ test('沉浸预览在减少动态效果的窄屏 SVG 下立即切层和复位，
     await expect(view(page).locator('svg')).toBeVisible()
     const history = await cameraHistory(page)
     await button(page, '聚焦楼层 2F').click()
-    await expect(marker(page)).toHaveCount(0)
+    await expect(page.locator('.fp-lamp-pin')).toHaveCount(0)
     await expect(roomButton(page, '二层书房')).toContainText('23.5°C')
     await button(page, '聚焦楼层 1F').click()
-    await expect(marker(page)).toHaveAttribute('data-state', 'on')
+    await expect(lampControl(page)).toHaveAttribute('data-state', 'on')
     await button(page, '缩小 3D 视图').click()
     await button(page, '重置 3D 视角').click()
-    await marker(page).click()
+    await roomButton(page, '客厅').click()
+    await expect(button(page, '返回本层')).toBeVisible()
     await expect(page.getByRole('dialog').getByRole('switch')).toBeChecked()
     await button(page, '全屋').click()
     await expect(roomButton(page, '二层书房')).toHaveCount(1)
@@ -906,7 +1025,7 @@ test('沉浸预览在减少动态效果的窄屏 SVG 下立即切层和复位，
   })
 })
 
-test('沉浸预览在单层手机上隐藏楼层导航，触屏选灯和退出保留原深色模式', async ({ browser, baseURL }) => {
+test('T-26 沉浸预览在单层手机上隐藏楼层导航，触屏控灯和退出保留原深色模式', async ({ browser, baseURL }) => {
   const phone = await browser.newPage({ baseURL, hasTouch: true, viewport: { width: 390, height: 844 } })
   try {
     await withHome(phone, true, async home => {
@@ -918,10 +1037,11 @@ test('沉浸预览在单层手机上隐藏楼层导航，触屏选灯和退出�
       await expect(dialog).toBeVisible()
       await expect(button(phone, '全屋')).toHaveCount(0)
       await expect(button(phone, '聚焦楼层 1F')).toHaveCount(0)
-      await expect(marker(phone)).toHaveAttribute('data-state', 'on')
+      await expect(lampControl(phone)).toHaveAttribute('data-state', 'on')
       await expect(roomButton(phone, '私人书房')).toHaveCount(0)
-      await marker(phone).tap()
-      await expect(dialog.getByRole('switch')).toBeChecked()
+      await lampControl(phone).tap()
+      await expect(dialog.getByRole('switch')).not.toBeChecked()
+      await expect(lampControl(phone)).toHaveAttribute('aria-pressed', 'false')
       for (const width of [390, 320]) {
         await phone.setViewportSize({ width, height: 844 })
         await expect.poll(() => dialog.evaluate(el => el.scrollWidth)).toBeLessThanOrEqual(width)
@@ -933,7 +1053,7 @@ test('沉浸预览在单层手机上隐藏楼层导航，触屏选灯和退出�
       await expect(dialog).toBeHidden()
       await expect(phone.locator('html')).toHaveCSS('color-scheme', 'dark')
       await expect(roomButton(phone, '私人书房')).toBeVisible()
-      expect(await home.calls()).toEqual([])
+      expect(await home.calls()).toEqual([command])
       expect(await read(phone)).toEqual(saved)
       expect(await phone.pageErrors()).toEqual([])
     })

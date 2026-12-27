@@ -9,7 +9,8 @@ export default function PlanLights({ room, lamp, update, illuminate }: {
   illuminate: (id: string, lights: string[]) => void
 }) {
   const { room_id: id } = room
-  const { data, pending, warning, unreachable, change } = useRoomDevices(id, true, lamp ? 2000 : 10000)
+  const state = useRoomDevices(id, true, lamp ? 2000 : 10000)
+  const { data, pending, warning, unreachable, change } = state
   useEffect(() => {
     illuminate(id, litBindings(data))
     return () => illuminate(id, [])
@@ -20,7 +21,7 @@ export default function PlanLights({ room, lamp, update, illuminate }: {
   const linked = devices.find(d => d.binding_id === lamp.binding_id)
   return <div className="fp-lights">
     <label>关联房间灯具
-      <select aria-label="关联房间灯具" value={lamp.binding_id ?? ''} disabled={!!pending}
+      <select aria-label="关联房间灯具" value={lamp.binding_id ?? ''} disabled={pending.size > 0}
         onChange={e => update({ ...lamp, binding_id: e.target.value || null })}>
         <option value="">仅展示模型</option>
         {lamp.binding_id && !linked && <option value={lamp.binding_id}>已关联 · 暂无状态</option>}
@@ -31,7 +32,7 @@ export default function PlanLights({ room, lamp, update, illuminate }: {
     {unreachable ? <span>设备状态暂不可用</span> : data?.stale ? <span>设备离线，暂停控制</span> :
       data && !devices.length && <span>可在设备中心为此房间绑定灯具</span>}
     {linked?.entities.filter(e => e.entity_id.startsWith('light.')).map(e =>
-      <Reading key={e.entity_id} item={e} stale={!!data?.stale} busy={!!pending} pending={pending === e.entity_id}
+      <Reading key={linked.binding_id + ':' + e.entity_id} item={e} stale={!!data?.stale} state={state}
         control={data?.access === 'control'} change={() => void change(linked.binding_id, e)} />)}
     {warning && <span role="alert">{warning}</span>}
   </div>
