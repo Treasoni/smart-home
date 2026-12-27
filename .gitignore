@@ -395,3 +395,5 @@ data/
 !/apps/api/app/fnos_trailers.py
 !/apps/api/tests/test_fnos_trailers.py
 !/apps/web/src/FnosTrailer.tsx
+!/apps/web/src/onlineSources.ts
+!/apps/web/src/onlineProbe.ts

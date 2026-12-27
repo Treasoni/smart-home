@@ -5,6 +5,7 @@ Spider, JS, jar, player-parse endpoint or media URL ever runs on the server.
 """
 import asyncio
 import json
+from itertools import zip_longest
 from typing import Literal
 from urllib.parse import urljoin
 
@@ -19,6 +20,7 @@ admin = APIRouter(prefix="/fnos/online")
 family = APIRouter(prefix="/api/cinema")
 _KEY = "FNOS_ONLINE_CMS"
 _MAX = providers.MAX_CMS
+_SOURCE_SECONDS = 5
 
 
 class Edit(Revision):
@@ -145,6 +147,29 @@ async def configure(request: Request, edit: Edit):
         return dict(revision=store.revision, enabled=bool(urls), count=len(urls), message=message)
 
 
+def _choices(matches, page):
+    # Keep the previous best page intact (up to 200 episodes) and reserve
+    # a full alternate page, so later episodes can also switch lines.
+    items = providers._result(matches, len(matches)).items
+    limit = page * _MAX
+    if len(items) <= limit:
+        return items
+    choices = items[:page]
+    lines = {}
+    for item in items[page:]:
+        lines.setdefault(item.provider, []).append(item)
+    backup = next((line for name, line in lines.items() if name != choices[0].provider), None)
+    if backup:
+        choices.extend(backup[:page])
+        del backup[:page]
+    # Distribute the remaining slots across every line, in relevance order.
+    for batch in zip_longest(*lines.values()):
+        choices.extend(item for item in batch if item is not None)
+        if len(choices) >= limit:
+            break
+    return choices[:limit]
+
+
 @family.post("/online")
 async def online(request: Request, query: Title):
     guard_action(request, "online")
@@ -153,8 +178,14 @@ async def online(request: Request, query: Title):
     if not urls:
         return {"status": "unconfigured", "items": []}
     with settings.using(store.values):
-        groups = await asyncio.gather(*(providers._cms(url, query, i, read_rows=_read)
-                                        for i, url in enumerate(urls, 1)))
+        # Wait for all sources within the same budget. A fast low-quality
+        # result must not cancel a slower high-quality one.
+        groups = await asyncio.gather(*(
+            providers._cms(url, query, i, read_rows=_read, timeout=_SOURCE_SECONDS)
+            for i, url in enumerate(urls, 1)
+        ))
+    if urls != _saved(store):
+        raise HTTPException(409, "在线片源已更新，请重新搜索。")
     if all(group is None for group in groups):
         return {"status": "error", "items": []}
     # The family listener only exposes playback choices. Drop credentials echoed
@@ -162,9 +193,10 @@ async def online(request: Request, query: Title):
     secrets = [v for url in urls for _, v in httpx2.URL(url).params.multi_items() if len(v) >= 8]
     matches = [pair for group in groups if group for pair in group if pair[1].url.startswith("https://")]
     matches = providers._without_credentials(matches, secrets)
-    result = providers._result(matches, 200 if query.kind != "movie" else 20)
-    if urls != _saved(store):
-        raise HTTPException(409, "在线片源已更新，请重新搜索。")
-    return {"status": result.status, "items": [
-        {"provider": row.provider, "label": row.label, "url": row.url} for row in result.items
-    ]}
+    items = []
+    for row in _choices(matches, 20 if query.kind == "movie" else 200):
+        item = {"provider": row.provider, "label": row.label, "url": row.url}
+        if row.quality is not None:
+            item["quality"] = row.quality
+        items.append(item)
+    return {"status": "found" if items else "empty", "items": items}

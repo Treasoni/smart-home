@@ -15,7 +15,9 @@ const button = (page: Page, name: string) => page.getByRole('button', { name, ex
 const fit = async (page: Page) => expect(await page.evaluate(
   () => document.documentElement.scrollWidth <= window.innerWidth)).toBeTruthy()
 
-async function gateway(page: Page, options: { admin?: boolean; unavailable?: boolean; waitFor?: Promise<void> } = {}) {
+async function gateway(page: Page, options: {
+  admin?: boolean; unavailable?: boolean; waitFor?: Promise<void>; featured?: typeof film
+} = {}) {
   const state = { requests: [] as object[], status: 'found', media: [] as string[], items: choices }
   await page.route(/^https:\/\//, req => {
     state.media.push(req.request().url())
@@ -35,7 +37,8 @@ async function gateway(page: Page, options: { admin?: boolean; unavailable?: boo
     }
     if (path === '/api/cinema/trending') {
       await options.waitFor
-      return options.unavailable ? req.fulfill({ status: 503 }) : req.fulfill({ json: { source: 'collection', items: [film] } })
+      return options.unavailable ? req.fulfill({ status: 503 })
+        : req.fulfill({ json: { source: 'collection', items: [options.featured ?? film] } })
     }
     if (path === '/api/cinema/fnos/availability') {
       const results = request.postDataJSON().targets.map(() => ({ status: 'missing', reason: '', entry: 'none', episodes: [] }))
@@ -309,4 +312,215 @@ test('无法跳转的线路保留原进度，不把开头几秒当作续播位�
   await button(page, '关闭详情').click()
   await button(page, '查看回声航线详情').first().click()
   await expect(page.getByRole('button', { name: /继续观看.*第1集.*00:24/ })).toBeVisible()
+})
+
+const smartLine = (id: number, quality: number, part = '第1集', title = '回声航线 (2026)') => ({
+  provider: '在线源 ' + id + ' · 线路 1', quality, label: title + ' · ' + part,
+  url: 'https://video.example.org/line-' + id + '.webm?sign=fixture-only',
+})
+
+async function openLines(page: Page, items: ReturnType<typeof smartLine>[], movie = false) {
+  const state = await gateway(page, { featured: movie ? { ...film, id: 'movie-123', kind: 'movie' } : film })
+  state.items = items
+  const requested = new Set<string>()
+  page.on('request', request => {
+    if (request.url().startsWith('https://video.example.org/')) requested.add(request.url())
+  })
+  await serveClip(page)
+  await button(page, '在线观影').click()
+  await button(page, '查看回声航线详情').first().click()
+  const quality = page.getByLabel('优先画质', { exact: true })
+  await expect(quality).toHaveValue('auto')
+  return { quality, requested, start: button(page, '播放 ' + items[0].label), player: page.locator('video') }
+}
+
+test('智能选源只在点播放后检测，优先选择指定画质，重开页面仍保留偏好', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 780 })
+  const lines = [smartLine(1, 720, '正片'), smartLine(2, 2160, '正片'), smartLine(3, 1080, '正片')]
+  const { quality, requested, start, player } = await openLines(page, lines, true)
+  await quality.selectOption('1080')
+  await fit(page)
+  expect(requested.size).toBe(0)
+  await start.click()
+  await expect(player).toHaveAttribute('src', lines[2].url)
+  await pauseAt(page, 12)
+  await expect(page.getByLabel('播放线路', { exact: true })).toHaveValue(lines[2].provider)
+  await fit(page)
+  await page.reload()
+  await button(page, '查看回声航线详情').first().click()
+  await expect(quality).toHaveValue('1080')
+  await expect(player).toHaveCount(0)
+  expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toMatch(/video\.example|fixture-only/)
+})
+
+test('找不到指定画质时先等观看者同意，接受本次备选不更改日常偏好', async ({ page }) => {
+  const lines = [smartLine(1, 720), smartLine(2, 1080)]
+  const { quality, start, player } = await openLines(page, lines)
+  await quality.selectOption('2160')
+  await start.click()
+  const confirm = button(page, '使用备选画质')
+  await expect(confirm).toBeVisible()
+  await expect(player).toHaveCount(0)
+  expect(await page.evaluate(() => localStorage.getItem('cinema.fnos.progress.v1'))).toBeNull()
+  await confirm.click()
+  await expect(player).toHaveAttribute('src', lines[1].url)
+  await pauseAt(page, 20)
+  await expect(quality).toHaveValue('2160')
+})
+
+test('首条线路不可用时只检测同片、同年、同季、同集的备选', async ({ page }) => {
+  const first = smartLine(1, 2160, 'S01E01')
+  const backup = smartLine(2, 1080, '第1季第1集')
+  const { requested, start, player } = await openLines(page, [
+    first, backup, smartLine(3, 2160, 'S02E01'), smartLine(4, 2160, 'S01E02'),
+    smartLine(5, 2160, 'S01E01', '回声航线 (2019)'), smartLine(6, 2160, 'S01E01', '回声航线外传 (2026)'),
+  ])
+  await page.route(first.url, req => req.fulfill({ status: 404, headers: { 'Access-Control-Allow-Origin': '*' } }))
+  await start.click()
+  await expect(player).toHaveAttribute('src', backup.url)
+  await pauseAt(page, 17)
+  expect(requested).toEqual(new Set([first.url, backup.url]))
+})
+
+test('播放中断后在同一集恢复进度，备用线路也失败时停止重试', async ({ page }) => {
+  const lines = [smartLine(1, 2160), smartLine(2, 1080, 'EP01')]
+  const { player, start } = await openLines(page, lines)
+  await start.click()
+  await expect(player).toHaveAttribute('src', lines[0].url)
+  await pauseAt(page, 31)
+  await player.evaluate(async (el: HTMLVideoElement) => {
+    await el.play()
+    el.dispatchEvent(new Event('error'))
+  })
+  await expect(player).toHaveAttribute('src', lines[1].url)
+  await expect.poll(() => player.evaluate((el: HTMLVideoElement) => !el.paused && el.currentTime >= 31)).toBeTruthy()
+  await player.dispatchEvent('error')
+  await expect(page.getByRole('alert')).toContainText('无法播放')
+  await button(page, '关闭详情').click()
+  await button(page, '查看回声航线详情').first().click()
+  await expect(page.getByRole('button', { name: /继续观看.*EP01/ })).toBeVisible()
+})
+
+test('探测过程中关掉详情会取消检测，迟到的结果不启动播放', async ({ page }) => {
+  const lines = [smartLine(1, 2160), smartLine(2, 1080)]
+  const { start, player } = await openLines(page, lines)
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  await page.route('https://video.example.org/**', async req => {
+    await pending
+    await req.fallback()
+  })
+  const started = page.waitForRequest(lines[0].url)
+  await start.click()
+  try {
+    await started
+    await button(page, '关闭详情').click()
+  } finally { release() }
+  await button(page, '查看回声航线详情').first().click()
+  await expect(start).toBeVisible()
+  await expect(player).toHaveCount(0)
+  expect(await page.evaluate(() => localStorage.getItem('cinema.fnos.progress.v1'))).toBeNull()
+})
+
+test('浏览器拒绝自动播放时等待用户确认，保持原线路', async ({ page }) => {
+  await page.clock.install()
+  await page.addInitScript(() => {
+    const play = HTMLMediaElement.prototype.play
+    HTMLMediaElement.prototype.play = function () {
+      HTMLMediaElement.prototype.play = play
+      return Promise.reject(new DOMException('Confirmation required', 'NotAllowedError'))
+    }
+  })
+  const lines = [smartLine(1, 2160), smartLine(2, 1080)]
+  const { player, start } = await openLines(page, lines)
+  await start.click()
+  const message = page.getByText(/请点击视频中的播放按钮/)
+  await expect(message).toBeVisible()
+  await page.clock.runFor(15000)
+  await expect(player).toHaveAttribute('src', lines[0].url)
+  await expect(message).toBeVisible()
+  await player.evaluate((el: HTMLVideoElement) => el.play())
+  await pauseAt(page, 14)
+  await expect(message).toHaveCount(0)
+})
+
+test('暂停时不切换，播放持续卡顿才换到同集的备用线路', async ({ page }) => {
+  await page.clock.install()
+  const lines = [smartLine(1, 2160), smartLine(2, 1080)]
+  const { player, start } = await openLines(page, lines)
+  await start.click()
+  await expect(player).toHaveAttribute('src', lines[0].url)
+  await pauseAt(page, 26)
+  await player.dispatchEvent('waiting')
+  await player.dispatchEvent('stalled')
+  await page.clock.runFor(15000)
+  await expect(player).toHaveAttribute('src', lines[0].url)
+  await expect(player).toHaveJSProperty('paused', true)
+  await player.evaluate(async (el: HTMLVideoElement) => {
+    await el.play()
+    // Keep the play intent, but make this element stop advancing as if the buffer ran dry.
+    Object.defineProperty(el, 'currentTime', { value: el.currentTime })
+    Object.defineProperty(el, 'readyState', { value: HTMLMediaElement.HAVE_CURRENT_DATA })
+    el.dispatchEvent(new Event('waiting'))
+    el.dispatchEvent(new Event('stalled'))
+  })
+  await page.clock.runFor(15000)
+  await expect(player).toHaveAttribute('src', lines[1].url)
+  await expect.poll(() => player.evaluate((el: HTMLVideoElement) => !el.paused && el.currentTime >= 26)).toBeTruthy()
+})
+
+test('播放失败后等待降级确认，确认后从原位置接着看并保留前后集', async ({ page }) => {
+  const lines = [smartLine(1, 2160, '第十二集'), smartLine(2, 1080, 'EP12'),
+    { ...smartLine(3, 2160, '第十三集'), provider: smartLine(1, 2160).provider }]
+  const { player, quality, start } = await openLines(page, lines)
+  await quality.selectOption('2160')
+  await start.click()
+  await pauseAt(page, 29)
+  await player.dispatchEvent('error')
+  await expect(button(page, '使用备选画质')).toBeVisible()
+  await expect(player).toHaveCount(0)
+  await expect(page.getByText(/将从 00:29 继续/)).toBeVisible()
+  await button(page, '使用备选画质').click()
+  await expect(player).toHaveAttribute('src', lines[1].url)
+  await expect.poll(() => player.evaluate((el: HTMLVideoElement) => el.currentTime)).toBeGreaterThanOrEqual(29)
+  await expect(quality).toHaveValue('2160')
+  await button(page, '下一集').click()
+  await expect(player).toHaveAttribute('src', lines[2].url)
+  await expect.poll(() => player.evaluate((el: HTMLVideoElement) => el.currentTime)).toBeLessThan(5)
+})
+
+test('所有线路都失效时停止，用户可以手动重新检测', async ({ page }) => {
+  const lines = [smartLine(1, 2160), smartLine(2, 1080)]
+  const { player, start } = await openLines(page, lines)
+  let broken = true
+  await page.route('https://video.example.org/**', route => broken
+    ? route.fulfill({ status: 404, headers: { 'Access-Control-Allow-Origin': '*' } }) : route.fallback())
+  await start.click()
+  await expect(page.getByRole('alert')).toContainText('均无法播放')
+  await expect(player).toHaveCount(0)
+  broken = false
+  await button(page, '重新检测').click()
+  await expect(player).toHaveAttribute('src', lines[0].url)
+  await pauseAt(page, 4)
+})
+
+test('HLS 多档清单按实际档位选择，优先加载指定的 1080p', async ({ page }) => {
+  const master = 'https://video.example.org/master.m3u8'
+  const lines = [{ ...smartLine(1, 720), url: master }, smartLine(2, 720)]
+  const { quality, start } = await openLines(page, lines)
+  const variants: string[] = []
+  await page.route('https://video.example.org/*.m3u8', async route => {
+    const url = route.request().url()
+    if (url !== master) {
+      variants.push(url)
+      return route.abort()
+    }
+    await route.fulfill({ contentType: 'application/vnd.apple.mpegurl', headers: { 'Access-Control-Allow-Origin': '*' },
+      body: ['#EXTM3U', '#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=1280x720', '720.m3u8',
+        '#EXT-X-STREAM-INF:BANDWIDTH=2000000,RESOLUTION=1920x1080', '1080.m3u8',
+        '#EXT-X-STREAM-INF:BANDWIDTH=4000000,RESOLUTION=3840x2160', '2160.m3u8', ''].join('\n') })
+  })
+  await quality.selectOption('1080')
+  await start.click()
+  await expect.poll(() => variants[0]).toBe('https://video.example.org/1080.m3u8')
 })

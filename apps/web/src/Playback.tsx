@@ -32,7 +32,8 @@ export function destination(channel: Channel, url: string) {
   } catch { /* Ignore unusable links without exposing their contents. */ }
 }
 
-export function playMedia(video: HTMLVideoElement, url: string, failed: () => void, blocked?: () => void) {
+export function playMedia(video: HTMLVideoElement, url: string, failed: () => void, blocked?: () => void,
+  preferredHeight = 0) {
   let active = true
   let hls: Hls | undefined
   const fail = () => { if (active) failed() }
@@ -45,15 +46,29 @@ export function playMedia(video: HTMLVideoElement, url: string, failed: () => vo
     })
   }
   async function load() {
-    if (/\.m3u8$/i.test(new URL(url, location.origin).pathname) && !video.canPlayType('application/vnd.apple.mpegurl')) {
+    const native = video.canPlayType('application/vnd.apple.mpegurl')
+    if (/\.m3u8$/i.test(new URL(url, location.origin).pathname) && (!native || preferredHeight)) {
       const { default: Hls } = await import('hls.js')
       if (!active) return
-      if (!Hls.isSupported()) return fail()
-      hls = new Hls()
+      if (!Hls.isSupported()) {
+        if (!native) return fail()
+        video.src = url
+        return start()
+      }
+      hls = new Hls(preferredHeight ? { autoStartLoad: false } : {})
       hls.on(Hls.Events.ERROR, (_, data) => {
         if (data.fatal) { hls?.destroy(); hls = undefined; fail() }
       })
-      hls.once(Hls.Events.MANIFEST_PARSED, start)
+      hls.once(Hls.Events.MANIFEST_PARSED, (_, { levels }) => {
+        if (preferredHeight && hls) {
+          // Start on the chosen rendition, then let adaptive streaming respond
+          // to changing bandwidth. Native HLS manages its own quality.
+          const index = levels.findIndex(level => level.height === preferredHeight)
+          if (index >= 0) hls.startLevel = index
+          hls.startLoad()
+        }
+        start()
+      })
       hls.attachMedia(video)
       hls.loadSource(url)
     } else {

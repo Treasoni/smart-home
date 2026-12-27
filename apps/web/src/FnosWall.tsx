@@ -261,10 +261,14 @@ function Save({ saved, toggle }: Item) {
 
 function Details({ item, children }: { item: Item; children: React.ReactElement }) {
   const { film } = item
+  const [visible, setVisible] = useState(false)
   const [mode, setMode] = useState<boolean>()
   const [preview, setPreview] = useState(false)
   const online = mode ?? item.online
-  return <Dialog.Root onOpenChange={open => { if (open) { setMode(undefined); setPreview(false) } }}>
+  return <Dialog.Root onOpenChange={open => {
+    setVisible(open)
+    if (open) { setMode(undefined); setPreview(false) }
+  }}>
     <Dialog.Trigger>{children}</Dialog.Trigger>
     <Dialog.Content className="film-detail fn-detail" maxWidth="640px">
       <Dialog.Close>
@@ -281,7 +285,7 @@ function Details({ item, children }: { item: Item; children: React.ReactElement 
       </div>
       <Dialog.Description className="story">{film.overview || '暂无中文简介'}</Dialog.Description>
       <ModeSwitch online={online} choose={setMode} />
-      {online ? !preview && <OnlineResults film={film} /> : <Connection {...item} />}
+      {online ? visible && !preview && <OnlineResults film={film} /> : <Connection {...item} />}
     </Dialog.Content>
   </Dialog.Root>
 }

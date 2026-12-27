@@ -33,6 +33,16 @@
 .fo-actions, .fo-results > p { flex-wrap: wrap; gap: 10px }
 .fo-toolbar, .fo-playing > div { justify-content: space-between; gap: 12px; flex-wrap: wrap }
 .fo-toolbar > span { color: #d9d4c8 }
+.fo-preference { gap: 8px; padding-bottom: 12px; border-bottom: 1px solid #ffffff1f }
+.fo-preference > div, .fo-preference label, .fo-toolbar > span:has(.rt-Spinner) {
+  display: flex; align-items: center; gap: 9px; flex-wrap: wrap;
+}
+.fo-preference > div span, .fo-preference label { color: #bbb9b4; font-size: 13px }
+.fo-preference label { margin-left: auto }
+.fo-selected { color: var(--gold, #ffc46b); font-size: 13px }
+.fo-offer { padding: 12px 16px; background: #ffc46b12; border-radius: 12px; justify-content: start }
+.fo-offer > span { width: 100% }
+.fo-offer .rt-Button:not(.rt-variant-ghost) { background: var(--gold, #ffc46b); color: #261b0b }
 .fo-toolbar select {
   max-width: 100%; min-width: 0; font-size: 16px; color-scheme: dark;
   border: 1px solid #fff5; background: #202124; color: white; border-radius: 12px; padding: 7px;
@@ -48,6 +58,10 @@
 }
 .fo-episodes button svg { flex-shrink: 0; color: var(--gold, #ffc46b) }
 .fo-episodes button span { min-width: 0 }
+.fo-results .fo-episodes[data-single=true] button:not([aria-pressed=true]) {
+  background: var(--gold, #ffc46b); color: #261b0b; justify-content: center; font-weight: 650; border-radius: 24px;
+}
+.fo-episodes[data-single=true] button:not([aria-pressed=true]) svg { color: inherit }
 .fo-episodes[data-compact=true] { grid-template-columns: repeat(auto-fit,minmax(min(100%, 90px),1fr)) }
 .fo-results .fo-episodes[data-compact=true] button { justify-content: center; padding-inline: 6px; gap: 4px }
 .fo-results .fo-episodes button:focus-visible { outline: 2px solid var(--gold, #ffc46b); outline-offset: 1px }

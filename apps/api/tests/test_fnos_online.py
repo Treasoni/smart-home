@@ -1,10 +1,11 @@
 """Offline tests for the household listener and authenticated source management."""
+import asyncio
 import json
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from app import fnos_proxy, fnos_sites
+from app import fnos_online, fnos_proxy, fnos_sites
 from test_fnos_jobs import ADMIN, BASE, CONFIG, home
 from test_fnos_quality import wall
 
@@ -124,3 +125,100 @@ def test_failed_replacement_preserves_sources_and_distinguishes_offline_from_emp
     offline = True
     assert search(wall).json() == {"status": "error", "items": []}
     assert wall.get(EDIT).json() == saved
+
+
+def test_parallel_cms_search_keeps_late_quality_and_partial_page_on_timeout(wall, monkeypatch):
+    # A serial search cannot pass this barrier within its timeout.
+    hosts = set()
+    ready, low_quality_done, cancelled = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    async def fetch(url):
+        host = urlsplit(url).hostname
+        params = parse_qs(urlsplit(url).query)
+        assert host in {"media.example.org", "high.test", "partial.test", "offline.test"}
+        if "wd" not in params and "ids" not in params:
+            return b'{"list":[]}'
+        if params.get("ac") == ["detail"]:
+            assert host == "partial.test" and params["ids"] == ["2"]
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cancelled.set()
+        hosts.add(host)
+        if len(hosts) == 4:
+            ready.set()
+        await ready.wait()
+        if host == "offline.test":
+            raise TimeoutError
+        if host == "high.test":
+            await low_quality_done.wait()
+            rows = [dict(vod_name="蓝海", vod_play_from="internal-4K", vod_play_url=(
+                f"重复${VIDEO}#第1集$https://video.example.org/hi.mp4"
+                "#回显$https://video.example.org/private.mp4?k=fixture-query-credential"
+            ))]
+        elif host == "partial.test":
+            rows = [dict(vod_name="蓝海", vod_play_url="第1集$https://video.example.org/medium.webm",
+                         vod_remarks="1080p"), dict(vod_name="蓝海", vod_id=2)]
+        else:
+            rows = [dict(vod_name="蓝海", vod_play_url=f"第1集${VIDEO}", vod_play_from="720P")]
+            low_quality_done.set()
+        return json.dumps({"list": rows}).encode()
+
+    monkeypatch.setattr(fnos_sites, "fetch", fetch)
+    monkeypatch.setattr(fnos_online, "_SOURCE_SECONDS", 0.25)
+    configure(wall, SOURCE, "https://high.test/cms", "https://partial.test/cms",
+              "https://offline.test/cms").raise_for_status()
+    result = search(wall)
+    assert cancelled.is_set()
+    assert [item["quality"] for item in result.json()["items"]] == [720, 2160, 1080]
+    assert "fixture-query-credential" not in result.text and "internal" not in result.text
+
+
+def test_quality_uses_only_specific_grade_hints_and_no_source_data(wall, monkeypatch):
+    async def fetch(url):
+        if "wd=" not in url:
+            return b'{"list":[]}'
+        return json.dumps({"list": [
+            dict(vod_name="蓝海", vod_year=2025, vod_remarks="1080p",
+                 vod_play_from="private-hd-4K$$$private-720P$$$unspecified", vod_play_url=(
+                     "第1集$https://video.test/a.mp4#第2集 ８Ｋ$https://video.test/b.webm"
+                     "#第3集 4K/1080p$https://video.test/c.webm"
+                     "$$$第1集$https://video.test/d.mp4#第2集$https://video.test/2560x1440/e.mp4"
+                     "$$$第1集$https://video.test/f.mp4"
+                 )),
+            dict(vod_name="蓝海", vod_year=2025, vod_play_url=(
+                "第720集$https://4k.video.test/1080/episode-2025.mp4?token=8k"
+                "#第2集$https://video.test/2160%70/e.mp4"
+            )),
+            dict(vod_name="蓝海", vod_year=2025, vod_resolution=720, vod_play_url=VIDEO),
+        ]}).encode()
+
+    monkeypatch.setattr(fnos_sites, "fetch", fetch)
+    configure(wall, SOURCE).raise_for_status()
+    response = search(wall)
+    assert [item.get("quality") for item in response.json()["items"]] == [
+        2160, 4320, None, 720, 1440, 1080, None, 2160, 720]
+    assert "private" not in response.text
+    assert all(set(item) <= {"url", "provider", "label", "quality"} for item in response.json()["items"])
+
+
+@pytest.mark.parametrize("kind,page", [("movie", 20), ("tv", 200)])
+def test_long_series_preserves_original_page_and_includes_each_backup_line(wall, monkeypatch, kind, page):
+    async def fetch(url):
+        if "wd=" not in url:
+            return b'{"list":[]}'
+        prefix = "b" if url.startswith(BOX) else "a"
+        lines = ["#".join(f"第{i}集$https://video.example.org/{prefix}{line}-{i}.mp4" for i in range(1, 201))
+                 for line in range(8)]
+        return json.dumps({"list": [dict(vod_name="蓝海", vod_play_url="$$$".join(lines))]}).encode()
+
+    monkeypatch.setattr(fnos_sites, "fetch", fetch)
+    configure(wall, SOURCE, BOX).raise_for_status()
+    result = wall.post(SEARCH, headers=ACTION, json={"title": "蓝海", "kind": kind}).json()
+    items = result["items"]
+    assert len(items) == len({item["url"] for item in items}) == page * 4
+    assert len({item["provider"] for item in items}) == 16
+    assert [item["url"] for item in items[:page]] == [
+        f"https://video.example.org/a0-{i}.mp4" for i in range(1, page + 1)]
+    assert len({item["provider"] for item in items if item["label"].endswith(f"第{page}集")}) >= 2
+    assert all("quality" not in item for item in items)

@@ -6,6 +6,8 @@ smart-home 使用 Monorepo、模块化单体后端和 Docker Compose。Web 使�
 
 ## 目录与模块
 
+T-FNOS-19 · `fnos_online.py` 并行搜索已验证的站点，`providers.py` 从片源数据提取画质提示。在线接口保留旧的字段，新增可选数字 `quality`。保留相关性靠前的条目后分配备用线路名额。`onlineSources.ts` 匹配同片同集并按偏好排序，`onlineProbe.ts` 在观看设备限时读取视频元数据或 HLS 清单。`FnosOnline.tsx` 处理进度、手动选择、降级确认和故障换源，`Playback.tsx` 在支持 HLS.js 时传递优先起播档位。
+
 T-FNOS-18 · `FnosWall.tsx` 组织焦点推荐和片单。`FnosTrailer.tsx` 按需请求 `POST /api/cinema/trailer`，`fnos_trailers.py` 在现有观众与同源检查后返回精选预告或查询 TMDB 中英文视频，限制并发和缓存数量。浏览器只嵌入 YouTube 或 Vimeo。`FnosOnline.tsx` 根据片名、季集与线路区别播放记录，最多在本机保存 100 条标识和进度，不持久化视频地址。
 
 T-FNOS-17 · `PlayerGuide.tsx` 平铺播放器，找片偏好可以单独保存。`FnosSkills.tsx` 经 `fnos_skills.py` 的管理员接口发起、轮询或取消扫码并确认保存目录。网页版适配器为 `quark_local`、`fnos_baidu_qr` 和 `fnos_115_qr`。手机确认后复用本机加密日志。旧开放平台授权继续使用原适配器。普通影视墙新请求由 `fnos_jobs` 记录接收授权摘要，`fnos_receive` 与搜索和本地整理共用任务锁，复核分享和目录后由 `fnos_drive` 单文件转存。`fn_receive` 保存加密回执，重启后按回执只读复查。家庭端区分网盘文件到达与媒体库收录。

@@ -41,6 +41,8 @@ class TransferOffer(TransferState):
 
 class Choice(PlaybackItem):
     transfer: TransferOffer | None = Field(default=None, exclude_if=lambda value: value is None)
+    # An unverified CMS hint. Only the household online endpoint exposes it.
+    quality: int | None = Field(default=None, exclude=True)
 
 
 class Source(BaseModel):

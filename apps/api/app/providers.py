@@ -4,6 +4,7 @@ import ipaddress
 import json
 import re
 import unicodedata
+from contextlib import nullcontext
 from urllib.parse import SplitResult, unquote, urlsplit
 
 import httpx2 as httpx
@@ -128,6 +129,25 @@ def _direct(raw: str, endpoint: httpx.URL) -> bool:
         )
 
 
+_HEIGHTS = {"8k": 4320, "4k": 2160, "uhd": 2160, "fhd": 1080}
+_QUALITY = re.compile(
+    r"(?<![a-z0-9])(?:(8k|4k|uhd|fhd)|"
+    r"(4320|2160|1440|1080|720|480|360)p|"
+    r"(?:7680|4096|3840|2560|1920|1280|854|640)\s*[x×]\s*(4320|2160|1440|1080|720|480|360)p?)"
+    r"(?![a-z0-9])", re.I,
+)
+
+
+def _quality(*hints: str, fallback: int | None = None) -> int | None:
+    """Prefer the most specific hint. Multiple grades in one label are ambiguous."""
+    for hint in hints:
+        grades = {_HEIGHTS[alias.lower()] if alias else int(pixels or height)
+                  for alias, pixels, height in _QUALITY.findall(unicodedata.normalize("NFKC", hint))}
+        if grades:
+            return grades.pop() if len(grades) == 1 else None
+    return fallback
+
+
 def _streams(row: dict, selection: Selection, number: int, endpoint: httpx.URL) -> list[Ranked]:
     title = _label(row.get("vod_name"))
     year = str(row.get("vod_year", ""))
@@ -137,16 +157,27 @@ def _streams(row: dict, selection: Selection, number: int, endpoint: httpx.URL) 
         return []
     label = f"{title} ({year})" if year else title
     matches = []
+    lines = _text(row.get("vod_play_from")).split("$$$", 8)
+    notes = []
+    for key in ("vod_resolution", "vod_quality"):
+        raw = row.get(key)
+        value = str(raw) if type(raw) is int else _label(raw)
+        notes.append(value + "p" if re.fullmatch(r"4320|2160|1440|1080|720|480|360", value) else value)
+    notes.append(_label(row.get("vod_remarks")))
     for line, group in enumerate(_text(row.get("vod_play_url")).split("$$$", 8)[:8], 1):
+        hint = _label(lines[line - 1]) if line <= len(lines) else ""
+        quality = _quality(hint, *notes, title)
         for entry in group.split("#", 200)[:200]:
             episode, _, address = entry.partition("$")
             if entry.startswith(("http://", "https://")):
                 episode, address = "", entry
             address = address.strip()
             if _direct(address, endpoint):
+                episode = _label(episode) or "正片"
                 matches.append((score, Choice(
-                    label=f"{label} · {_label(episode) or '正片'}", url=address,
+                    label=f"{label} · {episode}", url=address,
                     provider=f"在线源 {number} · 线路 {line}",
+                    quality=_quality(episode, unquote(urlsplit(address).path), fallback=quality),
                 )))
     return matches
 
@@ -169,11 +200,13 @@ def _without_credentials(matches: list[Ranked], secrets: list[str]) -> list[Rank
     ]
 
 
-async def _cms(address: str, selection: Selection, number: int, *, read_rows=None) -> list[Ranked] | None:
+async def _cms(address: str, selection: Selection, number: int, *, read_rows=None, timeout=7) -> list[Ranked] | None:
     matches = []
     secrets = []
     try:
-        async with asyncio.timeout(7), _client() as client:
+        # The household reader creates its own IP-pinned transport. Don't
+        # construct a redundant TLS client for every concurrent lookup.
+        async with asyncio.timeout(timeout), (nullcontext() if read_rows else _client()) as client:
             url = _endpoint(address)
             secrets = [
                 value for key, value in url.params.multi_items()
