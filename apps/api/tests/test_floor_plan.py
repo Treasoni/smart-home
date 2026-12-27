@@ -5,9 +5,9 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from app import ha, ha_client, ha_events
+from app import ha, ha_client, ha_events, ha_store
 from app.database import connect, initialize
-from app.ha_client import Entity, Snapshot
+from app.ha_client import Entity, HAError, Snapshot
 
 PLAN = "/api/floor-plan"
 ROOMS = "/api/rooms"
@@ -160,6 +160,44 @@ def test_lamp_reference_follows_binding_lifecycle(client, rooms, monkeypatch, ac
     assert client.get(PLAN).json() == {"revision": 2, "rooms": expected}
     assert client.put(PLAN, json={"revision": 1, "rooms": []}).status_code == 409
     control.assert_not_awaited()
+
+
+def test_recovery_keeps_the_3d_lamp_and_failed_replacement_rolls_back(client, rooms, monkeypatch):
+    upstream = AsyncMock(return_value=Snapshot(version="test", devices=[], entities=[
+        Entity(entity_id="light.desk", name="台灯", registry_id="desk", state="off", can_control=True),
+    ]))
+    monkeypatch.setattr(ha_client, "fetch_snapshot", upstream)
+    config = {"url": "http://homeassistant.local:8123", "token": secrets.token_urlsafe(32)}
+    client.put("/api/ha", json=config).raise_for_status()
+    change = dict(kind="entity", target_id="desk", room_id=rooms[0], previous_id=None, config_version=1)
+    binding, = client.put("/api/bindings", json=change).json()
+    lamp = {**LAMP, "binding_id": binding["id"]}
+    layout = {**room(rooms[0]), "items": [lamp]}
+    plan = {"revision": 1, "rooms": [layout]}
+    assert client.put(PLAN, json={**plan, "revision": 0}).json() == plan
+
+    upstream.side_effect = HAError("offline", "连接中断")
+    assert client.post("/api/ha/sync").json()["status"] == "offline"
+    upstream.side_effect = None
+    assert client.post("/api/ha/sync").json()["status"] == "connected"
+    assert client.get(PLAN).json() == plan
+    renewed = client.put("/api/ha?config_version=1", json={**config, "token": secrets.token_urlsafe(32)}).json()
+    version = renewed["config_version"]
+    assert client.get(PLAN).json() == plan
+
+    def missing_key(*args):
+        raise HAError("error", "本地密钥不可用")
+
+    replacement = {**config, "replace_binding_ids": [binding["id"]]}
+    endpoint = f"/api/ha?config_version={version}"
+    with monkeypatch.context() as patch:
+        patch.setattr(ha_store, "encrypt", missing_key)
+        assert client.put(endpoint, json=replacement).status_code == 503
+    assert client.get("/api/ha").json() == renewed
+    assert client.get(f"/api/bindings?config_version={version}").json() == [binding]
+    assert client.get(PLAN).json() == plan
+    client.put(endpoint, json=replacement).raise_for_status()
+    assert client.get(PLAN).json() == {"revision": 2, "rooms": [{**layout, "items": [LAMP]}]}
 
 
 def vertices(*pairs):

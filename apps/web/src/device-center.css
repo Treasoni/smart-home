@@ -19,7 +19,33 @@
 .ha-form .field input { height: 46px; min-width: 0 }
 .ha-form .actions button { min-height: 45px; flex: 1 }
 .ha-form .primary { flex-grow: 1.3 }
-.ha-form .disconnect { margin: 20px auto 0; color: var(--red); gap: 7px; font-size: 14px; padding: 6px 10px }
+.ha-steps, .ha-steps li, .ha-manage, .ha-manage button, .ha-next { display: flex; align-items: center }
+.ha-steps { padding: 0; margin: 0 0 24px; list-style: none; font-size: 13px; color: var(--muted) }
+.ha-steps li { gap: 7px; white-space: nowrap }
+.ha-steps li + li { flex: 1 }
+.ha-steps li + li::before { content: ''; height: 1px; flex: 1; background: var(--stroke); margin: 0 5px 0 12px }
+.ha-steps span, .ha-step-icon { display: grid; place-items: center; flex-shrink: 0 }
+.ha-steps span { border-radius: 50%; height: 23px; width: 23px; background: var(--bg); font-variant-numeric: tabular-nums }
+.ha-steps [aria-current] { color: var(--accent); font-weight: 640 }
+.ha-steps [aria-current] span { color: white; background: var(--action) }
+.ha-form input[readonly] { background: var(--bg); color: var(--muted) }
+.ha-manage { justify-content: space-between; margin-top: 20px; border-top: 1px solid var(--stroke); padding-top: 9px }
+.ha-manage button { gap: 7px; min-height: 44px; color: var(--accent); font-size: 14px }
+.ha-manage .disconnect { color: var(--red) }
+.ha-impact { margin-top: 18px; padding: 14px; background: var(--bg); border-radius: 12px; font-size: 13px; line-height: 1.6 }
+.ha-impact strong { color: var(--red); font-size: 14px }
+.ha-impact ul { max-height: 22dvh; overflow-y: auto; padding: 0; margin: 8px 0 }
+.ha-impact li { display: flex; justify-content: space-between; gap: 14px; border-top: 1px solid var(--stroke); padding: 7px 0; overflow-wrap: anywhere }
+.ha-impact li span:last-child { text-align: right; min-width: 30%; color: var(--muted) }
+.ha-impact p { color: var(--muted) }
+.ha-retry strong { display: block; font-weight: 570 }
+.ha-retry button { margin-left: auto; color: var(--text) }
+.ha-next { gap: 15px; border-radius: 16px; padding: 17px 20px; background: var(--tint); margin-bottom: 22px }
+.ha-step-icon { background: var(--surface); color: var(--accent); border-radius: 50%; height: 40px; width: 40px }
+.ha-next div { overflow-wrap: anywhere; font-size: 15px; line-height: 1.55 }
+.ha-next p { font-size: 13px; margin-top: 3px; color: var(--muted) }
+.ha-next button { margin-left: auto }
+.device-center dialog:has(.ha-form, .ha-impact) { max-height: calc(100dvh - 32px); overflow-y: auto; overscroll-behavior: contain }
 .ha-warning, .ha-result, .stale-note { margin-top: 14px; padding: 11px 14px; border-radius: 12px; font-size: 13px; gap: 8px; line-height: 1.6 }
 .ha-result { color: var(--accent); background: var(--tint) }
 .ha-warning, .stale-note { color: #895018; background: #fff2d9 }
@@ -72,8 +98,17 @@
   .ha-address > div { gap: 5px }
   .hub-icon { width: 42px; height: 42px; border-radius: 13px }
 }
-.replace-bindings { margin-top: 16px; color: var(--accent) }
+.ha-form .replace-bindings { margin-top: 16px; color: var(--red); overflow-wrap: anywhere }
 @media (max-width: 560px) {
+  .ha-steps { margin-bottom: 18px; font-size: 12px }
+  .ha-steps li { gap: 4px }
+  .ha-steps li + li::before { margin: 0 1px 0 5px }
+  .ha-steps span { height: 20px; width: 20px }
+  .ha-retry { display: grid; align-items: start; grid-template-columns: auto 1fr }
+  .ha-retry button { margin-left: 0; grid-column: 2; justify-self: start }
+  .ha-next { display: grid; grid-template-columns: auto 1fr; padding: 16px; gap: 10px; align-items: start }
+  .ha-step-icon { height: 32px; width: 32px }
+  .ha-next button { grid-column: 2; margin-left: 0; justify-self: start; min-height: 44px }
   .device-heading .ha-tools:has(button:nth-child(4)) {
     display: grid; width: 100%; grid-template-columns: 1fr 1fr;
   }

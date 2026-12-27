@@ -21,7 +21,7 @@ export type HAState = {
   entities: Entity[]
 }
 
-type Credentials = { url: string; token: string }
+export type Credentials = { url: string; token: string }
 type TestResult = { version: string; device_count: number; entity_count: number }
 
 // Only accept the normalized origin from the admin API. Paths are chosen by the UI.
@@ -38,7 +38,11 @@ export function instanceUrl(origin: string | null) {
 export const ha = {
   read: () => request<HAState>('ha'),
   test: (data: Credentials) => request<TestResult>('ha/test', 'POST', data, 20000),
-  connect: (data: Credentials, version: number) => request<HAState>('ha?config_version=' + version, 'PUT', data, 20000),
+  connect: (data: Credentials, version: number, replacement?: string[]) =>
+    request<HAState>('ha?config_version=' + version, 'PUT',
+      // An older API rejects this extra field instead of silently clearing
+      // all bindings on renewal. Only an explicit list means replacement.
+      version ? { ...data, replace_binding_ids: replacement ?? null } : data, 20000),
   sync: () => request<HAState>('ha/sync', 'POST', undefined, 20000),
   disconnect: (version: number) => request<void>('ha?config_version=' + version, 'DELETE'),
 }

@@ -36,6 +36,12 @@ class ConnectionInput(BaseModel):
         return token
 
 
+class ConfigureInput(ConnectionInput):
+    # Omitted for first setup and credential renewal. An explicit list, even
+    # an empty one, confirms that this is a different Home Assistant instance.
+    replace_binding_ids: list[str] | None = None
+
+
 class ProbeResult(BaseModel):
     version: str
     device_count: int
@@ -70,7 +76,7 @@ def _config(path: Path, request: Request | None, config_version: int | None = No
 
 def _finish(
     path: Path, request: Request | None, original: sqlite3.Row,
-    result: Snapshot | HAError, candidate: ConnectionInput | None = None,
+    result: Snapshot | HAError, candidate: ConfigureInput | None = None,
 ) -> HAState | Literal[False] | None:
     # Recheck both session and revision under the same write lock. No network I/O here.
     with _access(path, request, write=True) as db:
@@ -87,6 +93,11 @@ def _finish(
             ha_store.failed(db, result)
         elif candidate is not None:
             url = ha_client.normalize_url(candidate.url)
+            # A move changes the binding ID but not the configuration version.
+            # Compare the entire list under the same lock as the update.
+            if candidate.replace_binding_ids is not None:
+                if not ha_store.clear_confirmed_bindings(db, candidate.replace_binding_ids):
+                    raise HTTPException(409, "房间绑定已变更，请关闭设置并重新核对要解除的绑定")
             try:
                 encrypted = ha_store.encrypt(path, url, candidate.token.get_secret_value())
             except HAError as error:
@@ -104,6 +115,9 @@ async def _probe(
     current = await asyncio.to_thread(_config, path, request, config_version)
     try:
         url = ha_client.normalize_url(data.url)
+        if (isinstance(data, ConfigureInput) and current["url"] not in (None, url)
+                and data.replace_binding_ids is None):
+            raise HTTPException(409, "地址已改变，请选择更换实例并确认受影响的房间绑定")
         result = await ha_client.fetch_snapshot(url, data.token.get_secret_value())
     except HAError as error:
         await asyncio.to_thread(_config, path, request, config_version)
@@ -155,7 +169,7 @@ async def probe(request: Request, data: ConnectionInput) -> ProbeResult:
 
 
 @router.put("")
-async def configure(request: Request, data: ConnectionInput, config_version: int = 0) -> HAState:
+async def configure(request: Request, data: ConfigureInput, config_version: int = 0) -> HAState:
     current, snapshot = await _probe(request, data, config_version)
     state = await asyncio.to_thread(_finish, request.app.state.db_path, request, current, snapshot, data)
     await request.app.state.light_channel.retire(config_version)

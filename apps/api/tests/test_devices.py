@@ -183,12 +183,83 @@ def test_binding_requires_a_real_target_and_a_successful_probe(client, rooms):
     assert client.put(BINDINGS, json=change(None, previous=original)).json() == []
 
 
+def test_reconnect_and_renewal_preserve_binding_ids_even_if_inventory_is_temporarily_empty(
+    client, rooms, member, caplog,
+):
+    living, study = rooms
+    viewer, endpoint = member
+    grant(client, endpoint, living, "none", "control")
+    desk = bind(client, change(living))
+    bind(client, change(study, "corridor", "entity"))
+    original = client.get(BINDINGS + "?config_version=1").json()
+    renew = {**credentials(), "url": "HTTP://HomeAssistant.Local:8123/"}
+    ha_client.fetch_snapshot.side_effect = HAError("auth_failed", "令牌无效")
+    assert client.post("/api/ha/sync").json()["status"] == "auth_failed"
+    failed = client.put("/api/ha?config_version=1", json=renew)
+    assert failed.status_code == 502
+    assert client.get(BINDINGS + "?config_version=1").json() == original
+    assert viewer.get(devices(living)).json()["stale"]
+    ha_client.fetch_snapshot.side_effect = None
+    ha_client.fetch_snapshot.return_value = Snapshot(version="test", devices=[], entities=[])
+    result = client.put("/api/ha?config_version=1", json=renew)
+    version = result.json()["config_version"]
+    assert version > 1 and result.json()["status"] == "connected"
+    assert viewer.get(devices(living)).json()["devices"] == []
+    assert client.get(BINDINGS, params={"config_version": version}).json() == original
+    ha_client.fetch_snapshot.return_value = SOURCE
+    assert client.post("/api/ha/sync").json()["config_version"] == version
+    ha_client.fetch_snapshot.assert_awaited_with(credentials()["url"], renew["token"])
+    restored, = viewer.get(devices(living)).json()["devices"]
+    assert restored["binding_id"] == desk and restored["entities"][0]["can_control"]
+    assert viewer.get(devices(study)).status_code == 404
+    assert client.get(BINDINGS, params={"config_version": version}).json() == original
+    assert renew["token"] not in failed.text + result.text + caplog.text
+    ha_client.set_light.assert_not_awaited()
+
+
+def test_replacement_requires_all_current_bindings_even_if_they_are_missing_from_ha(client, rooms):
+    desk = bind(client, change(rooms[0]))
+    entity = bind(client, change(rooms[1], "corridor", "entity"))
+    original = client.get(BINDINGS + "?config_version=1").json()
+    other = {**credentials(), "url": "http://192.168.0.8:8123"}
+    ha_client.fetch_snapshot.return_value = Snapshot(version="test", devices=[], entities=[])
+    client.post("/api/ha/sync").raise_for_status()
+    saved = client.get("/api/ha").json()
+    endpoint = "/api/ha?config_version=1"
+    for ids in ([], [desk], [desk, desk], [desk, entity, desk], [desk, "unknown"]):
+        response = client.put(endpoint, json={**other, "replace_binding_ids": ids})
+        assert response.status_code == 409
+        assert client.get("/api/ha").json() == saved
+        assert client.get(BINDINGS + "?config_version=1").json() == original
+    updated = client.put(endpoint, json={**other, "replace_binding_ids": [entity, desk]}).json()
+    assert updated["url"] == other["url"]
+    assert client.get(BINDINGS, params={"config_version": updated["config_version"]}).json() == []
+
+
+def test_replacement_rechecks_ids_after_network_io_even_if_binding_count_is_unchanged(client, rooms, browser):
+    desk = bind(client, change(rooms[0]))
+    other = {**credentials(), "url": "http://192.168.0.8:8123", "replace_binding_ids": [desk]}
+    second = browser()
+    second.cookies.update(client.cookies)
+
+    async def move_mid_probe(url, token):
+        if url == other["url"]:
+            await asyncio.to_thread(bind, second, change(rooms[1], previous=desk))
+        return SOURCE
+
+    ha_client.fetch_snapshot.side_effect = move_mid_probe
+    assert client.put("/api/ha?config_version=1", json=other).status_code == 409
+    updated, = client.get(BINDINGS + "?config_version=1").json()
+    assert updated["id"] != desk and updated["room_id"] == rooms[1]
+    assert client.get("/api/ha").json()["url"] != other["url"]
+
+
 @pytest.mark.parametrize("replace", [False, True])
-def test_connection_changes_remove_bindings_even_at_the_same_url(client, rooms, replace):
+def test_explicit_replacement_or_disconnect_removes_bindings_even_at_the_same_url(client, rooms, replace):
     desk = bind(client, change(rooms[0]))
     url = "/api/ha?config_version=1"
     if replace:
-        client.put(url, json=credentials()).raise_for_status()
+        client.put(url, json={**credentials(), "replace_binding_ids": [desk]}).raise_for_status()
     else:
         client.delete(url).raise_for_status()
     version = client.get("/api/ha").json()["config_version"]
@@ -198,7 +269,7 @@ def test_connection_changes_remove_bindings_even_at_the_same_url(client, rooms, 
     assert client.post(control(rooms[0], desk), json=LIGHT).status_code == 404
 
 
-@pytest.mark.parametrize("during_request", ["revoke", "move", "replace", "entity_changed"])
+@pytest.mark.parametrize("during_request", ["revoke", "move", "replace", "renew", "entity_changed"])
 def test_authorization_is_rechecked_after_ha_round_trip(client, rooms, member, during_request):
     living, study = rooms
     viewer, endpoint = member
@@ -211,8 +282,11 @@ def test_authorization_is_rechecked_after_ha_round_trip(client, rooms, member, d
             await asyncio.to_thread(grant, client, endpoint, living, "control", "none")
         elif during_request == "move":
             await asyncio.to_thread(bind, client, change(study, previous=desk))
-        elif during_request == "replace":
-            response = await asyncio.to_thread(client.put, "/api/ha?config_version=1", json=credentials())
+        elif during_request in ("replace", "renew"):
+            data = credentials()
+            if during_request == "replace":
+                data["replace_binding_ids"] = [desk]
+            response = await asyncio.to_thread(client.put, "/api/ha?config_version=1", json=data)
             response.raise_for_status()
         else:
             fresh.entities[0].device_id = "empty"
@@ -220,7 +294,7 @@ def test_authorization_is_rechecked_after_ha_round_trip(client, rooms, member, d
         pytest.fail("The old request must not reach the physical device")
 
     ha_client.set_light.side_effect = intercept
-    assert viewer.post(control(living, desk), json=LIGHT).status_code == 404
+    assert viewer.post(control(living, desk), json=LIGHT).status_code == (409 if during_request == "renew" else 404)
     ha_client.set_light.assert_awaited_once()
 
 
@@ -343,10 +417,18 @@ def test_subscription_ignores_unbound_events_and_pauses_after_auth_failure(clien
     assert client.get(devices(rooms[0])).json()["stale"]
 
 
-def test_previous_subscription_cannot_invalidate_a_replacement(client, rooms, database):
-    bind(client, change(rooms[0]))
+@pytest.mark.parametrize("replace", [False, True])
+def test_previous_subscription_cannot_invalidate_updated_connection(client, rooms, database, replace):
+    desk = bind(client, change(rooms[0]))
     targets = ha_events._targets(database)
-    client.put("/api/ha?config_version=1", json=credentials()).raise_for_status()
+    data = credentials()
+    if replace:
+        data["replace_binding_ids"] = [desk]
+    client.put("/api/ha?config_version=1", json=data).raise_for_status()
     ha_events._mark_disconnected(database, targets, HAError("auth_failed", "旧凭据"))
     assert client.get("/api/ha").json()["status"] == "connected"
-    assert ha_events._targets(database) is None
+    current = ha_events._targets(database)
+    if replace:
+        assert current is None
+    else:
+        assert current.version > targets.version and current.bindings == targets.bindings

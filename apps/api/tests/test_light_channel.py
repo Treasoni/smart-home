@@ -297,6 +297,21 @@ async def test_disconnect_retires_socket_and_revokes_old_binding(home):
     assert home.writes == [(DESK, "on")]
 
 
+async def test_renewal_retires_old_socket_and_reuses_existing_lamp_controls(home, caplog):
+    assert (await home.control(DESK)).json() == {"confirmed": True}
+    ws, _ = home.watchers["state_changed"]
+    url = (await home.client.get("/api/ha")).json()["url"]
+    old_token, home.token = home.token, secrets.token_urlsafe(32)
+    updated = await home.client.put("/api/ha?config_version=1", json={"url": url, "token": home.token})
+    updated.raise_for_status()
+    await asyncio.wait_for(ws.wait_closed(), 2)
+    assert (await home.control(DESK, "off")).json() == {"confirmed": True}
+    assert (await home.control(HALL)).json() == {"confirmed": True}
+    assert home.watchers["state_changed"][0] is not ws
+    assert home.writes == [(DESK, "on"), (DESK, "off"), (HALL, "on")]
+    assert all(token not in updated.text + caplog.text for token in (old_token, home.token))
+
+
 async def test_cached_state_alone_cannot_confirm_an_apparent_noop(home):
     assert (await home.control(DESK)).json() == {"confirmed": True}
     home.states[DESK]["state"] = "off"  # A change without a usable event.

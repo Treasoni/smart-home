@@ -87,6 +87,7 @@ src/**
 !src/AccountDialog.tsx
 !src/RoomPermissions.tsx
 !src/DeviceCenter.tsx
+!src/HAConnection.tsx
 !src/BrandCatalog.tsx
 !src/MarketplaceGuide.tsx
 !src/marketplace.ts

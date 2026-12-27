@@ -216,7 +216,8 @@ function Home({ user, signOut }: { user: User; signOut: (message?: string) => vo
     </Suspense> : canEdit && page === 'plan' ? <Suspense fallback={<main className="container">正在打开户型…</main>}>
       <FloorPlan rooms={rooms} dirty={dirty} create={() => create()} refresh={refresh}
         startRoom={startRoom} control={id => navigate('control', id)} />
-    </Suspense> : canEdit && page === 'devices' ? <DeviceCenter onOpenRoom={id => void openDetails(id)} /> : <main className="container">
+    </Suspense> : canEdit && page === 'devices' ? <DeviceCenter onOpenRoom={id => void openDetails(id)}
+      createRoom={online && empty ? () => create() : undefined} /> : <main className="container">
       <section className="hero" aria-labelledby="home-title">
         <div className="summary">
           <div className="today">

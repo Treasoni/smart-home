@@ -176,6 +176,7 @@
 !/apps/web/src/AccountDialog.tsx
 !/apps/web/src/RoomPermissions.tsx
 !/apps/web/src/DeviceCenter.tsx
+!/apps/web/src/HAConnection.tsx
 !/apps/web/src/BrandCatalog.tsx
 !/apps/web/src/MarketplaceGuide.tsx
 !/apps/web/src/marketplace.ts

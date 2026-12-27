@@ -2,7 +2,7 @@ import { useMemo, useState, type ReactNode } from 'react'
 import * as ToggleGroup from '@radix-ui/react-toggle-group'
 import {
   AirVent, Boxes, ChevronDown, CircleHelp, Cpu, Droplets, Fan, Gauge, Lightbulb, ListTree, LockKeyhole,
-  Plug, Search, Sun, Thermometer, X,
+  MapPin, Plug, Search, Sun, Thermometer, X,
 } from 'lucide-react'
 import { stateNames, formatState, type Device, type Entity } from './ha'
 import { BindingActions, type BindingTarget } from './BindingEditor'
@@ -94,13 +94,16 @@ function DeviceCard({ device, entities, stale, children }: {
 
 export type InventoryScope = { brand: Brand } | { added: InventoryIds }
 
-export function Inventory({ devices, entities, stale, bindings, onEdit, onOpenRoom, syncing, initialScope }: {
+export function Inventory({ devices, entities, stale, bindings, onEdit, onOpenRoom, syncing, initialScope,
+  createRoom, browseBrands }: {
   initialScope?: InventoryScope
+  createRoom?: () => void; browseBrands: () => void
   devices: Device[]; entities: Entity[]; stale: boolean; bindings?: Binding[]; syncing: boolean
   onEdit: (target: BindingTarget) => void; onOpenRoom: (roomId: string) => void
 }) {
   const onlyEntities = initialScope && 'added' in initialScope && !initialScope.added.devices.size
-  const [tab, setTab] = useState<'devices' | 'entities'>(devices.length && !onlyEntities ? 'devices' : 'entities')
+  const [chosenTab, setTab] = useState<'devices' | 'entities'>()
+  const tab = chosenTab ?? (devices.length && !onlyEntities ? 'devices' : 'entities')
   const [term, setTerm] = useState('')
   const [filter, setFilter] = useState('all')
   const [scope, setScope] = useState(initialScope)
@@ -123,7 +126,11 @@ export function Inventory({ devices, entities, stale, bindings, onEdit, onOpenRo
       else if (binding.kind === 'entity' && independent.has(id)) entityRooms.set(id, binding)
       else missing.push(binding)
     }
-    return { byId, groups, deviceRooms, entityRooms, missing }
+    const device = devices.find(item => groups.has(item.id))
+    const entity = entities.find(item => !item.device_id && item.registry_id)
+    const first: BindingTarget | undefined = device ? { kind: 'device', target_id: device.id, name: device.name } :
+      entity?.registry_id ? { kind: 'entity', target_id: entity.registry_id, name: entity.name } : undefined
+    return { byId, groups, deviceRooms, entityRooms, missing, first }
   }, [devices, entities, bindings])
 
   function select(next: typeof tab) {
@@ -180,7 +187,28 @@ export function Inventory({ devices, entities, stale, bindings, onEdit, onOpenRo
       onEdit={onEdit} onOpenRoom={onOpenRoom} />
   }
 
+  const first = index.first
   return <section className="inventory" aria-label="同步清单" inert={syncing}>
+    {!scope && !stale && bindings && !text && filter === 'all' && (!first || !bindings.length) &&
+      <div className="ha-next">
+        <span className="ha-step-icon">{first ? <MapPin size={21} /> : <Boxes size={21} />}</span>
+        {!first ? <>
+          <div><strong>还没有可分配的设备</strong>
+            <p>在品牌目录中查找接入方式。添加到 Home Assistant 后，回来点“立即同步”。</p>
+          </div>
+          <button className="secondary" onClick={browseBrands}>查找品牌</button>
+        </> : createRoom ? <>
+          <div><strong>为设备添加第一个房间</strong>
+            <p>比如客厅或卧室。添加后就可以在这里分配设备。</p>
+          </div>
+          <button className="primary" onClick={createRoom}>添加房间</button>
+        </> : <>
+          <div><strong>「{first.name}」在哪个房间？</strong>
+            <p>选择房间后，有权限的家人就能看到它。也可以从下方清单选择其他设备。</p>
+          </div>
+          <button className="primary" onClick={() => onEdit(first)}>确认房间</button>
+        </>}
+      </div>}
     {scope && <div className="inventory-brand">
       <span>{'brand' in scope ? scope.brand.name + ' · 按厂商匹配' : '本次同步的新增项'} {count} 项</span>
       <button onClick={() => { setScope(undefined); select(devices.length ? 'devices' : 'entities') }}>查看全部设备 <X size={15} /></button>

@@ -51,6 +51,7 @@ def test_all_routes_require_local_admin(client, browser, owner, credentials, ups
             guest.post("/api/auth/login", json=member).raise_for_status()
         for method, endpoint, body in (
             ("GET", "", None), ("POST", "/test", credentials), ("PUT", "", credentials),
+            ("PUT", "?config_version=1", {**credentials, "replace_binding_ids": []}),
             ("POST", "/sync", None), ("DELETE", "", None),
         ):
             assert guest.request(method, "/api/ha" + endpoint, json=body).status_code == expected
@@ -105,8 +106,10 @@ def test_failed_candidates_cannot_replace_or_reuse_credentials(client, credentia
         assert other["token"] not in response.text
     upstream.assert_not_awaited()
     upstream.side_effect = HAError("auth_failed", "令牌无效")
-    for method, endpoint in [("POST", "/api/ha/test"), ("PUT", "/api/ha?config_version=1")]:
-        response = client.request(method, endpoint, json=other)
+    for method, endpoint, body in [
+        ("POST", "/api/ha/test", other), ("PUT", "/api/ha?config_version=1", {**other, "replace_binding_ids": []}),
+    ]:
+        response = client.request(method, endpoint, json=body)
         assert response.status_code == 502 and response.json() == {"detail": "令牌无效"}
         upstream.assert_awaited_with(other["url"], other["token"])
         assert client.get("/api/ha").json() == saved
@@ -114,6 +117,22 @@ def test_failed_candidates_cannot_replace_or_reuse_credentials(client, credentia
     upstream.side_effect = None
     assert client.post("/api/ha/sync").status_code == 200
     upstream.assert_awaited_with(URL, credentials["token"])
+
+
+def test_changed_origin_requires_confirmation_even_without_bindings(client, credentials, upstream, caplog):
+    saved = client.put("/api/ha", json=credentials).json()
+    other = {"url": "http://192.168.0.8:8123", "token": secrets.token_urlsafe(32)}
+    endpoint = "/api/ha?config_version=1"
+    upstream.reset_mock()
+    rejected = client.put(endpoint, json=other)
+    assert rejected.status_code == 409
+    upstream.assert_not_awaited()
+    probe = client.post("/api/ha/test", json=other)
+    assert probe.status_code == 200 and client.get("/api/ha").json() == saved
+    replacement = client.put(endpoint, json={**other, "replace_binding_ids": []})
+    assert replacement.json()["url"] == other["url"] and replacement.json()["config_version"] == 2
+    for key in (other["token"], credentials["token"]):
+        assert key not in rejected.text + probe.text + replacement.text + caplog.text
 
 
 def test_manual_sync_preserves_last_snapshot_until_recovery(client, credentials, upstream):

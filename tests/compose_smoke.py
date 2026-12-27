@@ -537,6 +537,18 @@ def main():
         check(recovered["status"] == "connected" and not recovered["error"]
               and recovered["last_sync"] > cached["last_sync"], "容器重建后无法使用已保存的 HA 凭据")
         check(lamp_calls() == [], "恢复时不应重放离线期间的命令")
+        check(request("GET", binding_path) == bindings and request("GET", PLAN) == plan,
+              "离线恢复不应改变设备绑定和户型")
+        # The same request as the UI's token renewal must keep the existing
+        # member's control URL and the 3D lamp without writing a new binding.
+        endpoint = f"{HA}?config_version={version}"
+        request("PUT", endpoint, {**connection, "replace_binding_ids": []}, 409)
+        renewed = request("PUT", endpoint, {**connection, "replace_binding_ids": None})
+        check(renewed["config_version"] > version and connection["token"] not in json.dumps(renewed),
+              "同实例更新令牌后配置版本或响应异常")
+        version = renewed["config_version"]
+        check(request("GET", f"{BINDINGS}?config_version={version}") == bindings and request("GET", PLAN) == plan,
+              "过期更换确认和同实例更新令牌不应改变设备绑定和户型")
         switch_off()
         request("PATCH", permissions, change("control", "view"))
         check_lamp("off", access="view")

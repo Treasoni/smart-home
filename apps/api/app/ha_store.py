@@ -91,12 +91,19 @@ def read(db: sqlite3.Connection) -> HAState:
     )
 
 
+def clear_confirmed_bindings(db: sqlite3.Connection, expected: list[str]) -> bool:
+    # The caller owns the write transaction, including credential storage.
+    actual = {row["id"] for row in db.execute("SELECT id FROM room_bindings")}
+    if len(expected) != len(actual) or set(expected) != actual:
+        return False
+    db.execute("DELETE FROM room_bindings")
+    return True
+
+
 def save(
     db: sqlite3.Connection, url: str, encrypted: bytes, snapshot: Snapshot, *, new_config: bool = False,
 ) -> None:
-    # A replacement may point at a different home, even under the same URL.
-    if new_config:
-        db.execute("DELETE FROM room_bindings")
+    # Renewing credentials must retire old connections without unbinding devices.
     now = datetime.now(UTC).isoformat()
     db.execute(
         """UPDATE ha_connection SET revision = revision + 1, url = ?, encrypted_token = ?,

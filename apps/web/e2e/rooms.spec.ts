@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { test, expect, type Page } from '@playwright/test'
 import { brands, configLink, deviceBrand, searchBrands, suggestedRoute } from '../src/brands'
+import type { Binding } from '../src/devices'
+import type { HAState } from '../src/ha'
 
 const owner = '本地管理员'
 const secret = process.env.SMART_HOME_E2E_PASSWORD!
@@ -387,12 +389,13 @@ test('恢复标签时重新验证会话，离线时不显示上次管理员的�
   await admin.close()
 })
 
-test('管理员连接 Home Assistant，检查设备状态、断线恢复与断开清理', async ({ page, browser, baseURL, request }) => {
+test('T-31 管理员连接 Home Assistant，检查设备状态、断线恢复与断开清理', async ({ page, browser, baseURL, request }) => {
   const fixture = 'http://127.0.0.1:18733'
   const token = process.env.SMART_HOME_E2E_HA_TOKEN!
   const mode = async (value: string) => expect((await request.get(fixture + '/mode/' + value)).ok()).toBe(true)
   const snapshot = async () => (await page.request.get('/api/ha')).json()
   const field = page.getByLabel('长期访问令牌', { exact: true })
+  const canSave = page.getByRole('button', { name: '连接并同步', exact: true, disabled: false })
   const search = page.getByLabel('搜索设备或实体')
   const tab = (name: RegExp) => page.getByRole('radio', { name })
   await mode('normal')
@@ -402,11 +405,26 @@ test('管理员连接 Home Assistant，检查设备状态、断线恢复与断�
   await page.screenshot({ path: 'test-results/ha-setup.png', fullPage: true })
   await page.getByLabel('实例地址').fill(fixture)
   await field.fill(randomUUID())
+  await expect(canSave).toHaveCount(0)
   await click(page, '测试连接')
   await expect(page.getByRole('alert')).toContainText('令牌无效')
+  await expect(canSave).toHaveCount(0)
+  await mode('offline')
+  await field.fill(token)
+  await click(page, '测试连接')
+  await expect(page.getByRole('alert')).toContainText(/中断|超时|无法连接/)
+  await expect(canSave).toHaveCount(0)
+  await mode('normal')
   await field.fill(token)
   await click(page, '测试连接')
   await expect(page.getByText(/发现 3 台设备、5 个实体/)).toBeVisible()
+  await expect(canSave).toBeVisible()
+  await field.fill(randomUUID())
+  await expect(canSave).toHaveCount(0)
+  await expect(page.getByText(/发现 3 台设备、5 个实体/)).toHaveCount(0)
+  await field.fill(token)
+  await click(page, '测试连接')
+  await expect(canSave).toBeVisible()
   expect((await snapshot()).status).toBe('unconfigured')
   await click(page, '连接并同步')
   await expect(page.getByText('已连接', { exact: true })).toBeVisible()
@@ -451,6 +469,9 @@ test('管理员连接 Home Assistant，检查设备状态、断线恢复与断�
   await expect(member.getByRole('button', { name: '品牌目录' })).toHaveCount(0)
   await expect(member.getByRole('button', { name: 'Marketplace 社区集成' })).toHaveCount(0)
   expect((await member.request.get('/api/ha')).status()).toBe(403)
+  const attempted = { headers: { 'X-Smart-Home': '1' }, data: { url: fixture, token: randomUUID() } }
+  expect((await member.request.post('/api/ha/test', attempted)).status()).toBe(403)
+  expect((await member.request.put('/api/ha?config_version=' + (await snapshot()).config_version, attempted)).status()).toBe(403)
   await member.close()
 
   await mode('offline')
@@ -465,8 +486,9 @@ test('管理员连接 Home Assistant，检查设备状态、断线恢复与断�
   await click(page, '连接设置')
   await expect(field).toHaveValue('')
   await field.fill(randomUUID())
-  await click(page, '保存并同步')
+  await click(page, '测试连接')
   await expect(page.getByRole('alert')).toContainText('令牌无效')
+  await expect(page.getByRole('button', { name: '保存并同步', disabled: false })).toHaveCount(0)
   expect((await snapshot()).status).toBe('connected')
   await click(page, '断开连接')
   await click(page, '取消')
@@ -491,6 +513,197 @@ test('管理员连接 Home Assistant，检查设备状态、断线恢复与断�
   expect(await snapshot()).toMatchObject({ url: null, status: 'unconfigured', devices: [], entities: [] })
   await click(page, '房间')
   await expect(page.getByText('我的家', { exact: true })).toBeVisible()
+})
+
+test('T-31 确认房间后重连和更新令牌保留绑定，只有确认更换实例才清除', async ({ page, request }) => {
+  test.setTimeout(45000)
+  const fixture = 'http://127.0.0.1:18733'
+  const token = process.env.SMART_HOME_E2E_HA_TOKEN!
+  const headers = { 'X-Smart-Home': '1' }
+  const mode = async (name: string) => expect((await request.get(fixture + '/mode/' + name)).ok()).toBe(true)
+  const snapshot = async (): Promise<HAState> => (await page.request.get('/api/ha')).json()
+  const bindings = async (version: number): Promise<Binding[]> => {
+    const response = await page.request.get('/api/bindings?config_version=' + version)
+    expect(response.status()).toBe(200)
+    return response.json()
+  }
+  const dialog = page.getByRole('dialog')
+  const field = page.getByLabel('长期访问令牌', { exact: true })
+  const roomName = '起居区'
+  const writes: (string[] | null | undefined)[] = []
+  let exposed = false
+  page.on('console', message => { exposed ||= message.text().includes(token) })
+  page.on('request', req => {
+    const url = new URL(req.url())
+    exposed ||= req.url().includes(token)
+    if (url.pathname === '/api/ha' && req.method() === 'PUT') writes.push(req.postDataJSON().replace_binding_ids)
+  })
+  await mode('normal')
+  await openHome(page)
+  let roomId: string | undefined
+  try {
+    await page.setViewportSize({ width: 375, height: 812 })
+    await click(page, '设备中心')
+    await page.getByLabel('实例地址').fill(fixture)
+    await field.fill(token)
+    await click(page, '测试连接')
+    await click(page, '连接并同步')
+    await click(page, '添加房间')
+    await dialog.getByLabel('房间名称').fill(roomName)
+    const created = page.waitForResponse(response =>
+      new URL(response.url()).pathname === '/api/rooms' && response.request().method() === 'POST')
+    await click(page, '确认添加')
+    const room = await created
+    expect(room.status()).toBe(201)
+    roomId = (await room.json()).id
+    await expect(page.getByRole('button', { name: '确认房间', exact: true })).toBeVisible()
+    await page.screenshot({ path: 'test-results/ha-first-room.png', fullPage: true })
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375)
+    await click(page, '确认房间')
+    await dialog.getByRole('radio', { name: roomName, exact: true }).check()
+    await click(page, '保存绑定')
+    await expect(page.getByRole('button', { name: '打开房间 · ' + roomName })).toBeVisible()
+    const first = (await snapshot()).config_version
+    const original = await bindings(first)
+    expect(original).toHaveLength(1)
+    expect(original[0]).toMatchObject({ room_id: roomId, room_name: roomName })
+
+    await mode('offline')
+    await click(page, '立即同步')
+    await expect(page.getByRole('button', { name: '重新连接', exact: true })).toBeVisible()
+    expect(await bindings(first)).toEqual(original)
+    await mode('normal')
+    await click(page, '重新连接')
+    await expect(page.getByText('已连接', { exact: true })).toBeVisible()
+    expect(await bindings(first)).toEqual(original)
+    expect(writes).toEqual([undefined])
+
+    await click(page, '连接设置')
+    await expect(field).toHaveValue('')
+    await field.fill(randomUUID())
+    await click(page, '测试连接')
+    await expect(dialog.getByRole('alert')).toContainText('令牌无效')
+    expect(await bindings(first)).toEqual(original)
+    await field.fill(token)
+    await click(page, '测试连接')
+    await click(page, '保存并同步')
+    await expect(dialog).toHaveCount(0)
+    const renewed = (await snapshot()).config_version
+    expect(renewed).toBeGreaterThan(first)
+    expect(await bindings(renewed)).toEqual(original)
+    await click(page, '打开房间 · ' + roomName)
+    await expect(dialog).toContainText(original[0].name)
+    await click(page, '关闭')
+
+    // A new instance may live at the same address. Save only the reviewed IDs.
+    const preview = async () => {
+      await click(page, '连接设置')
+      await click(page, '更换实例')
+      await expect(field).toHaveValue('')
+      await dialog.getByLabel('实例地址').fill(fixture)
+      await field.fill(token)
+      await click(page, '测试连接')
+      await expect(dialog).toContainText('发现 3 台设备')
+      await expect(dialog).toContainText(original[0].name)
+      await expect(dialog).toContainText(roomName)
+      await expect(dialog.getByRole('checkbox')).not.toBeChecked()
+      await expect(dialog.getByRole('button', { name: '确认更换', disabled: false })).toHaveCount(0)
+      await dialog.getByRole('checkbox').check()
+      await expect(dialog.getByRole('button', { name: '确认更换', exact: true })).toBeEnabled()
+      expect(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)
+    }
+    await preview()
+    await click(page, '关闭')
+    expect(await bindings(renewed)).toEqual(original)
+    expect(writes).toEqual([undefined, null])
+    await preview()
+    await click(page, '确认更换')
+    await expect(dialog).toHaveCount(0)
+    const replaced = (await snapshot()).config_version
+    expect(replaced).toBeGreaterThan(renewed)
+    expect(await bindings(replaced)).toEqual([])
+    expect(writes).toEqual([undefined, null, [original[0].id]])
+    await expect(page.getByRole('button', { name: '确认房间', exact: true })).toBeVisible()
+    expect((await page.locator('body').innerText()).includes(token)).toBe(false)
+    expect(exposed).toBe(false)
+  } finally {
+    await mode('normal')
+    const version = (await snapshot()).config_version
+    if (version) expect((await page.request.delete('/api/ha?config_version=' + version, { headers })).status()).toBe(204)
+    if (roomId) expect((await page.request.delete('/api/rooms/' + roomId, { headers })).status()).toBe(204)
+  }
+})
+
+test('T-31 平板令牌失效时只更新原实例，并发改绑使更换确认过期', async ({ page }) => {
+  await page.setViewportSize({ width: 1180, height: 820 })
+  const origin = 'http://homeassistant.local:8123'
+  const connection: HAState = {
+    url: origin, config_version: 2, version: '2026.12.3', status: 'auth_failed',
+    devices: [], entities: [], last_sync: null, last_attempt: null, error: '令牌失效',
+  }
+  const bound: Binding = { id: 'first', kind: 'device', target_id: 'desk', name: '台灯',
+    room_id: 'study', room_name: '书房' }
+  let submitted: string[] | undefined
+  await page.route('**/api/ha', route => route.fulfill({ json: connection }))
+  await page.route('**/api/ha/test', route => route.fulfill({ json: {
+    version: connection.version, device_count: 0, entity_count: 0,
+  } }))
+  await page.route('**/api/bindings?*', route => route.fulfill({ json: [bound] }))
+  await page.route('**/api/ha?*', route => {
+    submitted = route.request().postDataJSON().replace_binding_ids
+    return route.fulfill({ status: 409, json: { detail: '房间绑定已变更' } })
+  })
+  await openHome(page)
+  await click(page, '设备中心')
+  await click(page, '更新令牌')
+  const dialog = page.getByRole('dialog')
+  const address = dialog.getByLabel('实例地址')
+  const token = dialog.getByLabel('长期访问令牌', { exact: true })
+  await expect(address).not.toBeEditable()
+  await expect(address).toHaveValue(origin)
+  await expect(token).toHaveValue('')
+  await token.fill(randomUUID())
+  await click(page, '更换实例')
+  await expect(token).toHaveValue('')
+  await address.fill('http://other.local:8123')
+  await token.fill(randomUUID())
+  await click(page, '测试连接')
+  await dialog.getByRole('checkbox').check()
+  await expect(dialog).toContainText('书房')
+  await address.fill('http://another.local:8123')
+  await expect(token).toHaveValue('')
+  await expect(dialog.getByRole('checkbox')).toHaveCount(0)
+  await token.fill(randomUUID())
+  await click(page, '测试连接')
+  await dialog.getByRole('checkbox').check()
+  await dialog.screenshot({ path: 'test-results/ha-replace.png' })
+  Object.assign(bound, { id: 'moved', room_id: 'living', room_name: '起居室' })
+  await click(page, '确认更换')
+  await expect(dialog).toHaveCount(0)
+  expect(submitted).toEqual(['first'])
+  await expect(page.getByText(/连接或房间绑定已变更/)).toBeVisible()
+  await click(page, '连接设置')
+  await click(page, '更换实例')
+  await expect(dialog).toContainText('起居室')
+  await expect(dialog).not.toContainText('书房')
+  await expect(token).toHaveValue('')
+  await expect(dialog.getByRole('checkbox')).toHaveCount(0)
+})
+
+test('T-31 空清单提示如何添加设备，保留品牌和社区入口', async ({ page }) => {
+  const empty: HAState = {
+    url: 'http://127.0.0.1:18733', config_version: 1, version: '2026.12.3', status: 'connected',
+    devices: [], entities: [], last_sync: null, last_attempt: null, error: null,
+  }
+  await page.route('**/api/ha', route => route.fulfill({ json: empty }))
+  await page.route('**/api/bindings?*', route => route.fulfill({ json: [] }))
+  await openHome(page)
+  await click(page, '设备中心')
+  await expect(page.getByText(/还没有可分配的设备/)).toBeVisible()
+  await expect(page.getByRole('button', { name: '确认房间', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '品牌目录', exact: true })).toBeEnabled()
+  await expect(page.getByRole('button', { name: 'Marketplace 社区集成', exact: true })).toBeEnabled()
+  await expect(page.getByRole('button', { name: '立即同步', exact: true })).toBeEnabled()
 })
 
 test('空间配图、操作提示和深色模式适配桌面与手机', async ({ page }) => {
@@ -565,7 +778,9 @@ test('房间绑定随改绑即时隔离，获授权成员能开关单灯并看�
   }
   await assign('客厅', false)
   await click(page, '连接设置')
-  await expect(dialog.getByRole('checkbox')).not.toBeChecked()
+  await expect(dialog.getByRole('checkbox')).toHaveCount(0)
+  await expect(dialog.getByRole('button', { name: '更换实例', exact: true })).toBeVisible()
+  await expect(dialog.getByLabel('长期访问令牌', { exact: true })).toHaveValue('')
   await click(page, '关闭')
   await click(page, '打开房间 · 客厅')
   await expect(dialog.getByRole('switch')).toBeChecked()
