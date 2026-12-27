@@ -1,6 +1,9 @@
 import { expect, test } from '@playwright/test'
+import * as THREE from 'three'
 import { buildingLayers, slabDepth } from '../src/building'
-import { roomAt, type Level } from '../src/plan'
+import { createFurnitureModels } from '../src/FurnitureModels'
+import { createImmersiveMaterials, roomLights } from '../src/immersiveMaterials'
+import { edges, furniture, roomAt, type ItemKind, type Level } from '../src/plan'
 
 function level(id: string, elevation: number, ...heights: number[]): Level {
   const rooms = heights.map((height, i) => ({ ...roomAt(id + i, i * 400, 0), height }))
@@ -17,6 +20,55 @@ test('立体分层忽略空层，按标高排序，隐藏中间层后仍保留�
   expect(buildingLayers(visible, 0).map(l => l.base)).toEqual([-320, 620])
   expect(buildingLayers(visible, 200).map(l => l.base)).toEqual([-320, 820])
   expect(levels).toEqual(original)
+})
+
+test('近墙随相机朝向变淡，只有房间中已绑定且亮起的灯参与墙面反光', () => {
+  const room = roomAt('home', 100, 300)
+  room.items = [{ kind: 'lamp', x: 160, y: 35, height: 165, rotation: 0, binding_id: 'lamp' }]
+  const lights = roomLights(room, ['lamp'])
+  expect(lights).toEqual([{ x: 160, y: 35, height: 147 }])
+  expect(roomLights(room, ['other'])).toEqual([])
+  room.items[0].binding_id = null
+  expect(roomLights(room, ['lamp'])).toEqual([])
+
+  const style = createImmersiveMaterials(true)
+  const north = edges(room)[0]
+  const lit = style.wall(north, 0, 400, 0, 280, 280, lights, false)
+  const dark = style.wall(north, 0, 400, 0, 280, 280, [], false)
+  const hasWarmBounce = (mesh: THREE.Mesh) => {
+    const color = mesh.geometry.attributes.color
+    return Array.from({ length: color.count }, (_, i) => color.getX(i) > color.getZ(i)).some(Boolean)
+  }
+  try {
+    expect(hasWarmBounce(lit)).toBe(true)
+    expect(hasWarmBounce(dark)).toBe(false)
+    style.orient(new THREE.Vector3(0, 1, 2))
+    const far = lit.material.opacity
+    style.orient(new THREE.Vector3(0, 1, -2))
+    expect(lit.material.opacity).toBeLessThan(far)
+    expect(lit.material.depthWrite).toBe(false)
+  } finally {
+    lit.geometry.dispose()
+    dark.geometry.dispose()
+    style.dispose()
+  }
+})
+
+test('沉浸模式增强内置家具细节后仍保持缩放后的碰撞范围', () => {
+  const models = createFurnitureModels(true, true)
+  try {
+    for (const kind of Object.keys(furniture) as ItemKind[]) {
+      const { width, depth, height } = furniture[kind]
+      const item = { kind, width: width * 2, depth, height, x: 0, y: 0, rotation: 0, binding_id: null }
+      const box = new THREE.Box3().setFromObject(models.build(item), true)
+      expect(Math.max(-box.min.x, box.max.x), kind).toBeLessThanOrEqual(width + .01)
+      expect(Math.max(-box.min.z, box.max.z), kind).toBeLessThanOrEqual(depth / 2 + .01)
+      expect(box.min.y, kind).toBeGreaterThanOrEqual(-.01)
+      expect(box.max.y, kind).toBeLessThanOrEqual(height + .01)
+    }
+  } finally {
+    models.dispose()
+  }
 })
 
 test('过近楼层只在展开时按最高房间和楼板留出净距，后续楼层随之抬升', () => {

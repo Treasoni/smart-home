@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type ButtonHTMLAttributes } from 'react'
 import { Layers3, Lightbulb, Minus, Plus, Scan } from 'lucide-react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import { createImmersiveMaterials, roomLights } from './immersiveMaterials'
+import { createImmersiveCamera } from './immersiveCamera'
 import { SVGRenderer } from 'three/addons/renderers/SVGRenderer.js'
 import { createFurnitureModels, svgTriangleLimit } from './FurnitureModels'
 import type { ExternalModel } from './externalModels'
@@ -127,43 +129,13 @@ function wallSections(boundary: Perimeter, edge: Edge, plan: Perimeter[]) {
   return { sections, doors, shared, inspect }
 }
 
-// A small, scene-owned palette. Do not recolour the editor's materials or the
-// source glTF meshes, which can be shared between views and thumbnails.
-function createImmersiveMaterials() {
-  const wall = new THREE.MeshLambertMaterial({
-    color: 0x7d8799, transparent: true, opacity: .21, depthWrite: false,
-  })
-  const rim = new THREE.MeshBasicMaterial({ color: 0xc2cde0 })
-  const active = new THREE.MeshBasicMaterial({ color: 0xffde86 })
-  const tones = Array.from({ length: 12 }, (_, i) => {
-    const color = new THREE.Color(0x454f63).lerp(new THREE.Color(0xe5e9f0), i / 11)
-    return new THREE.MeshStandardMaterial({ color, roughness: .78, side: THREE.DoubleSide })
-  })
-  function neutral(source: THREE.MeshStandardMaterial | THREE.MeshBasicMaterial) {
-    if (source instanceof THREE.MeshStandardMaterial && source.emissive.getHex()) return source
-    const { r, g, b } = source.color
-    const luma = THREE.MathUtils.clamp(.213 * r + .715 * g + .072 * b, 0, 1)
-    return tones[Math.round(luma * (tones.length - 1))]
-  }
-  return {
-    wall, rim, active,
-    furnish(group: THREE.Group) {
-      group.traverse(node => {
-        if (!(node instanceof THREE.Mesh)) return
-        node.material = Array.isArray(node.material) ? node.material.map(neutral) : neutral(node.material)
-      })
-    },
-    dispose() { for (const material of [wall, rim, active, ...tones]) material.dispose() },
-  }
-}
-
 // Share geometry and materials over the entire lifetime of the editor, including drags.
 function createModel(webgl: boolean, reportLimit: (limited: boolean) => void, immersive: boolean) {
-  const style = immersive ? createImmersiveMaterials() : undefined
+  const style = immersive ? createImmersiveMaterials(webgl) : undefined
   const cube = new THREE.BoxGeometry()
-  const models = createFurnitureModels(webgl)
+  const models = createFurnitureModels(webgl, immersive)
   const finishes = createSurfaceMaterials(webgl)
-  const accents = webgl ? createLightAccents() : undefined
+  const accents = webgl ? createLightAccents(immersive) : undefined
   const arc = new THREE.RingGeometry(.977, 1, 24, 1, 0, Math.PI / 2)
   const accent = 0xb36237
   const arcMaterial = new THREE.MeshBasicMaterial({ color: accent, side: THREE.DoubleSide })
@@ -290,7 +262,7 @@ function createModel(webgl: boolean, reportLimit: (limited: boolean) => void, im
   }
 
   function addWall(parent: THREE.Group, boundary: Perimeter, index: number, plan: Perimeter[],
-    textures: Props['textures']) {
+    textures: Props['textures'], lights: ReturnType<typeof roomLights>) {
     const { room, edges: loop } = boundary
     const edge = loop[index]
     const { height } = room
@@ -334,17 +306,30 @@ function createModel(webgl: boolean, reportLimit: (limited: boolean) => void, im
       // Leave the wall tops at their measured height and preserve openings.
       // Transparent walls are visual guides and never intercept a tap.
       const shell = layer()
+      shell.position.set(a.x, 0, a.y)
       const cap = part(shell, boundary.rank === -1 ? style.active : style.rim,
-        edge.length / 2, height - 1, 0, edge.length, 2, 5)
-      cap.renderOrder = 3
-      for (const { from, to, gap } of sections) {
+        edge.length / 2, height - 1, 0, edge.length, 1.5, boundary.rank === -1 ? 5.5 : 3)
+      cap.renderOrder = boundary.rank === -1 ? 4 : 3
+      for (const { from, to, gap, shared } of sections) {
         const bottom = gap ? Math.min(height, sillHeight(gap.opening)) : height
         const top = gap ? Math.min(height, bottom + openingHeight(gap.opening)) : height
-        if (bottom) part(shell, style.wall, (from + to) / 2, bottom / 2, 0, to - from, bottom, 4)
-        if (top < height) part(shell, style.wall, (from + to) / 2, (top + height) / 2, 0, to - from, height - top, 4)
+        const pane = (low: number, high: number) => {
+          const mesh = style.wall(edge, from, to, low, high, height, lights, shared)
+          generated.push(mesh.geometry)
+          shell.add(mesh)
+        }
+        if (bottom) pane(0, bottom)
+        if (top < height) pane(top, height)
+        if (gap && top > bottom && webgl) {
+          for (const end of [from, to]) {
+            part(shell, style.trim, end, (top + bottom) / 2, 0, 2.5, top - bottom, 3)
+          }
+          if (bottom) part(shell, style.trim, (from + to) / 2, bottom, 0, to - from, 3, 6)
+          part(shell, style.trim, (from + to) / 2, top, 0, to - from, 2.5, 3)
+        }
       }
       for (const child of shell.children) {
-        child.castShadow = false
+        if (child instanceof THREE.Mesh && !(child.geometry instanceof THREE.PlaneGeometry)) child.castShadow = false
         child.raycast = () => {}
       }
       return
@@ -486,7 +471,8 @@ function createModel(webgl: boolean, reportLimit: (limited: boolean) => void, im
         const uv = surface.attributes.uv
         for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / 240, uv.getY(i) / 240)
       }
-      const boards = new THREE.Mesh(surface, flooring?.material ?? floor)
+      const lights = style ? roomLights(room, lit) : []
+      const boards = new THREE.Mesh(surface, style?.floor(room, lights, surface) ?? flooring?.material ?? floor)
       boards.rotation.x = -Math.PI / 2
       boards.receiveShadow = true
       group.add(boards)
@@ -504,7 +490,7 @@ function createModel(webgl: boolean, reportLimit: (limited: boolean) => void, im
         ceiling.raycast = () => {} // A translucent ceiling never blocks furniture selection.
         group.add(ceiling)
       }
-      boundary.edges.forEach((_, index) => addWall(group, boundary, index, plan, textures))
+      boundary.edges.forEach((_, index) => addWall(group, boundary, index, plan, textures, lights))
       room.items.forEach((item, index) => {
         const active = selected === room_id && selectedItem === index
         let source = item.kind === 'custom' && item.model_id ? customModels?.get(item.model_id) : undefined
@@ -531,6 +517,7 @@ function createModel(webgl: boolean, reportLimit: (limited: boolean) => void, im
     for (const { cut } of sides) {
       if (cut) for (const child of cut.children) child.castShadow = false
     }
+    style?.prune()
     models.prune()
     finishes.prune()
     reportLimit(limited)
@@ -554,6 +541,7 @@ function createModel(webgl: boolean, reportLimit: (limited: boolean) => void, im
   }
 
   function cutaway(eye: THREE.Vector3) {
+    style?.orient(eye)
     svgStacks.sort((a, b) => a.center.dot(eye) - b.center.dot(eye))
     svgStacks.forEach(({ group }, i) => {
       const order = group.parent!.renderOrder
@@ -784,6 +772,7 @@ function createView(host: HTMLDivElement, pins: ScenePins, stacked: boolean, imm
   controls.maxZoom = 8
   controls.rotateSpeed = .65
   controls.saveState()
+  const motion = immersive ? createImmersiveCamera(host, camera, controls) : undefined
 
   let size = new THREE.Vector3()
   let frame = 0
@@ -796,25 +785,30 @@ function createView(host: HTMLDivElement, pins: ScenePins, stacked: boolean, imm
   let lastKey = ''
   let lastModels: Props['customModels']
   let lastTextures: Props['textures'] | undefined
-  function render() {
-    frame = 0
-    if (suspended || !width || !height || !latest) return
-    if (rebuild) model.update(latest)
-    if (rebuild || reposition) {
-      size = model.position(latest.layers)
-      reportLamps(model.bulbs.length > lightLimit)
-    }
-    if (model.accents) model.accents.contact.visible = latest.lighting.shadows
-    lights.update(latest.lighting, size, model.root.position, model.bulbs, rebuild || reposition)
-    rebuild = reposition = false
-    const eye = camera.position.clone().sub(controls.target)
-    model.cutaway(eye)
+  function fit() {
     // Fit the projection of the full bounding box. Retain the user's optical zoom and pan.
     const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion)
     const up = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion)
     const span = (axis: THREE.Vector3) =>
       Math.abs(axis.x) * size.x + Math.abs(axis.y) * size.y + Math.abs(axis.z) * size.z
-    const scale = Math.max(span(right) / width, span(up) / height, .001) * (immersive ? .555 : .61)
+    return Math.max(span(right) / width, span(up) / height, .001) * (immersive ? .555 : .61)
+  }
+  function render(now: number) {
+    frame = 0
+    if (suspended || !width || !height || !latest) return
+    if (rebuild) model.update(latest)
+    if (rebuild || reposition) {
+      size = model.position(latest.layers)
+      if (latest.layers) motion?.layout(latest.layers, model.root.position, width * fit())
+      reportLamps(model.bulbs.length > lightLimit)
+    }
+    if (model.accents) model.accents.contact.visible = latest.lighting.shadows
+    lights.update(latest.lighting, size, model.root.position, model.bulbs, rebuild || reposition)
+    rebuild = reposition = false
+    if (motion?.step(now)) invalidate()
+    const eye = camera.position.clone().sub(controls.target)
+    model.cutaway(eye)
+    const scale = fit()
     camera.right = width * scale
     camera.left = -camera.right
     camera.top = height * scale
@@ -835,12 +829,17 @@ function createView(host: HTMLDivElement, pins: ScenePins, stacked: boolean, imm
   const observer = new ResizeObserver(resize)
   observer.observe(host)
   resize()
-  controls.addEventListener('change', invalidate)
+  function orbit() {
+    motion?.interrupt()
+    invalidate()
+  }
+  controls.addEventListener('change', orbit)
   // Detach GPU resources while the old context is lost. Disposing them after
   // restoration would try to delete old buffers in a different GL context.
   function releaseScene() {
     if (suspended) return
     suspended = true
+    motion?.clear()
     for (const button of pins.keys()) button.style.visibility = 'hidden'
     scene.clear()
     model.dispose()
@@ -871,6 +870,7 @@ function createView(host: HTMLDivElement, pins: ScenePins, stacked: boolean, imm
     const origin = start
     cancel()
     if (!e.isPrimary || !latest || suspended || !origin || origin.distanceTo(new THREE.Vector2(e.clientX, e.clientY)) > 4) return
+    if (motion && (rebuild || reposition)) return // The next floor has not been drawn yet.
     if (!latest.onItem && !latest.onRoom && !latest.onEmpty) return
     const rect = host.getBoundingClientRect()
     const ray = new THREE.Raycaster()
@@ -903,18 +903,13 @@ function createView(host: HTMLDivElement, pins: ScenePins, stacked: boolean, imm
   return {
     webgl,
     update(props: Props) {
-      if (immersive && latest?.levelId !== props.levelId) {
-        const single = props.layers?.length === 1
-        controls.position0.set(.84, single ? .93 : .55, 1).setLength(100000)
+      if (latest && latest.levelId !== props.levelId) {
         cancel()
-        controls.reset()
-      } else if (latest && latest.levelId !== props.levelId) {
-        cancel()
-        controls.reset()
+        if (!motion) controls.reset()
       }
       const positions = JSON.stringify(props.layers?.map(l => l.base))
       if (props.layers && positions !== layerKey) {
-        if (latest) {
+        if (latest && !motion) {
           // Refit a newly isolated or expanded floor without losing the rotation.
           cancel()
           camera.position.sub(controls.target)
@@ -942,11 +937,13 @@ function createView(host: HTMLDivElement, pins: ScenePins, stacked: boolean, imm
       invalidate()
     },
     zoom(factor: number) {
+      motion?.interrupt()
       camera.zoom = THREE.MathUtils.clamp(camera.zoom * factor, controls.minZoom, controls.maxZoom)
       invalidate()
     },
     reset() {
-      controls.reset()
+      if (motion) motion.reset()
+      else controls.reset()
       invalidate()
     },
     dispose() {
@@ -955,7 +952,7 @@ function createView(host: HTMLDivElement, pins: ScenePins, stacked: boolean, imm
       host.removeEventListener('pointermove', move)
       host.removeEventListener('pointercancel', cancel)
       host.removeEventListener('pointerup', up)
-      controls.removeEventListener('change', invalidate)
+      controls.removeEventListener('change', orbit)
       element.removeEventListener('webglcontextlost', releaseScene)
       element.removeEventListener('webglcontextrestored', restore)
       controls.dispose()
@@ -986,7 +983,7 @@ export default function PlanPreview(props: Props) {
     {props.daily ? !props.hideMarkers && <SceneMarkers {...props} pins={pins.current} /> :
       <LightingPresets value={props.lighting} change={props.onLightingChange} />}
     <span className="fp-grid-label">{limited ? '部分复杂模型以方块显示' :
-      lampsLimited ? '仅 ' + lightLimit + ' 盏灯照亮周围' : '拖动旋转 · 双指或滚轮缩放'}</span>
+      lampsLimited ? (props.immersive ? '实时投影上限为 ' + lightLimit + ' 盏灯' : '仅 ' + lightLimit + ' 盏灯照亮周围') : '拖动旋转 · 双指或滚轮缩放'}</span>
     {!props.daily && <button type="button" aria-label="显示天花板" aria-pressed={props.showCeiling}
       title={props.showCeiling ? '隐藏天花板' : '显示天花板'} onClick={() => props.onCeilingChange(!props.showCeiling)}>
       <Layers3 size={15} />天花板 · {props.showCeiling ? '开' : '关'}

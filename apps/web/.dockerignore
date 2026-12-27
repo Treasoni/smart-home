@@ -52,6 +52,8 @@ src/**
 !src/HomeControl.tsx
 !src/HomeScene.tsx
 !src/ImmersiveHome.tsx
+!src/immersiveMaterials.ts
+!src/immersiveCamera.ts
 !src/immersive.css
 !src/building.ts
 !src/home-control.css

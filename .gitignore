@@ -100,6 +100,8 @@
 !/apps/web/src/HomeControl.tsx
 !/apps/web/src/HomeScene.tsx
 !/apps/web/src/ImmersiveHome.tsx
+!/apps/web/src/immersiveMaterials.ts
+!/apps/web/src/immersiveCamera.ts
 !/apps/web/src/immersive.css
 !/apps/web/src/building.ts
 !/apps/web/e2e/building.spec.ts

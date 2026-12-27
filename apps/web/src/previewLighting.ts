@@ -16,14 +16,17 @@ export const lightLimit = 3
 
 // One small falloff texture for the pool of occlusion directly under a
 // piece and the halo around a lit shade. Neither participates in picking.
-export function createLightAccents() {
+export function createLightAccents(immersive = false) {
   const canvas = document.createElement('canvas')
   canvas.width = canvas.height = 96
   const ctx = canvas.getContext('2d')
   if (!ctx) return
   const fade = ctx.createRadialGradient(48, 48, 0, 48, 48, 48)
   fade.addColorStop(0, '#fff')
-  fade.addColorStop(.42, '#ffffffa0')
+  if (immersive) {
+    fade.addColorStop(.18, '#ffffff92')
+    fade.addColorStop(.5, '#ffffff30')
+  } else fade.addColorStop(.42, '#ffffffa0')
   fade.addColorStop(1, '#ffffff00')
   ctx.fillStyle = fade
   ctx.fillRect(0, 0, 96, 96)
@@ -33,21 +36,26 @@ export function createLightAccents() {
     map, color: 0x27190e, transparent: true, opacity: .32, depthWrite: false,
   })
   const glow = new THREE.SpriteMaterial({
-    map, color: 0xffb455, opacity: .36, blending: THREE.AdditiveBlending, depthWrite: false,
+    map, color: immersive ? 0xffcc89 : 0xffb455, opacity: immersive ? .61 : .36,
+    blending: THREE.AdditiveBlending, depthWrite: false,
   })
   return {
     add(parent: THREE.Group, item: Item, size: { width: number; depth: number; height: number }, on: boolean) {
-      const shade = new THREE.Mesh(plane, contact)
-      shade.position.set(item.x, .15, item.y)
-      shade.rotation.set(-Math.PI / 2, -item.rotation * Math.PI / 180, 0, 'YXZ')
-      shade.scale.set(size.width, size.depth, 1)
-      shade.raycast = () => {}
-      shade.renderOrder = -2
-      parent.add(shade)
+      // The immersive floor already includes footprint-shaped occlusion.
+      if (!immersive) {
+        const shade = new THREE.Mesh(plane, contact)
+        shade.position.set(item.x, .15, item.y)
+        shade.rotation.set(-Math.PI / 2, -item.rotation * Math.PI / 180, 0, 'YXZ')
+        shade.scale.set(size.width, size.depth, 1)
+        shade.raycast = () => {}
+        shade.renderOrder = -2
+        parent.add(shade)
+      }
       if (on) {
         const halo = new THREE.Sprite(glow)
         halo.position.set(item.x, size.height * 147 / 165, item.y)
-        halo.scale.setScalar(Math.min(135, 2.8 * Math.max(size.width, size.depth)))
+        const diameter = Math.max(size.width, size.depth)
+        halo.scale.setScalar(immersive ? Math.min(235, 5.4 * diameter) : Math.min(135, 2.8 * diameter))
         halo.raycast = () => {}
         parent.add(halo)
       }
@@ -122,13 +130,13 @@ export function createPreviewLighting(scene: THREE.Scene, renderer: THREE.WebGLR
 
   function update(settings: Lighting, size: THREE.Vector3, offset: THREE.Vector3, bulbs: Bulb[], rebuilt: boolean) {
     const { time, direct, azimuth, altitude, softness } = settings
-    const colors = immersive ? { sky: 0xe0eaff, bounce: 0xa7b3cd, sun: 0xf7f9ff, background: '#212834' } : palette[time]
+    const colors = immersive ? { sky: 0xe9efff, bounce: 0x97a3b9, sun: 0xfff9ee, background: '#212834' } : palette[time]
     const intensity = settings.ambient / 100
     if (ambient instanceof THREE.HemisphereLight) {
       ambient.color.set(colors.sky)
       ambient.groundColor.set(colors.bounce)
       ambient.intensity = 2.45 * intensity
-      scene.environmentIntensity = (time === 'night' ? .08 : .16) * intensity
+      scene.environmentIntensity = (immersive ? .3 : time === 'night' ? .08 : .16) * intensity
     } else {
       // SVGRenderer reads the ambient colour directly, ignoring its intensity.
       ambient.color.set(colors.sky).multiplyScalar(.78 * intensity)
@@ -137,14 +145,14 @@ export function createPreviewLighting(scene: THREE.Scene, renderer: THREE.WebGLR
     if (webgl) {
       renderer.domElement.parentElement!.style.background = immersive ? 'transparent' : colors.background
       renderer.domElement.style.filter = !shadows ? 'none' :
-        immersive ? 'drop-shadow(0 14px 14px #03081385)' : 'drop-shadow(0 10px 10px #62401a26)'
+        immersive ? 'drop-shadow(0 5px 4px #04081370) drop-shadow(0 15px 18px #04091678)' : 'drop-shadow(0 10px 10px #62401a26)'
     } else renderer.setClearColor(new THREE.Color(colors.background), 1)
     const changed = rebuilt || !previous || previous.shadows !== settings.shadows
     sun.color.set(colors.sun)
     sun.intensity = direct * (webgl ? .025 : .007)
     sun.castShadow = shadows && direct > 0
-    sun.shadow.radius = 1 + softness * .045
-    sun.shadow.intensity = .91
+    sun.shadow.radius = immersive ? 5 : 1 + softness * .045
+    sun.shadow.intensity = immersive ? .64 : .91
     if (changed || !previous || previous.azimuth !== azimuth || previous.altitude !== altitude ||
         (!previous.direct && direct > 0)) {
       const r = Math.max(100, size.length() * .52 + 12)
@@ -168,7 +176,7 @@ export function createPreviewLighting(scene: THREE.Scene, renderer: THREE.WebGLR
         lamp.position.set(x, base + h, y).add(offset)
         lamp.distance = Math.min(360, h * 2.6)
         if (lamp instanceof THREE.SpotLight) {
-          lamp.intensity = (immersive ? 6 : 3.6) * h
+          lamp.intensity = (immersive ? 4.2 : 3.6) * h
           lamp.target.position.set(x, base, y).add(offset)
           lamp.shadow.needsUpdate = true
         } else {

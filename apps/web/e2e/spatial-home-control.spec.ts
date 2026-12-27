@@ -652,6 +652,95 @@ test('沉浸预览从全屋聚焦到楼层和灯具，点空白逐级返回，Es
     await expect(page.locator('html')).toHaveCSS('color-scheme', 'light')
     expect(await home.calls()).toEqual([command])
     expect(await read(page)).toEqual(saved)
+    expect(await page.pageErrors()).toEqual([])
+  })
+})
+
+// Keep the transition history in the page so a short animation between two
+// Playwright polls is still observed, including an unexpected reduced-motion one.
+async function cameraHistory(page: Page) {
+  const dialog = page.getByRole('dialog', { name: '沉浸预览' })
+  const history = await dialog.getByRole('img', { name: '3D 户型预览' }).evaluateHandle(host => {
+    const events: (string | null)[] = []
+    new MutationObserver(() => {
+      const motion = host.getAttribute('data-camera-motion')
+      if (motion !== (events.at(-1) ?? null)) events.push(motion)
+    }).observe(host, { attributeFilter: ['data-camera-motion'] })
+    return events
+  })
+  return () => history.evaluate(events => events)
+}
+
+test('沉浸预览切层和复位有镜头过渡，连续切换后灯位恢复并跟随外部关灯', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await page.setViewportSize({ width: 1440, height: 960 })
+  await withHome(page, true, async home => {
+    const { saved } = await addLevels(page, home)
+    await openControl(page)
+    await button(page, '沉浸预览').click()
+    await expect(button(page, '全屋')).toHaveAttribute('aria-pressed', 'true')
+    await expect(marker(page)).toHaveAttribute('data-state', 'on')
+    const history = await cameraHistory(page)
+    const ground = button(page, '聚焦楼层 1F')
+    await ground.click()
+    await expect.poll(history).toEqual(['moving', null])
+    const fitted = (await marker(page).boundingBox())!
+    async function distanceFromFit() {
+      const box = (await marker(page).boundingBox())!
+      return Math.hypot(box.x - fitted.x, box.y - fitted.y)
+    }
+    await button(page, '缩小 3D 视图').click()
+    await expect.poll(distanceFromFit).toBeGreaterThan(4)
+    await button(page, '重置 3D 视角').click()
+    await expect.poll(history).toEqual(['moving', null, 'moving', null])
+    await expect.poll(distanceFromFit).toBeLessThan(2)
+
+    await button(page, '聚焦楼层 2F').click()
+    await button(page, '全屋').click()
+    await button(page, '聚焦楼层 B1').click()
+    await ground.click()
+    await expect(ground).toHaveAttribute('aria-pressed', 'true')
+    await expect(view(page)).not.toHaveAttribute('data-camera-motion')
+    await expect.poll(distanceFromFit).toBeLessThan(2)
+    await marker(page).click()
+    const toggle = page.getByRole('dialog').getByRole('switch')
+    await expect(toggle).toBeChecked()
+    await page.request.get(fixture + '/external/off', { failOnStatusCode: true })
+    await expect(marker(page)).toHaveAttribute('data-state', 'linked', { timeout: 9000 })
+    await expect(toggle).not.toBeChecked()
+    await expect(marker(page)).toHaveAttribute('aria-pressed', 'true')
+    expect(await home.calls()).toEqual([])
+    expect(await read(page)).toEqual(saved)
+    expect(await page.pageErrors()).toEqual([])
+  })
+})
+
+test('沉浸预览在减少动态效果的窄屏 SVG 下立即切层和复位，选灯不误控', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.addInitScript(() => { HTMLCanvasElement.prototype.getContext = () => null })
+  await withHome(page, true, async home => {
+    const { saved } = await addLevels(page, home)
+    await openControl(page)
+    await button(page, '沉浸预览').click()
+    await expect(button(page, '全屋')).toHaveAttribute('aria-pressed', 'true')
+    await expect(view(page).locator('svg')).toBeVisible()
+    const history = await cameraHistory(page)
+    await button(page, '聚焦楼层 2F').click()
+    await expect(marker(page)).toHaveCount(0)
+    await expect(roomButton(page, '二层书房')).toContainText('23.5°C')
+    await button(page, '聚焦楼层 1F').click()
+    await expect(marker(page)).toHaveAttribute('data-state', 'on')
+    await button(page, '缩小 3D 视图').click()
+    await button(page, '重置 3D 视角').click()
+    await marker(page).click()
+    await expect(page.getByRole('dialog').getByRole('switch')).toBeChecked()
+    await button(page, '全屋').click()
+    await expect(roomButton(page, '二层书房')).toHaveCount(1)
+    expect(await history()).toEqual([])
+    expect(await home.calls()).toEqual([])
+    expect(await read(page)).toEqual(saved)
+    expect(await page.pageErrors()).toEqual([])
   })
 })
 
@@ -684,6 +773,7 @@ test('沉浸预览在单层手机上隐藏楼层导航，触屏选灯和退出�
       await expect(roomButton(phone, '私人书房')).toBeVisible()
       expect(await home.calls()).toEqual([])
       expect(await read(phone)).toEqual(saved)
+      expect(await phone.pageErrors()).toEqual([])
     })
   } finally {
     await phone.close()

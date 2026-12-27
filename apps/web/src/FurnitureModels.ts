@@ -66,13 +66,20 @@ function grain(kind: Material) {
 
 // A scene or thumbnail renderer owns one library. Imported instances borrow
 // their geometry and original materials from the caller's model registry.
-export function createFurnitureModels(webgl: boolean) {
+export function createFurnitureModels(webgl: boolean, immersive = false) {
   const cube = new THREE.BoxGeometry()
   const cushion = webgl ? new RoundedBoxGeometry(1, 1, 1, 2, .15) : cube
   const slab = webgl ? new RoundedBoxGeometry(1, 1, 1, 1, .045) : cube
   const rod = new THREE.CylinderGeometry(.5, .5, 1, webgl ? 24 : 16)
   const foot = new THREE.CylinderGeometry(.5, .34, 1, webgl ? 16 : 8)
   const shade = new THREE.CylinderGeometry(.33, .5, 1, webgl ? 32 : 12)
+  const detailed = webgl && immersive
+  const pillow = detailed ? new RoundedBoxGeometry(1, 1, 1, 2, .34) : cushion
+  // A hollow shade with turned hems, so a high camera can see the diffuser.
+  const linen = detailed ? new THREE.LatheGeometry([
+    [.48, -.5], [.5, -.49], [.5, -.46], [.34, .46], [.34, .49], [.33, .5],
+    [.31, .5], [.31, .46], [.48, -.46], [.48, -.5],
+  ].map(([r, y]) => new THREE.Vector2(r, y)), 24) : shade
   const pouf = webgl ? new THREE.LatheGeometry([
     [0, -.5], [.4, -.5], [.48, -.46], [.5, -.34], [.5, .18], [.49, .32],
     [.48, .44], [.42, .5], [.18, .49], [0, .46],
@@ -81,6 +88,23 @@ export function createFurnitureModels(webgl: boolean) {
   const paints = new Map<string, THREE.MeshStandardMaterial>()
   const overrides = new Map<string, Surface>()
   const used = new Set<THREE.Material>()
+  const bevels = new Map<string, THREE.BufferGeometry>()
+  let detailCount = 0
+
+  // Round in centimetres before normalizing. A unit cube stretched into a
+  // drawer or mattress would otherwise smear its bevel along the long edge.
+  // Only catalog dimensions enter this cache. User sizes scale the parent.
+  function beveled(w: number, h: number, d: number, soft: boolean) {
+    const key = [w, h, d, soft].join(':')
+    let geometry = bevels.get(key)
+    if (!geometry) {
+      const radius = Math.min(soft ? 6 : 1, .4 * Math.min(w, h, d))
+      geometry = new RoundedBoxGeometry(w, h, d, soft ? 2 : 1, radius)
+      geometry.scale(1 / w, 1 / h, 1 / d)
+      bevels.set(key, geometry)
+    }
+    return geometry
+  }
 
   function paint(kind: Material, color: string | number, tone = 1, lit = false) {
     const key = [kind, color, tone, lit].join(':')
@@ -140,6 +164,8 @@ export function createFurnitureModels(webgl: boolean) {
 
   function build(item: Item, isOn = false, model?: ExternalModel) {
     if (item.kind === 'custom' && model) return imported(item, model)
+    // Bound extra draw calls in large buildings, resetting with each rebuild.
+    const detail = detailed && item.kind !== 'custom' && detailCount++ < 96
     const group = new THREE.Group()
     const { width: w, depth: d, height: h } = preset(item)
     const size = itemSize(item)
@@ -155,6 +181,9 @@ export function createFurnitureModels(webgl: boolean) {
 
     function part(finish: THREE.MeshStandardMaterial | number, x: number, y: number, z: number,
       width: number, height: number, depth: number, geometry: THREE.BufferGeometry = cube) {
+      if (detail && (geometry === cushion || geometry === slab)) {
+        geometry = beveled(width, height, depth, geometry === cushion)
+      }
       const mesh = new THREE.Mesh(geometry, typeof finish === 'number' ? paint('matte', finish) : finish)
       mesh.position.set(x, y, z)
       mesh.scale.set(width, height, depth)
@@ -170,7 +199,7 @@ export function createFurnitureModels(webgl: boolean) {
     }
 
     function drawer(x: number, y: number, z: number, width: number, height: number) {
-      part(body, x, y, z, width, height, 2, slab)
+      part(body, x, y, z, width, detail ? height - 1 : height, 2, slab)
       part(brass, x, y + height * .12, z + 2, Math.min(18, width * .3), 2.2, 2, slab)
     }
 
@@ -185,9 +214,9 @@ export function createFurnitureModels(webgl: boolean) {
         for (const k of [-1, 1]) {
           part(body, k * 92, 44, 0, 16, 42, d, cushion)
           part(body, k * 42, 59.5, -31.5, 83, 51, 22, cushion).userData.back = true
-          part(tone(1.22), k * 42, 43, 10, 83, 18, 65, cushion)
-          const pillow = part(k > 0 ? 0xce8054 : 0xf5e4cb, k * 61, 62, -4, 38, 36, 13, cushion)
-          pillow.rotation.set(-.28, -.25 * k, .16 * k)
+          part(tone(1.22), k * 42, 43, 10, detail ? 81 : 83, 18, 65, cushion)
+          const throwPillow = part(k > 0 ? 0xce8054 : 0xf5e4cb, k * 61, 62, -4, 38, 36, 13, pillow)
+          throwPillow.rotation.set(-.28, -.25 * k, .16 * k)
         }
         break
       case 'armchair':
@@ -196,7 +225,7 @@ export function createFurnitureModels(webgl: boolean) {
         part(body, 0, 53, -30, 77, 58, 22, cushion).userData.back = true
         part(tone(1.17), 0, 37, 10, 62, 17, 62, cushion)
         for (const k of [-1, 1]) part(body, k * 36, 42, 0, 13, 40, 80, cushion)
-        part(0xf4ddbc, 0, 55, -10, 42, 23, 14, cushion).rotation.x = -.2
+        part(0xf4ddbc, 0, 55, -10, 42, 23, 14, pillow).rotation.x = -.2
         break
       case 'ottoman':
         part(walnut, 0, 3, 0, 45, 6, 45, rod)
@@ -215,25 +244,40 @@ export function createFurnitureModels(webgl: boolean) {
         legs(18, 19, 41, 5)
         part(walnut, 0, 40, 0, 47, 5, 48, slab)
         for (const k of [-1, 1]) part(walnut, k * 18, 60, -23, 5, 42, 5, rod)
-        part(body, 0, 73, -22, w, 22, 8, cushion).userData.back = true
+        if (detail) {
+          part(walnut, 0, 73, -23, w, 22, 6, cushion)
+          part(body, 0, 73, -19, w - 6, 18, 6, cushion)
+        } else part(body, 0, 73, -22, w, 22, 8, cushion).userData.back = true
         part(body, 0, 45, 3, w, 8, 46, cushion)
         break
       case 'bed':
       case 'single_bed':
-        part(walnut, 0, 16, 0, w - 2, 32, d - 2)
+        if (detail) {
+          part(dark, 0, 5, 0, w - 22, 10, d - 24)
+          part(walnut, 0, 21, 0, w - 2, 22, d - 2, slab)
+          // Padded headboard, folded sheet and contrasting edge of the throw.
+          for (const x of [-w / 4, w / 4]) part(tone(.68), x, h - 25, -87, w / 2 - 3, 46, 7, cushion)
+          part(0xf4efea, 0, 65, -16, w - 3, 9, 27, cushion)
+          part(tone(.27), 0, 69, 74, w - 4, 2, 4, slab)
+        } else part(walnut, 0, 16, 0, w - 2, 32, d - 2)
         part(0xb68a67, 0, h / 2 + 1, -95, w, h - 2, 10, cushion).userData.back = true
         part(0xfff6e7, 0, 43, 5, w - 2, 27, 188, cushion)
         part(body, 0, 57, 35, w, 18, 130, cushion)
         part(tone(.52), 0, 66, 65, w, 5, 32, cushion)
-        for (const x of item.kind === 'bed' ? [-38, 38] : [0]) part(0xfffaf0, x, 65, -64, 70, 16, 38, cushion)
+        for (const x of item.kind === 'bed' ? [-38, 38] : [0]) {
+          const rest = part(0xfffaf0, x, 65, -64, 70, 16, 38, pillow)
+          if (detail) rest.rotation.x = .23
+        }
         break
       case 'table':
         legs(51, 29, 72, 7, rod)
+        if (detail) part(tone(.58), 0, 66, 0, 107, 10, 63, slab)
         part(body, 0, 74, 0, w, 6, d, cushion)
         break
       case 'coffee_table':
         for (const x of [-32, 32]) for (const z of [-12, 12]) part(dark, x, 18, z, 4, 36, 4, rod)
         part(walnut, 0, 12, 0, 86, 3, 48, rod)
+        if (detail) part(brass, 0, 34.5, 0, w - 4, 2, d - 4, rod)
         part(body, 0, 37.5, 0, w, 5, d, rod)
         break
       case 'desk':
@@ -262,8 +306,14 @@ export function createFurnitureModels(webgl: boolean) {
         part(tone(.5), 0, 4, -1, w - 8, 8, d - 8)
         part(tone(.64), 0, 107, -2, w, 198, d - 4).userData.back = true
         for (const k of [-1, 1]) {
-          part(body, k * 39.5, 107, 27, 77.5, 195, 2)
-          part(walnut, k * 6, 101, 29, 3, 68, 2, slab)
+          if (detail) {
+            part(tone(.45), k * 39.5, 107, 26.5, 77, 195, 1)
+            part(body, k * 39.5, 107, 27.5, 74, 192, 1, slab)
+            part(brass, k * 7, 101, 29, 3, 68, 2, slab)
+          } else {
+            part(body, k * 39.5, 107, 27, 77.5, 195, 2)
+            part(walnut, k * 6, 101, 29, 3, 68, 2, slab)
+          }
         }
         part(body, 0, 208, 0, w, 4, d)
         break
@@ -305,7 +355,11 @@ export function createFurnitureModels(webgl: boolean) {
         // The preview bulb sits on this axis. Its own pole would otherwise
         // block the centre of the entire light cone, leaving a dark ring.
         part(brass, 0, 74, 0, 3, 146, 3, rod).castShadow = !isOn
-        part(body, 0, 147, 0, w, 36, d, shade)
+        if (detail) {
+          part(brass, 0, 5, 0, 27, 2, 27, rod)
+          part(body, 0, 147, 0, w, 36, d, linen)
+          part(isOn ? body : tone(.42), 0, 151, 0, 30, 2, 30, rod)
+        } else part(body, 0, 147, 0, w, 36, d, shade)
         break
     }
     return group
@@ -331,6 +385,7 @@ export function createFurnitureModels(webgl: boolean) {
   // Discard colours no longer present after a scene rebuild. While dragging
   // or changing colours the same meshes' geometry and maps remain shared.
   function prune() {
+    detailCount = 0
     for (const cache of [paints, overrides]) for (const [key, material] of cache) {
       if (!used.has(material)) {
         material.dispose()
@@ -341,7 +396,9 @@ export function createFurnitureModels(webgl: boolean) {
   }
 
   function dispose() {
-    for (const geometry of new Set([cube, cushion, slab, rod, foot, shade, pouf])) geometry.dispose()
+    for (const geometry of new Set([cube, cushion, slab, rod, foot, shade, pouf, pillow, linen])) geometry.dispose()
+    for (const geometry of bevels.values()) geometry.dispose()
+    bevels.clear()
     for (const map of maps.values()) map.dispose()
     maps.clear()
     used.clear()
