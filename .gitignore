@@ -50,10 +50,12 @@
 !/apps/api/app/devices.py
 !/apps/api/app/ha_events.py
 !/apps/api/app/ha_client.py
+!/apps/api/app/ha_lights.py
 !/apps/api/app/ha_store.py
 !/apps/api/tests/test_ha.py
 !/apps/api/tests/test_devices.py
 !/apps/api/tests/test_ha_client.py
+!/apps/api/tests/test_light_channel.py
 !/tests/ha_fixture.py
 !/tests/timing_api.py
 !/apps/api/tests/test_baseline.py

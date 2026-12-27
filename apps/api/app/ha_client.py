@@ -8,11 +8,15 @@ import re
 import socket
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel
 from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import ConnectionClosed, InvalidStatus, WebSocketException
+
+if TYPE_CHECKING:
+    from .ha_lights import LightChannel
 
 
 class HAError(Exception):
@@ -43,6 +47,30 @@ class Snapshot(BaseModel):
     version: str
     devices: list[Device]
     entities: list[Entity]
+
+
+def context_id(value) -> str | None:
+    context = value.get("context") if isinstance(value, dict) else None
+    key = context.get("id") if isinstance(context, dict) else None
+    return key if isinstance(key, str) and 0 < len(key) <= 255 else None
+
+
+def lamp_value(row, key: str) -> str | None:
+    if not isinstance(row, dict) or row.get("entity_id") != key or row.get("state") not in ("on", "off"):
+        return None
+    attrs = row.get("attributes")
+    if (not isinstance(attrs, dict) or "entity_id" in attrs or attrs.get("is_hue_group")
+            or attrs.get("mode") == "password"):
+        return None
+    return row["state"]
+
+
+def lamp_receipt(key: str, event: dict) -> tuple[str, str] | None:
+    row = event["data"].get("new_state")
+    context, state = context_id(event), lamp_value(row, key)
+    if context and state and context_id(row) in (None, context):
+        return context, state
+    return None
 
 
 _TIMEOUT_SECONDS = 11
@@ -128,13 +156,82 @@ async def _receive(ws: ClientConnection) -> dict:
     return message
 
 
-async def _command(ws: ClientConnection, number: int, command: str, **params):
-    await ws.send(json.dumps({"id": number, "type": command, **params}))
-    reply = await _receive(ws)
-    if reply.get("type") != "result" or reply.get("id") != number:
+class CommandStream:
+    """One reader per authenticated socket, even with concurrent service calls."""
+
+    def __init__(self, on_event: Callable[[int, dict], None]):
+        self.on_event = on_event
+        self.ws: ClientConnection | None = None
+        self.number = 0
+        self.pending: dict[int, asyncio.Future] = {}
+        self.ready = asyncio.Event()
+        self.error = HAError("offline", _OFFLINE)
+        self.version = ""
+
+    async def run(self, url: str, token: str) -> None:
+        try:
+            async with _connection(url, token) as (ws, self.version, deadline):
+                deadline.reschedule(None)
+                self.ws = ws
+                self.ready.set()
+                while True:
+                    message = await _receive(ws)
+                    number = message.get("id")
+                    if type(number) is not int or not 0 < number <= self.number:
+                        raise HAError("error", _INVALID_DATA)
+                    if message.get("type") == "event" and isinstance(message.get("event"), dict):
+                        self.on_event(number, message["event"])
+                    elif message.get("type") == "result":
+                        # A timed-out or cancelled request no longer owns an id.
+                        future = self.pending.get(number)
+                        if future is not None and not future.done():
+                            future.set_result(message)
+                        del future
+                    else:
+                        raise HAError("error", _INVALID_DATA)
+                    del message
+        except HAError as error:
+            self.error = HAError(error.code, error.message)
+        finally:
+            self.ws = None
+            self.ready.set()
+            for future in self.pending.values():
+                if not future.done():
+                    future.set_exception(HAError(self.error.code, self.error.message))
+
+    async def exchange(self, command: str, params: dict) -> tuple[int, dict]:
+        if not self.ws:
+            raise HAError(self.error.code, self.error.message)
+        self.number += 1
+        number = self.number
+        future = self.pending[number] = asyncio.get_running_loop().create_future()
+        try:
+            await self.ws.send(json.dumps({"id": number, "type": command, **params}))
+            return number, await future
+        except (ConnectionClosed, OSError):
+            raise HAError("offline", _OFFLINE) from None
+        finally:
+            self.pending.pop(number, None)
+
+
+async def _command(ws: ClientConnection | CommandStream, number: int, command: str, **params):
+    if isinstance(ws, CommandStream):
+        number, reply = await ws.exchange(command, params)
+    else:
+        await ws.send(json.dumps({"id": number, "type": command, **params}))
+        reply = await _receive(ws)
+    if reply.get("type") != "result" or type(reply.get("id")) is not int or reply["id"] != number:
         raise HAError("error", _INVALID_DATA)
     if reply.get("success") is not True:
-        if reply.get("error", {}).get("code") in ("unauthorized", "not_allowed", "forbidden"):
+        error = reply.get("error")
+        code = error.get("code") if isinstance(error, dict) else None
+        if command == "config/entity_registry/get" and code == "not_found":
+            return None  # The channel will re-check inventory and reject this attempt.
+        if command in ("subscribe_events", "config/entity_registry/get") and code in (
+            "unknown_command", "invalid_format", "unauthorized", "not_allowed", "forbidden",
+        ) and isinstance(ws, CommandStream):
+            raise HAError("unsupported", "当前连接不支持快速灯控核验。")
+        if code in ("unauthorized", "not_allowed", "forbidden"):
             raise HAError("error", "Home Assistant 账号无权执行该操作，请检查权限。")
         if command == "call_service":
             raise HAError("error", "Home Assistant 未能执行灯光控制，请刷新状态。")
@@ -144,7 +241,7 @@ async def _command(ws: ClientConnection, number: int, command: str, **params):
     return reply.get("result")
 
 
-async def _read(ws: ClientConnection, number: int, command: str, key: str) -> dict:
+async def _read(ws: ClientConnection | CommandStream, number: int, command: str, key: str) -> dict:
     rows = await _command(ws, number, command)
     if not isinstance(rows, list):
         raise HAError("error", _INVALID_DATA)
@@ -232,14 +329,25 @@ async def _authenticate(ws: ClientConnection, token: str) -> str:
     return auth.get("ha_version") or greeting.get("ha_version") or "unknown"
 
 
-async def _sync(ws: ClientConnection, token: str, version: str, first_id: int = 1) -> Snapshot:
+async def _sync(
+    ws: ClientConnection | CommandStream, token: str, version: str, first_id: int = 1,
+    *, entry_ids: dict[str, str] | None = None,
+) -> Snapshot:
     states = await _read(ws, first_id, "get_states", "entity_id")
     devices = await _read(ws, first_id + 1, "config/device_registry/list", "id")
     registry = await _read(ws, first_id + 2, "config/entity_registry/list", "entity_id")
-    result = _snapshot(version, states, devices, registry)
+    try:
+        result = _snapshot(version, states, devices, registry)
+    except (ValueError, TypeError, AttributeError, RecursionError):
+        raise HAError("error", _INVALID_DATA) from None
     # Check after decoding and projecting, so JSON escapes cannot hide a reflected credential.
     if json.dumps(token, ensure_ascii=False)[1:-1] in result.model_dump_json():
         raise HAError("error", "Home Assistant 响应包含敏感信息，已停止同步。")
+    if entry_ids is not None:
+        for key, item in registry.items():
+            value = item.get("id")
+            if _light_id(key) and isinstance(value, str) and re.fullmatch(r"[a-zA-Z0-9_-]{1,255}", value):
+                entry_ids[key] = value
     return result
 
 
@@ -284,10 +392,17 @@ async def fetch_snapshot(url: str, token: str) -> Snapshot:
 
 async def set_light(
     url: str, token: str, entity_id: str, state: str,
-    authorize: Callable[[Snapshot], Awaitable[None]],
+    authorize: Callable[[Snapshot], Awaitable[None]], *,
+    channel: "LightChannel | None" = None, config_version: int = 0,
 ) -> Snapshot:
     if not _light_id(entity_id) or state not in ("on", "off"):
         raise HAError("error", "只能开启或关闭一盏灯。")
+    if channel is not None:
+        # A missing subscription capability is detected before sending any
+        # service call. Only then may we use the original one-shot protocol.
+        result = await channel.control(url, token, config_version, entity_id, state, authorize)
+        if result is not None:
+            return result
     async with _connection(url, token) as (ws, version, _):
         snapshot = await _sync(ws, token, version)
         target = next((item for item in snapshot.entities if item.entity_id == entity_id), None)
@@ -306,14 +421,14 @@ async def set_light(
 
 
 async def watch_states(
-    url: str, token: str, changed: Callable[[str], Awaitable[None]],
+    url: str, token: str, changed: Callable[[str, tuple[str, str] | None], Awaitable[None]],
 ) -> None:
     async with _connection(url, token) as (ws, _, deadline):
         await _command(ws, 1, "subscribe_events", event_type="state_changed")
         # Only the handshake and subscription use the round-trip deadline.
         # WebSocket ping/pong detects connection loss when no events arrive.
         deadline.reschedule(None)
-        await changed("")
+        await changed("", None)
         while True:
             message = await _receive(ws)
             event = message.get("event", {})
@@ -323,5 +438,6 @@ async def watch_states(
             key = event.get("data", {}).get("entity_id")
             if not isinstance(key, str) or len(key) > 255 or not _ENTITY_ID.fullmatch(key) or token in key:
                 raise HAError("error", _INVALID_DATA)
+            receipt = lamp_receipt(key, event) if _light_id(key) else None
             del message, event
-            await changed(key)
+            await changed(key, receipt)

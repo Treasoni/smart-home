@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse
 
 from . import auth, devices, floor_plan, ha, ha_events, models, permissions, rooms, textures, users
 from .database import connect, initialize
+from .ha_lights import LightChannel
 from .security import lan_host, local_requests
 
 
@@ -19,9 +20,10 @@ async def lifespan(app: FastAPI):
     app.state.db_path = Path(os.getenv("SMART_HOME_DB", "data/smart-home.sqlite3"))
     initialize(app.state.db_path)
     app.state.active_lights = set()
+    app.state.light_channel = LightChannel()
     tasks = [
         asyncio.create_task(ha.refresh_loop(app.state.db_path)),
-        asyncio.create_task(ha_events.listen(app.state.db_path)),
+        asyncio.create_task(ha_events.listen(app.state.db_path, app.state.light_channel)),
     ]
     try:
         yield
@@ -29,6 +31,7 @@ async def lifespan(app: FastAPI):
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        await app.state.light_channel.close()
 
 
 app = FastAPI(title="Smart Home", lifespan=lifespan, docs_url=None, redoc_url=None)

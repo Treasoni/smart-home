@@ -439,7 +439,8 @@ def test_watch_states_only_forwards_ids_and_reports_disconnect(case):
             },
         }))
 
-    async def changed(key):
+    async def changed(key, receipt):
+        assert receipt is None
         seen.append(key)
 
     async def operate(url, token):

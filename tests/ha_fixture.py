@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 from http import HTTPStatus
+from uuid import uuid4
 
 from websockets.exceptions import ConnectionClosed
 from websockets.asyncio.server import serve
@@ -13,26 +14,32 @@ VERSION = "2026.12.3"
 mode = "normal"
 LAMP = "light.floor_lamp"
 lamp_state = "on"
-subscribers = {}
+subscriptions = {}
 calls = []
 
 
 async def change_lamp(state):
     global lamp_state
     old, lamp_state = lamp_state, state
+    context = {"id": uuid4().hex}
+    row = next(item for item in snapshot(mode == "updated")["get_states"] if item["entity_id"] == LAMP)
     event = {
         "event_type": "state_changed",
+        "context": context,
         "data": {
             "entity_id": LAMP,
             "old_state": {"state": old},
-            "new_state": {"state": state},
+            "new_state": {**row, "context": context},
         },
     }
-    for client, number in list(subscribers.items()):
+    for client, listeners in list(subscriptions.items()):
         try:
-            await client.send(json.dumps({"type": "event", "id": number, "event": event}))
+            for number, event_type in list(listeners.items()):
+                if event_type == event["event_type"]:
+                    await client.send(json.dumps({"type": "event", "id": number, "event": event}))
         except ConnectionClosed:
-            subscribers.pop(client, None)
+            subscriptions.pop(client, None)
+    return context
 
 
 async def process_request(connection, request):
@@ -60,7 +67,7 @@ async def process_request(connection, request):
         elif mode == "updated":
             lamp_state = "off"
         else:
-            for client in list(subscribers):
+            for client in list(subscriptions):
                 await client.close()
         return connection.respond(HTTPStatus.OK, mode)
     if request.path != "/api/websocket":
@@ -102,6 +109,8 @@ async def handle(ws):
 
     if mode == "offline":
         return
+    listeners = {}
+    subscriptions[ws] = listeners
     try:
         await send("auth_required", ha_version=VERSION)
         if json.loads(await ws.recv()) != {"type": "auth", "access_token": TOKEN}:
@@ -114,16 +123,24 @@ async def handle(ws):
             command = json.loads(message)
             number = command["id"]
             kind = command["type"]
-            if kind == "subscribe_events" and command.get("event_type") == "state_changed":
-                subscribers[ws] = number
+            if kind == "subscribe_events" and command.get("event_type") in {
+                "state_changed", "device_registry_updated", "entity_registry_updated",
+            }:
+                listeners[number] = command["event_type"]
                 result = None
+            elif kind == "config/entity_registry/get":
+                registry = snapshot(mode == "updated")["config/entity_registry/list"]
+                result = next((item for item in registry if item["entity_id"] == command.get("entity_id")), None)
+                if result is None:
+                    await send("result", id=number, success=False, error={"code": "not_found"})
+                    continue
             elif (kind == "call_service" and command.get("domain") == "light"
                   and command.get("target") == {"entity_id": LAMP}
                   and command.get("service") in ("turn_on", "turn_off")):
                 service = command["service"]
                 calls.append({"entity_id": LAMP, "service": service})
-                await change_lamp("on" if service == "turn_on" else "off")
-                result = {"context": {}}
+                context = await change_lamp("on" if service == "turn_on" else "off")
+                result = {"context": context}
             elif kind in {"get_states", "config/device_registry/list", "config/entity_registry/list"}:
                 result = snapshot(mode == "updated")[kind]
             else:
@@ -133,7 +150,7 @@ async def handle(ws):
     except ConnectionClosed:
         pass
     finally:
-        subscribers.pop(ws, None)
+        subscriptions.pop(ws, None)
 
 
 async def main():

@@ -154,7 +154,9 @@ async def probe(request: Request, data: ConnectionInput) -> ProbeResult:
 @router.put("")
 async def configure(request: Request, data: ConnectionInput, config_version: int = 0) -> HAState:
     current, snapshot = await _probe(request, data, config_version)
-    return await asyncio.to_thread(_finish, request.app.state.db_path, request, current, snapshot, data)
+    state = await asyncio.to_thread(_finish, request.app.state.db_path, request, current, snapshot, data)
+    await request.app.state.light_channel.retire(config_version)
+    return state
 
 
 @router.post("/sync")
@@ -162,8 +164,13 @@ async def sync(request: Request) -> HAState:
     return await _refresh(request.app.state.db_path, request)
 
 
-@router.delete("", status_code=204)
-def disconnect(request: Request, config_version: int = 0):
+def _disconnect(request: Request, config_version: int):
     with authorized(request, admin=True) as (db, _):
         _require_version(ha_store.config(db), config_version)
         ha_store.clear(db)
+
+
+@router.delete("", status_code=204)
+async def disconnect(request: Request, config_version: int = 0):
+    await asyncio.to_thread(_disconnect, request, config_version)
+    await request.app.state.light_channel.retire(config_version)

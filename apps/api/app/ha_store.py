@@ -72,7 +72,7 @@ def decrypt(path: Path, url: str, encrypted: bytes) -> str:
 
 def config(db: sqlite3.Connection) -> sqlite3.Row:
     return db.execute(
-        "SELECT revision, config_version, url, encrypted_token, status FROM ha_connection WHERE id = 1"
+        "SELECT revision, config_version, url, encrypted_token, status, last_sync FROM ha_connection WHERE id = 1"
     ).fetchone()
 
 
@@ -105,6 +105,14 @@ def save(
            WHERE id = 1""",
         (url, encrypted, new_config, now, now, snapshot.model_dump_json()),
     )
+
+
+def save_light(db: sqlite3.Connection, state: HAState) -> None:
+    # Called with the current snapshot under BEGIN IMMEDIATE. A lamp report
+    # must invalidate older in-flight syncs without renewing inventory freshness.
+    snapshot = Snapshot(version=state.version, devices=state.devices, entities=state.entities)
+    db.execute("UPDATE ha_connection SET revision = revision + 1, snapshot = ? WHERE id = 1",
+               (snapshot.model_dump_json(),))
 
 
 def failed(db: sqlite3.Connection, error: HAError) -> None:

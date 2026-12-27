@@ -129,7 +129,7 @@ def test_device_and_independent_entity_inherit_room_grants(client, rooms, member
         assert viewer.post(control(living, desk), json={**LIGHT, **extra}).status_code == 422
     ha_client.set_light.assert_not_awaited()
 
-    async def switch(url, token, entity_id, state, authorize):
+    async def switch(url, token, entity_id, state, authorize, *, channel, config_version):
         await authorize(SOURCE)
         result = SOURCE.model_copy(deep=True)
         next(e for e in result.entities if e.entity_id == entity_id).state = state
@@ -205,7 +205,7 @@ def test_authorization_is_rechecked_after_ha_round_trip(client, rooms, member, d
     grant(client, endpoint, living, "none", "control")
     desk = bind(client, change(living))
 
-    async def intercept(url, token, entity_id, state, authorize):
+    async def intercept(url, token, entity_id, state, authorize, *, channel, config_version):
         fresh = SOURCE.model_copy(deep=True)
         if during_request == "revoke":
             await asyncio.to_thread(grant, client, endpoint, living, "control", "none")
@@ -300,7 +300,7 @@ def test_authorized_state_checked_after_concurrent_refresh(client, rooms):
     room = rooms[0]
     binding = bind(client, change(room))
 
-    async def refresh_then_switch(url, token, entity_id, state, authorize):
+    async def refresh_then_switch(url, token, entity_id, state, authorize, *, channel, config_version):
         response = await asyncio.to_thread(client.post, "/api/ha/sync")
         response.raise_for_status()
         await authorize(SOURCE)

@@ -95,7 +95,7 @@ def test_background_refresh_after_authorization_defers_light_confirmation(client
     next(e for e in target.entities if e.entity_id == LIGHT["entity_id"]).state = LIGHT["state"]
     before = revision()
 
-    async def switch_then_refresh(url, token, entity_id, state, authorize):
+    async def switch_then_refresh(url, token, entity_id, state, authorize, *, channel, config_version):
         await authorize(SOURCE)
         assert (entity_id, state) == (LIGHT["entity_id"], LIGHT["state"])
         # The background reader still sees "off" while the command's read-back is in flight.

@@ -7,6 +7,7 @@ from pathlib import Path
 
 from . import ha, ha_client, ha_store
 from .database import connect
+from .ha_lights import LightChannel
 
 CHECK_SECONDS = 1.0
 RETRY_SECONDS = 10.0
@@ -42,14 +43,14 @@ def _targets(path: Path, previous: Targets | None = None) -> Targets | None:
                    config["encrypted_token"], bindings, entities)
 
 
-async def _watch(path: Path, targets: Targets) -> None:
+async def _watch(path: Path, targets: Targets, channel: LightChannel | None = None) -> None:
     token = await asyncio.to_thread(ha_store.decrypt, path, targets.url, targets.encrypted)
-    dirty = asyncio.Event()
+    changes: dict[str, tuple[str, str] | None] = {}
 
-    async def changed(entity_id: str) -> None:
+    async def changed(entity_id: str, receipt: tuple[str, str] | None = None) -> None:
         # Empty ID marks a new subscription. Catch up on changes during reconnect.
         if not entity_id or entity_id in targets.entities:
-            dirty.set()
+            changes[entity_id] = receipt
 
     stream = asyncio.create_task(ha_client.watch_states(targets.url, token, changed))
     try:
@@ -62,12 +63,14 @@ async def _watch(path: Path, targets: Targets) -> None:
             if not current or current.version != targets.version:
                 return
             if current.bindings != targets.bindings:
-                dirty.set()
+                changes[""] = None
             targets = current
-            if dirty.is_set():
-                # Collapse event bursts. Never write raw event attributes to storage
-                # or publish them to clients. Reuse the versioned snapshot path.
-                dirty.clear()
+            # Skip only an exact, already committed control report. Reconnects,
+            # external changes and unconfirmed writes still require a refresh.
+            refresh = any(not channel or not channel.already_saved(targets.version, key, receipt)
+                          for key, receipt in changes.items())
+            changes.clear()
+            if refresh:
                 await ha._refresh(path)
     except ha_client.HAError as error:
         if error.code not in {"auth_failed", "offline"}:
@@ -86,12 +89,12 @@ def _mark_disconnected(path: Path, targets: Targets, error: ha_client.HAError) -
             ha_store.failed(db, error)
 
 
-async def listen(path: Path) -> None:
+async def listen(path: Path, channel: LightChannel) -> None:
     while True:
         try:
             targets = await asyncio.to_thread(_targets, path)
             if targets:
-                await _watch(path, targets)
+                await _watch(path, targets, channel)
         except Exception:
             # The regular 60 second sync is independent of event subscription.
             logging.getLogger(__name__).warning("设备事件订阅中断，将稍后重新连接。")

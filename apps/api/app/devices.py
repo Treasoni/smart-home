@@ -283,14 +283,17 @@ def _finish_control(
             if current["revision"] == config["revision"] and result.code in ("offline", "auth_failed"):
                 ha_store.failed(db, result)
             return False
-        if current["revision"] == config["revision"]:
-            ha_store.save(db, config["url"], config["encrypted_token"], result)
         actual = ha_store.read(db)
-        # A successful service response is not proof that the requested state
-        # was observed. A concurrent refresh must agree with the read-back.
-        return (not _stale(actual)
-                and _light(result, binding, command).state == command.state
-                and _light(actual, binding, command).state == command.state)
+        if _stale(actual):
+            return False
+        observed = _light(result, binding, command)
+        target = _light(actual, binding, command)
+        # Another lamp may have finished first. Merge into the latest row, but
+        # never override a newer full sync or extend its freshness deadline.
+        if current["last_sync"] == config["last_sync"] and target.state != observed.state:
+            target.state = observed.state
+            ha_store.save_light(db, actual)
+        return target.state == observed.state == command.state
 
 
 @router.post("/rooms/{room_id}/devices/{binding_id}/control")
@@ -314,10 +317,16 @@ async def control(room_id: str, binding_id: str, command: LightCommand, request:
             token = await asyncio.to_thread(
                 ha_store.decrypt, request.app.state.db_path, config["url"], config["encrypted_token"],
             )
-            result = await ha_client.set_light(config["url"], token, command.entity_id, command.state, before_send)
+            result = await ha_client.set_light(
+                config["url"], token, command.entity_id, command.state, before_send,
+                channel=request.app.state.light_channel, config_version=config["config_version"],
+            )
         except HAError as error:
             await asyncio.to_thread(_finish_control, *args, config, error)
             raise HTTPException(502, "无法确认灯光状态，请刷新后核对。") from None
-        return {"confirmed": await asyncio.to_thread(_finish_control, *args, config, result)}
+        confirmed = await asyncio.to_thread(_finish_control, *args, config, result)
+        if confirmed:
+            request.app.state.light_channel.saved(config["config_version"], command.entity_id, result)
+        return {"confirmed": confirmed}
     finally:
         active.discard(command.entity_id)

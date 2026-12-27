@@ -20,4 +20,5 @@ app/**
 !app/devices.py
 !app/ha_events.py
 !app/ha_client.py
+!app/ha_lights.py
 !app/ha_store.py
