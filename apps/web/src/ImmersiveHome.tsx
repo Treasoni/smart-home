@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, Box, ChevronRight, Layers3, Lightbulb, Tags, Thermometer, X } from 'lucide-react'
+import { ArrowLeft, Box, ChevronRight, Layers3, Lightbulb, PanelsTopLeft, Tags, Thermometer, X } from 'lucide-react'
 import { buildingLayers } from './building'
 import { allRooms, type Level } from './plan'
 import type { Room } from './rooms'
@@ -10,8 +10,8 @@ import './immersive.css'
 
 type Props = {
   levels: Level[]; rooms: Map<string, Room>; names: Map<string, string>
-  revision: number; admin: boolean; close: () => void
-}
+  revision: number; admin: boolean
+} & ({ close: () => void; details?: never } | { details: (floor?: string, room?: string) => void; close?: never })
 
 function Clock() {
   const [time, setTime] = useState(() => new Date())
@@ -24,14 +24,16 @@ function Clock() {
 
 // Only keep IDs in the navigation state. The room, lamp and authorization
 // are resolved from the current snapshot each time the server refreshes it.
-export default function ImmersiveHome({ levels, admin, revision, rooms, names, close }: Props) {
+export default function ImmersiveHome({ levels, admin, revision, rooms, names, close, details }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
+  const floors = useRef<HTMLDivElement>(null)
   const [floor, setFloor] = useState('')
   const [focus, setFocus] = useState<{ room: string; binding?: string }>()
   const [markers, setMarkers] = useState(true)
   const state = useFloorDevices(allRooms(levels).map(r => r.room_id).sort())
   useEffect(() => {
-    const node = dialog.current!
+    const node = dialog.current
+    if (!node) return
     node.showModal()
     return () => node.close()
   }, [])
@@ -39,7 +41,7 @@ export default function ImmersiveHome({ levels, admin, revision, rooms, names, c
   const owner = (id?: string) => levels.find(l => l.rooms.some(r => r.room_id === id))
   const current = levels.length === 1 ? levels[0] : owner(focus?.room) ?? levels.find(l => l.id === floor)
   useEffect(() => {
-    dialog.current?.querySelector('.im-floors [aria-pressed=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    floors.current?.querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }, [current?.id])
   const shown = current ? [current] : levels
   const selected = current?.rooms.find(r => r.room_id === focus?.room)
@@ -48,7 +50,7 @@ export default function ImmersiveHome({ levels, admin, revision, rooms, names, c
   const lit = ids.flatMap(id => litBindings(state.data?.[id]))
   const status = new Map(ids.flatMap(id => {
     const data = state.data?.[id]
-    return data?.devices.length ? [[id, summary(data, state.unreachable)] as const] : []
+    return details || data?.devices.length ? [[id, summary(data, state.unreachable)] as const] : []
   }))
   const entries = (selected ? [selected.room_id] : ids).flatMap(id => {
     const data = state.data?.[id], room = rooms.get(id)
@@ -75,22 +77,23 @@ export default function ImmersiveHome({ levels, admin, revision, rooms, names, c
     else visit('')
   }
   const title = selected ? names.get(selected.room_id) : current?.name ?? '全屋'
-  return <dialog ref={dialog} className="immersive-home" aria-label="沉浸预览"
-    onCancel={e => { e.preventDefault(); close() }}>
+  const content = <>
     <div className="im-bar">
-      <Box size={22} /><Clock /><span className="im-divider" />
+      <Box size={22} />{details ? <h1>3D 家庭</h1> : <Clock />}<span className="im-divider" />
       <span className="im-title">{title}</span>
       <button aria-label="显示标记" aria-pressed={markers} title="显示或隐藏标记"
         onClick={() => setMarkers(!markers)}><Tags size={17} /><span>标记</span></button>
-      <button aria-label="退出沉浸预览" title="退出沉浸预览" onClick={close}><X size={20} /></button>
+      {details ? <button className="im-details" onClick={() => details(current?.id, selected?.room_id)}>
+        <PanelsTopLeft size={16} />详细视图
+      </button> : <button aria-label="退出沉浸预览" title="退出沉浸预览" onClick={close}><X size={20} /></button>}
     </div>
     <div className="im-stage">
-      {levels.length > 1 && <div className="im-floors" role="group" aria-label="选择楼层">
+      {levels.length > 1 && <div ref={floors} className="im-floors" role="group" aria-label="选择楼层">
         <button aria-pressed={!current} onClick={() => visit('')}><Layers3 size={15} />全屋</button>
         {levels.map(l => <button key={l.id} aria-pressed={current === l} title={l.name}
           aria-label={'聚焦楼层 ' + l.name} onClick={() => visit(l.id)}><span>{l.name}</span></button>)}
       </div>}
-      <Scene immersive layers={buildingLayers(shown, 450)} structureLevels={levels} level={current ?? levels[0]} admin={admin}
+      <Scene immersive layers={buildingLayers(shown, details ? 230 : 450)} structureLevels={levels} level={current ?? levels[0]} admin={admin}
         names={names} selected={selected?.room_id ?? ''} item={item} pick={pick} lit={lit} summaries={status}
         hideMarkers={!markers} revision={revision} lazyLoad={false} onEmpty={back} />
       <aside className="im-data" aria-label="家中状态" key={JSON.stringify([current?.id, selected?.room_id, focus?.binding])}>
@@ -111,18 +114,17 @@ export default function ImmersiveHome({ levels, admin, revision, rooms, names, c
             !devices.length ? <p>暂无已关联的设备</p> :
             entries.map(({ room, data }) => {
               const canControl = (admin || room.access === 'control') && data.access === 'control'
-              if (!selected) {
-                const info = status.get(room.id)!
-                return <button className="im-row" key={room.id} data-tone={info.tone} onClick={() => {
+              const info = status.get(room.id)
+              const showDevices = !!selected || !!details
+              return <div key={room.id}>
+                {!selected && info && <button className="im-row" data-tone={info.tone} onClick={() => {
                   setFloor(owner(room.id)!.id)
                   setFocus({ room: room.id })
                 }}>
                   <i /><span>{room.name}</span><small>{info.text}</small><ChevronRight size={15} />
-                </button>
-              }
-              return <div key={room.id}>
-                {(data.stale || !canControl) && <p>{data.stale ? '状态过期，暂时无法控制' : '仅查看'}</p>}
-                {[...data.devices].sort((a, b) => Number(b.binding_id === focus?.binding) -
+                </button>}
+                {showDevices && (data.stale || !canControl) && <p>{data.stale ? '状态过期，暂时无法控制' : '仅查看'}</p>}
+                {showDevices && [...data.devices].sort((a, b) => Number(b.binding_id === focus?.binding) -
                   Number(a.binding_id === focus?.binding)).map(device =>
                   <DeviceCard key={device.binding_id} device={device} roomId={room.id} control={canControl}
                     stale={data.stale} state={state} linked={device.binding_id === focus?.binding} />)}
@@ -134,5 +136,8 @@ export default function ImmersiveHome({ levels, admin, revision, rooms, names, c
           admin ? '点模型进入对应楼层' : '仅显示授权区域，层间位置为示意'}</p>
       </aside>
     </div>
-  </dialog>
+  </>
+  if (details) return <main className="fp live-home immersive-home im-home">{content}</main>
+  return <dialog ref={dialog} className="immersive-home" aria-label="沉浸预览"
+    onCancel={e => { e.preventDefault(); close() }}>{content}</dialog>
 }

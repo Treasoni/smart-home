@@ -113,6 +113,22 @@
 .live-start > svg { color: var(--accent); margin-bottom: 4px }
 .live-start h2 { font-size: 21px; letter-spacing: -.5px }
 .live-start p { max-width: 365px; margin-bottom: 6px; overflow-wrap: anywhere }
+.live-welcome {
+  align-items: start; text-align: left; overflow: hidden; padding: clamp(28px, 5vw, 72px);
+  background: linear-gradient(90deg, var(--surface) 32%, transparent 85%), url('/interior.webp') center right / cover;
+}
+.live-welcome > div { max-width: 48% }
+.live-welcome svg { color: var(--accent) }
+.live-welcome h1 { margin-block: 14px 10px; font-size: clamp(22px, 2.4vw, 34px); letter-spacing: -.6px }
+.live-welcome p { font-size: 15px; margin-bottom: 24px }
+.live-welcome .primary svg { color: inherit }
+@media (max-width: 690px) {
+  .live-home .live-welcome {
+    justify-content: end; min-height: 430px; padding: 160px 24px 30px;
+    background: linear-gradient(0deg, var(--surface) 52%, transparent 90%), url('/interior.webp') top center / auto 54% no-repeat;
+  }
+  .live-welcome > div { max-width: none }
+}
 .live-panel { padding: 22px; scroll-margin-block: 14px; overflow-wrap: anywhere }
 .live-room { margin-bottom: 16px }
 .live-room h2 { font-size: 21px; display: block; letter-spacing: -.4px }

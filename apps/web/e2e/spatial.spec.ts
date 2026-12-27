@@ -135,7 +135,7 @@ test('绘制户型、实时拖墙、保存灯具位置并重新读取，旧版�
     await page.mouse.move(lamp.x + lamp.width / 2, lamp.y + lamp.height / 2 + 48, { steps: 5 })
     await page.mouse.up()
     await page.getByLabel('关联房间灯具').selectOption(id)
-    await click(page, '保存户型')
+    await click(page, '保存并继续编辑')
     await expect(page.getByText('已保存', { exact: true })).toBeVisible()
     const stored = await plan(page)
     expect(stored.rooms[0]).toMatchObject({ width: 450, room_id: room.id })
@@ -231,7 +231,7 @@ test('触屏从空白绘制、添加门窗家具，深色模式与无 WebGL 的 
     await click(page, '移除家具')
     await click(page, '添加木桌')
     await click(page, '旋转 0°')
-    await click(page, '保存户型')
+    await click(page, '保存并继续编辑')
     await expect(page.getByText('已保存', { exact: true })).toBeVisible()
     expect(layout.rooms[0].openings).toHaveLength(2)
     expect(layout.rooms[0].items[0].rotation).toBe(90)
@@ -316,7 +316,7 @@ test('逐点闭合、修改斜墙、沿墙移动门窗、拒绝家具碰撞并�
     await click(page, '添加沙发')
     await click(page, '添加木桌')
     await click(page, '添加落地灯')
-    await click(page, '保存户型')
+    await click(page, '保存并继续编辑')
     await expect(page.getByText('已保存', { exact: true })).toBeVisible()
     const stored = (await plan(page)).rooms.find(r => r.room_id === room.id)!
     expect(stored.vertices).toHaveLength(6)
@@ -413,7 +413,7 @@ test('同墙连续放门窗、独立拖放、切换铰链、移除撤销和保�
     await expect(alert).toContainText('门扇开启时会碰到落地灯')
     await click(page, '添加沙发')
     await click(page, '添加木桌')
-    await click(page, '保存户型')
+    await click(page, '保存并继续编辑')
     await expect(page.getByText('已保存', { exact: true })).toBeVisible()
     const stored = (await plan(page)).rooms.find(r => r.room_id === room.id)!
     expect(stored.openings).toEqual([

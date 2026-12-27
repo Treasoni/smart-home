@@ -209,7 +209,7 @@ test('家具调宽深高、旋转手柄、对齐参考线、撤销与重开实�
     await click(page, '撤销')
     await set(page, '水平位置', '2.6')
     await set(page, '垂直位置', '2.35')
-    await click(page, '保存户型')
+    await click(page, '保存并继续编辑')
     await expect(page.getByText('已保存', { exact: true })).toBeVisible()
     const saved: Plan = await (await page.request.get('/api/floor-plan')).json()
     const result = saved.rooms.find(r => r.room_id === room.id)!

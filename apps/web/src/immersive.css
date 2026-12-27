@@ -1,14 +1,24 @@
 .live-home .live-actions { flex-wrap: wrap }
 .live-actions .secondary.live-immerse { background: #252c38; border-color: #303946; color: #fff3d2 }
 .live-actions .secondary.live-immerse:hover { background: #384153; color: white }
-dialog.immersive-home {
+.immersive-home {
   --text: #f1f4f8; --muted: #aab5c5; --surface: #262d38; --stroke: #cddcff21;
   --accent: #f9da8a; --action: #dfb75d; --focus: #f6d282; --bg: #151c2680;
-  color-scheme: dark; color: var(--text); margin: 0; padding: 0; width: 100%; height: 100dvh;
+  color-scheme: dark; color: var(--text); margin: 0; padding: 0; width: 100%;
   max-width: none; max-height: none; overflow: hidden; border: 0; border-radius: 0;
   background: radial-gradient(ellipse 67% 78% at 41% 53%, #384454, #222933 58%, #151a22);
 }
-.immersive-home[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) }
+dialog.immersive-home { height: 100dvh }
+.immersive-home[open], .im-home { display: grid; grid-template-rows: auto minmax(0, 1fr) }
+.app-shell:not([hidden]):has(> .im-home) {
+  display: grid; grid-template-rows: auto minmax(300px, 1fr); grid-template-columns: minmax(0, 1fr); height: 100dvh;
+}
+.im-home .im-bar h1 { color: var(--text); font-size: 18px; font-weight: 600; white-space: nowrap }
+.im-home .im-bar .im-details { padding: 0 15px; color: var(--text); font-size: 13px; white-space: nowrap }
+.im-home .im-bar button:hover { background: #ffffff14 }
+.im-home .im-data .reading-icon.lit { color: var(--accent) }
+.im-home .im-data .room-device + .room-device { border-top-color: transparent }
+.im-home .im-data .room-device { padding-block: 2px 7px }
 .im-bar, .im-heading, .im-metric, .im-lit { display: flex; align-items: center }
 .im-bar { gap: 15px; padding: max(20px, env(safe-area-inset-top)) 3.5vw 10px; color: #c8d1de }
 .im-bar > svg, .im-bar button[aria-pressed=true] { color: var(--accent) }
@@ -87,6 +97,18 @@ dialog.immersive-home {
 .im-stage .fp-lamp-pin span { border-color: #fff6; background: #181d27cc }
 .im-stage .fp-lamp-pin[data-state=on] span { background: #ffe3a5; box-shadow: 0 0 25px #ffbf4e88 }
 @media (max-width: 800px) and (orientation: portrait), (max-width: 610px) {
+  .app-shell:not([hidden]):has(> .im-home) { grid-template-rows: auto minmax(420px, 1fr) }
+  .im-home .im-bar h1 { font-size: 15px }
+  .im-home .im-bar > svg { display: none }
+  .im-home .im-bar .im-details { padding-inline: 11px }
+  .im-home .im-title { font-size: 13px }
+  .im-home .im-data { max-height: clamp(188px, 32svh, 320px); align-self: end }
+  .im-home .im-data .im-metric { margin-bottom: 8px }
+  .im-home .im-data .im-metric strong { font-size: 22px }
+  .im-home .im-section { padding-inline: 14px }
+  .im-home .im-data .im-row { min-height: 38px }
+  .im-home .im-data .room-device h4 { margin: 0; font-size: 12px }
+  .im-home .im-data .im-heading { padding-block: 9px }
   .im-bar { gap: 10px; padding: max(8px,env(safe-area-inset-top)) 16px 6px }
   .im-bar time { font-size: 16px }
   .im-bar button span { display: none }

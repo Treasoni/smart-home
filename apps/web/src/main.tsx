@@ -21,11 +21,11 @@ import './device-center.css'
 
 const FloorPlan = lazy(() => import('./FloorPlan'))
 const HomeControl = lazy(() => import('./HomeControl'))
-const pages = { home: '房间管理', control: '3D 家庭', devices: '设备中心', plan: '户型设计' }
+const pages = { control: '3D 家庭', rooms: '房间管理', devices: '设备中心', plan: '户型设计' }
 
 function Home({ user, signOut }: { user: User; signOut: (message?: string) => void }) {
   const canEdit = user.role === 'admin'
-  const [page, setPage] = useState<keyof typeof pages>('home')
+  const [page, setPage] = useState<keyof typeof pages>('control')
   const [startRoom, setStartRoom] = useState('')
   const dirty = useRef(false)
   function navigate(next: keyof typeof pages, roomId = '') {
@@ -171,8 +171,8 @@ function Home({ user, signOut }: { user: User; signOut: (message?: string) => vo
       <div className="container topbar">
         <Brand />
         <nav className="home-nav" aria-label="家庭管理">
-          <button aria-current={page === 'home' ? 'page' : undefined} onClick={() => navigate('home')}><House />房间</button>
           <button aria-current={page === 'control' ? 'page' : undefined} onClick={() => navigate('control')}><Box />3D 家庭</button>
+          <button aria-current={page === 'rooms' ? 'page' : undefined} onClick={() => navigate('rooms')}><House />房间</button>
           {canEdit && <button aria-current={page === 'plan' ? 'page' : undefined} onClick={() => navigate('plan')}><PanelsTopLeft />户型设计</button>}
           {canEdit && <button aria-current={page === 'devices' ? 'page' : undefined} onClick={() => navigate('devices')}><Cpu />设备中心</button>}
         </nav>

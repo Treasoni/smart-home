@@ -687,7 +687,7 @@ function SceneMarkers({ pins, rooms, roomNames, roomStatus, selected, selectedIt
     })}
     {roomStatus && rooms.map(room => {
       const id = room.room_id, name = roomNames?.get(id) ?? '房间'
-      if (immersive && (!roomStatus.has(id) || roomStatus.get(id)?.empty)) return null
+      if (immersive && !roomStatus.has(id)) return null
       const status = roomStatus.get(id) ?? { text: '读取中…', tone: 'neutral' }
       // The widest usable band stays inside a concave room even if its centre falls in a recess.
       const holes = cuts.get(id)

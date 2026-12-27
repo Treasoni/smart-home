@@ -34,6 +34,7 @@ export default function HomeControl(props: Props) {
   const [attempt, setAttempt] = useState(0)
   const [result, setResult] = useState<{ scope: string; plan?: LoadedPlan }>()
   const [mode, setMode] = useState<'floor' | 'overview' | 'stack'>('floor')
+  const [detailed, setDetailed] = useState(!!props.startRoom)
   const [immersive, setImmersive] = useState(false)
   const [filter, setFilter] = useState<{ key: string; hidden: string[] }>()
   const scope = admin ? 'building' : rooms.map(r => r.id).sort().join(',')
@@ -52,6 +53,9 @@ export default function HomeControl(props: Props) {
       try {
         const next = admin ? await planApi.load() : await visiblePlan()
         if (closed || (!admin && document.hidden)) return
+        if (!Array.isArray(next.levels) || !next.levels.every(l => Array.isArray(l.rooms))) {
+          throw new Error('户型数据不完整')
+        }
         setResult({ scope: id, plan: next })
       } catch {
         if (!closed) setResult({ scope: id })
@@ -146,57 +150,73 @@ export default function HomeControl(props: Props) {
   }
   const waiting = status === 'pending' || (scope && result?.scope !== scope)
   const failed = status === 'offline' || (scope && !waiting && !plan)
+  if (waiting || failed) return <main className="container fp live-home">
+    {failed ? <div className="fp-error" role="alert">暂时无法打开户型，请检查本地连接。
+      <button className="secondary" onClick={reload}><RotateCw />重新加载</button></div> :
+      <p role="status">正在打开 3D 家庭…</p>}
+  </main>
+  if (!rooms.length || !level || !plan || !occupied.length) return <main className="container fp live-home">
+    <section className="live-start live-welcome">
+      <div>
+        <Box size={32} />
+        <h1>{admin ? '还没有设计户型' : rooms.length ? '暂无可查看的户型' : '暂无可访问的房间'}</h1>
+        <p>{admin ? rooms.length ? '选择已有房间，画出布局。首次保存后，就能在这里查看你的家。' :
+          '从第一个房间开始，画出家的布局。首次保存后，就能在这里查看你的家。' :
+          rooms.length ? '你可以从顶部的「房间」查看已授权的设备。' : '请联系管理员为你分配房间权限。'}</p>
+        {admin && <button className="primary" onClick={() => props.design()}><PanelsTopLeft />去户型设计</button>}
+      </div>
+    </section>
+  </main>
+  if (!detailed) return <ImmersiveHome key={scope} levels={occupied} rooms={byId} names={names}
+    revision={plan.revision} admin={admin} details={(floor, id) => {
+      setMode('floor')
+      setLevelId(floor ?? '')
+      setFilter(undefined)
+      select(id ?? '')
+      setDetailed(true)
+    }} />
   return <main className="container fp live-home">
     <div className="live-heading">
       <div><h1>3D 家庭</h1><p>{stacked ? '拖动旋转整栋住宅，点灯泡找到开关。楼层互相遮挡时，试试分层展开。' :
         drawn.length ? '点房间查看设备，点灯泡找到对应开关。' : '先布置房间，再从模型查看设备。'}</p></div>
       <div className="live-actions">
-        {!!occupied.length && <button className="secondary live-immerse" disabled={saving}
-          onClick={() => setImmersive(true)}><Maximize2 />沉浸预览</button>}
+        <button className="secondary" disabled={saving} onClick={() => setDetailed(false)}><ArrowLeft />返回首页</button>
+        <button className="secondary live-immerse" disabled={saving}
+          onClick={() => setImmersive(true)}><Maximize2 />沉浸预览</button>
         {admin && <>
           <button className="secondary" onClick={() => props.design(room?.id)}><PanelsTopLeft />编辑户型</button>
           <button className="secondary" onClick={props.devices}><Cpu />管理设备</button>
         </>}
       </div>
     </div>
-    {waiting ? <p role="status">正在打开房间…</p> : failed ?
-      <div className="fp-error" role="alert">暂时无法打开房间，请检查本地连接。
-        <button className="secondary" onClick={reload}><RotateCw />重新加载</button></div> :
-      !rooms.length || !level || !plan ? <section className="live-start">
-        <Box size={34} />
-        <h2>{admin ? '先添加第一个房间' : '暂无可访问的房间'}</h2>
-        <p>{admin ? '添加房间后，就可以用示例布局开始体验 3D 家庭。' : '请让管理员在房间权限中为你开放房间。'}</p>
-        {admin && <button className="primary" onClick={create}><Plus />添加房间</button>}
-      </section> : <>
-        <div className="live-toolbar">
-          {levels.length > 1 && <div className="live-levels" role="group" aria-label="楼层视图">
-            {occupied.length > 1 && <button aria-pressed={stacked} onClick={() => visit(undefined, true)}>
-              <Box size={16} />立体分层</button>}
-            <button aria-pressed={whole} onClick={() => visit()}><Layers3 size={16} />整栋总览</button>
-            {levels.map(l => <button key={l.id} aria-pressed={!stacked && !whole && l.id === level.id}
-              aria-label={'查看楼层 ' + l.name} onClick={() => visit(l)}>{l.name}</button>)}
-          </div>}
-          {!!choices.length && <label>房间
-            <select aria-label="选择房间" value={room?.id ?? ''} disabled={saving} onChange={e => select(e.target.value)}>
-              {!!drawn.length && <option value="">{stacked ? '可见房间' : whole ? '全部楼层' : '整层总览'}</option>}
-              {choices.map(r => <option key={r.id} value={r.id}>{r.name}{admin && !placed.has(r.id) ? ' · 未布置' : ''}</option>)}
-            </select>
-          </label>}
-          {admin && <button onClick={create} disabled={saving}><Plus size={15} />添加房间</button>}
-          {admin && !warning && <button className="live-reload" aria-label="刷新布局" title="刷新布局"
-            disabled={saving} onClick={reload}><RotateCw size={15} /></button>}
-        </div>
-        {warning && <div className="fp-error" role="alert"><span>{warning}</span>
-          <button className="secondary" onClick={reload}>重新加载</button></div>}
-        {message && <p className="live-saved" role="status"><Check size={16} />{message}</p>}
-        {immersive && occupied.length ? <ImmersiveHome key={scope} levels={occupied} rooms={byId} names={names}
-          revision={plan.revision} admin={admin} close={() => setImmersive(false)} /> :
-        <Overview key={JSON.stringify([scope, stacked, (stacked ? occupied : shown).map(l => l.id)])}
-          levels={levels} shown={shown} drawn={drawn} room={room} stack={stacked ? { occupied, toggle: toggleFloor } : undefined}
-          level={level} admin={admin} layout={layout} revision={plan.revision} names={names} item={item}
-          select={select} save={save} disabled={saving || conflict} visit={visit}
-          design={props.design} devices={props.devices} create={create} />}
-      </>}
+    <div className="live-toolbar">
+      {levels.length > 1 && <div className="live-levels" role="group" aria-label="楼层视图">
+        {occupied.length > 1 && <button aria-pressed={stacked} onClick={() => visit(undefined, true)}>
+          <Box size={16} />立体分层</button>}
+        <button aria-pressed={whole} onClick={() => visit()}><Layers3 size={16} />整栋总览</button>
+        {levels.map(l => <button key={l.id} aria-pressed={!stacked && !whole && l.id === level.id}
+          aria-label={'查看楼层 ' + l.name} onClick={() => visit(l)}>{l.name}</button>)}
+      </div>}
+      {!!choices.length && <label>房间
+        <select aria-label="选择房间" value={room?.id ?? ''} disabled={saving} onChange={e => select(e.target.value)}>
+          {!!drawn.length && <option value="">{stacked ? '可见房间' : whole ? '全部楼层' : '整层总览'}</option>}
+          {choices.map(r => <option key={r.id} value={r.id}>{r.name}{admin && !placed.has(r.id) ? ' · 未布置' : ''}</option>)}
+        </select>
+      </label>}
+      {admin && <button onClick={create} disabled={saving}><Plus size={15} />添加房间</button>}
+      {admin && !warning && <button className="live-reload" aria-label="刷新布局" title="刷新布局"
+        disabled={saving} onClick={reload}><RotateCw size={15} /></button>}
+    </div>
+    {warning && <div className="fp-error" role="alert"><span>{warning}</span>
+      <button className="secondary" onClick={reload}>重新加载</button></div>}
+    {message && <p className="live-saved" role="status"><Check size={16} />{message}</p>}
+    {immersive ? <ImmersiveHome key={scope} levels={occupied} rooms={byId} names={names}
+      revision={plan.revision} admin={admin} close={() => setImmersive(false)} /> :
+    <Overview key={JSON.stringify([scope, stacked, (stacked ? occupied : shown).map(l => l.id)])}
+      levels={levels} shown={shown} drawn={drawn} room={room} stack={stacked ? { occupied, toggle: toggleFloor } : undefined}
+      level={level} admin={admin} layout={layout} revision={plan.revision} names={names} item={item}
+      select={select} save={save} disabled={saving || conflict} visit={visit}
+      design={props.design} devices={props.devices} create={create} />}
   </main>
 }
 

@@ -225,6 +225,8 @@ export default function FloorPlan({ rooms, create, refresh, dirty, control, star
   const connections = useMemo(() => levels.flatMap(l =>
     l.structures?.filter(s => l === level || s.upper_level_id === level.id) ?? []), [levels, level])
   const placed = useMemo(() => allRooms(levels), [levels])
+  // An empty floor or a revision left by deleting a room is not a furnished plan.
+  const firstLayout = !!placed.length && !!saved && !saved.levels.some(l => l.rooms.length)
   const textures = useTextures(current)
   const collection = useCustomModels(current, saved?.revision, !!library)
   const byId = new Map(collection.records.map(row => [row.id, row]))
@@ -322,7 +324,7 @@ export default function FloorPlan({ rooms, create, refresh, dirty, control, star
   useEffect(() => { void load() }, [])
   useEffect(() => { if (startRoom) setCandidate(startRoom) }, [startRoom])
 
-  async function save(openControl = false) {
+  async function save(destination: 'home' | 'room' | 'editor') {
     if (!saved || !modified || busy || conflict || preview || drawing) return
     for (const entry of levels) {
       const issue = validate(entry.rooms)
@@ -338,9 +340,9 @@ export default function FloorPlan({ rooms, create, refresh, dirty, control, star
     try {
       const result = await planApi.save(saved, levels)
       setSaved({ ...saved, revision: result.revision, levels })
-      if (openControl) {
+      if (destination !== 'editor') {
         dirty.current = false
-        control(active?.room_id)
+        control(destination === 'room' ? active?.room_id : undefined)
       }
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) setConflict(true)
@@ -559,8 +561,9 @@ export default function FloorPlan({ rooms, create, refresh, dirty, control, star
     <div className="fp-heading">
       <div><h1>户型设计</h1><p>共 {levels.length} 层 · 本层 {layout.length} 个房间 · {total} m²</p>
         <button className="fp-visit" disabled={busy || !!preview || !!drawing || (modified && (conflict || !!collisions.length))}
-          onClick={() => modified ? void save(true) : control(active?.room_id)}>
-          <Box size={15} />{modified ? '保存并进入 3D 家庭' : '进入 3D 家庭控制灯光'}
+          onClick={() => modified ? void save(firstLayout ? 'editor' : 'room') : control(active?.room_id)}>
+          {firstLayout ? <><Save size={15} />保存并继续编辑</> :
+            <><Box size={15} />{modified ? '保存并进入 3D 家庭' : '进入 3D 家庭控制灯光'}</>}
         </button>
       </div>
       <div className="fp-actions">
@@ -569,7 +572,8 @@ export default function FloorPlan({ rooms, create, refresh, dirty, control, star
         </span>
         <button className="icon-button" aria-label="撤销" title="撤销" disabled={!step || busy || !!preview || !!drawing} onClick={() => travel(-1)}><Undo2 /></button>
         <button className="icon-button" aria-label="重做" title="重做" disabled={step === history.length - 1 || busy || !!preview || !!drawing} onClick={() => travel(1)}><Redo2 /></button>
-        <button className="primary" disabled={!modified || busy || !!preview || conflict || !!drawing || !!collisions.length} onClick={() => void save()}>
+        <button className="primary" disabled={!modified || busy || !!preview || conflict || !!drawing || !!collisions.length}
+          onClick={() => void save(firstLayout ? 'home' : 'editor')}>
           <Save />{busy ? '保存中…' : '保存户型'}
         </button>
       </div>

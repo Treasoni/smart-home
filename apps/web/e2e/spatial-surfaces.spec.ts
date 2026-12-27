@@ -15,8 +15,8 @@ async function enter(page: Page, label: string, value: string) {
   await field(page, label).fill(value)
   await field(page, label).press('Enter')
 }
-async function save(page: Page) {
-  await click(page, '保存户型')
+async function save(page: Page, action = '保存户型') {
+  await click(page, action)
   await expect(page.getByText('已保存', { exact: true })).toBeVisible()
 }
 
@@ -164,7 +164,7 @@ test('房间装修、贴图导入与复用、天花板、撤销和真实 API 重
     await field(page, '搜索贴图').fill('青叶')
     await click(page, '使用贴图青叶花砖')
     await click(page, '装修色象牙')
-    await save(page)
+    await save(page, '保存并继续编辑')
     const room = (await saved(page)).rooms.find(r => r.room_id === id)!
     expect(room.surfaces).toEqual({
       walls: { material: 'concrete', color: '#93ab99' },
@@ -221,7 +221,7 @@ test('矩形转异形、拆分和合并墙段保持正确的单墙设置，统�
     await click(page, '橡木')
     await click(page, '转为异形房间')
     await click(page, '添加顶点')
-    await save(page)
+    await save(page, '保存并继续编辑')
     const split = await room()
     expect(split.vertices).toHaveLength(5)
     expect(wallFinish(split, 4)?.material).toBe('tile')
@@ -313,7 +313,7 @@ test('手机触屏和 SVG 预览支持 JPEG、WebP、贴图库、地板与天花
     await button(page, '红砖').tap()
     await button(page, '显示天花板').tap()
     await expect(button(page, '显示天花板')).toHaveAttribute('aria-pressed', 'false')
-    await save(page)
+    await save(page, '保存并继续编辑')
     const room = (await saved(page)).rooms.find(r => r.room_id === id)!
     expect(room.surfaces?.ceiling).toEqual({ material: 'brick' })
     expect(room.surfaces?.floor?.texture_id).toBe((await textures(page)).find(t => t.name.endsWith('jpeg'))?.id)
@@ -432,7 +432,7 @@ test('用真实贴图调节尺寸、旋转、镜像与偏移，撤销和重置�
     await click(page, '橡木')
     await field(page, '平铺方式').selectOption('mirror-y')
     await enter(page, y, '-35')
-    await save(page)
+    await save(page, '保存并继续编辑')
     const plan = async () => (await saved(page)).rooms.find(r => r.room_id === id)!.surfaces
     const base = { material: 'texture', texture_id: tile.id }
     const expected = {

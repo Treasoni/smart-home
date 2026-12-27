@@ -213,7 +213,7 @@ test('真实 GLB、GLTF 和同选贴图入库，管理、布置、保存重开�
     await expect(page.getByLabel('家具宽（米）')).toHaveValue('0.8')
     await click(page, '恢复默认尺寸')
     await expect(page.getByLabel('家具宽（米）')).toHaveValue('0.9')
-    await click(page, '保存户型')
+    await click(page, '保存并继续编辑')
     await expect(page.getByText('已保存', { exact: true })).toBeVisible()
     const saved = (await plan()).rooms.find(r => r.room_id === room.id)!
     expect(saved.items[1]).toMatchObject({ kind: 'custom', model_id: chair.id, width: 90, binding_id: null })

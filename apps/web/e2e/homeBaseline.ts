@@ -10,8 +10,8 @@ const pin = '[aria-label="选择客厅的落地灯1"]'
 const toggle = '[role="switch"][aria-label="落地灯"]'
 
 function observeStartup() {
-  // The current landing page is room management. Measure its readiness and
-  // explicitly account for the navigation click until T-25 removes that step.
+  // Retain the room-list readiness mark so T-24's navigation-to-switch
+  // measurement remains comparable after removing the intermediate click.
   const observer = new MutationObserver(() => {
     if (document.querySelector('.topbar .status.online') && !performance.getEntriesByName('rooms').length) {
       performance.mark('rooms')
@@ -23,24 +23,19 @@ function observeStartup() {
     }
   })
   observer.observe(document, { childList: true, subtree: true, attributes: true })
-  document.addEventListener('click', e => {
-    if (e.target instanceof Element && e.target.closest('nav button')?.textContent?.trim() === '3D 家庭') {
-      performance.mark('enter')
-    }
-  }, true)
 }
 
 async function open(page: Page) {
   await page.goto('/', { waitUntil: 'domcontentloaded' })
   await page.locator('.topbar .status.online').waitFor()
-  await page.getByRole('button', { name: '3D 家庭', exact: true }).click()
+  await expect(page.getByRole('button', { name: '3D 家庭', exact: true })).toHaveAttribute('aria-current', 'page')
   await expect(page.locator(toggle)).toBeEnabled()
   await expect(page.locator(pin)).toBeVisible()
   await expect(page.locator(pin)).toHaveAttribute('data-state', 'on')
   const timing = await page.evaluate(() => {
     const at = (key: string) => performance.getEntriesByName(key, 'mark')[0].startTime
-    return { rooms: at('rooms'), navigationWait: at('enter') - at('rooms'),
-      homeToSwitch: at('usable') - at('enter'), navigationToSwitch: at('usable') }
+    return { rooms: at('rooms'), navigationWait: 0,
+      homeToSwitch: at('usable') - at('rooms'), navigationToSwitch: at('usable') }
   })
   expect(timing.homeToSwitch).toBeGreaterThanOrEqual(0)
   return timing

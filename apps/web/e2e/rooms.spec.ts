@@ -6,6 +6,12 @@ const owner = '本地管理员'
 const secret = process.env.SMART_HOME_E2E_PASSWORD!
 const click = (page: Page, name: string) => page.getByRole('button', { name, exact: true }).click()
 
+async function showRooms(page: Page) {
+  const rooms = page.getByRole('navigation', { name: '家庭管理' }).getByRole('button', { name: '房间', exact: true })
+  await rooms.click()
+  await expect(rooms).toHaveAttribute('aria-current', 'page')
+}
+
 async function login(page: Page, username: string, password: string) {
   await page.getByLabel('用户名', { exact: true }).fill(username)
   await page.getByLabel('密码', { exact: true }).fill(password)
@@ -33,6 +39,7 @@ async function openHome(page: Page) {
 
 test('从空房间开始，管理、持久化并删除房间', async ({ page, browser, baseURL }) => {
   await openHome(page)
+  await showRooms(page)
   const button = (name: string | RegExp) => page.getByRole('button', { name })
   const name = page.getByRole('textbox', { name: '房间名称' })
   await expect(page.getByText('本地服务在线')).toBeVisible()
@@ -65,6 +72,7 @@ test('从空房间开始，管理、持久化并删除房间', async ({ page, br
   await button('保存修改').click()
   await expect(button(/^起居室/)).toBeVisible()
   await page.reload()
+  await showRooms(page)
   await button(/^起居室/).click()
   await expect(page.locator('dd.identifier')).toHaveText(id)
   await button('关闭').click()
@@ -87,6 +95,7 @@ test('从空房间开始，管理、持久化并删除房间', async ({ page, br
 
   const phone = await browser.newPage({ baseURL, viewport: { width: 375, height: 812 }, hasTouch: true })
   await openHome(phone)
+  await showRooms(phone)
   await expect(phone.getByText('起居室')).toBeVisible()
   await expect(phone.getByText('书房')).toHaveCount(0)
   await phone.getByRole('button', { name: /起居室/ }).tap()
@@ -103,6 +112,7 @@ test('从空房间开始，管理、持久化并删除房间', async ({ page, br
 
 test('保存中断时显示失败并保留输入，恢复后可重试', async ({ page }) => {
   await openHome(page)
+  await showRooms(page)
   await page.getByRole('button', { name: '添加房间' }).click()
   const name = page.getByRole('textbox', { name: '房间名称' })
   await name.fill('工作间')
@@ -121,6 +131,7 @@ test('保存中断时显示失败并保留输入，恢复后可重试', async ({
 
 test('成员只读，角色和启用状态更新后旧会话立即失效', async ({ page, browser, baseURL }) => {
   await openHome(page)
+  await showRooms(page)
   await click(page, '添加房间')
   await page.getByLabel('房间名称').fill('阅览室')
   await click(page, '确认添加')
@@ -142,6 +153,7 @@ test('成员只读，角色和启用状态更新后旧会话立即失效', async
   await expect(phone.getByText('欢迎回家')).toBeVisible()
   await phone.screenshot({ path: 'test-results/login-mobile.png' })
   await login(phone, name, password)
+  await showRooms(phone)
   await expect(phone.getByRole('button', { name: '添加房间' })).toHaveCount(0)
   await expect(phone.getByText('暂无可访问的房间')).toBeVisible()
   await expect(phone.getByText('阅览室')).toHaveCount(0)
@@ -164,6 +176,7 @@ test('成员只读，角色和启用状态更新后旧会话立即失效', async
   await expect(member).toContainText('管理员')
   await expect(phone.getByText('欢迎回家')).toBeVisible()
   await login(phone, name, password)
+  await showRooms(phone)
   await expect(phone.getByText('添加房间')).toBeVisible()
   await member.click()
   await page.getByLabel('允许此账号登录').uncheck()
@@ -230,6 +243,7 @@ test('共享会话的标签页切换账号，旧请求返回 401 不影响新成
   await expect(other.getByText('欢迎回家')).toBeVisible()
   await login(page, guest.username, guest.password)
   await expect(other.getByText('本地服务在线')).toBeVisible()
+  await showRooms(other)
   await expect(other.getByText('添加房间')).toHaveCount(0)
   const checked = other.waitForResponse('**/api/auth/session')
   release()
@@ -259,6 +273,7 @@ test('按房间分配权限，隔离搜索与面积，撤权同步到打开的�
   const level = (room: string, access: string) => page.getByRole('radiogroup', { name: room })
     .getByRole('radio', { name: access })
   await page.reload()
+  await showRooms(page)
   await expect(page.getByText('3 个房间')).toBeVisible()
   await expect(page.getByText('50 m²', { exact: true })).toBeVisible()
   await click(page, '我的账号')
@@ -285,6 +300,7 @@ test('按房间分配权限，隔离搜索与面积，撤权同步到打开的�
   const home = await member.newPage()
   await home.goto('/')
   await login(home, name, password)
+  await showRooms(home)
   await expect(home.getByText('2 个房间')).toBeVisible()
   await expect(home.getByText('34 m²', { exact: true })).toBeVisible()
   await expect(home.getByText('主卧')).toHaveCount(0)
@@ -304,6 +320,7 @@ test('按房间分配权限，隔离搜索与面积，撤权同步到打开的�
   await expect(home.getByText('编辑房间')).toHaveCount(0)
   const other = await member.newPage()
   await other.goto('/')
+  await showRooms(other)
   await expect(other.getByText('客厅', { exact: true })).toBeVisible()
   await open()
   await level('客厅', '仅查看').check()
@@ -478,6 +495,7 @@ test('管理员连接 Home Assistant，检查设备状态、断线恢复与断�
 
 test('空间配图、操作提示和深色模式适配桌面与手机', async ({ page }) => {
   await openHome(page)
+  await showRooms(page)
   const pictures = page.locator('.interior, .presets img')
   await expect(pictures).toHaveCount(9)
   await pictures.evaluateAll(async images => {
@@ -491,6 +509,7 @@ test('空间配图、操作提示和深色模式适配桌面与手机', async ({
   await expect(page.getByRole('tooltip')).toBeHidden()
   await click(page, '切换到深色模式')
   await page.reload()
+  await showRooms(page)
   await expect(page.getByRole('button', { name: '切换到浅色模式' })).toBeVisible()
   await expect(page.locator('html')).toHaveCSS('color-scheme', 'dark')
   await page.mouse.move(0, 0)
@@ -554,6 +573,7 @@ test('房间绑定随改绑即时隔离，获授权成员能开关单灯并看�
   const phone = await browser.newPage({ baseURL, viewport: { width: 375, height: 812 }, hasTouch: true })
   await phone.goto('/')
   await login(phone, account.username, account.password)
+  await showRooms(phone)
   await expect(phone.getByText('主卧')).toHaveCount(0)
   await phone.getByRole('button', { name: /^客厅/ }).tap()
   const detail = phone.getByRole('dialog')

@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
 import type { HAState } from '../src/ha'
+import { ground } from '../src/plan'
 import { inventoryBaseline, marketplaceLink, marketplaceSupport, newInventory, searchProjects } from '../src/marketplace'
 
 test('Marketplace 仅为已连接且版本支持的 HA 根地址提供入口', () => {
@@ -58,6 +59,7 @@ test('Marketplace 旧版与未知版本保留指南，切换连接重置清单�
       setup_required: false, user: { id: '1', username: '管理员', role: 'admin', enabled: true },
     } })
     if (path === '/api/ha' || path === '/api/ha/sync') return route.fulfill({ json: snapshot })
+    if (path === '/api/floor-plan') return route.fulfill({ json: { revision: 0, levels: [ground] } })
     return route.fulfill({ json: [] })
   })
   const button = (name: string) => page.getByRole('button', { name, exact: true })

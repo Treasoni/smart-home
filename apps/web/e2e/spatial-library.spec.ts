@@ -121,7 +121,7 @@ test('模型库搜索、材质和自定义色号、换款、撤销及真实 API 
     await fill(page, '旋转角度（度）', '32')
     await click(page, '赤陶')
     await expect(sofa).toHaveAttribute('data-color', '#51818c')
-    await click(page, '保存户型')
+    await click(page, '保存并继续编辑')
     await expect(page.getByText('已保存', { exact: true })).toBeVisible()
     const plan: Plan = await (await page.request.get('/api/floor-plan')).json()
     const items = plan.rooms.find(r => r.room_id === room.id)!.items

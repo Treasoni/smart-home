@@ -119,6 +119,7 @@
 !/apps/web/src/home-control.css
 !/apps/web/e2e/spatial-home-control.spec.ts
 !/apps/web/e2e/homeBaseline.ts
+!/apps/web/e2e/home-entry.spec.ts
 !/apps/web/src/LevelBar.tsx
 !/apps/web/src/levels.css
 !/apps/web/e2e/spatial-levels.spec.ts

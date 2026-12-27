@@ -147,10 +147,10 @@ export function Auth({ children }: {
     }
   }, [])
 
-  const title = session?.user ? '房间管理' : session?.setup_required ? '创建管理员' : '本地登录'
-  useEffect(() => { document.title = title + ' · Smart Home' }, [title])
+  const title = session?.user ? '' : session?.setup_required ? '创建管理员' : '本地登录'
+  useEffect(() => { if (title) document.title = title + ' · Smart Home' }, [title])
 
-  if (session?.user && !(locked && offline)) return <div hidden={locked} inert={locked}>
+  if (session?.user && !(locked && offline)) return <div className="app-shell" hidden={locked} inert={locked}>
     {children(session.user, signOut)}
   </div>
   return <main className="welcome">

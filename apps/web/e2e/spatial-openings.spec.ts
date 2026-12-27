@@ -135,7 +135,7 @@ test('门窗调宽、窗台、双开外开和推拉方向同步到 3D 并经真�
     await expect(page.getByRole('button', { name: '靠起点' })).toHaveCount(0)
     await setMetres(page, '门中心距起点', '1.9')
     for (const button of ['添加沙发', '添加木桌', '添加落地灯']) await click(page, button)
-    await click(page, '保存户型')
+    await click(page, '保存并继续编辑')
     await expect(page.getByText('已保存', { exact: true })).toBeVisible()
     const plan: Plan = await (await page.request.get('/api/floor-plan')).json()
     const stored = plan.rooms.find(r => r.room_id === room.id)!
