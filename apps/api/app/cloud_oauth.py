@@ -48,6 +48,7 @@ class Challenge:
     timestamp: int = 0
     user_code: str = ""
     verification_uri: str = ""
+    token_ttl: int = 0
 
 
 def _image(text: str) -> str:
@@ -173,6 +174,8 @@ async def poll(challenge: Challenge) -> str | dict:
         tokens = _data_115(await _request(_TOKEN_115, {
             "uid": challenge.code, "code_verifier": challenge.verifier,
         }), pending=True)
+        if type(tokens.get("expires_in")) is int and tokens["expires_in"] > 0:
+            challenge.token_ttl = tokens["expires_in"]
         return {"root_folder_id": "0", "access_token": _field(tokens, "access_token", _TOKEN.pattern),
                 "refresh_token": _field(tokens, "refresh_token", _TOKEN.pattern), "limit_rate": 1, "page_size": 200}
     if challenge.drive != "baidu":
@@ -195,6 +198,8 @@ async def poll(challenge: Challenge) -> str | dict:
     if "scope" in tokens and (not isinstance(tokens["scope"], str)
                               or "netdisk" not in re.split(r"[, ]+", tokens["scope"])):
         raise HTTPException(422, "未获得百度网盘文件访问权限，请确认应用权限后重新授权。")
+    if type(tokens.get("expires_in")) is int and tokens["expires_in"] > 0:
+        challenge.token_ttl = tokens["expires_in"]
     # OpenList v4.2.10's Baidu AccessToken field has no snake_case JSON tag.
     return {"root_folder_path": "/", "client_id": challenge.client_id, "client_secret": challenge.client_secret,
             "AccessToken": _field(tokens, "access_token", _TOKEN.pattern),

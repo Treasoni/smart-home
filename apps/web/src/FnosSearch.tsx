@@ -468,7 +468,7 @@ export function FnosSearch({ revision, saved, reload, back, onBusy, locked = fal
           </details>}
         </div>
       </section>
-      {data?.discovery?.ai && <details className="fw-setting">
+      {data?.discovery?.ai && <details className="fw-setting" id="fnos-model">
         <summary><Sparkles size={21} />AI 模型 API<small>{data.discovery.ai.model || '可选'}</small><ChevronDown size={17} /></summary>
         <fieldset disabled={disabled}>
           <Assistant key={data.revision} revision={data.revision} run={run} request={request} ai={data.discovery.ai} />

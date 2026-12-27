@@ -18,7 +18,7 @@ from . import cinema, fnos_catalog, fnos_jobs, fnos_requests, lan, setup, setup_
 from .database import connect
 from .fnos_jobs import selection as _selection
 from .fnos_discovery import BUNDLED_URL, bundled_available
-from . import fnos_cli, fnos_cloud, fnos_official, fnos_organize, fnos_picks, fnos_proxy
+from . import fnos_cli, fnos_cloud, fnos_official, fnos_organize, fnos_picks, fnos_proxy, fnos_skills
 from .settings import using
 from .setup_store import SetupStore
 
@@ -48,12 +48,14 @@ async def lifespan(app: FastAPI):
     app.state.jobs = fnos_jobs.Jobs(store)
     app.state.organizer = fnos_organize.Organizer(app.state.jobs)
     app.state.cloud_plans = fnos_cloud.Tickets()
+    app.state.skills = fnos_skills.Center(store)
     # Preserve the preferred player of pre-existing installations without querying the NAS.
     with connect(store.database) as db:
         linked = db.execute("SELECT profile IS NOT NULL FROM fn_official WHERE id=1").fetchone()[0]
     app.state.default_player = "fnos" if linked or _selection(store) or app.state.organizer.enabled else "none"
     app.state.request_times = deque()
     workers = [asyncio.create_task(app.state.jobs.run(), name="fnos-subscriptions")]
+    workers.append(asyncio.create_task(app.state.skills.schedule(), name="native-drive-skills"))
     if app.state.organizer.enabled:
         workers.append(asyncio.create_task(app.state.organizer.run(), name="fnos-organizer"))
     try:
@@ -61,6 +63,7 @@ async def lifespan(app: FastAPI):
     finally:
         for worker in workers:
             worker.cancel()
+        await app.state.skills.close()
         for worker in workers:
             with suppress(asyncio.CancelledError):
                 await worker
@@ -76,6 +79,7 @@ admin.include_router(setup.auth)
 admin.include_router(fnos_requests.admin)
 admin.include_router(fnos_official.router)
 admin.include_router(fnos_cloud.router)
+admin.include_router(fnos_skills.router)
 
 
 @app.exception_handler(RequestValidationError)

@@ -317,8 +317,16 @@ async def ai_settings(request: Request, edit: AISettings):
     store = request.app.state.setup
     async with store.lock:
         _current(request, edit)
-        # The model only advises future searches. Existing offers, transfers and jobs stay intact.
-        store.save({discovery.AI: _ai_config(store, edit)})
+        from . import fnos_skill_worker as native
+        model = _ai_config(store, edit)
+        changes = {discovery.AI: model}
+        # Approval to send file names belongs to one model configuration only.
+        if model != store.values.get(discovery.AI):
+            for drive in native.DRIVES:
+                profile = native.profile(store, drive)
+                if profile.get("auto"):
+                    changes[native.key(drive)] = json.dumps(dict(profile, auto=""))
+        store.save(changes)
         return await search_settings(request)
 
 

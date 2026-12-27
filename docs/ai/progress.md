@@ -54,11 +54,15 @@ T-FNOS-13 · P5 交接。已将 T-FNOS-12 提交并推送至飞牛分支 `83e2a6
 
 T-FNOS-14 · P5 交接。先将 T-FNOS-13 提交并推送至飞牛分支 `09db74c`，核对远端一致。影视墙按家庭已有网盘优先找片，缺少合适候选时提示其他网盘，可保留自有网盘较低画质的选择。管理员可测试并保存个人模型，按家庭想看预览网盘整理计划，逐条确认同盘复制。提供三家网盘的外部 Skill 指引。本机试用已更新，排除了 T-FNOS-11 暂停草稿。本轮未提交。
 
+T-FNOS-15 · P5 交接。先将 T-FNOS-14 提交并推送至飞牛分支 `85df4f3`，已核对远端。新增原生网盘 Skill 管理中心，支持三盘扫码、本机加密保存、目录选择、个人模型识别、单次和半小时自动整理。复制保留原件，独立于想看和播放器。暂停中的 T-FNOS-11 草稿未提交、未部署。
+
 ## 正在进行
 
 公开分发和独立模式真实账号验收由 T-MEDIA-08Q 跟踪。
 
 ## 验证记录
+
+T-FNOS-15 · `python3.12 -B .ai/agent.py verify --run development T-FNOS-15` 通过，API 1802 项、生产构建、浏览器 121 项及 Compose。另运行 `apps/api/.venv/bin/python -B -m pytest -q -p no:cacheprovider apps/api/tests/test_fnos_skill*.py` 通过 109 项，排除暂停草稿后副本通过 157 项针对性测试。`apps/api/.venv/bin/python -B deploy/check.py` 13 项、`git diff --check` 和 `python3.12 -B .ai/agent.py check` 通过。在 `docker run --rm -i --network none --read-only` 内用模拟授权、模型和 HTTP 网盘响应逐盘验证选目录、自动整理、复制复查及断开。核对模拟页面桌面和手机截图。确认任务为空后以 `docker compose up -d --no-build --pull never --wait --no-deps api web` 更新本机试用，原配置版本与已有授权记录数未变。管理入口 200，未登录管理接口 401，家人端管理入口与接口 404。
 
 T-FNOS-14 · `python3.12 -B .ai/agent.py verify --run development T-FNOS-14` 全部通过，API 1693 项、前端构建、浏览器 118 项及 Compose。另运行 `apps/api/.venv/bin/python -B deploy/check.py`、`git diff --check` 和 `python3.12 -B .ai/agent.py check` 通过。工作树及排除暂停草稿后的构建副本各通过 163 项针对性测试。用生产镜像执行 `docker run --rm -i --network none --read-only`，模拟模型、PanSou 与三盘，验证换盘重搜、备选提示、预览不写和确认复制。空闲时用 `docker compose up -d --no-build --pull never --wait --no-deps api web` 更新本机试用，配置版本及授权记录数未变。服务健康，管理入口和未登录配置接口分别返回 200、401，家人端两个入口均为 404。
 
@@ -168,6 +172,8 @@ T-MEDIA-10 于 2026-12-26 进入 P5。`CINEMA_TEST_PORT=28531 python3.12 -B .ai/
 
 ## 当前问题
 
+T-FNOS-15 · 未使用真实账号、付费模型或 NAS 文件。夸克使用实验性网页接口，百度和 115 需要有效开放平台应用。保留构建时既有的 HLS 分块体积提示。
+
 T-FNOS-14 · 未向真实模型、网盘或 NAS 发送请求，未实测三家网关的条件复制能力。第三方 Skill 依赖外部助手及单独授权。前端构建仍提示原有分块体积偏大。
 
 T-FNOS-13 · 客户端授权、网盘挂载、设备实际播放仍取决于安装版本和账号权限。本轮未连接真实 NAS 或网盘，生产构建保留原有 HLS 分块体积提示。
@@ -209,6 +215,8 @@ T-MEDIA-03、T-MEDIA-04 未接入真实网盘账号。自动挂载仅对配置�
 T-MEDIA-07 实体 NAS、amd64、真实手机和新手试用尚未验证。自动转存仍依赖已授权会话，网页只做格式检查。首次设置需能读取安装目录内的证书指纹和配对码。未接入真实第三方账号。
 
 ## 下一步
+
+T-FNOS-15 · 优先在单独的测试目录以自有小样本核对实际授权、目录结构、真实副本与播放器识别，随后评估定时运行。T-FNOS-11 继续暂停。
 
 T-FNOS-14 · 试用优先找片和个人模型设置。接入实际网盘时先用专用目录和自有小样本，验证同盘复制、同名拒绝和播放器刷新。T-FNOS-11 维持暂停。
 

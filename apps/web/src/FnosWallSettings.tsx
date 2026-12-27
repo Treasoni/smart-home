@@ -9,6 +9,7 @@ import { PlayerGuide, PlayerPicker } from './PlayerGuide'
 import { FnosOfficial } from './FnosOfficial'
 import { FnosSearch } from './FnosSearch'
 import { FnosCloud } from './FnosCloud'
+import { FnosSkills } from './FnosSkills'
 import type { FnosConfig, WizardProps } from './FnosWizard'
 
 type Props = WizardProps & { advanced: () => void; search: () => void }
@@ -64,7 +65,8 @@ export function FnosWallSettings({ config, saved, reload, advanced, search }: Pr
   const [confirmMode, setConfirmMode] = useState(false)
   const [finding, setFinding] = useState(false)
   const [cloudBusy, setCloudBusy] = useState(false)
-  const searchBusy = finding || cloudBusy
+  const [skillBusy, setSkillBusy] = useState(false)
+  const searchBusy = finding || cloudBusy || skillBusy
   const [pending, setPending] = useState<Panel>()
   const [result, setResult] = useState<{ panel: Panel; error?: string; conflict?: boolean }>()
   const familyUrl = 'https://' + location.hostname + ':' + config.family_port + '/cinema'
@@ -117,7 +119,7 @@ export function FnosWallSettings({ config, saved, reload, advanced, search }: Pr
         {result?.panel === 'player' && result.conflict &&
           <Button onClick={reload}>重新加载设置</Button>}
         {config.wall_only === false && <p>先在高级设置切换到纯影视墙，再选择其他播放器。</p>}
-        {config.organizer_enabled && <p>只有选中飞牛影视时才运行自动整理。切换会保留原来的授权、文件和想看记录。</p>}
+        {config.organizer_enabled && <p>只有选中飞牛影视时才运行 NAS 本地整理。切换会保留原来的授权、文件和想看记录。</p>}
         <PlayerGuide player={player} />
       </div>
     </Setting>
@@ -125,10 +127,13 @@ export function FnosWallSettings({ config, saved, reload, advanced, search }: Pr
       <FnosOfficial reload={reload} />
     </Setting>}
     <FnosSearch key={String(config.wall_only)} revision={config.revision} reload={reload}
-      locked={!!pending || cloudBusy} onBusy={setFinding} saved={revision => saved({ ...config, revision })} />
-    <Setting title="网盘自动整理" icon={FolderSync} summary="预览后复制">
+      locked={!!pending || cloudBusy || skillBusy} onBusy={setFinding} saved={revision => saved({ ...config, revision })} />
+    <FnosSkills revision={config.revision} drives={config.player_drives ?? []}
+      locked={!!pending || finding || cloudBusy} onBusy={setSkillBusy} reload={reload}
+      saved={revision => saved({ ...config, revision })} />
+    <Setting title="网盘自动整理" icon={FolderSync} summary="高级 · WebDAV">
       <FnosCloud revision={config.revision} drives={config.player_drives ?? []}
-        locked={!!pending || finding} onBusy={setCloudBusy} reload={reload}
+        locked={!!pending || finding || skillBusy} onBusy={setCloudBusy} reload={reload}
         saved={revision => saved({ ...config, revision })} />
     </Setting>
     <Setting title="网络代理" icon={Globe} summary={config.proxy || '直连'}>

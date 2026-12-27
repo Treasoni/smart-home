@@ -86,7 +86,8 @@ export function Assistant({ ai, revision, run, request }: Controls & {
     void run('sources/ai', body, disable ? '已停用个人 AI 并清除设置' : '已保存个人 AI 设置，使用时会尝试连接')
   }
   return <form className="fs-fields" onSubmit={submit} onChange={() => setResult(undefined)}>
-    <p>可接入自己购买的模型，辅助识别搜索表单、推荐来源和比较候选。找片时只发送表单结构和候选特征，片名、分享链接、提取码和网盘账号不会发给模型。未配置或服务不可用时仍按规则找片。</p>
+    <p>找片时只发送表单结构和候选特征，片名、分享链接、提取码和网盘账号不会发给模型。未配置或服务不可用时仍按规则找片。</p>
+    <p>在原生网盘 Skill 管理中心同意整理后，模型还会收到待整理视频的文件名。</p>
     {!disable && <>
       <Input field={{ key: 'ai-url', label: 'AI 接口地址', max: 1024, example: 'https://example.com/v1/chat/completions',
         hint: '请填写可信服务的完整公网 HTTPS 地址，需兼容 Chat Completions。' }}

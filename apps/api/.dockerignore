@@ -13,6 +13,14 @@ app/**
 !app/skills/
 !app/skills/cloud-media-review/
 !app/skills/cloud-media-review/SKILL.md
+!app/fnos_skill_types.py
+!app/fnos_skill_quark.py
+!app/fnos_skill_open.py
+!app/fnos_skill_plan.py
+!app/fnos_skill_worker.py
+!app/fnos_skills.py
+!app/skills/drive-organize/
+!app/skills/drive-organize/SKILL.md
 !app/fnos_quality.py
 !app/fnos.py
 !app/fnos_main.py

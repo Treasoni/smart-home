@@ -33,6 +33,8 @@ src/**
 !src/FnosFollows.tsx
 !src/FnosSearch.tsx
 !src/FnosCloud.tsx
+!src/FnosSkills.tsx
+!src/fnos-skills.css
 !src/FnosSources.tsx
 !src/FnosTransfer.tsx
 !src/fnos-wall.css

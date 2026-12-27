@@ -1,0 +1,40 @@
+.ns-panel svg { flex-shrink: 0 }
+.ns-panel fieldset { min-width: 0 }
+.ns-line, .ns-model span, .ns-path, .ns-list button, .ns-qr {
+  display: flex; align-items: center; gap: 8px;
+}
+.ns-line { justify-content: space-between; flex-wrap: wrap }
+.ns-model, .ns-qr, .ns-report {
+  border-radius: 12px; background: #f0f8fa; padding: 12px 16px;
+}
+.ns-model { min-height: 46px; padding-block: 7px }
+.ns-model span { font-size: 13px; font-weight: 550 }
+.ns-model svg, .ns-path svg:first-child, .ns-list svg:first-child { color: var(--gold) }
+.ns-qr { flex-wrap: wrap; gap: 18px; justify-content: center }
+.ns-qr > div { flex: 1 1 180px }
+.ns-qr p { margin-block: 5px 12px }
+.ns-qr img { background: white; width: min(180px,100%); aspect-ratio: 1; image-rendering: pixelated }
+.ns-paths, .ns-browser { border-radius: 12px; border: 1px solid #bdced7; min-width: 0 }
+.ns-paths button { padding: 14px 12px; width: 100% }
+.ns-paths button + button { border-top: 1px solid var(--line) }
+.ns-paths strong { white-space: nowrap }
+.ns-paths bdi { margin-left: auto; color: var(--muted); text-align: right }
+.ns-browser { padding: 12px; display: grid; grid-template-columns: minmax(0,1fr); gap: 10px }
+.ns-browser .rt-Button { justify-self: start }
+.ns-panel bdi { min-width: 0; overflow-wrap: anywhere }
+.ns-list { max-height: min(35vh, 260px); overflow: auto; overscroll-behavior: contain }
+.ns-list button, .ns-list p { text-align: left; width: 100%; min-height: 43px; padding: 6px 8px; font-size: 14px }
+.ns-list svg:last-child { margin-left: auto }
+.ns-list button:not(:disabled):hover, .ns-paths button:not(:disabled):hover { background: #f0faf8 }
+.ns-panel :is(.ns-paths,.ns-list) button { border-radius: 10px; cursor: pointer }
+.ns-panel :is(.ns-paths,.ns-list) button:focus-visible { outline: 2px solid var(--gold); outline-offset: -2px }
+.ns-panel .ns-paths button:disabled { cursor: default }
+.ns-panel :is(.ns-report small,.ns-report p) { color: var(--muted) }
+.ns-panel .ns-report p { margin-top: 4px }
+.ns-panel .fs-check { line-height: 1.65 }
+.ns-panel .fs-check input { margin-top: 3px }
+@media (max-width: 480px) {
+  .ns-model { padding-inline: 10px }
+  .ns-qr { gap: 12px; text-align: center }
+  .ns-panel .fs-row .rt-Button { flex: 1 1 auto }
+}

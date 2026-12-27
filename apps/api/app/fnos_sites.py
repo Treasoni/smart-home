@@ -61,7 +61,7 @@ class _MissingParameter(ValueError):
     """Some GET APIs reject an unknown search parameter before returning a list."""
 
 
-async def fetch(url: str, *, payload: dict | None = None, token: str = "") -> bytes:
+async def fetch(url: str, *, payload: dict | None = None, token: str = "", batch: bool = False) -> bytes:
     """Pin the checked IP for TCP while retaining the DNS name for TLS and HTTP."""
     try:
         base, separator, query = url.partition("?")
@@ -74,12 +74,14 @@ async def fetch(url: str, *, payload: dict | None = None, token: str = "") -> by
         headers = {"Host": host, "Accept": "application/json" if payload is not None else "application/json, text/html"}
         if token:
             headers["Authorization"] = "Bearer " + token
-        async with asyncio.timeout(6):
+        async with asyncio.timeout(45 if batch else 6):
             address = await _resolve(host)
             target = httpx.URL(endpoint + separator + query).copy_with(host=address)
             proxy = fnos_proxy.proxy()
             transport = httpx.AsyncClient(proxy=proxy, trust_env=False, follow_redirects=False,
                                           headers={"Accept-Encoding": "identity"}) if proxy else providers._client()
+            if batch:
+                transport.timeout = httpx.Timeout(40, connect=4)
             async with transport as client, client.stream(
                 "POST" if payload is not None else "GET", target, headers=headers, json=payload,
                 extensions={"sni_hostname": host},

@@ -18,14 +18,15 @@ class DiscoveryError(ValueError):
     """Safe to display without disclosing remote messages or connection details."""
 
 
-async def _chat(config: dict, prompt: str, data: list) -> dict:
-    """Keep prompts independent of search strings, URLs, site content and private evidence."""
+async def _chat(config: dict, prompt: str, data: list, *, batch: bool = False) -> dict:
+    """A batch is reserved for the explicitly authorized native file-name classifier."""
     body = {"model": config["model"], "messages": [
         {"role": "system", "content": prompt},
         {"role": "user", "content": json.dumps(data, separators=(",", ":"))},
     ]}
-    async with asyncio.timeout(4):
-        raw = await fnos_sites.fetch(fnos_sites.public_url(config["url"]), payload=body, token=config["key"])
+    async with asyncio.timeout(48 if batch else 4):
+        raw = await fnos_sites.fetch(fnos_sites.public_url(config["url"]), payload=body, token=config["key"],
+                                    **({"batch": True} if batch else {}))
     try:
         content = json.loads(raw)["choices"][0]["message"]["content"]
         if not isinstance(content, str) or len(content) > 16384:
