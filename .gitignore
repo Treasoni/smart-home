@@ -44,6 +44,13 @@
 !/apps/web/src/fnos-wall.css
 !/apps/web/e2e/fnos-wall.spec.ts
 !/apps/api/app/fnos_jobs.py
+!/apps/api/app/fnos_schedule.py
+!/apps/api/app/fnos_follows.py
+!/apps/api/tests/test_fnos_schedule.py
+!/apps/api/tests/test_fnos_follows.py
+!/apps/api/tests/test_fnos_tracking.py
+!/apps/web/src/FnosFollows.tsx
+!/apps/web/e2e/fnos-follows.spec.ts
 !/apps/api/app/fnos_requests.py
 !/apps/api/app/fnos_sources.py
 !/apps/api/app/fnos_acquire.py

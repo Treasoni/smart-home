@@ -3,6 +3,7 @@ import { AlertDialog, Button, IconButton, Spinner } from '@radix-ui/themes'
 import { BellPlus, BellRing, Check, Clapperboard, RefreshCw, Tv, X } from 'lucide-react'
 import { type Film, offlinePreview } from './catalog'
 import { Art } from './shelf'
+import { FollowProgress, type Follow, validFollow } from './FnosFollows'
 
 export type Target = Pick<Film, 'id' | 'kind' | 'title' | 'year'> & { season?: number; episode?: number }
 const labels = {
@@ -11,9 +12,9 @@ const labels = {
 }
 type Subscription = {
   id: string; target: Target; status: keyof typeof labels; message: string
-  attempts: number; next_run: number | null; updated_at: number
+  attempts: number; next_run: number | null; updated_at: number; managed?: boolean
 }
-type Requests = ReturnType<typeof useRequests>
+export type Requests = ReturnType<typeof useRequests>
 const endpoint = '/api/cinema/requests'
 const nextCheck = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 class RequestProblem extends Error {}
@@ -30,9 +31,9 @@ function valid(item: Subscription) {
     && typeof item.message === 'string' && Object.hasOwn(labels, item.status)
 }
 
-async function call(path = '', body?: object) {
+async function call(path = '', body?: object, timeoutMs = 9000) {
   const controller = new AbortController()
-  const timeout = window.setTimeout(() => controller.abort(), 9000)
+  const timeout = window.setTimeout(() => controller.abort(), timeoutMs)
   try {
     const response = await fetch(endpoint + path, {
       cache: 'no-store', redirect: 'error', signal: controller.signal,
@@ -41,7 +42,7 @@ async function call(path = '', body?: object) {
     })
     if (!response.ok) {
       if (response.status === 401 || response.status === 403) throw new RequestProblem('请刷新页面重新登录。')
-      if ([409, 422, 429].includes(response.status)) {
+      if ([404, 409, 422, 429, 503].includes(response.status)) {
         const result = await response.json()
         if (typeof result.detail === 'string') throw new RequestProblem(result.detail)
       }
@@ -54,6 +55,7 @@ async function call(path = '', body?: object) {
 // Poll the shared, scoped list. Local bookmarks are never used as subscription input.
 export function useRequests(showList: boolean) {
   const [items, setItems] = useState<Subscription[]>()
+  const [follows, setFollows] = useState<Follow[]>()
   const [live, setLive] = useState(false)
   const lastLive = useRef<boolean | undefined>(undefined)
   const [error, setError] = useState('')
@@ -80,7 +82,9 @@ export function useRequests(showList: boolean) {
     try {
       const data = await call()
       if (!Array.isArray(data.items) || !data.items.every(valid)) throw new Error()
+      if (data.follows !== undefined && (!Array.isArray(data.follows) || !data.follows.every(validFollow))) throw new Error()
       if (own === version.current) {
+        setFollows(data.follows)
         const mode = data.live === true
         if (lastLive.current !== undefined && lastLive.current !== mode) setRevision(n => n + 1)
         lastLive.current = mode
@@ -97,6 +101,7 @@ export function useRequests(showList: boolean) {
     }
   }, [accept])
   const active = items?.some(row => row.status !== 'ready')
+    || follows?.some(row => row.status === 'tracking' || row.status === 'checking')
   useEffect(() => {
     const update = () => { if (!document.hidden) void refresh() }
     update()
@@ -131,7 +136,34 @@ export function useRequests(showList: boolean) {
       writing.current = false
     }
   }
-  return { items, error, busy, refresh, change, revision, live }
+  const episodes = useCallback(async (target: Target) => {
+    try {
+      const data = await call('/episodes', { target }, 45000)
+      if (!data.target || !same(data.target, target) || data.target.title !== target.title || data.target.year !== target.year)
+        throw new RequestProblem('影片资料已更新，请重新打开详情。')
+      return data.episodes
+    } catch (cause) {
+      throw cause instanceof RequestProblem ? cause : new RequestProblem('暂时无法读取剧集目录，请稍后重试。')
+    }
+  }, [])
+
+  async function follow(path: string, body: object) {
+    if (writing.current) throw new RequestProblem('其他操作正在提交，请稍后再试。')
+    writing.current = true
+    version.current++
+    setBusy(true)
+    try {
+      const result = await call('/follows' + path, body, 45000)
+      if (path ? result.ok !== true : !validFollow(result)) throw new Error()
+    } catch (cause) {
+      throw cause instanceof RequestProblem ? cause : new RequestProblem('提交结果待核实，请到「想看」中查看进度。')
+    } finally {
+      writing.current = false
+      await refresh()
+      setBusy(false)
+    }
+  }
+  return { items, error, busy, refresh, change, revision, live, follows, episodes, follow }
 }
 
 // Store opaque IDs only. Acknowledging a notice on one device does not hide it from another.
@@ -150,7 +182,9 @@ export function Arrivals({ requests, view }: { requests: Requests; view: () => v
     window.addEventListener('storage', sync)
     return () => window.removeEventListener('storage', sync)
   }, [])
-  const fresh = requests.items?.filter(item => item.status === 'ready' && !read.includes(item.id)) ?? []
+  // Keep the notification window within the local acknowledgement budget for long series.
+  const fresh = requests.items?.filter(item => item.status === 'ready').slice(0, 500)
+    .filter(item => !read.includes(item.id)) ?? []
   if (!fresh.length) return null
   const { title, episode, season } = fresh[0].target
   function dismiss() {
@@ -218,7 +252,8 @@ export function FamilyList({ requests, films, term, preview }: {
   requests: Requests; films: Film[]; term: string; preview: (target: Target) => ReactNode
 }) {
   const { items, error, refresh, busy } = requests
-  const rows = items?.filter(item => item.target.title.toLowerCase().includes(term))
+  const follows = requests.follows?.filter(item => item.target.title.toLowerCase().includes(term)) ?? []
+  const rows = items?.filter(item => !item.managed && item.target.title.toLowerCase().includes(term))
   return <section className="wrap fn-requests" aria-label="家庭订阅">
     <div className="shelf-header">
       <h2>家庭订阅</h2>
@@ -228,10 +263,14 @@ export function FamilyList({ requests, films, term, preview }: {
       </IconButton>
     </div>
     {error ? <p role="alert">{error}</p> : !rows ? <p role="status"><Spinner /> 正在读取订阅</p>
-      : rows.length === 0 ? <p>{term ? '家庭订阅中没有匹配的影片。' : '在未入库影片的详情里点「想看」，就能在这里查看找片进度。'}</p>
+      : !rows.length && !follows.length ? <p>{term ? '家庭订阅中没有匹配的影片。' : requests.follows
+        ? '在影片详情里点「想看」或「智能追剧」，就能在这里查看进度。'
+        : '在未入库影片的详情里点「想看」，就能在这里查看找片进度。'}</p>
       : <>
         <p>关掉页面后仍会继续查找。{requests.live ? '飞牛确认收录后会在这里提醒你。' : '当前使用模拟片库，不会下载或转存真实文件。'}</p>
-        <ul>{rows.map(item => {
+        {follows.map(item => <FollowProgress key={item.id} rule={item} requests={requests} preview={preview}
+          film={[...films, ...offlinePreview.items].find(row => row.id === item.target.id)} />)}
+        {!!rows.length && <ul>{rows.map(item => {
           const { title, kind, id, year, season, episode } = item.target
           const film = [...films, ...offlinePreview.items].find(row => row.id === id)
           const ready = item.status === 'ready'
@@ -251,7 +290,7 @@ export function FamilyList({ requests, films, term, preview }: {
               <Cancel item={item} requests={requests} />
             </div>
           </li>
-        })}</ul>
+        })}</ul>}
       </>}
   </section>
 }

@@ -9,6 +9,8 @@ app/**
 !app/fnos_main.py
 !app/fnos_catalog.py
 !app/fnos_jobs.py
+!app/fnos_schedule.py
+!app/fnos_follows.py
 !app/fnos_requests.py
 !app/fnos_sources.py
 !app/fnos_acquire.py

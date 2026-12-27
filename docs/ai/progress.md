@@ -38,11 +38,19 @@ T-FNOS-04 · 第二阶段已提交推送 `1fe08ea`。第三阶段已完成[服�
 
 T-FNOS-05 · P5 交接。第三阶段已提交推送 `eb544ed`。第四阶段完成[三家网盘单文件转存、飞牛兼容接口、收录复查和家人提醒](../../deploy/fnos.md#接入家里的飞牛影视)。仅在隔离模拟环境验证。
 
+T-FNOS-06 · P5 交接。第四阶段已推送 `42c4223`。第五阶段完成[智能追剧](../../deploy/fnos.md#智能追剧)。同一片库的按季、全集、跨季指定集数与独立单集订阅共用任务。服务器自动复查、补齐已播缺集、恢复任务并提醒。两次隔离演练均通过，真实服务待验。
+
 ## 正在进行
 
 暂无。公开分发和真实账号验收由 T-MEDIA-08Q 跟踪。
 
 ## 验证记录
+
+T-FNOS-06 · `CINEMA_TEST_PORT=29561 python3.12 -B .ai/agent.py verify --run development T-FNOS-06` 四项通过，包括 1228 项 API 测试、前端生产构建、81 项浏览器测试与 Compose 冒烟。原有 HLS 仍有包体积提示。另运行 `python3.12 -B .ai/agent.py check` 和 `git diff --check` 通过。
+
+T-FNOS-06 · `apps/api/.venv/bin/python -B -m pytest -q apps/api/tests/test_fnos_{schedule,follows,tracking,jobs,sources}.py` 107 项通过，覆盖选集、跨季、延期和撤集、去重、容量、断网、同时订阅、取消、身份隔离、PanSou 结果复用与逐集筛选。另运行 `apps/api/.venv/bin/python -B deploy/check.py` 10 项通过。
+
+T-FNOS-06 · 两次使用隔离空卷运行 `docker compose -f deploy/compose.fnos.yaml up -d --build --wait`，Chrome 从家庭入口对《回声航线》订阅第 2 季、跨季指定 2 集及全集，先跳过已有 25 集，只补第 2 季第 13 集。管理员模拟更新第 14 集及第 3 季第 1 集，仅全集包含新季。关闭所有页面后执行 `docker compose -f deploy/compose.fnos.yaml restart api`，手机与电脑均可见 3 项入库和 14/14、2/2、28/28 进度，打开新季模拟详情，数据库每集只有一张回执。停止全集后另两条保留。已清理临时容器、测试卷和临时凭据。
 
 T-FNOS-05 · `CINEMA_TEST_PORT=29561 python3.12 -B .ai/agent.py verify --run development T-FNOS-05` 四项通过，含 1164 项 API 测试、前端生产构建、77 项浏览器测试及 Compose 冒烟。原有 HLS 仍有包体积提示。验证后的外层日志汇总命令使用了 zsh 只读变量，已直接核对验证日志和工作流记录。`apps/api/.venv/bin/python -B deploy/check.py` 10 项通过。`python3.12 -B .ai/agent.py check` 和 `git diff --check` 通过。
 
@@ -112,6 +120,8 @@ T-MEDIA-10 于 2026-12-26 进入 P5。`CINEMA_TEST_PORT=28531 python3.12 -B .ai/
 
 ## 当前问题
 
+T-FNOS-06 · [智能追剧](../../deploy/fnos.md#智能追剧)验证限定模拟环境。没有连接真实 TMDB、PanSou、飞牛 NAS 或网盘，未验证真实收录或播放。按北京时间的播出日期判断，暂不订阅特别篇。真实转存仍需管理员逐项确认。
+
 T-FNOS-05 · 未接入实际飞牛 NAS、实际 PanSou 或三家真实网盘。飞牛需挂载网盘目录并自行扫描。单文件获取使用另行授权的网页会话，需管理员逐项确认。未验证真实转存或播放，不能单选的合集继续寻找其他来源。
 
 T-FNOS-04 · 未连接实际 PanSou、真实网盘或飞牛影视。外部分享只筛选并交给管理员核对，入库结果均为模拟。没有自动整季追剧、真实写入或真实播放。
@@ -137,6 +147,8 @@ T-MEDIA-03、T-MEDIA-04 未接入真实网盘账号。自动挂载仅对配置�
 T-MEDIA-07 实体 NAS、amd64、真实手机和新手试用尚未验证。自动转存仍依赖已授权会话，网页只做格式检查。首次设置需能读取安装目录内的证书指纹和配对码。未接入真实第三方账号。
 
 ## 下一步
+
+T-FNOS-06 后续用已授权的真实样片核验播出日、分季编号、缺集筛选、网盘转存和飞牛扫描至入库的耗时。回退前保留飞牛专用数据库与配套设置密钥，核对未完成的转存。
 
 T-FNOS-05 后续使用本人有权保存的测试影片，分别验收三家网盘的真实授权、目录变化、飞牛扫描耗时、手机与电视播放。切回模拟前核对未完成的真实保存，回退或停机时保留专属数据库卷及配套设置密钥。
 

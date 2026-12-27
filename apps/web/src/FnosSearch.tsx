@@ -4,6 +4,7 @@ import {
   ArrowLeft, Check, ChevronDown, CircleCheck, Cloud, FlaskConical, ListPlus, Plus, RefreshCw,
 } from 'lucide-react'
 import { DrivePanel, LibraryPanel, Transfer, type DriveConfig, type Library, type Run } from './FnosTransfer'
+import type { Follow } from './FnosFollows'
 import { admin, Alert, Input, RequestError } from './setup-client'
 
 const modes = {
@@ -22,11 +23,13 @@ type Candidate = {
 }
 type Item = {
   id: string; status: keyof typeof states; message: string; attempts: number; next_run: number | null
+  managed?: boolean
   target: { kind: 'movie' | 'tv'; title: string; year: string; season?: number; episode?: number }
   candidates: Candidate[]
 }
 type Search = {
   revision: number; mode: Mode; url: string; has_token: boolean; items: Item[]
+  follows?: (Follow & { release?: number })[]
   drives?: DriveConfig[]; live?: Library; tmdb_enabled?: boolean
 }
 type Props = { revision: number; saved: (revision: number, live: boolean) => void; reload: () => void; back: () => void }
@@ -172,6 +175,32 @@ function Job({ item, context, busy }: { item: Item; context: Context; busy: bool
   </article>
 }
 
+function Series({ data, run, busy }: { data: Search; run: Run; busy: boolean }) {
+  const groups = new Map<string, NonNullable<Search['follows']>>()
+  for (const follow of data.follows ?? []) {
+    const id = follow.target.id
+    if (!groups.has(id)) groups.set(id, [])
+    groups.get(id)!.push(follow)
+  }
+  return <>{Array.from(groups, ([id, rules]) => {
+    const { target, release } = rules[0]
+    const demo = data.mode === 'demo' && !data.live?.enabled && release != null
+    return <article key={id} className="fs-series" aria-label={target.title + '追剧进度'}>
+      <div className="fs-row"><h3>{target.title}</h3><span className="fs-badge">追剧 · {rules.length} 项</span></div>
+      {rules.map(rule => <p key={rule.id}>
+        <strong>{rule.mode === 'all' ? '全集' : rule.mode === 'season' ? '第 ' + rule.season + ' 季' : '指定集数'}</strong>
+        <span>已入库 {rule.episodes.filter(ep => ep.status === 'present').length} / 已播 {rule.episodes.filter(ep => ep.aired).length}</span>
+        <span>{rule.message}</span>
+      </p>)}
+      {demo && (release < 2 ? <Button variant="soft" radius="full" disabled={busy}
+        onClick={() => void run('follows/' + encodeURIComponent(rules[0].id) + '/release', {},
+          '已更新模拟目录，正在核对订阅范围')}>
+        <FlaskConical size={15} />{release === 0 ? '模拟更新一集' : '模拟新季上线'}
+      </Button> : <small>示例新季已上线</small>)}
+    </article>
+  })}</>
+}
+
 export function FnosSearch({ revision, saved, reload, back }: Props) {
   const [data, setData] = useState<Search>()
   const [busy, setBusy] = useState(false)
@@ -243,6 +272,7 @@ export function FnosSearch({ revision, saved, reload, back }: Props) {
     }
   }
 
+  const queue = data?.items.filter(item => !item.managed || item.status !== 'ready') ?? []
   return <main className="setup-width fs-page">
     <button className="return" onClick={back} disabled={busy}><ArrowLeft size={16} />返回影视墙设置</button>
     <h1>管理自动找片</h1>
@@ -260,11 +290,12 @@ export function FnosSearch({ revision, saved, reload, back }: Props) {
       </div>
       <section className="fs-box fs-queue">
         <div className="fs-row">
-          <h2>家庭想看 · {data.items.length}</h2>
+          <h2>家庭想看 · {queue.length + (data.follows?.length ?? 0)}</h2>
           <Button variant="soft" color="gray" radius="full" disabled={busy} onClick={refresh}><RefreshCw size={15} />刷新</Button>
         </div>
-        {data.items.map(item => <Job key={item.id} item={item} context={{ ...data, run, reload }} busy={busy || !!offline} />)}
-        {!data.items.length && <p className="fs-empty">暂无任务。在影视墙选择未入库的影片，点「想看」即可发起订阅。</p>}
+        <Series data={data} run={run} busy={busy || !!offline} />
+        {queue.map(item => <Job key={item.id} item={item} context={{ ...data, run, reload }} busy={busy || !!offline} />)}
+        {!queue.length && !data.follows?.length && <p className="fs-empty">暂无任务。在影视墙点「想看」或「智能追剧」即可发起订阅。</p>}
       </section>
     </div> : !offline ? <p className="fs-empty"><Spinner />正在读取找片设置…</p>
       : <Button radius="full" onClick={refresh}>重新加载</Button>}

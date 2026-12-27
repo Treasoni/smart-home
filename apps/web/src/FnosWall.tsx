@@ -8,6 +8,7 @@ import {
 import { type Feed, type Film, loadTrending, offlinePreview, readWatchlist } from './catalog'
 import { Art, useTitleSearch } from './shelf'
 import { Arrivals, FamilyList, Want, useRequests, type Target } from './FnosRequests'
+import { FollowPicker } from './FnosFollows'
 import '@radix-ui/themes/styles.css'
 import './cinema.css'
 import './fnos-wall.css'
@@ -124,8 +125,7 @@ function Preview({ name, result }: { name: string; result: Result }) {
   </Dialog.Root>
 }
 
-// The fictional show has two known seasons, including the episode awaiting indexing.
-// TMDB titles also allow explicit season and episode lookup when the library has a gap.
+// Keep the demo's known gap selectable while including later releases from the library.
 const orbit = [1, 2].flatMap(season => Array.from({ length: 13 }, (_, index) => ({ season, episode: index + 1 })))
 
 function ReadyPreview({ card }: { card: Target }) {
@@ -173,8 +173,10 @@ function Connection({ film, requests }: Item) {
   // The administrator may have changed which library is shared since this card loaded.
   const whole = useMemo(() => [target(film)], [film, retry, requests.revision])
   const title = useAvailability(whole)?.[0]
-  const episodes = film.kind === 'tv' && title?.status === 'present'
-    ? film.id === 'sample-orbit' ? orbit : title.episodes : []
+  const episodes = film.kind === 'tv' && title?.status === 'present' ? film.id === 'sample-orbit'
+    ? [...orbit, ...title.episodes.filter(ep => ep.season > 2 || ep.episode > 13)] : title.episodes : []
+  const trackable = film.kind === 'tv' && requests.follows !== undefined && !!film.year
+    && !((title?.live || requests.live) && film.id.startsWith('sample-'))
   const explicit = film.id.startsWith('tv-') && selected && !episodes.some(ep =>
     ep.season === selected.season && ep.episode === selected.episode)
   const current = selected ?? episodes[0]
@@ -211,7 +213,9 @@ function Connection({ film, requests }: Item) {
         <RefreshCw size={15} />重新核对
       </Button>}
     </div>}
-    {result && result.status !== 'present' && !(result.live && film.id.startsWith('sample-')) && <Want requests={requests} target={target(film, current)} />}
+    {trackable && <FollowPicker requests={requests} film={film} preferred={selected?.season} />}
+    {result && result.status !== 'present' && !(result.live && film.id.startsWith('sample-'))
+      && (!trackable || current) && <Want requests={requests} target={target(film, current)} />}
   </section>
 }
 

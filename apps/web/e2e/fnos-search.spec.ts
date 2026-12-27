@@ -105,6 +105,36 @@ test('手动来源只在明确核对后生成模拟回执，页面不访问网�
 const drives = ['115', 'quark', 'baidu'].map(drive => ({ drive, enabled: false, destination: '' }))
 const simulated = { enabled: false, url: '', library: '', home: '' }
 
+test('同剧多个追剧范围共用一次演示更新，真实来源不显示模拟按钮', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 820 })
+  const data = {
+    revision: 4, mode: 'demo', url: '', has_token: false, items: [],
+    follows: ['season', 'all'].map(mode => ({
+      id: mode, mode, target: { id: 'sample-orbit', title: '回声航线' }, season: 2, release: 0,
+      episodes: [{ status: 'present', aired: true }], message: '已追平',
+    })),
+  }
+  await page.route(search, route => route.fulfill({ json: data }))
+  await page.route('**/api/admin/fnos/follows/season/release', route => {
+    expect(route.request().method()).toBe('POST')
+    expect(route.request().headers()['x-smart-home']).toBe('1')
+    expect(route.request().postDataJSON()).toEqual({})
+    data.follows.forEach(rule => rule.release++)
+    return route.fulfill({ json: { ok: true } })
+  })
+  await button(page, '管理自动找片').click()
+  await expect(page.getByRole('article', { name: '回声航线追剧进度' })).toContainText('追剧 · 2 项')
+  await button(page, '模拟更新一集').click()
+  await button(page, '模拟新季上线').click()
+  await expect(page.getByText('示例新季已上线')).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
+  data.mode = 'pansou'
+  data.follows.forEach(rule => { rule.release = 0 })
+  await button(page, '刷新').click()
+  await expect(page.getByText('示例新季已上线')).toHaveCount(0)
+  await expect(button(page, '模拟更新一集')).toHaveCount(0)
+})
+
 test('手机从模拟合集只选一个文件，重新选择需再次确认，转存后只读复查', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 844 })
   const candidate = {

@@ -6,6 +6,9 @@ smart-home 使用 Monorepo、模块化单体后端和 Docker Compose。Web 使�
 
 ## 目录与模块
 
+- T-FNOS-06 的 `FnosFollows.tsx` 提供追剧范围、季集选择与进度。家庭端通过 `/api/cinema/requests/episodes` 预览，使用 `/api/cinema/requests/follows` 创建、复查和停止。管理员在 `FnosSearch.tsx` 中查看同剧规则并推进示例剧集。
+- `fnos_schedule.py` 从本机示例或 TMDB 获取正片目录。单个 `fnos_jobs.py` 后台工作进程调用 `fnos_follows.py`，每部剧共用一次目录读取和一次已播集查库。SQLite 的 `fn_follows` 保存范围、快照、版本与复查时间，`fn_managed` 标识仅由追剧维持的单集任务，`fn_releases` 记录示例进度。沿用 `fn_jobs` 的片库、影片、季、集唯一约束和原转存回执。
+
 - T-FNOS-05 的 `fnos_live.py` 通过 HTTPS 访问已授权的飞牛 Emby 兼容用户接口，按指定库完整分页，针对需要的剧集读取季集。查询目标可读且已匹配时才返回同源 `/v/` 首页。网盘挂载和扫描由飞牛维护。
 - `FnosTransfer.tsx` 提供片库选择、网盘设置和单文件确认。`fnos_acquire.py` 管理设置和短时选择，`fnos_drive.py` 复用三家网盘网页协议，读取有界清单，提交一个文件。数据库 `fn_saves` 记录待提交、已发出或结果不明、已到达三种阶段。写前事务核对租约、设置版本与授权期限，移除保存计划内的分享凭据。重启只对尚未发出的有效计划允许提交。结果不明时复查原网盘目录和片库。
 

@@ -24,6 +24,7 @@ src/**
 !src/fnos-wizard.css
 !src/FnosWall.tsx
 !src/FnosRequests.tsx
+!src/FnosFollows.tsx
 !src/FnosSearch.tsx
 !src/FnosTransfer.tsx
 !src/fnos-wall.css

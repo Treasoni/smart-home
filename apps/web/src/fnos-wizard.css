@@ -137,6 +137,12 @@
 .fs-row .rt-Button, .fs-candidate .rt-Button { min-height: 38px }
 .fs-queue > .fs-row { justify-content: space-between; margin-bottom: 4px }
 .fs-empty { margin-block: 22px 6px; color: var(--muted) }
+.fs-series { margin-top: 15px; padding: 16px; background: #101316; border-radius: 13px; overflow-wrap: anywhere }
+.fs-series h3 { margin: 0; font-size: 17px }
+.fs-series p { display: flex; flex-wrap: wrap; gap: 2px 12px; margin: 12px 0 0; color: var(--muted); font-size: 13px }
+.fs-series strong { font-weight: 500; color: #e2e4e6 }
+.fs-series small, .fs-series .rt-Button { margin-top: 14px }
+.fs-series small { display: block; color: #a7e5c3 }
 .fs-job { padding-top: 20px; margin-top: 18px; border-top: 1px solid var(--line) }
 .fs-job h3 { margin: 0; font-size: 17px; font-weight: 600 }
 .fs-job [data-state] { margin-left: auto; color: var(--gold); font-size: 13px }

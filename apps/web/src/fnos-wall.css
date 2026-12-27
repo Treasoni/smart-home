@@ -112,3 +112,101 @@
   border-radius: 10px; width: 68px; margin-inline: 4px; padding: 6px; color-scheme: dark;
 }
 .fn-chosen { font-size: 14px; color: var(--gold) }
+
+/* The same season grid is used in the picker and in the family's progress view. */
+.fn-connection .fn-follow-open {
+  width: 100%; margin-top: 18px; min-height: 46px; padding-inline: 16px; color: var(--gold);
+  background: #f3d39313; border: 1px solid #f3d39332;
+}
+.fn-connection .fn-follow-open:hover { background: #f3d39326 }
+.fn-follow-open span { margin-left: auto; font-size: 12px }
+.fn-picker-wrap > p, .fn-picker .fn-scope, .fn-follow-state p { font-size: 13px; color: var(--quiet); line-height: 1.65 }
+.fn-picker { margin: 20px 0 0; min-width: 0; border: 0; padding: 0 }
+.fn-modes { display: flex; border-radius: 12px; background: #0e1115; gap: 3px; padding: 4px }
+.fn-modes button {
+  border-radius: 9px; flex: 1; text-align: center; font-size: 14px; font-weight: 550;
+  color: #c4c6cc; padding: 8px 0; min-height: 38px; cursor: pointer;
+}
+.fn-modes button[aria-pressed="true"] { color: var(--gold); background: #35322c }
+.fn-picker .fn-scope { margin: 10px 0 18px }
+.fn-picker .fn-scope:last-child { margin-bottom: 0; text-align: center }
+.fn-season, .fn-key, .fn-follow-item, .fn-follow-total, .fn-follow-summary > div, .fn-follow-actions {
+  display: flex; gap: 8px 12px; align-items: center; flex-wrap: wrap; font-size: 13px;
+}
+.fn-season, .fn-follow-item, .fn-follow-summary > div { justify-content: space-between; color: var(--quiet) }
+.fn-season select {
+  min-width: 104px; min-height: 42px; padding: 6px 12px; color: white; font-size: 16px;
+  color-scheme: dark; background: #25292d; border: 1px solid #ffffff2e; border-radius: 10px;
+}
+.fn-grid {
+  display: grid; gap: 7px; grid-template-columns: repeat(auto-fill, minmax(51px, 1fr));
+  padding: 4px; margin: 10px -4px 8px; max-height: 260px; overflow-y: auto; overscroll-behavior: contain;
+}
+.fn-grid .fn-ep {
+  display: flex; align-items: center; justify-content: center; gap: 4px; min-height: 44px;
+  background: var(--tile); color: var(--ink); border: 1px solid transparent; border-radius: 10px;
+  font-size: 14px; font-weight: 550; font-variant-numeric: tabular-nums;
+}
+.fn-grid button.fn-ep { cursor: pointer }
+.fn-grid button.fn-ep:enabled:hover { border-color: #ffffff60 }
+.fn-grid button.fn-ep[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--gold); color: var(--gold); background: #433b2a }
+.fn-grid button.fn-ep:focus-visible, .fn-season select:focus-visible, .fn-modes button:focus-visible {
+  outline: 2px solid var(--gold); outline-offset: 2px;
+}
+:is(.fn-key, .fn-grid) [data-state="present"] { --tile: #19332d; --ink: #a9e0c6 }
+:is(.fn-key, .fn-grid) [data-state="missing"] { --tile: #382b1f; --ink: #ffc488 }
+:is(.fn-key, .fn-grid) [data-state="upcoming"] { --tile: #272b32; --ink: #b8bfcc }
+:is(.fn-key, .fn-grid) [data-state="unverified"] { --tile: #2c293c; --ink: #d3c4ff }
+.fn-key { font-size: 12px; color: #bfc5cd }
+.fn-key span { display: inline-flex; align-items: center; gap: 6px }
+.fn-key span::before, .fn-ep i { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--ink) }
+.fn-grid .fn-ep svg { color: var(--ink) }
+.fn-follow-total, .fn-follow-item { margin: 20px 0 14px; border-top: 1px solid #ffffff1a; padding-top: 14px }
+.fn-follow-total { color: var(--quiet) }
+.fn-follow-total button { margin-left: auto }
+.fn-follow-total strong, .fn-follow-item strong, .fn-follow-summary strong { font-weight: 550; font-size: 14px; color: #efefef }
+.fn-picker-wrap .fn-follow-submit { width: 100%; min-height: 46px; font-weight: 600 }
+.fn-picker-wrap .fn-follow-submit:enabled { color: #221b10; background: var(--gold) }
+.fn-picker-wrap .fn-follow-submit:enabled:hover { background: #ffe5ac }
+.fn-follow-state { display: grid; place-items: center; gap: 12px; margin-top: 28px; text-align: center }
+.fn-follow-state :is(strong, span) { display: flex; align-items: center; gap: 8px }
+.fn-follow-state strong { color: #b1efd0 }
+.fn-picker-wrap [role="alert"], .fn-follow-card [role="alert"] { color: #ffc488; font-size: 14px; margin-bottom: 10px }
+.fn-follow-card {
+  display: grid; grid-template-columns: minmax(230px, .8fr) minmax(210px, 1fr) auto;
+  align-items: center; margin-top: 16px; padding: 18px 20px; gap: 20px 28px;
+  border: 1px solid #ffffff12; border-radius: 16px; background: #191c20; overflow-wrap: anywhere;
+}
+.fn-follow-top { display: grid; grid-template-columns: 54px 1fr auto; gap: 12px; align-items: center }
+.fn-follow-summary progress {
+  display: block; width: 100%; height: 5px; margin: 10px 0; appearance: none; border: none;
+  background: #ffffff16; color: #96d4b6; border-radius: 10px; overflow: hidden;
+}
+.fn-follow-summary progress::-webkit-progress-bar { background: transparent }
+.fn-follow-summary progress::-webkit-progress-value { background: #96d4b6 }
+.fn-follow-summary progress::-moz-progress-bar { background: #96d4b6 }
+.fn-follow-summary p { font-size: 14px; line-height: 1.6 }
+.fn-follow-summary small { color: var(--quiet); font-size: 12px }
+.fn-follow-actions { gap: 16px }
+.fn-follow-actions .rt-Button { min-height: 38px }
+.fn-expanded { grid-column: 1 / -1; border-top: 1px solid #ffffff17; padding-top: 16px }
+.fn-follow-item { margin-bottom: 0 }
+.fn-follow-item p { line-height: 1.7 }
+@media (max-width: 1040px) {
+  .fn-follow-card { grid-template-columns: minmax(220px, .9fr) minmax(0, 1fr); gap: 16px 26px }
+  .fn-follow-actions { grid-column: 1 / -1; justify-content: flex-end }
+}
+@media (max-width: 660px) {
+  .fn-follow-card { grid-template-columns: minmax(0, 1fr); padding: 16px; gap: 16px }
+  .fn-follow-top { grid-template-columns: 44px 1fr auto }
+  .fn-follow-actions { justify-content: space-between; gap: 12px }
+  .fn-follow-actions .rt-Button { font-size: 13px; gap: 4px }
+}
+@media (max-width: 370px) {
+  .fn-connection .fn-follow-open span { display: none }
+  .fn-follow-card { padding: 12px }
+  .fn-follow-actions .rt-Button svg { display: none }
+  .fn-follow-actions { gap: 8px }
+  .fn-season { font-size: 12px }
+  .fn-season select { min-width: 92px; padding: 6px }
+}

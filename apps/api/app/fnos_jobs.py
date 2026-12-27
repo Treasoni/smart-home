@@ -12,6 +12,7 @@ from pydantic import ValidationError
 
 from . import fnos_acquire as acquire, fnos_catalog as catalog, fnos_drive, fnos_live, fnos_sources as sources
 from .database import connect
+from .fnos_follows import Follows, SCHEMA as FOLLOW_SCHEMA
 from .setup_store import SetupStore
 
 LEASE = 110  # live library lookup plus a bounded drive preflight
@@ -21,7 +22,7 @@ MAX_ACTIVE = 250
 MAX_CANDIDATES = 12
 LOG = logging.getLogger(__name__)
 
-# One subscription represents exactly one target in this phase. Its job survives
+# Each job represents one target, shared by overlapping subscriptions. It survives
 # cancellation and reactivation, as does any previously issued receipt.
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS fn_jobs (
@@ -72,9 +73,11 @@ class Jobs:
         self.store = store
         self.wake = asyncio.Event()
         self.seen = OrderedDict()
+        self.batch = sources.SeriesBatch()
         self.tickets = acquire.Tickets()
         with connect(store.database) as db:
-            db.executescript(SCHEMA + acquire.SCHEMA)
+            db.executescript(SCHEMA + acquire.SCHEMA + FOLLOW_SCHEMA)
+        self.follows = Follows(self)
 
     @contextmanager
     def transaction(self):
@@ -149,45 +152,83 @@ class Jobs:
         with connect(self.store.database) as db:
             return public(self._get(db, job))
 
+    def room(self, db):
+        # Completed auto-episodes belong to their rule and do not consume the
+        # household's pending queue budget indefinitely.
+        count = db.execute("""SELECT COUNT(*) FROM fn_jobs j LEFT JOIN fn_managed m ON j.id=m.job
+                              WHERE library=? AND status!='cancelled'
+                              AND (m.job IS NULL OR status!='ready')""", (self.scope,)).fetchone()[0]
+        return count < MAX_ACTIVE
+
+    def _start(self, db, card, *, managed):
+        now = int(time.time())
+        key = (self.scope, card.id, card.season if card.season is not None else -1, card.episode or 0)
+        row = db.execute("""SELECT * FROM fn_jobs WHERE library=? AND film=? AND season=? AND episode=?""",
+                         key).fetchone()
+        if row:
+            known = catalog.Card.model_validate_json(row["target"])
+            if (known.title, known.year) != (card.title, card.year):
+                raise HTTPException(409, "影片资料有变化，请刷新后核对")
+            if not managed:
+                db.execute("DELETE FROM fn_managed WHERE job=?", (row["id"],))
+            if row["status"] != "cancelled":
+                return public(row), False
+        elif not managed and (catalog.SAMPLE_TITLES.get(card.id) or self.seen.get(card.id)) != (card.title, card.year):
+            raise HTTPException(422, "请先在影视墙搜索并核对这部影片")
+        if not managed and not self.room(db):
+            raise HTTPException(429, "家庭订阅已满，请先整理想看列表")
+        job = row["id"] if row else uuid4().hex
+        if row:
+            db.execute("UPDATE fn_jobs SET attempts=0 WHERE id=?", (job,))
+        else:
+            db.execute("""INSERT INTO fn_jobs(id,library,film,season,episode,target,status,message,updated_at)
+                          VALUES(?,?,?,?,?,?,'queued','',?)""", (job, *key, card.model_dump_json(), now))
+        row = self._get(db, job)
+        if managed:
+            db.execute("INSERT OR IGNORE INTO fn_managed(job) VALUES(?)", (job,))
+        if not managed and self._state(db, card) == "present":
+            self.mark_ready(db, row)
+        else:
+            _update(db, row, "queued", "已保存想看，等待后台查库", now)
+        return public(self._get(db, job)), True
+
+    def add_episode(self, db, card):
+        self._start(db, card, managed=True)
+
     def subscribe(self, card):
         if acquire.live(self.store) and card.id in catalog.EXAMPLES:
             raise HTTPException(422, "真实片库请使用 TMDB 条目")
-        now = int(time.time())
-        key = (self.scope, card.id, card.season if card.season is not None else -1, card.episode or 0)
         with self.transaction() as db:
-            row = db.execute("""SELECT * FROM fn_jobs WHERE library=? AND film=? AND season=? AND episode=?""",
-                             key).fetchone()
-            expected = catalog.SAMPLE_TITLES.get(card.id) or self.seen.get(card.id)
-            if row:
-                known = catalog.Card.model_validate_json(row["target"])
-                if (known.title, known.year) != (card.title, card.year):
-                    raise HTTPException(409, "影片资料有变化，请刷新后核对")
-                if row["status"] != "cancelled":
-                    return public(row), False
-            elif expected != (card.title, card.year):
-                raise HTTPException(422, "请先在影视墙搜索并核对这部影片")
-            count = db.execute("SELECT COUNT(*) FROM fn_jobs WHERE library=? AND status!='cancelled'", (self.scope,))
-            if count.fetchone()[0] >= MAX_ACTIVE:
-                raise HTTPException(429, "家庭订阅已满，请先整理想看列表")
-            job = row["id"] if row else uuid4().hex
-            if row:
-                db.execute("UPDATE fn_jobs SET attempts=0 WHERE id=?", (job,))
-            else:
-                db.execute("""INSERT INTO fn_jobs(id,library,film,season,episode,target,status,message,updated_at)
-                              VALUES(?,?,?,?,?,?,'queued','',?)""", (job, *key, card.model_dump_json(), now))
-            row = self._get(db, job)
-            if self._state(db, card) == "present":
-                _update(db, row, "ready", "已核对模拟片库，影片已入库", None)
-            else:
-                _update(db, row, "queued", "已保存想看，等待后台查库", now)
-            return public(self._get(db, job)), True
+            return self._start(db, card, managed=False)
+
+    def mark_ready(self, db, row):
+        message = "飞牛影视已收录" if acquire.live(self.store) else "已核对模拟片库，影片已入库"
+        _update(db, row, "ready", message, None)
+        db.execute("DELETE FROM fn_candidates WHERE job=?", (row["id"],))
+        db.execute("DELETE FROM fn_saves WHERE job=? AND phase='queued'", (row["id"],))
+
+    @staticmethod
+    def recheck(db, row):
+        _update(db, row, "queued", "即将重新核对片库", int(time.time()))
+
+    @staticmethod
+    def stop(db, row):
+        _update(db, row, "cancelled", "已停止寻找，保留已收录影片", None)
+        for table in ("fn_candidates", "fn_managed"):
+            db.execute(f"DELETE FROM {table} WHERE job=?", (row["id"],))
+        db.execute("DELETE FROM fn_saves WHERE job=? AND phase='queued'", (row["id"],))
 
     def cancel(self, job):
         with self.transaction() as db:
             row = self._get(db, job)
-            _update(db, row, "cancelled", "已停止寻找，保留已收录影片", None)
-            db.execute("DELETE FROM fn_candidates WHERE job=?", (job,))
-            db.execute("DELETE FROM fn_saves WHERE job=? AND phase='queued'", (job,))
+            if db.execute("SELECT 1 FROM fn_managed WHERE job=?", (job,)).fetchone():
+                raise HTTPException(409, "这集由追剧订阅管理，请在追剧进度中停止追剧")
+            if row["status"] != "cancelled" and row["season"] > 0 and self.follows.covered(db, row):
+                # Drop only the independent subscription. Keep the same work and
+                # receipt alive while at least one series rule still needs it.
+                db.execute("INSERT INTO fn_managed(job) VALUES(?)", (job,))
+                return {**public(row), "status": "cancelled", "message": "已取消单集订阅，追剧仍在继续"}
+            self.stop(db, row)
             return public(self._get(db, job))
 
     def retry(self, job):
@@ -195,13 +236,16 @@ class Jobs:
             row = self._get(db, job)
             if row["status"] in ("cancelled", "ready"):
                 raise HTTPException(409, "订阅已结束")
-            _update(db, row, "queued", "即将重新核对片库", int(time.time()))
+            self.recheck(db, row)
 
     def changed(self, *, source=False):
         """Invalidate in-flight results and pause old scopes without losing subscriptions."""
         self.tickets = acquire.Tickets()
+        self.batch = sources.SeriesBatch()
         with self.transaction() as db:
             db.execute("DELETE FROM fn_saves WHERE phase='queued'")
+            db.execute("UPDATE fn_follows SET generation=generation+1, next_run=?, error=?",
+                       (int(time.time()), "设置有变化，正在核对追剧进度"))
             if source:
                 db.execute("DELETE FROM fn_candidates WHERE origin='pansou'")
                 db.execute("""UPDATE fn_jobs SET attempts=0 WHERE status NOT IN ('ready','cancelled')
@@ -218,9 +262,10 @@ class Jobs:
     def listing(self, *, admin=False):
         now = int(time.time())
         with connect(self.store.database) as db:
-            rows = db.execute("""SELECT * FROM fn_jobs WHERE library=? AND status!='cancelled'
-                                 ORDER BY updated_at DESC, rowid DESC""", (self.scope,))
-            items = {r["id"]: public(r) for r in rows}
+            rows = db.execute("""SELECT j.*, m.job IS NOT NULL AS managed FROM fn_jobs j
+                                 LEFT JOIN fn_managed m ON m.job=j.id WHERE library=? AND status!='cancelled'
+                                 ORDER BY updated_at DESC, j.rowid DESC""", (self.scope,))
+            items = {r["id"]: {**public(r), "managed": bool(r["managed"])} for r in rows}
             if admin:
                 for item in items.values():
                     item["candidates"] = []
@@ -431,6 +476,8 @@ class Jobs:
 
     def claim(self):
         now = int(time.time())
+        if self.batch.series and time.monotonic() >= self.batch.until:
+            self.batch = sources.SeriesBatch()
         if not selection(self.store):
             return None
         with connect(self.store.database) as db:
@@ -448,9 +495,7 @@ class Jobs:
         state = live_state or self._state(db, card)
         now = int(time.time())
         if state == "present":
-            _update(db, row, "ready", "飞牛影视已收录" if live_state else "已核对模拟片库，影片已入库", None)
-            db.execute("DELETE FROM fn_candidates WHERE job=?", (row["id"],))
-            db.execute("DELETE FROM fn_saves WHERE job=? AND phase='queued'", (row["id"],))
+            self.mark_ready(db, row)
         elif state == "unverified":
             _update(db, row, "checking", "片库待核实，暂不提交", now + 60)
         elif db.execute("SELECT 1 FROM fn_operations WHERE job=?", (row["id"],)).fetchone():
@@ -469,6 +514,8 @@ class Jobs:
             if not self._owns(db, row) or self._check(db, row, card, live_state):
                 return
             pending = self._save(db, row["id"])
+            bundled = (mode == "pansou" and not row["attempts"] and card.episode
+                       and db.execute("SELECT 1 FROM fn_managed WHERE job=?", (row["id"],)).fetchone())
         if pending:
             await self._advance(row, pending)
             return
@@ -477,8 +524,9 @@ class Jobs:
         try:
             if mode == "pansou":
                 async with asyncio.timeout(12):
+                    options = {"batch": self.batch} if bundled else {}
                     candidates = await sources.search(card, self.store.values["FNOS_PANSOU_URL"],
-                                                      self.store.values.get("FNOS_PANSOU_TOKEN", ""))
+                                                      self.store.values.get("FNOS_PANSOU_TOKEN", ""), **options)
             elif mode == "demo" and row["attempts"] > 0:
                 candidates = [sources.simulated(card)]
         except (ValueError, TimeoutError, OSError):
@@ -532,6 +580,8 @@ class Jobs:
             self.wake.clear()
             row = None
             try:
+                if selection(self.store):
+                    await self.follows.tick()
                 row = self.claim()
                 if row:
                     await self.process(row)

@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from . import fnos_acquire as acquire, fnos_catalog as catalog, fnos_live, fnos_sources, setup
 from .transfer_types import Drive
+from .fnos_follows import Preview, Rule
 
 admin = APIRouter(prefix="/fnos")
 family = APIRouter(prefix="/api/cinema/requests")
@@ -78,7 +79,7 @@ def _current(request, edit):
 @admin.get("/search")
 async def search_settings(request: Request):
     store, jobs = request.app.state.setup, request.app.state.jobs
-    return {**acquire.settings(store), "revision": store.revision,
+    return {**acquire.settings(store), "revision": store.revision, "follows": jobs.follows.listing(admin=True),
             "mode": jobs.mode, "url": store.values.get("FNOS_PANSOU_URL", ""),
             "has_token": bool(store.values.get("FNOS_PANSOU_TOKEN")), "items": jobs.listing(admin=True)}
 
@@ -206,6 +207,12 @@ async def retry(job: str, body: Body, request: Request):
     return {"ok": True}
 
 
+@admin.post("/follows/{follow}/release")
+async def release(follow: str, body: Body, request: Request):
+    request.app.state.jobs.follows.refresh(follow, release=True)
+    return {"ok": True}
+
+
 @admin.post("/candidates/{candidate}/confirm")
 async def confirm(candidate: str, body: Body, request: Request):
     request.app.state.jobs.confirm(candidate)
@@ -233,7 +240,32 @@ async def _write(request: Request):
 
 @family.get("")
 async def subscriptions(request: Request):
-    return {"items": request.app.state.jobs.listing(), "live": bool(acquire.live(request.app.state.setup))}
+    jobs = request.app.state.jobs
+    return {"items": jobs.listing(), "follows": jobs.follows.listing(), "live": bool(acquire.live(jobs.store))}
+
+
+@family.post("/episodes", dependencies=[Depends(_write)])
+async def episodes(body: Preview, request: Request):
+    return await request.app.state.jobs.follows.preview(body.target)
+
+
+@family.post("/follows", dependencies=[Depends(_write)])
+async def follow(body: Rule, request: Request, response: Response):
+    result, created = await request.app.state.jobs.follows.create(body)
+    response.status_code = 201 if created else 200
+    return result
+
+
+@family.post("/follows/{follow}/refresh", dependencies=[Depends(_write)])
+async def refresh_follow(follow: str, body: Body, request: Request):
+    request.app.state.jobs.follows.refresh(follow)
+    return {"ok": True}
+
+
+@family.post("/follows/{follow}/cancel", dependencies=[Depends(_write)])
+async def cancel_follow(follow: str, body: Body, request: Request):
+    request.app.state.jobs.follows.cancel(follow)
+    return {"ok": True}
 
 
 @family.get("/{job}")

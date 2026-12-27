@@ -191,7 +191,23 @@ def _collect(card: Card, groups: dict, token: str) -> list[Candidate]:
     return results
 
 
-async def search(card: Card, url: str, token: str) -> list[Candidate]:
+class SeriesBatch:
+    """One short-lived response per worker and configuration, never filtered candidates."""
+    def __init__(self):
+        self.groups = {}
+        self.series = None
+        self.until = 0
+
+    def store(self, card, groups):
+        self.series = (card.id, card.title, card.year)
+        self.groups = groups
+        self.until = time.monotonic() + 30
+
+    def matches(self, card):
+        return self.series == (card.id, card.title, card.year) and time.monotonic() < self.until
+
+
+async def search(card: Card, url: str, token: str, *, batch: SeriesBatch | None = None) -> list[Candidate]:
     """Use the existing bounded, no-redirect client. Empty results differ from service failure."""
     base = providers._link(url.strip().rstrip("/"))
     if not base or base.query or base.fragment or "?" in url or "#" in url:
@@ -209,6 +225,8 @@ async def search(card: Card, url: str, token: str) -> list[Candidate]:
     headers = {"Authorization": f"Bearer {token}"} if token else {}
     query = {"kw": card.title, "res": "merge", "cloud_types": list(providers.DRIVES)}
     try:
+        if batch and batch.matches(card):
+            return _collect(card, batch.groups, token)
         endpoint = providers._endpoint(base.geturl() + "/api/search")
         async with asyncio.timeout(7), providers._client() as client:
             payload = await providers._json(client, "POST", endpoint, headers=headers, json=query)
@@ -218,7 +236,10 @@ async def search(card: Card, url: str, token: str) -> list[Candidate]:
         groups = data.get("merged_by_type", {} if data.get("total") == 0 else None)
         if not isinstance(groups, dict):
             raise ValueError
-        return _collect(card, groups, token)
+        results = _collect(card, groups, token)
+        if batch:
+            batch.store(card, groups)
+        return results
     except (TimeoutError, providers.httpx.TimeoutException):
         raise TimeoutError("PanSou 搜索超时") from None
     except providers._FAILURES:
