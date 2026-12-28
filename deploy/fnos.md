@@ -4,7 +4,11 @@
 
 ## 在 NAS 或电脑上安装
 
-在运行 Docker 的设备上保留完整项目，进入项目根目录。使用支持 [include](https://docs.docker.com/compose/how-tos/multiple-compose-files/include/) 的 Docker Compose v2 和 BuildKit。首次构建需要联网。
+在运行 Docker 的设备上保留完整的 `main` 源码，进入项目根目录。使用支持 [include](https://docs.docker.com/compose/how-tos/multiple-compose-files/include/) 的 Docker Compose v2 和 BuildKit。首次构建需要联网。
+
+和智能家居同机运行时，按[主分支部署指南](../README.md#部署家庭影视墙)分别启动两套服务。下文命令默认影视墙的项目名为 `smart-home-fnos`。如果环境变量或 `.env` 中指定了中控的 `COMPOSE_PROJECT_NAME`，请在所有影视墙命令的 `docker compose` 后加 `-p smart-home-fnos`。已有影视墙则沿用其原项目名。第二套影视墙还需独立的 `FNOS_SETUP_DIR` 和端口。
+
+模板默认监听全部网卡。仅供家庭使用时，在运行命令前将 `FNOS_BIND_IP` 设为本机家庭网卡的固定 IPv4 地址。只在服务器本机试用可先执行 `export FNOS_BIND_IP=127.0.0.1`。重建时保持相同设置。
 
 ```sh
 docker compose -f deploy/compose.fnos-easy.yaml up -d --build --wait
@@ -12,7 +16,14 @@ docker compose -f deploy/compose.fnos-easy.yaml up -d --build --wait
 
 只用网盘时可省去飞牛组件，改用 `docker compose -f deploy/compose.fnos.yaml -f deploy/compose.fnos-pansou.yaml up -d --build --wait`。已有 PanSou 还可去掉第二个 `-f` 参数和其文件名。后续管理命令沿用同一组配置。
 
-完整命令安装影视墙、飞牛官方 CLI 和同版本 Skill，并启动配套 PanSou。首次使用在网页选择找片服务。仅在可信家庭网络开放管理端口 `18621` 和家庭端口 `18622`，不要转发到公网。只在本机试用可先执行 `export FNOS_BIND_IP=127.0.0.1`。
+完整命令安装影视墙、飞牛官方 CLI 和同版本 Skill，并启动配套 PanSou。首次使用在网页选择找片服务。仅在可信家庭网络开放管理端口 `18621` 和家庭端口 `18622`，不要转发到公网。
+
+如果 Compose 不支持 `include`，可以按顺序组合这三个文件，功能与完整命令相同。后续查看状态、读取配对码或升级时也要沿用这三个文件。
+
+```sh
+docker compose -p smart-home-fnos -f deploy/compose.fnos.yaml \
+  -f deploy/compose.fnos-cli.yaml -f deploy/compose.fnos-pansou.yaml up -d --build --wait
+```
 
 ### 首次配对
 
@@ -321,7 +332,7 @@ docker compose -f deploy/compose.fnos.yaml up -d --build --wait
 
 ## 在电脑上试用
 
-准备 Docker 和 Compose v2。在 `research/media-fnos` 工作树根目录打开终端，运行以下命令。首次构建需要联网下载依赖。
+准备 Docker 和 Compose v2。在 `main` 仓库根目录运行以下命令。这个模拟环境仅供开发验证。实际使用请按[主分支部署指南](../README.md#部署家庭影视墙)启动正式影视墙。首次构建需要联网下载依赖。
 
 ```sh
 docker compose -f deploy/compose.fnos-demo.yaml up -d --build --wait

@@ -2,6 +2,10 @@
 
 ## 已完成
 
+T-FNOS-22 · [主分支说明](../../README.md)围绕智能家居和家庭影视墙，补充无桌面主机初始化、家人访问、独立项目和升级。保留[中控详解](../home.md)、[旧版影院与投屏](../legacy-cinema.md)及[开发说明](../development.md)。仅更新文档和文档路径白名单。
+
+T-FNOS-21 · 已将 `main` 正常推送至 `origin/main`，远端与本地均为 `f461cb0`。从该提交导出试用快照，分别使用独立的 Compose 项目、镜像、卷和网络启动中控与影视墙。仅发布回环端口，未使用旧环境文件或挂载已有数据。随附本地查看配对码和停止、恢复试用的工具。
+
 T-FNOS-20 · P5 交接。以主分支 `663ff48` 为基础在隔离工作树合并 `research/media-fnos` 的 `ac69f94`，处理 22 个文件冲突，保留两侧已跟踪文件、家居权限、3D 家庭、影院与独立影视墙。仅合入本地主分支，未推送，未改动已运行服务及研究分支上的未提交草稿。
 
 T-01 已安装 Codex 和 Claude Code 共享模板，设置 Git 路径白名单，补充首次使用说明。
@@ -137,6 +141,10 @@ T-FNOS-19 · P5 交接。已提交 T-FNOS-17、18 并推送至飞牛分支 `267a
 公开分发和独立模式真实账号验收由 T-MEDIA-08Q 跟踪。
 
 ## 验证记录
+
+T-FNOS-22 · `git log --first-parent` 与 `git rev-list --left-right --count` 确认家居主线和飞牛影视墙为合并来源，旧影院为飞牛分支祖先。Python 检查 7 份文档中的 115 个本地引用，`sh -n` 检查 29 个命令示例，Ruby YAML 静态核对 6 份部署配置，`git diff --check` 通过。未启动或重建服务。
+
+T-FNOS-21 · `git ls-remote origin refs/heads/main` 核对一致。隔离环境运行 `docker compose config --format json`、`build`、`up -d --no-build --wait`、`ps` 与 `docker inspect`，5 项常驻服务健康，初始化正常退出。核对飞牛 CLI 0.9.0、内置 Skill、PanSou 内网健康接口、站点证书、入口隔离和首次设置。Chrome 独立会话只读打开本机中控、影院、影视墙配对页和窄屏登录跳转，无脚本错误。复核原容器与镜像标识、运行时间和原预览状态均正常。
 
 T-FNOS-20 · `python3.12 -B .ai/agent.py verify --run development T-FNOS-20` 通过，含 API 2287 项、Web 生产构建、浏览器 290 项、Docker Compose 及家庭 HTTPS。另执行 `apps/api/.venv/bin/python -B deploy/check.py` 13 项、`python3.12 -B tests/compose_smoke.py --no-build`、双分支临时数据库迁移及完整性检查、隔离容器预告与四路模拟选源、独立飞牛 Compose 的 HTTPS 配对与家庭访问隔离，均通过。`git diff --cached --check` 和配置检查通过。
 
@@ -489,6 +497,10 @@ T-MEDIA-10 于 2026-12-26 进入 P5。`CINEMA_TEST_PORT=28531 python3.12 -B .ai/
 
 ## 当前问题
 
+T-FNOS-22 · 旧影院工作树有两份未提交记录。影视墙仍复用旧版部分管理、网盘和播放依赖，删除分支引用不会移除已合并的代码。未执行删除操作。DLNA 和 AirPlay 已有模拟验证，尚待实际终端确认。
+
+T-FNOS-21 · 已用 `git ls-remote --heads`、`git merge-base --is-ancestor` 与 `git rev-list --count` 核对远端家居、家庭影院和飞牛影视墙分支，各有 0 个提交未进入远端主分支。已用 `docker stop` 仅停止本次试用的 5 个常驻容器，复核退出成功，原服务健康，原卷与独立测试卷均保留。未验证其他机器环境与真实账号播放。
+
 T-FNOS-20 · 合并验收使用独立测试数据、端口和卷。生产构建仍有较大分块提示。未更新原有部署，未在真实 NAS、在线源、网盘或家庭设备上复测。
 
 自动化回归无阻塞。容器验收使用临时 Linux ARM64 环境，未覆盖真实家庭 Wi-Fi、路由器和防火墙、iOS 或 Android 证书安装、实体灯、x86 主机或生产部署。重新验收需准备 Docker Compose、可共享的测试目录、Chrome 和本地依赖。双端 HTTPS 浏览器专项另需 Playwright Firefox 和 NSS certutil。
@@ -544,6 +556,10 @@ T-MEDIA-03、T-MEDIA-04 未接入真实网盘账号。自动挂载仅对配置�
 T-MEDIA-07 实体 NAS、amd64、真实手机和新手试用尚未验证。自动转存仍依赖已授权会话，网页只做格式检查。首次设置需能读取安装目录内的证书指纹和配对码。未接入真实第三方账号。
 
 ## 下一步
+
+T-FNOS-22 · 由用户评估是否保留电视网页、DLNA 和 AirPlay。任何旧影院功能移除均需先核对影视墙共享依赖和原部署数据。
+
+T-FNOS-21 · 在其他机器使用远端主分支开展实测。按[中控及影院说明](../../README.md#选择测试入口)或[影视墙使用说明](../../deploy/fnos.md)选择部署入口。等待实测反馈。
 
 T-FNOS-20 · 用户实测后再决定后续开发。在线智能选源与网盘找片使用[影视墙部署](../../deploy/fnos.md)，本机中控与家庭影院使用[根目录 Compose](../../README.md#选择测试入口)。已有部署先核对项目和数据卷，备份后再更新。
 

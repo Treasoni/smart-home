@@ -382,6 +382,9 @@
 !/apps/web/e2e/marketplace.spec.ts
 
 # 共享文档
+!/docs/home.md
+!/docs/legacy-cinema.md
+!/docs/development.md
 !/docs/ai/architecture.md
 !/docs/ai/changelog.md
 !/docs/ai/decisions.md
