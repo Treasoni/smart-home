@@ -28,6 +28,7 @@ git -c push.followTags=false push -u origin feat/docker-release
 
 1. 在 Harbor 的 **Projects → New Project** 创建普通[私有项目](https://goharbor.io/docs/main/working-with-projects/create-projects/)，如 `smart-home`。保持 **Public** 和 **Proxy Cache** 关闭。[代理缓存项目不支持推送](https://goharbor.io/docs/main/administration/configure-proxy-cache/)。
 2. 在项目的 **Robot Accounts → New Robot Account** 建立[发布机器人](https://goharbor.io/docs/main/working-with-projects/project-configuration/create-robot-accounts/)，只授予 **Pull Repository** 和 **Push Repository**。保存完整用户名、令牌和到期时间。每家客户另建只授予 **Pull Repository** 的机器人。
+3. 在该项目的 **Policy → Tag Immutability** 添加[标签不可变规则](https://goharbor.io/docs/main/working-with-projects/working-with-images/create-tag-immutability-rules/)，让三个仓库的 `v*` 标签都受保护，防止被同名版本覆盖。
 
 **GitHub 仓库管理员** 打开 [Settings → Environments](https://github.com/Treasoni/smart-home/settings/environments)，新建或打开 `production`。个人私有仓库需要 Pro，组织私有仓库需要 Team 或 Enterprise。[套餐与环境限制](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments)
 
@@ -42,6 +43,8 @@ git -c push.followTags=false push -u origin feat/docker-release
 在 `production` 的 **Deployment branches and tags** 选择 **Selected branches and tags**，添加 **Tag** 规则 `v*`。再到 **Settings → Rules → Rulesets** 限制只有发布负责人可创建 `v*` 标签，并禁止修改或删除已发布标签。[标签规则说明](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/creating-rulesets-for-a-repository)
 
 ## 获准发布后再推送版本标签
+
+只有正式版本标签的首次运行能够发布。[Re-run jobs 会沿用原来的提交和标签](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)，因此在重跑时工作流会跳过 `publish`。即使重跑后测试全绿，也请确认有对应的制品。需要重新发布时使用新版本号。
 
 1. 核对正式提交、分发许可和未使用的版本号，按[正式发布步骤](README.md#发布一个已审查版本)只推一个新标签。以下用 `v1.0.0` 举例。
 2. 在本次 Actions 的 **Summary** 确认 `verify` 和 `publish` 成功。到 Harbor 查看 `smart-home` 项目，三个仓库都应出现 `v1.0.0`。若只推送了部分镜像，暂停交付，修复后换新版本号。

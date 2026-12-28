@@ -56,6 +56,29 @@ def render(app, *overlays, missing=None, source=False):
     return json.loads(result.stdout)
 
 
+def normalize_bind(mount):
+    # Some Compose versions omit the false flag in JSON. Only accept the
+    # exact empty bind object as its equivalent, never an absent bind or true.
+    if mount["type"] == "bind" and mount.get("bind") == {}:
+        mount["bind"]["create_host_path"] = False
+
+
+@pytest.mark.parametrize("options", [{}, {"create_host_path": False}])
+def test_bind_renderings_match(options):
+    mount = {"type": "bind", "bind": options}
+    normalize_bind(mount)
+    assert mount["bind"] == {"create_host_path": False}
+
+
+@pytest.mark.parametrize("fields", [
+    {}, {"bind": {"create_host_path": True}}, {"bind": {"propagation": "shared"}},
+])
+def test_different_bind_settings_still_fail_comparison(fields):
+    mount = {"type": "bind", **fields}
+    normalize_bind(mount)
+    assert mount != {"type": "bind", "bind": {"create_host_path": False}}
+
+
 @pytest.mark.parametrize(("app", "overlays"), [
     ("home", ()), ("home", ("lan",)),
     ("wall", ()), ("wall", ("cli",)), ("wall", ("dlna",)), ("wall", ("cli", "dlna")),
@@ -82,6 +105,8 @@ def test_release_matches_source_except_images_and_persistent_storage(app, overla
                 mount["source"] = WALL["FNOS_CERT_DIR"]
             if mount["type"] == "bind":
                 mount["bind"] = {"create_host_path": False}
+        for mount in service.get("volumes", []):
+            normalize_bind(mount)
         assert service == reference
 
     volumes = project["volumes"]
