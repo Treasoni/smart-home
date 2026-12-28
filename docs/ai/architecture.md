@@ -6,6 +6,16 @@ smart-home 使用 Monorepo、模块化单体后端和 Docker Compose。Web 使�
 
 ## 目录与模块
 
+### 镜像分发与客户维护
+
+T-DIST-05 · `verify` 验证应用和部署工具。分支及手动演练时，`rehearsal` 在独立托管机上通过回环地址连接临时仓库。正式标签通过验证后由 `publish` 登录配置的私有仓库。两条路径共用 `.github/actions/build-release/action.yml` 构建三份双架构镜像、检查摘要、打包并核对校验值。
+
+T-DIST-01 · `.github/workflows/publish-images.yml` 验证后发布标准 API、Web 和带飞牛 CLI 的 API。打包工具 `deploy/build_release.py` 校验镜像平台、按白名单生成部署包和校验文件。开发 Compose 继续从源码构建。
+
+客户包的 `manage.py` 读取版本清单，管理独立的中控或影视墙项目。状态目录中的版本缓存、运行配置、挂载信息、备份和操作记录独立于解压目录。使用本机文件锁串行化同一实例的维护，先预拉取，后停写备份，成功启动并校验后再切换版本记录。恢复时 `snapshot.py` 借助已有 API 镜像在禁网容器中还原到新建卷，Web 和 API 服务均无需 Docker 套接字。
+
+### 应用代码与服务
+
 - `apps/web` 包含页面、房间表单和同源 HTTP 客户端。开发使用 Vite 代理，容器使用 Nginx。默认在本机回环地址发布 Web，按需增加指定家庭内网 IPv4 的 HTTPS 入口。
 - `theme.css` 集中管理 Radix 色阶与亮暗主题。共用提示与房间视图切换位于 `Design.tsx`，设备和实体使用相同的单选组件。空间配图随前端本地分发，按房间类型选择，无外部 CDN 依赖。生产构建生成 `licenses.md`。
 - `apps/api/app/main.py` 负责应用生命周期、错误处理和数据库健康检查。`database.py` 负责建表、事务和连接释放。`rooms.py` 管理房间输入、名称唯一性与 CRUD。

@@ -1,5 +1,7 @@
 # 部署入口
 
+使用预构建镜像时，维护者先看[GitHub Actions 演练与 Harbor 发布](harbor-actions.md)或[通用发布说明](#发布客户部署包)，现场按[安装包说明](release/README.md)操作。
+
 本仓库提供两套独立应用。第一次安装先看[主分支部署与使用指南](../README.md)。下表中的命令从仓库根目录执行，两套应用可分别安装。
 
 | 用途 | 配置入口 | 操作说明 |
@@ -11,3 +13,41 @@
 标准版与电视版是**同一影视墙的两种启动配置**。切换时保留相同项目名、端口、数据卷和配对目录，只选一份配置运行。只需 AirPlay 或已有固定 DLNA 设备地址时，可以沿用标准版。
 
 [网盘连接和转存](fnos-skills.md) · [选择播放器](players.md) · [飞牛授权](fnos-cli.md) · [PanSou](fnos-pansou.md) · [已有旧版影院的迁移说明](../docs/legacy-cinema.md)
+
+## 发布客户部署包
+
+**先演练**　推送 `feat/docker-release` 分支，或在工作流进入默认分支后点 **Run workflow**。两种方式都在 GitHub 托管机上并行运行 `verify` 和 `rehearsal`，无需私库凭据，不发布客户包。详见[演练步骤](harbor-actions.md#先在-github-演练)。
+
+**正式发布**　按实际仓库选择 [Harbor 发布指南](harbor-actions.md)或[腾讯云 TCR 教程](tencent-tcr-actions.md)。使用其他仓库时按下方通用步骤配置。
+
+维护者只需在构建端准备好发布环境。客户不需要 GitHub 账号或源码。发布动作和现场升级分别进行。已有的源码部署不受工作流影响。
+
+### 配置一次
+
+1. 在可从国内访问的私有仓库建立私有命名空间和 `api`、`web`、`api-fnos` 三个仓库，保留旧版本，建议开启版本标签不可变。确认构建节点能访问 GitHub、基础镜像和依赖源、目标仓库，客户能访问目标仓库及其认证与镜像下载地址。
+2. 在 GitHub 仓库 **Settings → Secrets and variables → Actions → Variables** 设置 `RELEASE_REPOSITORY`，如 `registry.example.com/smart-home`。不加协议、末尾斜杠、凭据或标签。若仓库限制入口 IP，可将仓库变量 `RELEASE_RUNNER` 设为有固定出口的专用 Linux Runner 标签，支持 Docker、Buildx 和 QEMU。默认构建节点为 `ubuntu-24.04`。
+3. 在 **Settings → Environments → production** 设置环境机密 `RELEASE_USERNAME` 和 `RELEASE_PASSWORD`，仅授予发布所需仓库读写权限。保护 `v*` 标签和发布环境，限制有权创建标签的维护者和可部署的标签。套餐支持时可要求部署审批，仅对已审查提交发布。客户分别使用私有仓库的只读账号，禁用某个客户的凭据不会停止其已安装的本地版本。
+4. 新版本上线前检查第三方声明，确认有权分发镜像、素材和可选组件。客户包默认使用基础影视墙，提供可选的飞牛 CLI 和投屏发现配置，不自动打包或拉取 PanSou。
+
+### 发布一个已审查版本
+
+确认当前 `HEAD` 是已审查的目标提交，包含[发布工作流](../.github/workflows/publish-images.yml)和同一版本的部署工具，且本地、远端和镜像仓库都未使用过该版本号。只有推送新的 `v主版本.次版本.修订号` 标签才会进入 `verify` 和 `publish`。以下命令会触发真实发布，演练时不要运行。
+
+```sh
+git tag -a v1.0.0 -m "发布 v1.0.0" HEAD &&
+git -c push.followTags=false push origin refs/tags/v1.0.0
+```
+
+[GitHub Actions 的标签事件](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#push)先触发 API、部署工具、Web、浏览器和容器验证。通过后，发布任务按 [Docker 多架构构建流程](https://docs.docker.com/build/ci/github-actions/multi-platform/)推送三种镜像，逐个按摘要核对 Linux AMD64 和 ARM64 清单，再生成部署包。普通分支推送不会发布。部分镜像已上传而后续步骤失败时，禁止交付不完整版本，修复后用新版本号重发。
+
+在本次 Actions 运行的 **Artifacts** 下载 `smart-home-v1.0.0`，解开下载的归档，保留其中的 `.tar.gz` 和 `.sha256`。维护者自行归档，向目标客户转交这两份文件并另行核验校验值。发布标签对应一个包，包里固定了本次发布的镜像摘要。先给一家试用，核对登录和数据后再逐家执行[升级命令](release/README.md#指定客户升级)。仓库账号能否拉取历史版本取决于实际授权策略。
+
+### 不发布的本机验收
+
+```sh
+apps/api/.venv/bin/python -m pytest -q apps/api/tests/test_release*.py
+apps/api/.venv/bin/python tests/compose_smoke.py
+apps/api/.venv/bin/python tests/release_smoke.py
+```
+
+最后一项使用本机 Docker Unix 套接字、刚生成的两个 `:smoke` 镜像、随机项目和回环端口，不登录私有仓库。需要本地镜像标签能解析为摘要，且 Docker 可以挂载临时目录。路径限制见[开发说明](../docs/development.md#测试与验收)。两个正常版本的测试包使用相同应用镜像，另模拟缺镜像和错误镜像。上线前还应使用真实新旧版本，在两种架构的测试机上核对仓库只读权限、镜像下载时间、重启与断网启动，并演练从升级前快照恢复。

@@ -507,3 +507,22 @@ data/
 !/apps/web/src/FnosTrailer.tsx
 !/apps/web/src/onlineSources.ts
 !/apps/web/src/onlineProbe.ts
+
+# 发布配置和受审阅的安装工具。生成的包、客户状态与备份不可提交。
+!/.github/workflows/publish-images.yml
+!/.github/actions/build-release/action.yml
+!/deploy/harbor-actions.md
+!/deploy/tencent-tcr-actions.md
+!/deploy/build_release.py
+!/deploy/release/manage.py
+!/deploy/release/snapshot.py
+!/deploy/release/compose.home.yaml
+!/deploy/release/compose.wall.yaml
+!/deploy/release/compose.cli.yaml
+!/deploy/release/compose.dlna.yaml
+!/deploy/release/README.md
+!/apps/api/tests/test_release_package.py
+!/apps/api/tests/test_release_compose.py
+!/apps/api/tests/test_release_snapshot.py
+!/apps/api/tests/test_release_manage.py
+!/tests/release_smoke.py

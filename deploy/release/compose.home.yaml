@@ -1,0 +1,35 @@
+# The installer pulls the pinned images and selects the existing data volume.
+services:
+  api:
+    image: "${RELEASE_API_IMAGE:?请指定中控 API 镜像}"
+    pull_policy: never
+    environment:
+      SMART_HOME_DB: /data/smart-home.sqlite3
+    volumes:
+      - room_data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/api/health', timeout=3)"]
+      interval: 5s
+      timeout: 4s
+      retries: 8
+      start_period: 5s
+
+  web:
+    image: "${RELEASE_WEB_IMAGE:?请指定 Web 镜像}"
+    pull_policy: never
+    ports:
+      - "127.0.0.1:${SMART_HOME_PORT:-8080}:8080"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-Y", "off", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/api/health"]
+      interval: 5s
+      timeout: 4s
+      retries: 8
+      start_period: 5s
+
+volumes:
+  room_data:
+    external: true
+    name: "${RELEASE_ROOM_DATA:?请指定中控数据卷}"

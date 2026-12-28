@@ -2,6 +2,22 @@
 
 ## 已完成
 
+T-DIST-04 · 新增本地 Word《智能家居软件商业化交付与授权方案》，以自动打包、客户下载、设备激活为主，服务器申请为辅。用 `render_docx.py` 调用 LibreOffice 渲染并检查单页版式，Python 核对文件、表格和链接通过。文档无阻塞。未操作服务器，设备授权尚待开发，后续按模拟订单验证。
+
+T-DIST-03 · 已在本地工作目录生成一页《智能家居项目服务器升级申请》Word 文档，说明客户交付、配置建议、询价和费用审批。用 `render_docx.py` 调用 LibreOffice 渲染，检查中文、表格与单页排版，用 Python 核对文档结构和引用链接。无文档阻塞。现有服务器余量、实际下载耗时和费用待核实，下一步按需向服务商询价。未变更服务或下单。
+
+T-DIST-02 · Codex 在 `feat/docker-release` 新增[腾讯云 TCR 与 GitHub Actions 配置教程](../../deploy/tencent-tcr-actions.md)，从项目和部署说明链接到教程，补充文档路径白名单。按官方文档与当前工作流核对套餐、网络、账号、变量、标签保护和试装步骤。未改工作流及客户包。
+
+- `apps/api/.venv/bin/python3 .ai/agent.py check`、`git diff --check` 通过，`apps/api/.venv/bin/python -m pytest -q apps/api/tests/test_release_*.py` 通过 98 项。用 `pandoc -f gfm -t html5` 核对目录、锚点和表格，11 段命令通过 `bash -n` 和 `zsh -n`。本地用 Python 核对暂存清单与工作流字段，用模拟摘要打包，通过 `sha256sum -c`、`tar -xzf` 和安装、状态命令参数解析。
+- 文档无阻塞。未提交或推送，未开通云资源、配置账号、触发 Actions 或在客户机试装。下一步由维护者核对环境权限、费用和出口地址，完成配置后再按审查流程选择新版本联调。
+
+T-DIST-01 · P5 交接。Codex 在 `feat/docker-release` 独立工作树实现[版本标签发布](../../deploy/README.md#发布客户部署包)与[客户安装管理](../../deploy/release/README.md)。保留开发用源码构建。客户项目按版本清单和镜像摘要独立启动，不跟随新版本自动升级。支持标准旧项目停机复制、家庭证书续签、预拉取、密钥与挂载检查、停机快照、故障恢复与手动回退。未提交、推送或更改在用部署。
+
+- 首次配置检查因新工作树 Python 路径不一致失败。改用本工作树虚拟环境，执行 `python3 .ai/agent.py preview --offline`、`sync --offline`、`check` 后通过。`python3 .ai/agent.py verify --run development T-DIST-01` 四项通过，含 1708 项 Python 测试、Web 构建、232 项浏览器测试及中控、HTTPS、模拟设备与影视墙 Compose 回归。`python3 -m pytest -q apps/api/tests/test_release*.py` 98 项通过，包含在上述总数内。
+- `python3 -B tests/release_smoke.py` 在本机 ARM64 隔离环境通过。两个中控和一个影视墙验证首次安装、缺镜像不停机、单独升级、保留原账号数据和密钥证书、错误镜像失败自动恢复、手动回退、从已停止项目迁移。两份正常版本包使用相同应用二进制。容器验收均指定 Docker 可挂载的独立临时位置。
+- `actionlint` 校验发布工作流通过。用 `docker buildx build --platform linux/amd64,linux/arm64` 构建标准 API、飞牛增强 API 和 Web，本机临时仓库接收三种镜像后通过 `python3 deploy/build_release.py --verify-published` 的摘要与平台核对，成功打包。另用启用认证的临时仓库测试，未登录拒绝安装，登录后按摘要拉取、建管理员和房间成功，无凭据更新被拒时原容器与数据不变。
+- 本地验收无阻塞。真实 GitHub Actions 和国内私库、两类实机、真实跨版本迁移、无缓存下载耗时及外部服务未验证。上线前配置仓库和受保护的发布环境，先用测试版本在目标机器及数据副本上复核。首期不含网页升级或集中管理。
+
 T-FNOS-23 · P5 交接。先将主分支文档提交并推送至 `bee7747`。新版在线观影支持 DLNA 和 Safari AirPlay，保留智能选源、网盘找片与独立家人入口。已移除旧影院、电视网页配对、Jellyfin 和 OpenList 的部署与接口。更新[两套应用部署和使用](../../README.md)、[投屏指引](../../deploy/fnos.md#把在线影片投到电视)与[原有数据保留说明](../legacy-cinema.md)。
 
 已核对 `58465af` 在主分支历史中。旧工作树脱离分支并保留原位，另存两份未提交文档及补丁，删除本地和远端 `feat/media-wall`。保留旧记录中的两项决定。T-FNOS-01 从该提交独立开展飞牛调研。T-MEDIA-12 的独立影院 115 直链和 NAS 代理回退在 P0 暂停，未纳入新版投屏。

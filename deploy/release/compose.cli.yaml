@@ -1,0 +1,8 @@
+# Only the wall API needs the optional CLI.
+services:
+  api:
+    image: "${RELEASE_FNOS_IMAGE:?请指定包含飞牛 CLI 的 API 镜像}"
+    environment:
+      FNOS_CLI_BIN: /usr/local/bin/fnos-cli
+    tmpfs:
+      - /run/fnos-cli:rw,noexec,nosuid,nodev,size=16m,uid=10001,gid=10001,mode=0700

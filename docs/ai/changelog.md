@@ -2,6 +2,10 @@
 
 ## 未发布
 
+T-DIST-05 · 增加[GitHub Actions 构建演练和 Harbor 发布说明](../../deploy/harbor-actions.md)。可先在独立托管机确认三种镜像及部署包，再配置正式私库。
+
+T-DIST-01 · 支持通过 [GitHub Actions 和私有镜像仓库](../../deploy/README.md#发布客户部署包)交付中控和影视墙。[客户安装工具](../../deploy/release/README.md)可独立安装、迁移、按版本升级、备份、回退和续签中控家庭证书。
+
 T-FNOS-23 · [家庭影视墙](../../deploy/fnos.md#把在线影片投到电视)在线正片支持 DLNA 遥控和 Safari AirPlay。智能家居与影视墙分别启动。移除旧版中控影院、电视网页配对、Jellyfin 与 OpenList 集成，保留已有数据。[旧版用户升级说明](../legacy-cinema.md)
 
 T-FNOS-20（影院入口已由 T-FNOS-23 取代）· 主分支同时提供 3D 家庭、家庭影院和[家庭影视墙](../../deploy/fnos.md)。登录本机中控后可从“影视”进入家庭影院。在线智能选源与网盘找片沿用影视墙独立部署。家庭 Wi-Fi 的智能家居入口继续只提供中控功能。
