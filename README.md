@@ -2,7 +2,7 @@
 
 在一台电脑或 NAS 上管理家庭设备、绘制 3D 户型，也可以给家人搭一个选片和找片的网站。**在新机器上只需下载一次 `main`。** 智能家居和家庭影视墙分别启动，有各自的管理员、入口和数据。只用其中一项，跳过另一项即可。
 
-[准备新机器](#准备新机器) · [部署智能家居](#部署智能家居) · [部署家庭影视墙](#部署家庭影视墙) · [停机备份与升级](#停机备份与升级) · [常见问题](#常见问题)
+[准备新机器](#准备新机器) · [部署智能家居](#部署智能家居) · [部署家庭影视墙](#部署家庭影视墙) · [电视投屏](#手机投到电视) · [停机备份与升级](#停机备份与升级) · [常见问题](#常见问题)
 
 ## 选择测试入口
 
@@ -16,7 +16,7 @@
 | 管理员选片 | `https://192.168.1.20:18621/cinema` | 使用已登录的影视墙管理会话 |
 | 给家人选片、追剧 | 开放家人入口后打开 `https://192.168.1.20:18622/cinema` | 用户名 `cinema`，使用独立观看密码 |
 
-中控本机页面上的「影视」按钮指向旧版家庭影院。要体验 `media-fnos` 的智能选源、扫码转存和自动找片，请直接收藏上表中的影视墙网址。家庭 HTTPS 入口只开放家居功能。
+中控只提供智能家居功能。在线观影、投屏和网盘找片请使用影视墙网址。旧版用户升级前请阅读[原有影院与数据处理说明](docs/legacy-cinema.md)。
 
 ## 准备新机器
 
@@ -78,6 +78,13 @@ python3 deploy/lan.py check
 
 ### 启动影视墙和配套搜索
 
+选一种配置启动即可。两种配置均支持飞牛官方授权和配套 PanSou。
+
+| 你想怎样使用 | 启动配置 |
+| --- | --- |
+| 浏览器观影、网盘找片、AirPlay，或手动指定 DLNA 电视 | 使用下方标准版 `compose.fnos-easy.yaml` |
+| Linux 或支持主机网络的 NAS 自动搜索 DLNA 电视 | 跳至[电视版启动命令](#手机投到电视)，随后回到[首次配对](#首次配对与选片) |
+
 在**服务器**终端指定本机实际拥有的内网 IP。示例使用独立项目名 `smart-home-fnos`。新开终端后需要重新设置 `FNOS_BIND_IP`，也可以把同名变量保存在仓库根目录的本机 `.env` 中。未指定时模板默认监听所有网卡。
 
 ```sh
@@ -86,7 +93,7 @@ docker compose -p smart-home-fnos -f deploy/compose.fnos-easy.yaml up -d --build
 docker compose -p smart-home-fnos -f deploy/compose.fnos-easy.yaml ps -a
 ```
 
-`init` 成功退出一次、`api`、`web` 和 `pansou` 健康即为正常。完整配置带飞牛官方 CLI、Skill 和内部 PanSou。**浏览精选片单无需飞牛 NAS、Jellyfin、网盘或 AI 密钥。** 已有 PanSou、无需飞牛组件或管理器不支持 `include` 时，见[其他部署选项](deploy/fnos.md#在-nas-或电脑上安装)。
+`init` 成功退出一次、`api`、`web` 和 `pansou` 健康即为正常。完整配置带飞牛官方 CLI、Skill 和内部 PanSou。**浏览精选片单无需飞牛 NAS、网盘或 AI 密钥。** 已有 PanSou、无需飞牛组件或管理器不支持 `include` 时，见[其他部署选项](deploy/fnos.md#在-nas-或电脑上安装)。
 
 ### 首次配对与选片
 
@@ -106,6 +113,25 @@ docker compose -p smart-home-fnos -f deploy/compose.fnos-easy.yaml exec -T api c
 
 家人选择「在线观影」，点海报或搜片名，选择优先画质和集数。系统并发搜索并检测候选线路，播放中断时尝试在同一集换线续播。仅剩较低或未知画质时，由观众决定是否使用。浏览器需要能直接访问兼容的 HTTPS 视频。[片源要求与播放排障](deploy/fnos.md#在线观影)
 
+### 手机投到电视
+
+在「在线观影」里选片并播放正片或剧集。手机和电视接入同一家庭网络，电视开启对应接收功能。无需在电视上打开浏览器。
+
+- **AirPlay**　标准版即可。用支持 AirPlay 的 Safari 播放视频，在播放器下方点「AirPlay」，从系统列表中选择电视。切回本机时再次打开选屏器。
+- **DLNA 自动发现**　Linux 主机或支持主机网络的 NAS 运行下方电视版命令。示例 IP 是服务器连接电视所在网络的网卡地址。只有发现组件使用主机网络。已有标准版可沿用同一项目名、卷、设置路径和端口切换。
+- **DLNA 固定地址**　不方便使用主机网络时，可在标准版中[指定电视的 UPnP 设备描述地址](deploy/fnos.md#固定-dlna-地址)。
+
+```sh
+export FNOS_BIND_IP=192.168.1.20
+export CINEMA_DLNA_INTERFACE=192.168.1.20
+docker compose -p smart-home-fnos -f deploy/compose.fnos-tv.yaml up -d --build --wait
+docker compose -p smart-home-fnos -f deploy/compose.fnos-tv.yaml ps -a
+```
+
+使用电视版时，下文和[首次配对](#首次配对与选片)中的 `compose.fnos-easy.yaml` 都换成 `compose.fnos-tv.yaml`，在新终端中重新设置上述变量。
+
+点「DLNA 投屏」并选择电视。电视接受地址后本机暂停，可从手机暂停、继续、调整进度或切换剧集。「停止播放」会让电视停播，「断开连接」让电视继续播放。电视直接读取在线片源，需要支持对应网络和视频格式。网盘影片请使用下方的播放器方案。[连接与排障](deploy/fnos.md#把在线影片投到电视)
+
 ### 网盘找片、转存和播放
 
 1. **选择搜索服务。** 在「自动找片」中启用配套 PanSou，或接入现有服务的根地址与可选令牌。配套容器启动后仍需在网页确认启用。按需试搜并启用[其他来源](deploy/fnos-pansou.md)。搜索会把片名发送给所选来源。
@@ -124,7 +150,7 @@ docker compose -p smart-home-fnos -f deploy/compose.fnos-easy.yaml exec -T api c
 
 ## 停机备份与升级
 
-以下命令适用于按本文新装的两个项目。已有部署沿用原项目名、目录、端口、环境变量及全部 Compose 文件。先用 `docker compose ls` 核对项目，记录当前 `git rev-parse HEAD`。保留原部署和备份，直到新版本验证完毕。
+以下命令适用于按本文新装的两个项目。电视版须使用 `compose.fnos-tv.yaml` 及原发现网卡变量。已有部署沿用原项目名、目录、端口、环境变量及全部 Compose 文件。先用 `docker compose ls` 核对项目，记录当前 `git rev-parse HEAD`。保留原部署和备份，直到新版本验证完毕。
 
 | 应用 | 停机后需要一起备份的内容 |
 | --- | --- |
@@ -161,7 +187,7 @@ python3 deploy/lan.py check
 | 手机打不开中控 | `8080` 仅监听本机。检查 [家庭 HTTPS、证书和防火墙](deploy/lan.md#诊断与关闭)，确认连接同一可信网络 |
 | 家人入口拒绝访问 | 确认已保存开放设置、端口正确、使用的是观看密码。管理员登录不会自动登录家人入口 |
 | 搜得到片名却不能播放 | 确认选择在线或网盘模式。TMDB 提供资料，PanSou 查找分享，正片需要可访问的片源或已保存的影片 |
-| 旧影院的投屏入口在哪里 | [旧版影院说明](docs/legacy-cinema.md)记录 Jellyfin、电视网页配对、DLNA 与 AirPlay。新版影视墙单独部署，不提供这套投屏按钮 |
+| 手机能看但电视不能播 | [检查投屏方式](deploy/fnos.md#投屏排查)、电视能否直连片源以及编码兼容性。DLNA 地址过期后请重新搜片 |
 
 遇到启动问题，可分别执行 `docker compose logs --tail=60 web api` 和 `docker compose -p smart-home-fnos -f deploy/compose.fnos-easy.yaml logs --tail=60 init web api`。分享日志前移除账号、地址、配对码和令牌。
 

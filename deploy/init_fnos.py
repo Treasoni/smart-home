@@ -5,10 +5,25 @@ from pathlib import Path
 from init import prepare_tls
 
 
+def prepare_socket(directory: Path):
+    # A fresh volume can be root-owned. Only change the private mount root;
+    # leave an existing Unix socket to the discovery server on restart.
+    if directory.is_symlink() or any(p.name != "discovery.sock" or p.is_symlink() or not p.is_socket()
+                                     for p in directory.iterdir()):
+        raise SystemExit("请为 DLNA 服务使用独立的套接字卷。")
+    os.chown(directory, 10001, 10001)
+    os.chmod(directory, 0o700)
+
+
 if __name__ == "__main__":
     os.umask(0o077)
     setup = Path("/setup-data")
     tls = Path("/tls")
+    if os.getenv("FNOS_DLNA_INIT") == "1":
+        try:
+            prepare_socket(Path("/dlna-socket"))
+        except OSError:
+            raise SystemExit("请检查 DLNA 套接字卷的挂载和写入权限。") from None
     try:
         # Do not take ownership of a different directory accidentally mounted here.
         allowed = {"settings.key", "pairing.txt", "tls.sha256", ".DS_Store", "Thumbs.db"}

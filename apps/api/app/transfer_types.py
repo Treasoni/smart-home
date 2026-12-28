@@ -36,7 +36,7 @@ def name_key(name: str) -> str:
 
 
 def root_names(values: Iterable[object]) -> tuple[str, ...]:
-    """Keep original names, but never forward a partial or ambiguous set to WebDAV."""
+    """Keep original names and reject partial, ambiguous or unsafe path components."""
     names: dict[str, str] = {}
     for value in values:
         if (not isinstance(value, str) or not value.isprintable() or value.strip() in ("", ".", "..")

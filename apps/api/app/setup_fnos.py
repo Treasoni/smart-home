@@ -1,30 +1,13 @@
-"""Admin-only diagnostic. The example library never reads settings or contacts a NAS."""
+"""Example snapshots for independent wall simulations without a NAS."""
 from typing import Literal
 
-from fastapi import APIRouter, Depends
-from pydantic import Field
-
-from . import fnos, setup
-
-router = APIRouter(prefix="/api/admin/fnos", dependencies=[Depends(setup._guard)], include_in_schema=False)
-
+from . import fnos
 
 Scenario = Literal["normal", "offline", "forbidden", "incompatible", "incomplete", "ambiguous", "no_deeplink"]
 FAILURES = {
     "offline": "模拟片库离线，恢复连接后再核对",
     "incompatible": "模拟版本的片库信息无法解析，需要检查兼容性",
 }
-
-
-class Probe(fnos.Record):
-    scenario: Scenario
-    imported: bool = False
-    targets: list[fnos.Target] = Field(min_length=1, max_length=32)
-
-
-class Report(fnos.Record):
-    mode: Literal["simulation"] = "simulation"
-    results: list[fnos.Availability]
 
 
 def sample(scenario: Scenario, imported: bool) -> fnos.Snapshot:
@@ -45,11 +28,3 @@ def sample(scenario: Scenario, imported: bool) -> fnos.Snapshot:
     return fnos.Snapshot(library_id="example", visible=scenario != "forbidden",
                          complete=scenario != "incomplete", items=films,
                          detail_supported=scenario != "no_deeplink")
-
-
-@router.post("/probe")
-async def probe(body: Probe) -> Report:
-    if body.scenario in FAILURES:
-        return Report(results=[fnos.unknown(FAILURES[body.scenario]) for _ in body.targets])
-    snapshot = sample(body.scenario, body.imported)
-    return Report(results=[fnos.lookup(snapshot, target) for target in body.targets])

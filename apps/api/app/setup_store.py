@@ -7,13 +7,11 @@ import secrets
 from collections import deque
 from pathlib import Path
 from time import monotonic
-from urllib.parse import urlsplit
 
 from cryptography.fernet import Fernet, InvalidToken
 from fastapi import HTTPException
 
 from .database import connect
-from .settings import PRIVATE, SERVICES
 
 SESSION_SECONDS = 8 * 3600
 PAIRING_SECONDS = 15 * 60
@@ -29,23 +27,10 @@ def _derive(password: str, salt: bytes) -> bytes:
     return hashlib.scrypt(password.encode(), salt=salt, n=2**15, r=8, p=2, maxmem=64*1024*1024)
 
 
-def _exposable(name: str, value: str) -> bool:
-    if name in PRIVATE:
-        return False
-    if name.endswith("_URL"):
-        try:
-            parsed = urlsplit(value)
-            return not ("@" in parsed.netloc or parsed.query or parsed.fragment)
-        except ValueError:
-            return False
-    return True
-
-
 class SetupStore:
     def __init__(self, database: Path):
         self.database = database
         self.enabled = os.getenv("CINEMA_SETUP") == "1"
-        self.bundled = self.enabled and os.getenv("CINEMA_BUNDLED") == "1"
         self.values: dict[str, str] = {}
         self.lock = asyncio.Lock()
         self.auth_lock = asyncio.Lock()
@@ -141,22 +126,6 @@ class SetupStore:
             token = secrets.token_urlsafe(32)
             self.sessions[token] = now + SESSION_SECONDS
             return token
-
-    def effective(self):
-        return {name: self.values.get(name, os.getenv(name, ""))
-                for fields in SERVICES.values() for name in fields}
-
-    def public(self):
-        values = self.effective()
-        return {
-            "values": {k: v for k, v in values.items() if v and _exposable(k, v)},
-            "secrets": sorted(k for k, v in values.items() if v and k in PRIVATE),
-            "inherited": [name for name, fields in SERVICES.items()
-                          if any(k not in self.values and values[k] for k in fields)],
-            "revision": self.revision, "bundled": self.bundled,
-            "lan_port": os.environ.get("CINEMA_LAN_PORT", "8090"),
-            "openlist_port": os.environ.get("CINEMA_OPENLIST_PORT", "8444"),
-        }
 
     def save(self, changes: dict[str, str]):
         # Explicit empty overrides keep a disabled environment integration disabled.

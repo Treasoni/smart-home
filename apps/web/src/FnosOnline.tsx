@@ -7,6 +7,7 @@ import {
   candidate, detect, equivalents, identity, playable, preference, qualityLabel, relative, storePreference,
   type Candidate, type Preference, type Stream, type Track,
 } from './onlineSources'
+import { CastControls, useCastTarget } from './Cast'
 import './fnos-online.css'
 
 type Props = {
@@ -173,28 +174,39 @@ function clock(seconds: number) {
 
 type Selection = { stream: Track; start: number }
 type VideoProps = Selection & {
+  cast: ReturnType<typeof useCastTarget>
   close: () => void; save: (id: string, seconds: number, done: boolean) => void
   position: React.RefObject<number>; previous?: () => void; next?: () => void
   height: number; failed: () => void; retry: () => void; tryAnother: boolean
 }
 
-function Video({ stream, start, close, save, position, previous, next, height, failed, retry, tryAnother }: VideoProps) {
+function Video({ stream, start, close, save, position, previous, next, height, failed, retry, tryAnother, cast }: VideoProps) {
+  const onTV = !!cast.target
+  const handedOff = useRef(false)
   const ref = useRef<HTMLVideoElement>(null)
   const reportFailure = useEffectEvent(failed)
   const [blocked, setBlocked] = useState(false)
   const [finished, setFinished] = useState(false)
   const [missed, setMissed] = useState(false)
   const [error, setError] = useState(false)
+  useEffect(() => { position.current = start }, [start, position])
   useEffect(() => {
+    if (onTV) {
+      handedOff.current = true
+      setMissed(false)
+      setFinished(false)
+      setBlocked(false)
+      setError(false)
+      return
+    }
     let active = true
     let started = false
     let stopped = false
-    let needsTap = false
+    let needsTap = handedOff.current
     let timer = 0
     let last = -1
     let release: (() => void) | undefined
     const video = ref.current!
-    position.current = start
     let target = position.current
     video.scrollIntoView({ block: 'nearest' })
     function seek() {
@@ -248,7 +260,7 @@ function Video({ stream, start, close, save, position, previous, next, height, f
       clearTimeout(timer)
       video.pause()
       setError(true)
-      reportFailure()
+      if (!needsTap) reportFailure()
     }
     // The media element can emit many stalled events for one outage. Keep the
     // first deadline and check for real progress before giving up on a line.
@@ -285,7 +297,7 @@ function Video({ stream, start, close, save, position, previous, next, height, f
     video.addEventListener('ended', end)
     window.addEventListener('pagehide', checkpoint)
     void import('./Playback').then(({ playMedia }) => {
-      if (active && !stopped) release = playMedia(video, stream.url, fail, blockedPlay, height)
+      if (active && !stopped) release = playMedia(video, stream.url, fail, blockedPlay, height, !handedOff.current)
     }).catch(fail)
     return () => {
       active = false
@@ -303,12 +315,18 @@ function Video({ stream, start, close, save, position, previous, next, height, f
       window.removeEventListener('pagehide', checkpoint)
       release?.()
     }
-  }, [stream, start, height, position, save, tryAnother])
+  }, [stream, start, height, position, save, tryAnother, onTV])
   return <div className="fo-playing">
     <div><strong>{stream.label}</strong>
       <IconButton variant="soft" color="gray" radius="full" aria-label="关闭播放器" onClick={close}><X size={16} /></IconButton>
     </div>
-    <video aria-label={stream.label} ref={ref} playsInline controls crossOrigin="anonymous" />
+    <video aria-label={stream.label} hidden={onTV} ref={ref} playsInline controls crossOrigin="anonymous" />
+    <CastControls cast={cast} video={ref} stream={stream} start={start} position={position} failed={failed}
+      progress={(seconds, done) => {
+        position.current = seconds
+        setFinished(done)
+        save(stream.id, seconds, done)
+      }} />
     {missed && !error && <p role="status">这条线路未能跳到上次的位置，已保留原进度。</p>}
     {error ? <div role="alert">此线路暂时无法播放。请切换线路，或检查片源是否允许跨域播放。
       <Button radius="full" size="1" variant="soft" onClick={retry}>
@@ -325,6 +343,7 @@ function Video({ stream, start, close, save, position, previous, next, height, f
 type Queue = { remaining: Candidate[]; start: number; minimum: number; switched: boolean; generation: number }
 
 function Choices({ items, group }: { items: Track[]; group: string }) {
+  const cast = useCastTarget()
   const [records, setRecords] = useState(() => readHistory().filter(row => row.group === group))
   const [temporary, setTemporary] = useState(false)
   const [manual, setManual] = useState(false)
@@ -381,6 +400,11 @@ function Choices({ items, group }: { items: Track[]; group: string }) {
   }
 
   function stop() {
+    cast.setTarget(null)
+    reset()
+  }
+
+  function reset() {
     request.current?.abort()
     setQueue(undefined)
     setChecking(false)
@@ -388,7 +412,7 @@ function Choices({ items, group }: { items: Track[]; group: string }) {
   }
 
   async function play(stream: Track, start?: number, manualLine = pinned, quality = preferred) {
-    stop()
+    reset()
     setManual(false)
     setPinned(manualLine)
     setSource(stream.provider)
@@ -414,6 +438,7 @@ function Choices({ items, group }: { items: Track[]; group: string }) {
     }
     const remaining = options.filter(row => row.status !== 'failed')
     if (remaining.length) setSource(remaining[0].stream.provider)
+    else cast.setTarget(null)
     setQueue({ remaining, start: resume, minimum: manualLine ? 0 : quality, switched: false, generation: run })
   }
 
@@ -428,13 +453,12 @@ function Choices({ items, group }: { items: Track[]; group: string }) {
 
   function changeLine(provider: string) {
     const resume = offering ? queue?.start : position.current
-    stop()
     setSource(provider)
     setPinned(true)
-    if (!current) return
+    if (!current) return stop()
     const same = equivalents(items, current).find(row => row.provider === provider)
     if (same) void play(same, resume, true)
-    else setManual(true)
+    else { stop(); setManual(true) }
   }
 
   function automatic(value: Preference) {
@@ -492,7 +516,7 @@ function Choices({ items, group }: { items: Track[]; group: string }) {
         {first.height > 0 && ' · ' + qualityLabel(first.height)}
         {queue.switched && queue.start > 0 && ' · 从 ' + clock(queue.start) + ' 继续'}
       </span>}
-      <Video key={queue.generation + ':' + queue.remaining.length} stream={first.stream} start={queue.start}
+      <Video cast={cast} key={queue.generation + ':' + queue.remaining.length} stream={first.stream} start={queue.start}
         height={first.height} close={stop} tryAnother={queue.switched && queue.remaining.length > 1}
         save={save} failed={fail} retry={() => play(first.stream, position.current)}
         position={position} previous={previous && (() => play(previous))} next={next && (() => play(next))} />

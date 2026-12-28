@@ -1,11 +1,10 @@
-"""Save one authorized Baidu web share with the user's server-side session."""
-import asyncio
+"""Shared Baidu web session, listing and receipt checks."""
 import json
 import re
 
 import httpx2
 
-from .transfer_types import Account, Outcome, Reason, Share, read_json, root_names
+from .transfer_types import Outcome, Reason, Share, read_json, root_names
 
 _ORIGIN = "https://pan.baidu.com"
 _WEB = {"app_id": "250528", "channel": "chunlei", "web": "1", "clienttype": "0"}
@@ -162,13 +161,6 @@ async def _listing(client: httpx2.AsyncClient, headers: dict, token: str, *,
     raise _Refused("limit")
 
 
-async def _roots(client: httpx2.AsyncClient, share: Share, headers: dict, token: str) -> tuple[list[int], tuple[str, ...]]:
-    rows = await _listing(client, headers, token, share=share)
-    if not rows:
-        raise _Refused("empty")
-    return [_id(row["fs_id"]) for row in rows], root_names(row.get("server_filename") for row in rows)
-
-
 def _outcome(data: dict, destination: str, count: int, expected: tuple[str, ...]) -> Outcome:
     info = data.get("info")
     if isinstance(info, list) and info:
@@ -205,33 +197,3 @@ def _outcome(data: dict, destination: str, count: int, expected: tuple[str, ...]
     if data.get("task_id") or data.get("taskid") or data.get("show_msg") or len(saved) != count:
         return Outcome("submitted", roots=roots)
     return Outcome("saved", roots=roots)
-
-
-async def transfer(client: httpx2.AsyncClient, share: Share, account: Account) -> Outcome:
-    if not re.fullmatch(r"1[a-zA-Z0-9_-]{1,64}", share.share_id):
-        return Outcome("failed", "invalid")
-    if share.code and not re.fullmatch("[a-zA-Z0-9]{4}", share.code):
-        return Outcome("failed", "code")
-    path = account.destination
-    if (not path.startswith("/") or not path.isprintable() or "\\" in path or "//" in path
-            or any(part in (".", "..") for part in path.split("/"))):
-        return Outcome("failed", "destination")
-    writing = False
-    try:
-        headers = {"Cookie": _session(account.credential), "Referer": _ORIGIN + "/s/" + share.share_id}
-        async with asyncio.timeout(55):
-            token, share_id, owner = await _metadata(client, share, headers)
-            ids, names = await _roots(client, share, headers, token)
-        writing = True
-        result = await _data(await client.post(
-            _ORIGIN + "/share/transfer", headers=headers,
-            params={**_WEB, "shareid": share_id, "from": owner, "bdstoken": token, "ondup": "fail", "async": 1},
-            data={"fsidlist": json.dumps(ids, separators=(",", ":")), "path": path},
-        ))
-        return _outcome(result, path, len(ids), names)
-    except _Refused as exc:
-        return Outcome("failed", exc.reason)
-    except (httpx2.HTTPError, OSError):
-        return Outcome("unknown" if writing else "failed", "network")
-    except (ValueError, RecursionError, httpx2.InvalidURL, httpx2.CookieConflict):
-        return Outcome("unknown" if writing else "failed", "service")

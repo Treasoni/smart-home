@@ -19,7 +19,7 @@ from .database import connect
 from .fnos_jobs import selection as _selection
 from .fnos_discovery import BUNDLED_URL, bundled_available, receiving_drives
 from . import fnos_cli, fnos_cloud, fnos_official, fnos_organize, fnos_picks, fnos_proxy, fnos_skills
-from . import fnos_online, fnos_receive, fnos_trailers
+from . import fnos_online, fnos_receive, fnos_trailers, native
 from .settings import using
 from .setup_store import SetupStore
 
@@ -43,7 +43,7 @@ async def lifespan(app: FastAPI):
     app.state.setup = store
     app.state.official = fnos_official.Official(store)
     app.state.setup_cookie = "fnos_setup_session"
-    app.state.active_media = 0
+    app.state.native = native.Native()
     app.state.art = set()
     app.state.art_slots = asyncio.Semaphore(6)
     _refresh(app.state)
@@ -326,6 +326,7 @@ async def _audience(request: Request):
 wall = APIRouter(dependencies=[Depends(_audience)])
 wall.include_router(fnos_requests.family)
 wall.include_router(fnos_online.family)
+wall.include_router(native.router)
 wall.include_router(fnos_trailers.family)
 
 

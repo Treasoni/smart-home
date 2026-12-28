@@ -4,5 +4,3 @@ services:
     image: smart-home-api:smoke
   web:
     image: smart-home-web:smoke
-  cinema-lan:
-    image: smart-home-web:smoke

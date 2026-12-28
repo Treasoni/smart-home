@@ -1,0 +1,36 @@
+# Optional Linux SSDP discovery. Use with compose.fnos.yaml and any desired
+# CLI / PanSou overlays. Only this narrow discovery service sees the host LAN.
+services:
+  init:
+    environment:
+      FNOS_DLNA_INIT: "1"
+    volumes:
+      - dlna_socket:/dlna-socket
+
+  api:
+    volumes:
+      - dlna_socket:/run/dlna:ro
+
+  dlna:
+    build: ../apps/api
+    command: ["python", "-m", "uvicorn", "app.discovery:app", "--uds", "/run/dlna/discovery.sock", "--no-access-log"]
+    restart: unless-stopped
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    network_mode: host
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      CINEMA_LAN_IP: "${CINEMA_DLNA_INTERFACE:?请填写家庭网卡的内网 IPv4 地址}"
+    volumes:
+      - dlna_socket:/run/dlna
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; s = socket.socket(socket.AF_UNIX); s.settimeout(2); s.connect('/run/dlna/discovery.sock')"]
+      interval: 5s
+      timeout: 4s
+      retries: 5
+
+volumes:
+  dlna_socket:

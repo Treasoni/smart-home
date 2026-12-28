@@ -1,65 +1,91 @@
-"""Phone -> DLNA control point, plus narrowly scoped, password-free media for TVs."""
+"""DLNA control for authenticated online playback. Receivers fetch the original HTTPS video."""
 import asyncio
-import ipaddress
+import hashlib
 import os
-import re
 import secrets
 from collections import OrderedDict, deque
-from collections.abc import AsyncIterator
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from time import monotonic
-from urllib.parse import urlsplit
+from typing import Annotated, Literal
 
 import httpx2
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import Field
+from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response
+from pydantic import BaseModel, ConfigDict, Field
 
-from . import cast, dlna, jellyfin, lan
-from .settings import setting
+from . import dlna, providers, setup
+from .fnos_requests import guard_origin
 
-router = APIRouter(prefix="/api/cinema/cast", tags=["cinema"], route_class=cast.CastRoute)
-media = APIRouter(prefix="/api/cinema/receiver", include_in_schema=False)
 SOCKET = Path("/run/dlna/discovery.sock")
-PREFIX = "/api/cinema/receiver/"
-LOCAL = "/api/cinema/play/"
-FORMATS = {
-    "video/mp4": "mp4", "video/x-m4v": "m4v", "video/quicktime": "mov",
-    "video/x-matroska": "mkv", "video/x-msvideo": "avi", "video/webm": "webm",
-    "video/mp2t": "ts", "video/mpeg": "mpeg",
-}
+SESSION_SECONDS = 6 * 3600
+ONLINE_URL_SECONDS = 15 * 60
+MAX_SESSIONS = 16
+MAX_URLS = 8192
 ONLINE = {".mp4": "video/mp4", ".webm": "video/webm", ".m3u8": "application/vnd.apple.mpegurl"}
 
 
-class Choice(cast.Open):
+Text = Annotated[str, Field(max_length=512, pattern=r"^[^\x00-\x1f\x7f]*$")]
+Seconds = Annotated[float, Field(ge=0, le=7 * 86400)]
+
+
+class Open(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
+
+
+class Token(Open):
+    token: str = Field(min_length=1, max_length=128, repr=False)
+
+
+class Load(Token):
+    action: Literal["load"]
+    position: Seconds
+    title: Text
+    label: Text
+    url: str = Field(min_length=1, max_length=4096, repr=False)
+
+
+class Seek(Token):
+    action: Literal["seek"]
+    position: Seconds
+
+
+class Control(Token):
+    action: Literal["play", "pause", "stop"]
+
+
+Command = Annotated[Load | Seek | Control, Body(discriminator="action")]
+
+
+def _limit(times: deque[float], now: float, count: int, seconds: int = 1):
+    while times and times[0] <= now - seconds:
+        times.popleft()
+    if len(times) >= count:
+        raise HTTPException(429, "投屏操作过于频繁，请稍后再试")
+    times.append(now)
+
+
+class Choice(Open):
     id: str = Field(min_length=1, max_length=80)
 
 
-class AirPlay(cast.Open):
-    url: str = Field(max_length=256, repr=False)
+def audience(request: Request) -> bytes:
+    # Ports share browser cookies. The family gateway strips admin cookies and
+    # the admin gateway strips Basic credentials. Bind grants to that sign-in.
+    if setup._signed_in(request):
+        principal = request.cookies[request.app.state.setup_cookie]
+    else:
+        principal = request.headers.get("authorization", "")
+    return hashlib.sha256((request.headers["host"] + "\0" + principal).encode()).digest()
 
 
-def _origin() -> str:
-    # Never use the request Host or a phone-supplied address for a renderer.
-    base = os.getenv("CINEMA_DLNA_ORIGIN", "").strip().rstrip("/")
-    if not base:
-        host = setting("CINEMA_LAN_IP")
-        port = os.getenv("CINEMA_LAN_PORT", "8090")
-        base = f"http://{host}:{port}"
-    try:
-        addr = urlsplit(base)
-        if (addr.scheme in ("http", "https") and addr.hostname and addr.port != 0
-                and not (addr.path or addr.query or addr.fragment or addr.username is not None)
-                and re.fullmatch(r"[a-zA-Z0-9.-]+(?::[0-9]+)?", addr.netloc)
-                and addr.hostname != "localhost"):
-            if not re.fullmatch(r"[0-9.]+", addr.hostname):
-                return base
-            ip = ipaddress.IPv4Address(addr.hostname)
-            if ip.is_private and not (ip.is_loopback or ip.is_link_local or ip.is_unspecified or ip.is_reserved):
-                return base
-    except ValueError:
-        pass
-    raise HTTPException(503, "请配置电视可访问的影院地址")
+def _guard(request: Request, response: Response):
+    # State polling has its own rate limit; it must not starve online searches.
+    guard_origin(request, "cast")
+    response.headers["Cache-Control"] = "private, no-store"
+
+
+router = APIRouter(prefix="/api/cinema/cast", dependencies=[Depends(_guard)])
 
 
 async def _scan(locations: list[str]) -> list[dlna.Renderer]:
@@ -85,6 +111,7 @@ async def _scan(locations: list[str]) -> list[dlna.Renderer]:
 @dataclass(repr=False)
 class Session:
     renderer: dlna.Renderer
+    audience: bytes
     expires: float
     url: str = ""
     title: str = ""
@@ -96,16 +123,28 @@ class Session:
 
 
 class Native:
-    def __init__(self, casting: cast.Casting, library: jellyfin.Jellyfin):
-        self.casting = casting
-        self.library = library
-        self._receivers: OrderedDict[str, tuple[float, str]] = OrderedDict()
-        self._issued: deque[float] = deque()
+    def __init__(self):
+        self._allowed: OrderedDict[tuple[bytes, bytes], float] = OrderedDict()
         self._devices: dict[str, dlna.Renderer] = {}
         self._scanned = -100.0
         self._scan_lock = asyncio.Lock()
         self._sessions: dict[str, Session] = {}
         self._connections: deque[float] = deque()
+
+    def reset_sources(self):
+        self._allowed.clear()
+
+    def allow(self, owner: bytes, urls: Iterable[str]):
+        # Entries expire together in insertion order. Store hashes, not signed query strings.
+        now = monotonic()
+        while self._allowed and next(iter(self._allowed.values())) <= now:
+            self._allowed.popitem(last=False)
+        for url in urls:
+            key = (owner, hashlib.sha256(url.encode()).digest())
+            self._allowed[key] = now + ONLINE_URL_SECONDS
+            self._allowed.move_to_end(key)
+            if len(self._allowed) > MAX_URLS:
+                self._allowed.popitem(last=False)
 
     async def devices(self) -> dict:
         locations = [v.strip() for v in os.getenv("CINEMA_DLNA_LOCATIONS", "").split(",") if v.strip()]
@@ -126,108 +165,63 @@ class Native:
             {"id": key, "name": device.name} for key, device in self._devices.items()
         ]}
 
-    def connect(self, key: str) -> dict:
+    def connect(self, owner: bytes, key: str) -> dict:
         device = self._devices.get(key)
         now = monotonic()
         if not device or now - self._scanned >= 120:
             raise HTTPException(410, "请刷新设备列表")
-        cast._limit(self._connections, now, 30, 60)
+        _limit(self._connections, now, 30, 60)
         for token, session in list(self._sessions.items()):
             if session.expires <= now or session.renderer.control == device.control:
                 if session.lock.locked():
                     raise HTTPException(409, "电视正在处理其他请求")
                 del self._sessions[token]
-        if len(self._sessions) >= cast.MAX_ROOMS:
+        if len(self._sessions) >= MAX_SESSIONS:
             raise HTTPException(429, "连接的电视过多")
         token = "dlna." + secrets.token_urlsafe(32)
-        self._sessions[token] = Session(device, now + cast.SESSION_SECONDS)
+        self._sessions[token] = Session(device, owner, now + SESSION_SECONDS)
         return {"token": token}
 
-    def _session(self, token: str) -> Session:
+    def _session(self, owner: bytes, token: str) -> Session:
         session = self._sessions.get(token)
-        if not session or session.expires <= monotonic():
+        if not session or session.audience != owner:
+            raise HTTPException(410, "请重新选择电视")
+        if session.expires <= monotonic():
             self._sessions.pop(token, None)
             raise HTTPException(410, "请重新选择电视")
         return session
 
-    async def close(self, token: str) -> dict:
-        session = self._session(token)
+    async def close(self, owner: bytes, token: str) -> dict:
+        session = self._session(owner, token)
         async with session.lock:
-            # The TV may keep fetching ranges after the controller disconnects.
+            # Disconnect leaves the receiver playing directly from its source.
             self._sessions.pop(token, None)
         return {"ok": True}
 
-    async def issue(self, url: str) -> tuple[str, str]:
-        if not self.library.can_cast(url):
-            raise HTTPException(422, "请选择有效的片库视频")
-        cast._limit(self._issued, monotonic(), 60, 60)
-        ticket = url.removeprefix(LOCAL)
-        # The extension and DIDL MIME help receivers which don't probe the stream.
-        try:
-            async with asyncio.timeout(3):
-                upstream = await self.library.open_stream(ticket, "HEAD", None)
-                try:
-                    mime = upstream.headers.get("content-type", "").split(";")[0].lower().strip()
-                    if upstream.status_code not in (200, 206, 405):
-                        raise HTTPException(502, "无法获取视频信息")
-                    if mime not in FORMATS:
-                        mime = "video/mp4"
-                finally:
-                    await upstream.aclose()
-        except TimeoutError:
-            raise HTTPException(502, "读取片库视频信息超时") from None
-        key = secrets.token_urlsafe(32) + "." + FORMATS[mime]
-        self._receivers[key] = (monotonic() + cast.SESSION_SECONDS, ticket)
-        while len(self._receivers) > 512:
-            self._receivers.popitem(last=False)
-        return PREFIX + key, mime
-
-    def ticket(self, key: str) -> str:
-        entry = self._receivers.get(key)
-        if not entry or entry[0] <= monotonic() or not self.library.can_cast(LOCAL + entry[1]):
-            self._receivers.pop(key, None)
-            raise HTTPException(404, "播放地址已失效")
-        return entry[1]
-
-    def _revoke(self, url: str):
-        path = urlsplit(url).path
-        if path.startswith(PREFIX):
-            self._receivers.pop(path.removeprefix(PREFIX), None)
-
-    async def _load(self, session: Session, body: cast.Load) -> dict:
-        local = body.url.startswith(LOCAL)
-        if local:
-            origin = _origin()
-            path, mime = await self.issue(body.url)
-            url = origin + path
-        else:
-            if not self.casting.valid_source(body.url, self.library):
-                raise HTTPException(422, "请重新搜索片源")
-            url = body.url
-            suffix = urlsplit(url).path.lower()
-            mime = next((value for ext, value in ONLINE.items() if suffix.endswith(ext)), "")
-            if not mime:
-                raise HTTPException(422, "电视不支持该地址")
-        try:
-            result = await dlna.send(session.renderer, "load", url=url, title=body.title,
-                                     mime=mime, position=body.position)
-        except (dlna.DLNAError, TimeoutError, OSError):
-            if local:
-                self._revoke(url)
-            raise
-        self._revoke(session.url)
-        session.title, session.label, session.url = body.title, body.label, url
+    async def _load(self, session: Session, body: Load) -> dict:
+        key = (session.audience, hashlib.sha256(body.url.encode()).digest())
+        if self._allowed.get(key, 0) <= monotonic():
+            raise HTTPException(422, "请重新搜索片源")
+        parsed = providers._link(body.url)
+        if not parsed or parsed.scheme != "https":
+            raise HTTPException(422, "请选择支持投屏的 HTTPS 视频")
+        mime = next((value for ext, value in ONLINE.items() if parsed.path.lower().endswith(ext)), None)
+        if not mime:
+            raise HTTPException(422, "电视不支持该地址")
+        result = await dlna.send(session.renderer, "load", url=body.url, title=body.title,
+                                 mime=mime, position=body.position)
+        session.title, session.label, session.url = body.title, body.label, body.url
         session.resumed = result.get("resumed", True)
         return {"ok": True, "resumed": session.resumed}
 
-    async def command(self, body: cast.Command) -> dict:
-        session = self._session(body.token)
-        cast._limit(session.actions, monotonic(), 8)
+    async def command(self, owner: bytes, body: Command) -> dict:
+        session = self._session(owner, body.token)
+        _limit(session.actions, monotonic(), 8)
         async with session.lock:
             if self._sessions.get(body.token) is not session:
                 raise HTTPException(410, "请重新选择电视")
             try:
-                if isinstance(body, cast.Load):
+                if isinstance(body, Load):
                     return await self._load(session, body)
                 if not session.url:
                     raise HTTPException(409, "请先选择影片")
@@ -235,14 +229,13 @@ class Native:
             except (dlna.DLNAError, TimeoutError, OSError):
                 raise HTTPException(502, "电视未接受指令，请检查网络和片源格式") from None
             if body.action == "stop":
-                self._revoke(session.url)
                 session.url = session.title = session.label = ""
                 session.resumed = True
             return {"ok": True}
 
-    async def state(self, token: str) -> dict:
-        session = self._session(token)
-        cast._limit(session.reads, monotonic(), 8)
+    async def state(self, owner: bytes, token: str) -> dict:
+        session = self._session(owner, token)
+        _limit(session.reads, monotonic(), 8)
         async with session.lock:
             if self._sessions.get(token) is not session:
                 raise HTTPException(410, "请重新选择电视")
@@ -263,39 +256,25 @@ class Native:
 
 
 @router.post("/devices")
-async def devices(body: cast.Open, request: Request):
+async def devices(body: Open, request: Request):
     return await request.app.state.native.devices()
 
 
 @router.post("/connect")
 async def connect(body: Choice, request: Request):
-    return request.app.state.native.connect(body.id)
+    return request.app.state.native.connect(audience(request), body.id)
 
 
-@router.post("/airplay")
-async def airplay(body: AirPlay, request: Request):
-    path, _ = await request.app.state.native.issue(body.url)
-    return {"url": path}
+@router.post("/command")
+async def command(body: Command, request: Request):
+    return await request.app.state.native.command(audience(request), body)
 
 
-async def _stream(request: Request, key: str) -> AsyncIterator[httpx2.Response]:
-    if request.headers.get("x-cinema-receiver") == "lan" and not lan.enabled():
-        raise HTTPException(403, "影院入口未启用")
-    ticket = request.app.state.native.ticket(key)
-    upstream = await request.app.state.jellyfin.open_stream(ticket, request.method, request.headers.get("range"))
-    try:
-        yield upstream
-    finally:
-        await upstream.aclose()
+@router.post("/state")
+async def state(body: Token, request: Request):
+    return await request.app.state.native.state(audience(request), body.token)
 
 
-@media.get("/{key}")
-@media.head("/{key}")
-async def receive(request: Request, upstream: httpx2.Response = Depends(_stream)):
-    response = jellyfin.relay(request, upstream)
-    response.headers.update({
-        "transferMode.dlna.org": "Streaming",
-        "contentFeatures.dlna.org": "DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000",
-        "Referrer-Policy": "no-referrer",
-    })
-    return response
+@router.post("/close")
+async def close(body: Token, request: Request):
+    return await request.app.state.native.close(audience(request), body.token)

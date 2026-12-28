@@ -1,11 +1,10 @@
-"""Receive one authorized 115 share using the user's existing web session."""
-import asyncio
+"""Shared 115 response validation and complete directory listings."""
 import re
 from dataclasses import dataclass
 
 import httpx2
 
-from .transfer_types import Account, Outcome, Reason, Share, name_key, read_json, root_names
+from .transfer_types import Reason, Share, read_json
 
 API = "https://webapi.115.com"
 MAX_SHARE_ITEMS = 500
@@ -110,67 +109,3 @@ async def _listing(
         if not rows or len(entries) > total:
             raise ValueError
     raise _Refused("limit")
-
-
-async def transfer(client: httpx2.AsyncClient, share: Share, account: Account) -> Outcome:
-    if not re.fullmatch(r"0|[1-9][0-9]{0,19}", account.destination):
-        return Outcome("failed", "destination")
-    if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", share.share_id):
-        return Outcome("failed", "invalid")
-    if not re.fullmatch(r"[A-Za-z0-9]{0,16}", share.code):
-        return Outcome("failed", "code")
-    if "=" not in account.credential or not re.fullmatch(r"[ -~]+", account.credential):
-        return Outcome("failed", "auth")
-    headers = {"Cookie": account.credential, "Referer": "https://115.com/", "Origin": "https://115.com"}
-    writing = False
-    accepted = False
-    try:
-        async with asyncio.timeout(40):
-            entries = await _listing(client, headers, share=share)
-            if not entries:
-                return Outcome("failed", "empty")
-            names = {name_key(item.name) for item in entries}
-            if len(names) != len(entries):
-                return Outcome("failed", "conflict")
-            before = await _listing(client, headers, cid=account.destination)
-            if any(name_key(item.name) in names for item in before):
-                return Outcome("failed", "conflict")
-            roots = root_names(item.name for item in entries)
-
-        # Never split or retry writes. A lost response can still mean a successful transfer.
-        writing = True
-        async with asyncio.timeout(15):
-            response = await client.post(f"{API}/share/receive", headers=headers, data={
-                "share_code": share.share_id, "receive_code": share.code,
-                "file_id": ",".join(item.id for item in entries), "cid": account.destination,
-            })
-            await _checked(response)
-        accepted = True
-        async with asyncio.timeout(12):
-            after = await _listing(client, headers, cid=account.destination)
-    except _Refused as error:
-        if accepted:
-            return Outcome("submitted", roots=() if error.reason == "destination" else roots)
-        return Outcome("failed", error.reason)
-    except (httpx2.HTTPError, httpx2.InvalidURL, OSError, ValueError) as error:
-        if accepted:
-            return Outcome("submitted", roots=roots)
-        reason = "service" if isinstance(error, ValueError) else "network"
-        return Outcome("unknown" if writing else "failed", reason)
-
-    # The acknowledgment alone does not prove that all top-level entries arrived.
-    existing = {item.id for item in before}
-    matches = [item for item in after if name_key(item.name) in names]
-    if not matches:
-        # Accepted but still pending. WebDAV must confirm every expected name.
-        return Outcome("submitted", roots=roots)
-    if len(matches) != len(entries):
-        return Outcome("submitted")
-    new = {item.name: item for item in matches if item.id not in existing}
-    for item in entries:
-        target = new.get(item.name)
-        if not target or target.folder != item.folder:
-            return Outcome("submitted")
-        if not item.folder and ((item.sha and item.sha != target.sha) or (item.size and item.size != target.size)):
-            return Outcome("submitted")
-    return Outcome("saved", roots=roots)

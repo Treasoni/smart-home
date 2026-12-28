@@ -30,6 +30,8 @@ services:
       CINEMA_SETUP: "1"
       CINEMA_SETUP_DIR: /setup-data
       CINEMA_LAN_PORT: "${FNOS_FAMILY_PORT:-18622}"
+      # Optional LAN renderer XML addresses, no host networking required.
+      CINEMA_DLNA_LOCATIONS: "${CINEMA_DLNA_LOCATIONS:-}"
     volumes:
       - fnos_data:/data
       - "${FNOS_SETUP_DIR:-./fnos-setup}:/setup-data"

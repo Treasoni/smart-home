@@ -2,28 +2,19 @@
 import asyncio
 import json
 import logging
-from unittest.mock import AsyncMock
 
 import httpx2
 import pytest
 from fastapi import HTTPException
-from fastapi.testclient import TestClient
 
-from app import managed_openlist, quark_local as local, setup_openlist
-from app.drive_connect import DriveConnect
-from app.main import app
-from app.setup import COOKIE
-from test_setup import BASE, HEADERS, PWD, admin, claim, home
-from test_setup_cloud import PUBLIC, reads, send
+from app import quark_local as local
 
-SETTINGS = "/api/admin/settings"
-SCAN = {"drive": "quark", "method": "unified", "local_consent": True}
 START = {"status": 2000000, "data": {"members": {"token": "private-challenge"}}}
 CONFIRMED = {"status": 2000000, "data": {"members": {"service_ticket": "private-ticket"}}}
 DIRECTORY = {"code": 0, "data": {"list": []}}
 UID = "user-test-only"
 SECRET = "private-session"
-HIDDEN = (UID, SECRET, "private-ticket", "private-challenge", "private-updated", "__pus", "/cinema-quark-local-")
+HIDDEN = (UID, SECRET, "private-ticket", "private-challenge", "private-updated", "__pus")
 
 
 def session(uid=UID, value=SECRET):
@@ -37,8 +28,6 @@ def session(uid=UID, value=SECRET):
 @pytest.fixture
 def provider(monkeypatch):
     pending, calls = [], []
-    monkeypatch.setenv("CINEMA_QUARK_LOCAL", "1")
-    monkeypatch.delenv("CINEMA_QUARK_CONFIG_FILE", raising=False)
 
     async def respond(self, request):
         assert request.url.scheme == "https"
@@ -98,90 +87,12 @@ def test_stop_on_invalid_or_denied_login(provider, replies, status):
     assert all(value not in failure.value.detail for value in HIDDEN)
 
 
-@pytest.fixture
-def bundled_local(provider, monkeypatch):
-    for name, value in (("initialized", False), ("initialize_admin", None), ("authenticate", "internal-token"),
-                        ("check_access", []), ("reader", ("restricted-reader", "fixture-key"))):
-        monkeypatch.setattr(setup_openlist, name, AsyncMock(return_value=value))
-    setup_openlist.initialized.side_effect = lambda: bool(setup_openlist.initialize_admin.await_count)
-    mount = AsyncMock()
-    monkeypatch.setattr(managed_openlist, "ensure_local_quark", mount)
-    return mount
-
-
-def scan_login(client, queue, revision=0, uid=UID, expected=200):
-    queue(START, CONFIRMED, session(uid), DIRECTORY)
-    reply = send(client, "connect", revision=revision, **SCAN)
-    assert reply.status_code == 200
-    assert set(reply.json()) == {"id", "status", "image", "interval", "expires_in"}
-    fields = {"drive": "quark", "id": reply.json()["id"], "revision": revision}
-    assert send(client, "poll", **fields).json() == {"status": "waiting"}
-    app.state.cloud_drafts.items[client.cookies[COOKIE]].next_poll = 0
-    receipt = send(client, "poll", **fields)
-    assert receipt.status_code == expected
-    assert all(v not in reply.text + receipt.text for v in HIDDEN)
-    return fields
-
-
-def test_self_host_only_with_consent_and_cancellation(bundled_local, provider, admin, monkeypatch, home):
-    config = admin.get(SETTINGS).json()["drive_connect"]["quark"]
-    assert config["available"] and config["local"] and not config["resumable"]
-    for change in ({"local_consent": False}, {"client_id": "123"}, {"url": "https://other.test"},
-                   {"drive": "115"}, {"method": "manual"}, {"cookie": "private-session"}):
-        result = send(admin, "connect", **{**SCAN, **change})
-        assert result.status_code == 422 and SECRET not in result.text
-    setup_openlist.initialized.assert_not_awaited()
-    calls = provider(START)
-    key = send(admin, "connect", **SCAN).json()["id"]
-    assert send(admin, "cancel", drive="quark", id=key).status_code == 200
-    assert send(admin, "poll", drive="quark", id=key).status_code == 410
-    assert len(calls) == 1 and not bundled_local.called
-    monkeypatch.setenv("CINEMA_QUARK_CONFIG_FILE", str(home / "missing"))
-    assert not DriveConnect(app.state.setup, "quark").status()["available"]
-    monkeypatch.delenv("CINEMA_QUARK_CONFIG_FILE")
-    monkeypatch.setenv("CINEMA_QUARK_LOCAL", "0")
-    assert not DriveConnect(app.state.setup, "quark").status()["available"]
-
-
-def test_shared_reader_isolated_across_accounts_and_restart(bundled_local, provider, home, reads):
-    with TestClient(app, base_url=BASE, headers=HEADERS) as client:
-        claim(client)
-        fields = scan_login(client, provider)
-        mount = bundled_local.await_args
-        root = mount.args[1]
-        assert mount.kwargs == {"allow_create": True, "expected_uid": UID}
-        assert not client.get(PUBLIC).json()["drives"]
-        assert send(client, "folders", **fields, path="/电影").status_code == 200
-        assert send(client, "publish", **fields, path="/电影").status_code == 200
-        setup_openlist.reader.assert_awaited_once_with("internal-token", root + "/电影")
-        shared = app.state.setup.values.copy()
-        scan_login(client, provider, revision=1, uid="second-user")
-        assert bundled_local.await_args.args[1] != root
-        assert app.state.setup.values == shared
-        scan_login(client, provider, revision=1)
-        assert bundled_local.await_args.args[:3] == mount.args[:3]
-        assert not bundled_local.await_args.kwargs["allow_create"]
-        assert all(value not in client.get(SETTINGS).text for value in HIDDEN)
-        assert all(value.encode() not in app.state.db_path.read_bytes() for value in HIDDEN)
-        assert SECRET not in json.dumps(app.state.drive_connect["quark"]._load())
-        assert app.state.setup.values == shared
-
-    with TestClient(app, base_url=BASE, headers=HEADERS) as client:
-        assert client.post("/api/admin/login", json={"password": PWD}).status_code == 200
-        assert client.get(SETTINGS).json()["drive_connect"]["quark"]["resumable"]
-        assert send(client, "connect", method="resume", drive="quark", revision=1).json()["status"] == "ready"
-        assert bundled_local.await_args.args == (*mount.args[:3], None)
-        assert bundled_local.await_args.kwargs == {"allow_create": False, "expected_uid": UID}
-
-
-def test_unknown_write_result_and_deleted_mount(bundled_local, provider, admin):
-    bundled_local.side_effect = [HTTPException(503), None, HTTPException(410), HTTPException(410), None]
-    scan_login(admin, provider, expected=503)
-    original = bundled_local.await_args.args[1]
-    assert send(admin, "connect", method="resume", drive="quark").status_code == 200
-    assert bundled_local.await_args.args[1] == original
-    assert bundled_local.await_args.args[3] is None
-    assert send(admin, "connect", method="resume", drive="quark").status_code == 410
-    scan_login(admin, provider)
-    assert bundled_local.await_args.args[1] != original
-    assert bundled_local.await_args.kwargs["allow_create"]
+@pytest.mark.parametrize("cookie", [
+    "__uid=a; __uid=b", "__uid=a; __UID=b", "__UID=a", "__uid=", "other=foo",
+    "__uid=a; broken", "__uid=a; foo=one; foo=two", "__uid=a; foo=bad\\value", "__uid=a\n",
+])
+def test_refuse_ambiguous_login_cookies(cookie):
+    with pytest.raises(HTTPException) as exc:
+        local.cookie_fields(cookie)
+    assert exc.value.status_code == 422
+    assert "__uid" not in exc.value.detail

@@ -37,7 +37,7 @@ def upstream(monkeypatch):
     (TOKEN, TOKEN), ("  bEaReR  " + TOKEN, TOKEN), ("Authorization: Bearer " + TOKEN, TOKEN),
 ])
 def test_accepts_either_credential_and_saves_only_value(upstream, value, expected):
-    assert setup_checks.draft("tmdb", {"TMDB_READ_TOKEN": value}, {}, False) == {"TMDB_READ_TOKEN": expected}
+    assert setup_checks.tmdb_token(value) == expected
     assert verify(value) == "已获取 TMDB 中文周榜"
     assert upstream.call_count == 1 and upstream.call_args.args == ("api.themoviedb.org",)
     conn = upstream.return_value

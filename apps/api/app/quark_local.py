@@ -2,7 +2,7 @@
 
 Interoperability reference: qrypt/pkg/drivers/quark/login.go at a6583dd5.
 All destinations are fixed. The browser sees only the locally rendered QR
-and progress. Only the bundled Quark driver keeps the resulting web session.
+and progress. Only the native Quark adapter receives the resulting web session.
 """
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from uuid import uuid4
 import httpx2
 from fastapi import HTTPException
 
-from . import cloud_oauth, managed_openlist, quark_oauth
+from . import cloud_oauth
 
 BINDING = "quark-local-web-v1"
 _START = "https://uop.quark.cn/cas/ajax/getTokenForQrcodeLogin"
@@ -34,6 +34,24 @@ _INVALID = "夸克登录信息不完整，请重新扫码。"
 _private = ContextVar("quark_local_login", default=False)
 for _name in ("httpx2", "httpcore2.http11"):
     logging.getLogger(_name).addFilter(lambda record: not _private.get())
+
+
+def cookie_fields(cookie: str) -> dict[str, str]:
+    # Reject malformed or ambiguous identities before passing anything to another HTTP client.
+    invalid = "无法核对夸克登录账号，请使用本人账号重新扫码"
+    if not isinstance(cookie, str) or len(cookie) > 16384:
+        raise HTTPException(422, invalid)
+    fields = {}
+    for pair in cookie.split(";"):
+        name, equal, value = pair.lstrip(" ").partition("=")
+        if (not equal or not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", name)
+                or not re.fullmatch(r"[!-~]{0,8192}", value) or any(char in value for char in '"\\,')
+                or name in fields or (name.lower() == "__uid" and name != "__uid")):
+            raise HTTPException(422, invalid)
+        fields[name] = value
+    if not re.fullmatch(r"[A-Za-z0-9._~%+=/@-]{1,256}", fields.get("__uid", "")):
+        raise HTTPException(422, invalid)
+    return fields
 
 
 def _session(response: httpx2.Response, existing: dict[str, str]) -> dict[str, str]:
@@ -60,7 +78,7 @@ def _header(values: dict[str, str]) -> str:
     header = "; ".join(f"{key}={value}" for key, value in values.items())
     if len(header) > 16384 or not values.get("__uid") or not (values.get("__pus") or values.get("__puus")):
         raise HTTPException(502, _INVALID)
-    managed_openlist.quark_uid(header)
+    cookie_fields(header)
     return header
 
 
@@ -85,7 +103,7 @@ async def _get(endpoint: str, params: dict, session: dict[str, str] | None = Non
                     if len(body) + len(chunk) > 262144:
                         raise ValueError
                     body.extend(chunk)
-                payload = quark_oauth._object(body)
+                payload = cloud_oauth.unique_object(body)
                 cookies = _session(response, session or {}) if endpoint in (_CONFIRM, _CHECK) else {}
                 return payload, cookies
     except (ValueError, RecursionError, OverflowError, httpx2.CookieConflict):

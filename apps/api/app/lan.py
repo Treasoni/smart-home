@@ -1,12 +1,11 @@
-"""Internal authorization subrequest for the optional cinema-only listener."""
+"""HTTP Basic authentication for the wall’s family viewer."""
 import secrets
 
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import HTTPException, Request, Response
 from fastapi.security import HTTPBasic
 
 from .settings import setting
 
-router = APIRouter(include_in_schema=False)
 _basic = HTTPBasic(realm="Smart Home Cinema", auto_error=False)
 _headers = {"Cache-Control": "private, no-store"}
 
@@ -16,7 +15,6 @@ def enabled() -> bool:
     return len(password) >= 12 and password.isascii() and password.isprintable() and bool(password.strip())
 
 
-@router.get("/internal/cinema-access")
 async def cinema_access(request: Request) -> Response:
     if not enabled():
         return Response(status_code=403, headers=_headers)

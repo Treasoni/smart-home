@@ -11,8 +11,6 @@ server {
     ssl_certificate_key /etc/nginx/tls/tls.key;
     ssl_protocols TLSv1.2 TLSv1.3;
     if ($http_host != $lan_authority) { return 400; }
-    # Publishing the household controller must not publish cinema or setup.
     sub_filter '<html' '<html data-home-lan';
-    location ~ ^/(?:api/(?:admin|cinema)|cinema|setup)(?:/|$) { return 404; }
     include /etc/nginx/smart-home.inc;
 }

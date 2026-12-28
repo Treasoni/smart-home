@@ -85,8 +85,7 @@ def test_115_device_grant_exchanges_only_after_confirmation(mock, caplog):
     assert asyncio.run(oauth.poll(challenge)) == "scanned"
     assert len(calls) == 3
     addition = asyncio.run(oauth.poll(challenge))
-    assert addition == {"root_folder_id": "0", "access_token": ACCESS, "refresh_token": REFRESH,
-                        "limit_rate": 1, "page_size": 200}
+    assert addition == {"access_token": ACCESS, "refresh_token": REFRESH}
     for request in calls[1:4]:
         assert request.method == "GET"
         assert str(request.url).split("?")[0] == "https://qrcodeapi.115.com/get/status/"
@@ -174,9 +173,8 @@ def test_baidu_uses_local_qr_official_download_and_direct_refresh(mock, caplog, 
     assert asyncio.run(oauth.poll(challenge)) == "waiting"
     assert challenge.interval == 10
     storage = asyncio.run(oauth.poll(challenge))
-    assert storage == {"root_folder_path": "/", "client_id": APP, "client_secret": SECRET,
-                       "AccessToken": ACCESS, "refresh_token": REFRESH,
-                       "download_api": "official", "use_online_api": False, "api_url_address": ""}
+    assert storage == {"client_id": APP, "client_secret": SECRET,
+                       "AccessToken": ACCESS, "refresh_token": REFRESH}
     for request in calls[1:]:
         assert request.url == "https://openapi.baidu.com/oauth/2.0/token"
         assert _form(request) == {"grant_type": "device_token", "client_id": APP, "client_secret": SECRET,

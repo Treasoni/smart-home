@@ -1,6 +1,6 @@
 # 开发与验证
 
-[返回主分支部署指南](../README.md)。除非明确要求进入子目录，命令从仓库根目录执行。默认开发服务是中控与旧影院。验证新版影视墙请使用[影视墙部署方式](../README.md#部署家庭影视墙)。
+[返回主分支部署指南](../README.md)。除非明确要求进入子目录，命令从仓库根目录执行。默认开发服务只运行智能家居。验证新版影视墙请使用[影视墙部署方式](../README.md#部署家庭影视墙)。
 
 ## 前端设计
 
@@ -45,11 +45,23 @@ docker compose config --quiet
 python3.12 tests/compose_smoke.py
 ```
 
-[容器测试](../tests/compose_smoke.py) 用随机项目名、回环端口和独立卷启动服务，检查影院直达、未配置 TMDB 时的响应、空库、健康状态、管理员设置、登录退出、默认隐藏、即时授权与撤权、成员越权拒绝、房间增删改查、设备同步、绑定、按房间控灯、断开清理，以及容器重建后账号、房间、权限、绑定、离线清单与连接恢复，再清理该测试项目。默认构建独立的 `smart-home-api:smoke` 和 `smart-home-web:smoke` 镜像，已有这两个测试镜像时可传 `--no-build`。
+[容器测试](../tests/compose_smoke.py) 用随机项目名、回环端口和独立卷启动服务，检查家居入口隔离、空库、健康状态、管理员设置、登录退出、默认隐藏、即时授权与撤权、成员越权拒绝、房间增删改查、设备同步、绑定、按房间控灯、断开清理，以及容器重建后账号、房间、权限、绑定、离线清单与连接恢复，再清理该测试项目。默认构建独立的 `smart-home-api:smoke` 和 `smart-home-web:smoke` 镜像，已有这两个测试镜像时可传 `--no-build`。
 
 户型验收覆盖拖墙时的 3D 同步、移动端触控模拟、无 WebGL 的预览、保存冲突和灯具关联。容器测试还会验证重建后的户型与灯具位置、成员隔离和断开 HA 时的关联清理。
 
-容器测试最后运行 [HTTPS 验收](../tests/lan_smoke.py)，需要 Docker 可以挂载 `workspace/tls-tests/`。也可设置 `SMART_HOME_TLS_TEST_ROOT` 指向允许挂载的测试目录，脚本在其中创建并清理临时证书子目录。若要额外验证两个独立浏览器的触摸灯控，安装 Playwright Firefox 和 NSS 的 `certutil` 后运行 `python3.12 tests/lan_smoke.py --browser`。测试在独立卷内运行，端口只发布到回环地址，临时根证书仅导入测试浏览器配置。
+容器测试还运行 [HTTPS 验收](../tests/lan_smoke.py)与[独立影视墙验收](../tests/fnos_smoke.py)，需要 Docker 可以挂载 `workspace/tls-tests/`。也可设置 `SMART_HOME_TLS_TEST_ROOT` 指向允许挂载的测试目录，脚本在其中创建并清理临时证书子目录。若要额外验证两个独立浏览器的触摸灯控，安装 Playwright Firefox 和 NSS 的 `certutil` 后运行 `python3.12 tests/lan_smoke.py --browser`。测试在独立卷内运行，端口只发布到回环地址，临时根证书仅导入测试浏览器配置。
+
+### 影视墙投屏验证
+
+后端使用模拟的设备描述、控制响应和在线片源。浏览器测试替换系统选屏接口和电视控制请求，避免操作真实家庭设备。
+
+```sh
+apps/api/.venv/bin/python -m pytest -q apps/api/tests/test_native.py apps/api/tests/test_dlna.py apps/api/tests/test_fnos_online.py
+npm --prefix apps/web run test:e2e -- native-cast.spec.ts
+apps/api/.venv/bin/python -B deploy/check.py
+```
+
+手动验收请在[目标家庭网络](../deploy/fnos.md#把在线影片投到电视)使用可供测试的影片。确认电视接收、进度定位、暂停和继续、切集、断开后继续播放、停止后停播。Safari 另验系统选屏和切回。自动化不覆盖电视的实际解码与家庭 Wi-Fi 多播能力。
 
 ### 接入与断线恢复（T-31）
 

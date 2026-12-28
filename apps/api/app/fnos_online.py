@@ -13,7 +13,7 @@ import httpx2
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import fnos_sites, providers, settings
+from . import fnos_sites, native, providers, settings
 from .fnos_requests import Revision, _current, guard_action
 
 admin = APIRouter(prefix="/fnos/online")
@@ -142,6 +142,7 @@ async def configure(request: Request, edit: Edit):
     async with store.lock:
         _current(request, edit)
         store.save({_KEY: json.dumps(urls) if urls else ""})
+        request.app.state.native.reset_sources()
         message = (f"已验证并保存 {len(urls)} 个在线片源，可到影视墙选「在线观影」。"
                    if urls else "已停用在线片源。")
         return dict(revision=store.revision, enabled=bool(urls), count=len(urls), message=message)
@@ -199,4 +200,6 @@ async def online(request: Request, query: Title):
         if row.quality is not None:
             item["quality"] = row.quality
         items.append(item)
+    # Authorize only the final, credential-filtered selection. Never fetch video here.
+    request.app.state.native.allow(native.audience(request), (item["url"] for item in items))
     return {"status": "found" if items else "empty", "items": items}

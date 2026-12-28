@@ -1,14 +1,13 @@
+import asyncio
 import json
 from io import BytesIO
 from unittest.mock import Mock
 
 import pytest
-from fastapi.testclient import TestClient
+from fastapi import HTTPException
 
 from app import cinema
-from app.main import app
 
-PATH = "/api/cinema/trending"
 TOKEN = "fake-read-token"
 MOVIE = {
     "id": 42, "media_type": "movie", "adult": False,
@@ -25,8 +24,7 @@ SHOW = {
 
 
 @pytest.fixture
-def upstream(monkeypatch, tmp_path):
-    monkeypatch.setenv("SMART_HOME_DB", str(tmp_path / "test.sqlite3"))
+def upstream(monkeypatch):
     monkeypatch.setenv("TMDB_READ_TOKEN", TOKEN)
     data = {"movie": [MOVIE], "tv": [SHOW]}
 
@@ -57,8 +55,7 @@ def upstream(monkeypatch, tmp_path):
 def test_no_token_never_contacts_tmdb(upstream, monkeypatch):
     factory, _ = upstream
     monkeypatch.delenv("TMDB_READ_TOKEN")
-    with TestClient(app, base_url="http://127.0.0.1") as client:
-        assert client.get(PATH).json() == {"source": "unconfigured", "items": []}
+    assert asyncio.run(cinema.TrendingCache().get()).model_dump() == {"source": "unconfigured", "items": []}
     factory.assert_not_called()
 
 
@@ -72,12 +69,9 @@ def test_weekly_results_are_interleaved_and_sanitized(upstream):
         {**MOVIE, "id": 90, "poster_path": "//example.org/a.jpg", "backdrop_path": "/../a.jpg",
          "genre_ids": [True, {}], "vote_count": 0, "overview": [], "release_date": 1999},
     ]
-    with TestClient(app, base_url="http://127.0.0.1") as client:
-        response = client.get(PATH, params={"url": "https://example.org", "language": "en"})
-        assert response.status_code == 200
-        assert TOKEN not in response.text and TOKEN not in client.get("/openapi.json").text
+    result = asyncio.run(cinema.TrendingCache().get()).model_dump()
+    assert TOKEN not in str(result)
     assert factory.call_count == 2
-    result = response.json()
     assert result["source"] == "tmdb"
     movie, show, extra = result["items"]
     assert movie == {
@@ -100,15 +94,15 @@ def test_refresh_after_cache_expiry(upstream, monkeypatch):
     factory, data = upstream
     clock = Mock(return_value=100)
     monkeypatch.setattr(cinema, "monotonic", clock)
-    with TestClient(app, base_url="http://127.0.0.1") as client:
-        original = client.get(PATH).json()
-        data["movie"] = [{**MOVIE, "title": "新片"}]
-        clock.return_value += cinema.CACHE_SECONDS - 1
-        assert client.get(PATH).json() == original
-        assert factory.call_count == 2
-        clock.return_value += 1
-        assert client.get(PATH).json()["items"][0]["title"] == "新片"
-        assert factory.call_count == 4
+    cache = cinema.TrendingCache()
+    original = asyncio.run(cache.get())
+    data["movie"] = [{**MOVIE, "title": "新片"}]
+    clock.return_value += cinema.CACHE_SECONDS - 1
+    assert asyncio.run(cache.get()) == original
+    assert factory.call_count == 2
+    clock.return_value += 1
+    assert asyncio.run(cache.get()).items[0].title == "新片"
+    assert factory.call_count == 4
 
 
 @pytest.mark.parametrize("failure", [
@@ -133,17 +127,18 @@ def test_upstream_failures_are_redacted_and_temporarily_cached(upstream, monkeyp
             response.read.return_value = TOKEN.encode()
     clock = Mock(return_value=100)
     monkeypatch.setattr(cinema, "monotonic", clock)
-    with TestClient(app, base_url="http://127.0.0.1") as client:
-        response = client.get(PATH)
-        assert response.status_code == 503
-        assert response.headers["Retry-After"] == str(cinema.RETRY_SECONDS)
-        assert response.json() == {"detail": "热门影视资料暂时不可用，请稍后再试"}
-        factory.side_effect = connect
-        data["movie"], data["tv"] = [MOVIE], [SHOW]
-        clock.return_value += 2
-        cached = client.get(PATH)
-        assert cached.status_code == 503
-        assert cached.headers["Retry-After"] == str(cinema.RETRY_SECONDS - 2)
-        assert client.get("/api/health").json() == {"status": "ok"}
-        clock.return_value += cinema.RETRY_SECONDS - 2
-        assert client.get(PATH).status_code == 200
+    cache = cinema.TrendingCache()
+    with pytest.raises(HTTPException) as response:
+        asyncio.run(cache.get())
+    assert response.value.status_code == 503
+    assert response.value.headers["Retry-After"] == str(cinema.RETRY_SECONDS)
+    assert response.value.detail == "热门影视资料暂时不可用，请稍后再试"
+    factory.side_effect = connect
+    data["movie"], data["tv"] = [MOVIE], [SHOW]
+    clock.return_value += 2
+    with pytest.raises(HTTPException) as cached:
+        asyncio.run(cache.get())
+    assert cached.value.status_code == 503
+    assert cached.value.headers["Retry-After"] == str(cinema.RETRY_SECONDS - 2)
+    clock.return_value += cinema.RETRY_SECONDS - 2
+    assert asyncio.run(cache.get()).source == "tmdb"

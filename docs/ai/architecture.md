@@ -17,11 +17,11 @@ smart-home 使用 Monorepo、模块化单体后端和 Docker Compose。Web 使�
 - `ha.py` 管理管理员接口和后台同步，`ha_client.py` 负责本地 WebSocket 通信与字段筛选，`ha_store.py` 负责凭据和快照。`DeviceCenter.tsx` 与 `Inventory.tsx` 展示连接和清单。
 - `devices.py` 管理设备绑定、按房间读取及单灯控制，`ha_events.py` 处理状态订阅。`BindingEditor.tsx` 负责绑定操作，`RoomDevices.tsx` 在房间详情中展示实体状态与可用开关。
 - `compose.yaml` 编排 Web 和 API。`SMART_HOME_PORT` 选择宿主机端口。`SMART_HOME_DB` 指定数据库文件，容器挂载整个 `/data` 目录，以保留 SQLite 的事务文件和连接密钥。
-- `deploy` 包含家居 HTTPS、影院和影视墙的部署模板与工具。两个镜像分别使用应用子目录和文件白名单构建。
+- `deploy` 包含家居 HTTPS 和影视墙部署工具。两个应用共用前后端构建产物，分别启动独立的 API、网关并挂载各自的数据卷。
 
-### 家庭影院与影视墙
+### 家庭影视墙与投屏
 
-T-FNOS-20 · 家居与影院共用 API 进程，分别校验家居账号和影院会话。家庭 HTTPS 网关不提供影院页面或接口。独立影院入口只代理影院与影院管理接口，家人观影入口不开放管理。根 Compose 本机入口沿用环境变量配置的家庭影院。
+T-FNOS-23 · 根 Compose 的 `main.py` 和前端默认入口只处理家居。独立影视墙启动 `fnos_main.py`。网关给影视墙页面加上 `data-fnos`，`entry.ts` 据此加载 `FnosWall`，管理员访问 `/setup` 时加载 `Setup`。家人入口剥离管理员 Cookie，管理入口剥离家人凭据，两个入口共用已鉴权的选片和投屏接口。
 
 T-FNOS-19 · `fnos_online.py` 并行搜索已验证的站点，`providers.py` 从片源数据提取画质提示。在线接口保留旧的字段，新增可选数字 `quality`。保留相关性靠前的条目后分配备用线路名额。`onlineSources.ts` 匹配同片同集并按偏好排序，`onlineProbe.ts` 在观看设备限时读取视频元数据或 HLS 清单。`FnosOnline.tsx` 处理进度、手动选择、降级确认和故障换源，`Playback.tsx` 在支持 HLS.js 时传递优先起播档位。
 
@@ -68,53 +68,27 @@ T-FNOS-16 · `fnos_online.py` 用 `fnos_sites` 校验站点和读取 JSON，复�
 
 - T-FNOS-02 的 `fnos.py` 在单一片库快照中按媒体类型、TMDB 编号、年份与季集核对条目。`setup_fnos.py` 复用管理鉴权，只生成内存示例。`FnosProbe.tsx` 展示状态和本地弹窗，不访问返回的示例路径。演示 Compose 仅启动 Web 和 API。
 
-- `SetupCloud.tsx` 负责网盘连接和选目录。`setup_cloud.py` 把授权草稿绑定管理会话、网盘和配置版本。`cloud_oauth.py` 本地生成设备授权二维码，`setup_openlist.py` 仅管理固定内网地址的随附 OpenList。影院加密保存独立观看配置。已有 WebDAV 账号与转存目录可分开配置。
-- `baidu_broker.py` 是独立的发行方 ASGI 服务。仅加载百度应用与授权封装密钥，不挂载家庭数据库。家庭 API 中的 `baidu_connect.py` 使用发行方指定地址。连接凭证及加密授权按来源保存到 `cinema_baidu`，按同一记录轮换。私网 GET `/internal/baidu/refresh` 只接收本机随机引用，所有网页入口都拦截该路径。
-- `managed_openlist.py` 在影院认领后为全新 OpenList 生成独立管理员，凭据加密保存到 `cinema_openlist`。已初始化实例仍需原管理员验证。创建挂载前保存路径和授权，重试时核对驱动、路径和本机引用。统一授权隐藏挂载前缀，确认共享才创建以选中目录为根的 WebDAV 只读账号。
-- `drive_connect.py` 在随附部署中读取 115 应用 ID 或私有合作配置。按驱动和授权来源区分 `cinema_drive_grants` 的加密记录。确认挂载后 115 仅保留定位信息，令牌续期交给 115 Open。合作模式的夸克由 `quark_oauth.py` 对接配置的设备授权服务，私网 `/internal/quark/refresh` 以本机随机引用续期。QuarkOpen 的应用签名密钥由运营方在受控设备上提供，保存在 OpenList，不能随包分发。恢复时不重建已确认但被删除的挂载。
-- `quark_local.py` 负责自管 NAS 的本人扫码与目录读取验证。设置 `CINEMA_QUARK_LOCAL=1` 且未配置私有合作服务时，管理员可在页面显式确认后使用。浏览器只收到二维码和状态。影院按账号加密保存挂载定位信息，OpenList 的 Quark 驱动持有登录状态。只读目录通过 WebDAV 本机代理分段传输，挂载、读者及续期与 QuarkOpen 独立。
-- `Cloud.tsx` 供电脑、手机和电视共用。`cloud.py` 只开放显式共享的目录，按层返回子目录和视频的临时标识。文件按需从 WebDAV 取流，支持 HEAD 和单段 Range。停止共享或变更目录按盘撤销标识，后续请求不能继续使用，已开始传输的响应可完成。
-- `apps/web` 包含页面、房间表单和同源 HTTP 客户端。开发使用 Vite 代理，容器使用 Nginx。根 Compose 的中控只绑定本机。可选 `cinema-lan` 服务复用前端镜像，另设影院专用端口，由 `lan.py` 验证 Nginx 内部认证请求。未设置有效密码则拒绝访问。
-- `Setup.tsx` 负责配对、登录、逐项检查、应用和停用。`setup.py` 校验管理会话、同源请求和配置版本。`setup_store.py` 保存管理员口令验证值及加密后的服务配置。会话在单个 API 进程内，重启后需登录。加密密钥与数据库分开保管。
-- `settings.py` 为请求及其后台任务提供配置快照。网页未接管的字段沿用环境变量，停用写入显式空值。`setup_checks.py` 只检测草稿，应用时重新检查。更新片库、挂载和转存客户端前检查活动任务。`setup_jellyfin.py` 仅对随附 Jellyfin 执行初始化和本地建库。
-- `apps/web/src/entry.ts` 按路径分别加载房间与影院模块。`/cinema` 使用 Radix Themes，示例和真实想看列表分开写入当前浏览器的 localStorage。收藏保存片目快照，以便下榜后仍能查看。
-- `apps/api/app/cinema.py` 在服务端读取可选配置 `TMDB_READ_TOKEN`。配置后并行请求 TMDB 电影和剧集周榜，交错返回简中资料。成功缓存 15 分钟，失败在 20 秒内返回带 Retry-After 的 503。浏览器直接从 TMDB 图片域名加载海报和背景。
-- `resolver.py` 处理详情选片，`jellyfin.py` 用媒体类型和 TMDB ID 建立 60 秒内存索引并发放临时播放地址。片库命中或出错均不自动外搜。缺片、未配置片库或主动查找其他来源时，`providers.py` 并发查询已配置的 CMS 与 PanSou，逐组报告状态。
-- `apps/web/src/Playback.tsx` 在用户选定来源后才加载媒体。家庭视频由 API 中转，外部视频由浏览器请求，按需加载 hls.js。网盘分享在新窗口打开。
-- `shelf.tsx` 共享片库与搜索逻辑。`library.py` 通过 Jellyfin 查询电影和剧集，每页最多 24 个条目，凭半小时有效的随机票据加载海报或选择影片，选片时重新检查条目。片库搜索不调用 TMDB。
-- `TV.tsx` 提供方向键导航，`receiver.ts` 持有电视播放器，`Cast.tsx` 提供手机遥控。`cast.py` 在单个 API 进程内管理一次性配对码、控制令牌、待确认指令和播放状态。电视轮询时上报状态并确认序号。服务重启需重新配对。
-- `discovery.py` 在可选的主机网络容器中通过指定网卡发送 SSDP 请求，只监听共享卷中的 Unix 套接字。`dlna.py` 限定设备描述和控制地址属于同一内网 IP，使用 AVTransport 执行播放、暂停、定位、停止与状态查询。`native.py` 管理设备、控制令牌和单片链接。DLNA 和网页配对共用手机遥控界面。
-- `Playback.tsx` 在支持 WebKit 选屏的设备上为片库视频申请独立链接，只有点击按钮才调用系统选择器。局域网 Nginx 仅对指定格式的接收端链接免除 Basic 登录，后端仍校验入口配置、链接有效期和原始播放票据。控制接口与普通片库播放均需通过局域网登录。
-- `DriveTransfer.tsx` 在支持的分享下显示目标目录和转存进度。`transfers.py` 为已配置网盘的分享签发 15 分钟有效的操作票据，点击后调用 `transfer_115.py`、`transfer_quark.py` 或 `transfer_baidu.py`。API 单进程运行，每家网盘同时只执行一个任务。SQLite 的 `cinema_transfers` 只保存去重摘要、状态、原因和更新时间，不保存分享或会话。
-- `ingest.py` 管理入库任务。转存回执和待挂载记录一同提交。服务重启时仅恢复挂载和扫描。启用挂载后，`cinema_mounts`、`cinema_media` 另存片目信息、顶层名称、相对路径、账号与挂载位置摘要、任务状态和文件标识。
-- `webdav.py` 只读列举本次转存的文件和子目录，按需转发 GET、HEAD 和 Range。`catalog.py` 将可识别的正片或剧集生成为共享目录中的 STRM 和 NFO。Jellyfin 刷新后，按媒体类型、TMDB ID 和具体文件路径检查入库结果，再试读首个视频。浏览器仅接收短期同源播放地址。
-- 根 Compose 的 `openlist` 和 `jellyfin` 可选。另有[独立安装模板](../../deploy/README.md)，预置两者及只读电影目录。初始化容器在隔离网络中准备卷和证书。Nginx 分别提供管理 HTTPS、受管理员会话保护的 OpenList HTTPS、只读家庭观影入口。两个自建镜像分别使用应用子目录和文件白名单构建。
+- `setup.py` 与 `SetupStore` 负责影视墙首次认领、管理员会话和加密配置，家人入口使用独立观影密码。升级不清空旧表或外部用户数据。
+- `FnosOnline.tsx` 和 `Cast.tsx` 管理 DLNA 设备选择、远程播放状态和换集。`Playback.tsx` 在支持的 Safari 中使用原生视频、系统 AirPlay 选屏器和原生 HLS。
+- `fnos_online.py` 登记返回给当前身份的 HTTPS 地址摘要，`native.py` 仅在 15 分钟内允许加载这些地址。遥控会话绑定入口和身份，最长 6 小时。电视直接访问片源，影视墙不转发影片内容。关闭遥控与停止播放分开处理。
+- `dlna.py` 解析固定私网设备地址、验证服务并发送 SOAP 命令。默认不进行局域网发现。可选[电视版](../../deploy/fnos.md#dlna-自动发现)仅让 `discovery.py` 发现服务使用主机网络。它在指定网卡发送 SSDP 请求，API 通过内部 Unix 套接字查询设备。
+
 - `.ai/` 保存共享规则，`docs/ai/` 保存任务进度。本机学习记录和工作流运行状态不参与共享。
 
 用户操作从浏览器经 Web 入口到达 API，数据库提交成功后界面重新读取列表。房间 UUID 在改名和重启时保持稳定。列表按创建顺序返回。类型与面积是本地元数据。设备绑定单独持久化到 SQLite。
 
 | 路径 | 方法 | 结果 |
 | --- | --- | --- |
-| `/api/admin/session` | GET | 返回向导开关、是否已认领、当前登录状态和随附服务标识 |
-| `/api/admin/claim`、`login`、`logout` | POST | 一次性认领、管理员登录及退出 |
-| `/api/admin/settings` | GET | 返回当前版本、非敏感设置与已保存的凭据字段名 |
-| `/api/admin/cloud/connect`、`poll`、`cancel` | POST | 创建或恢复连接，查询和取消扫码。夸克本机登录仅在配对管理会话内明确确认后启动，已配置私有合作服务时使用合作模式 |
-| `/api/admin/cloud/folders`、`publish`、`disable` | POST | 列出目录、确认共享、停止共享。发布前再次校验管理会话和已选目录 |
-| `/api/admin/test`、`/api/admin/apply` | POST | 检测单项草稿、保存生效或停用。转存授权和家庭密码仅做格式检查 |
-| `/api/health` | GET | 检查数据库可读，正常时返回 `status=ok` |
-| `/api/cinema/trending` | GET | 返回来源和本周热门片目，未配置时返回 unconfigured 及空列表，由前端展示示例 |
-| `/api/cinema/search` | POST | 按片名查询 TMDB 首页，保留电影和剧集，排除人物与成人标记条目 |
-| `/api/cinema/resolve` | POST | 返回家庭片库、在线和网盘三组状态与可选结果。主动切换来源时使用 external_only |
-| `/api/cinema/play/{ticket}` | GET、HEAD | 凭进程内有效票据中转匹配条目的原视频，支持单段 Range |
-| `/api/cinema/library`、`/api/cinema/library/select` | POST | 按关键字分页浏览 Jellyfin，选片后返回正片或分集播放项 |
-| `/api/cinema/library/art/{ticket}/{kind}` | GET | 按票据中转海报或背景图 |
-| `/api/cinema/cast/{action}` | POST | 网页配对使用 open、sync、join，原生投屏使用 devices、connect、airplay，DLNA 和网页配对共用 command、state、close |
-| `/api/cinema/receiver/{key}` | GET、HEAD | 凭限时单片链接中转视频，支持单段 Range。DLNA 停止播放后撤销对应链接 |
-| `/internal/cinema-access` | GET | 仅内部认证子请求，拒绝 Web 端直接访问 |
-| `/api/cinema/transfers/start` | POST | 凭票据提交整份分享或返回已有状态，只有明确失败后才允许主动重试 |
-| `/api/cinema/transfers/status` | POST | 查询转存及入库状态，确认入库后返回当前可播放条目 |
-| `/api/cinema/transfers/rescan` | POST | 只重试挂载与刷新，不重新提交网盘转存 |
-| `/internal/cinema/{resource}` | GET、HEAD | 供 Jellyfin 内网读取对应挂载文件，Web 入口拒绝转发 |
+| `/api/health` | GET | 返回所在应用健康状态 |
+| `/api/admin/session` | GET | 影视墙首次设置及登录状态 |
+| `/api/admin/claim`、`login`、`logout` | POST | 影视墙一次性认领、管理员登录及退出 |
+| `/api/admin/fnos/config` | GET、POST | 查看与更新影视墙配置 |
+| `/api/admin/fnos/wall` | POST | 保存家人入口等影视墙设置 |
+| `/api/cinema/trending`、`/api/cinema/art/{size}/{file}` | GET | 榜单与授权海报 |
+| `/api/cinema/search`、`trailer`、`online` | POST | 搜片、查预告片和搜索在线线路 |
+| `/api/cinema/fnos/availability` | POST | 查询飞牛片库可用性 |
+| `/api/cinema/cast/{action}` | POST | 同源投屏操作。devices 搜索电视，connect 连接，command 播放及遥控，state 读取状态，close 断开 |
+| `/internal/cinema-access`、`/internal/setup-access` | GET | 网关内部鉴权，拒绝外部直接访问 |
 | `/api/auth/session` | GET | 返回首次设置标记与当前用户，匿名时用户为空 |
 | `/api/auth/setup`、`/api/auth/login` | POST | 首次原子创建管理员或验证账号，成功后发放会话 Cookie |
 | `/api/auth/logout`、`/api/auth/password` | POST | 退出当前会话，或验证旧密码后修改并撤销所有会话 |

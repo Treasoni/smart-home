@@ -492,7 +492,7 @@ async def _write(request: Request):
     guard_action(request, "request")
 
 
-def guard_action(request: Request, action: str):
+def guard_origin(request: Request, action: str):
     headers = request.headers
     host = headers.get("host", "").lower()
     origin = ("https://" if setup._https(request) else "http://") + host
@@ -501,6 +501,10 @@ def guard_action(request: Request, action: str):
             or headers.get("x-cinema-action") != action
             or headers.get("content-type", "").split(";")[0].strip().lower() != "application/json"):
         raise HTTPException(403, "请从当前影视墙操作")
+
+
+def guard_action(request: Request, action: str):
+    guard_origin(request, action)
     # One household, one budget. Never trust a user-provided device or forwarding header.
     recent: deque = request.app.state.request_times
     now = time.monotonic()

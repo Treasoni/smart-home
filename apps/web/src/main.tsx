@@ -3,10 +3,9 @@ import { Provider as TooltipProvider } from '@radix-ui/react-tooltip'
 import { applyTheme, Brand, Hint, RoomView } from './Design'
 import { createRoot } from 'react-dom/client'
 import {
-  Box, CalendarDays, Check, ChevronRight, CircleHelp, Clapperboard, Cpu, DoorOpen, House, Moon,
-  PanelsTopLeft, Plus, RotateCw, Scan, Search, Settings, Sun, WifiOff, X,
+  Box, CalendarDays, Check, ChevronRight, CircleHelp, Cpu, DoorOpen, House, Moon,
+  PanelsTopLeft, Plus, RotateCw, Scan, Search, Sun, WifiOff, X,
 } from 'lucide-react'
-import { checkSetup } from './entry'
 import { api, allKinds, kinds, type Kind, type Room } from './rooms'
 import { Help, KindIcon, RoomDialog, type RoomSelection } from './Dialogs'
 import { ApiError } from './http'
@@ -24,14 +23,9 @@ import './device-center.css'
 const FloorPlan = lazy(() => import('./FloorPlan'))
 const HomeControl = lazy(() => import('./HomeControl'))
 const pages = { control: '3D 家庭', rooms: '房间管理', devices: '设备中心', plan: '户型设计' }
-const homeOnly = document.documentElement.hasAttribute('data-home-lan')
 
 function Home({ user, signOut }: { user: User; signOut: (message?: string) => void }) {
   const canEdit = user.role === 'admin'
-  const [hasSetup, setHasSetup] = useState(false)
-  useEffect(() => {
-    if (canEdit && !homeOnly) return checkSetup(setHasSetup)
-  }, [canEdit])
   const [page, setPage] = useState<keyof typeof pages>('control')
   const [startRoom, setStartRoom] = useState('')
   const dirty = useRef(false)
@@ -198,14 +192,6 @@ function Home({ user, signOut }: { user: User; signOut: (message?: string) => vo
             {online ? '本地服务在线' : status === 'offline' ? '连接中断' : '正在连接'}
           </span>
           <span className="divider" />
-          {!homeOnly && <Hint label="家庭影院">
-            <a href="/cinema" className="icon-button cinema-link" aria-label="家庭影院">
-              <Clapperboard /><span>影视</span>
-            </a>
-          </Hint>}
-          {canEdit && hasSetup && <Hint label="影院设置">
-            <a href="/setup" className="icon-button" aria-label="影院设置"><Settings /></a>
-          </Hint>}
           <Hint label={themeLabel}>
             <button className="icon-button" aria-label={themeLabel} onClick={() => setDark(!dark)}>
               {dark ? <Sun /> : <Moon />}

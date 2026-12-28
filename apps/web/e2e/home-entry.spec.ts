@@ -139,7 +139,7 @@ for (const hasRoom of [false, true]) {
     await login(page, '家人')
     await expect(page.getByRole('heading', { name: title })).toBeVisible()
     await expect(page.getByRole('button', { name: /户型设计|设备中心|添加房间|一键布置/ })).toHaveCount(0)
-    await expect(page.getByRole('link', { name: '家庭影院' })).toBeVisible()
+    await expect(page.getByRole('link', { name: '家庭影院' })).toHaveCount(0)
     await expect(page.getByRole('link', { name: '影院设置' })).toHaveCount(0)
     expect(home.loads).not.toContain('/api/floor-plan')
     expect(home.writes).toEqual([])

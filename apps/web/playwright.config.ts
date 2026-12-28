@@ -10,7 +10,6 @@ if (!Number.isInteger(apiPort) || apiPort < 1024 || apiPort > 65534) throw new E
 const api = 'http://127.0.0.1:' + apiPort
 const baseURL = 'http://127.0.0.1:' + (apiPort + 1)
 const python = process.platform === 'win32' ? '.venv/Scripts/python.exe' : '.venv/bin/python'
-const code = process.env.SETUP_TEST_CODE ??= randomUUID()
 
 // Share a different test-only credential with the workers of each run.
 process.env.SMART_HOME_E2E_PASSWORD ??= randomUUID()
@@ -33,16 +32,6 @@ export default defineConfig({
       url: api + '/api/health',
       env: {
         SMART_HOME_DB: join(tmpdir(), 'smart-home-e2e-' + randomUUID() + '.sqlite3'),
-        CINEMA_SETUP: '1', CINEMA_BUNDLED: '1', CINEMA_PAIRING_CODE: code,
-        CINEMA_SETUP_DIR: join(tmpdir(), 'smart-home-setup-' + randomUUID()),
-        CINEMA_LAN_PASSWORD: '', CINEMA_LAN_IP: '', CINEMA_LAN_PORT: '8090', CINEMA_OPENLIST_PORT: '8444',
-        TMDB_READ_TOKEN: '', JELLYFIN_URL: '', JELLYFIN_API_KEY: '', JELLYFIN_USER_ID: '',
-        TVBOX_API_URL: '', PANSOU_URL: '', PANSOU_TOKEN: '',
-        PAN115_COOKIE: '', PAN115_FOLDER_ID: '', QUARK_COOKIE: '', QUARK_FOLDER_ID: '',
-        BAIDU_COOKIE: '', BAIDU_FOLDER_PATH: '',
-        CINEMA_DAV_URL: '', CINEMA_DAV_USER: '', CINEMA_DAV_PASSWORD: '', CINEMA_MOUNT_ROOT: '',
-        CINEMA_STREAM_ORIGIN: '', JELLYFIN_CREATE_LIBRARIES: 'false',
-        CINEMA_DLNA_LOCATIONS: '', CINEMA_DLNA_INTERFACE: '', CINEMA_DLNA_ORIGIN: '',
       },
     },
     {

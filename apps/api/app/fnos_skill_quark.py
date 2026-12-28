@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager
 import httpx2
 from fastapi import HTTPException
 
-from . import fnos_drive, managed_openlist, transfer_quark as quark, webdav
+from . import fnos_drive, quark_local, transfer_quark as quark, webdav
 from .fnos_skill_types import Entry, SkillError
 from .transfer_types import name_key, root_names
 
@@ -26,7 +26,7 @@ async def _session(drive, auth, error):
         raise SkillError(_AUTH)
     cookie = auth.get("cookie")
     try:
-        fields = managed_openlist._quark_fields(cookie)
+        fields = quark_local.cookie_fields(cookie)
     except HTTPException:
         raise SkillError(_AUTH) from None
     if not (fields.get("__pus") or fields.get("__puus")):

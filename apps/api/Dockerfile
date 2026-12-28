@@ -3,7 +3,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /srv
 COPY requirements.txt .
 RUN pip install --no-cache-dir --disable-pip-version-check -r requirements.txt \
-    && mkdir -p /data /catalog /run/dlna && chown 10001:10001 /data /catalog /run/dlna \
+    && mkdir -p /data /run/dlna && chown 10001:10001 /data /run/dlna \
     && chmod 700 /run/dlna
 COPY app/ ./app/
 USER 10001:10001
@@ -60,5 +60,5 @@ FROM api-base AS fnos-cli
 COPY --from=cli-fetch --chmod=0555 /fnos-cli /usr/local/bin/fnos-cli
 COPY --from=cli-fetch /fnos/package/skill/ /usr/local/share/skills/fnos-cli/
 
-# Keep the default API and init images independent of the optional CLI.
+# Home, the wall's initializer and DLNA discovery need no CLI.
 FROM api-base AS standard

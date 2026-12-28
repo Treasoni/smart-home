@@ -25,12 +25,30 @@ _INVALID = "网盘授权服务返回异常，请重新获取二维码。"
 _EXPIRED = "二维码已失效，请重新获取。"
 _DECLINED = "已取消授权。如需连接，请重新扫码。"
 _APPLICATION = "请核对网盘开放平台的应用信息，并确认该应用已获准使用设备授权。"
-_QUARK = "夸克暂不支持此扫码授权，请连接已授权的 OpenList 或 WebDAV。"
+_QUARK = "夸克请使用网盘连接页的本地扫码登录。"
 _TOKEN = re.compile(r"[A-Za-z0-9._~+/=-]{1,8192}")
 
 
 # 115 requires a signed query on its status GET. Keep that one URL out of HTTPX's INFO log.
 logging.getLogger("httpx2").addFilter(lambda record: _STATUS_115 not in record.getMessage())
+
+
+def _unique(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError
+    return fields
+
+
+def _invalid_constant(value):
+    raise ValueError
+
+
+def unique_object(body: bytes) -> dict:
+    payload = json.loads(body.decode("utf-8"), object_pairs_hook=_unique, parse_constant=_invalid_constant)
+    if not isinstance(payload, dict):
+        raise ValueError
+    return payload
 
 
 @dataclass(repr=False)
@@ -176,8 +194,8 @@ async def poll(challenge: Challenge) -> str | dict:
         }), pending=True)
         if type(tokens.get("expires_in")) is int and tokens["expires_in"] > 0:
             challenge.token_ttl = tokens["expires_in"]
-        return {"root_folder_id": "0", "access_token": _field(tokens, "access_token", _TOKEN.pattern),
-                "refresh_token": _field(tokens, "refresh_token", _TOKEN.pattern), "limit_rate": 1, "page_size": 200}
+        return {"access_token": _field(tokens, "access_token", _TOKEN.pattern),
+                "refresh_token": _field(tokens, "refresh_token", _TOKEN.pattern)}
     if challenge.drive != "baidu":
         raise HTTPException(422, _QUARK)
     tokens = await _request(_TOKEN_BAIDU, {
@@ -200,8 +218,7 @@ async def poll(challenge: Challenge) -> str | dict:
         raise HTTPException(422, "未获得百度网盘文件访问权限，请确认应用权限后重新授权。")
     if type(tokens.get("expires_in")) is int and tokens["expires_in"] > 0:
         challenge.token_ttl = tokens["expires_in"]
-    # OpenList v4.2.10's Baidu AccessToken field has no snake_case JSON tag.
-    return {"root_folder_path": "/", "client_id": challenge.client_id, "client_secret": challenge.client_secret,
+    # Preserve the AccessToken field used by existing encrypted profiles.
+    return {"client_id": challenge.client_id, "client_secret": challenge.client_secret,
             "AccessToken": _field(tokens, "access_token", _TOKEN.pattern),
-            "refresh_token": _field(tokens, "refresh_token", _TOKEN.pattern),
-            "download_api": "official", "use_online_api": False, "api_url_address": ""}
+            "refresh_token": _field(tokens, "refresh_token", _TOKEN.pattern)}

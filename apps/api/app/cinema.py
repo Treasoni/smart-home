@@ -8,13 +8,12 @@ from time import monotonic
 from typing import Literal
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from .settings import setting
 from . import fnos_proxy
 
-router = APIRouter(prefix="/api/cinema", tags=["cinema"])
 Kind = Literal["movie", "tv"]
 GENRES = {
     28: "动作", 12: "冒险", 16: "动画", 35: "喜剧", 80: "犯罪", 99: "纪录",
@@ -146,7 +145,6 @@ class TitleSearch(BaseModel):
     kind: Literal["all", "movie", "tv"] = "all"
 
 
-@router.post("/search")
 async def search(body: TitleSearch, request: Request, response: Response) -> Trending:
     """Search beyond the weekly lists. Never forward search terms to media providers here."""
     response.headers["Cache-Control"] = "private, no-store"
@@ -206,8 +204,3 @@ class TrendingCache:
                 raise HTTPException(503, "热门影视资料暂时不可用，请稍后再试",
                                     headers={"Retry-After": str(remaining)})
             return self.result
-
-
-@router.get("/trending")
-async def trending(request: Request) -> Trending:
-    return await request.app.state.trending.get()

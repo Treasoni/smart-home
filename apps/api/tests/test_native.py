@@ -1,69 +1,53 @@
-"""Exercise real API contracts without probing the caller's LAN."""
+"""Exercise the actual wall, with synthetic feeds and a simulated renderer only."""
+import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
-from urllib.parse import urlsplit
 
 import httpx2
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
 
-from app import cast, discovery, dlna, jellyfin, native
-from app.media_types import Choice
+from app import discovery, dlna, fnos_sites, native
+from test_fnos_jobs import ADMIN, AUTH, CONFIG, home
+from test_fnos_online import SOURCE, configure, search
+from test_fnos_quality import wall
 
 BASE = "/api/cinema/cast/"
-HEADERS = {"X-Cinema-Action": "cast", "Origin": "http://testserver"}
+HEADERS = {"x-cinema-action": "cast"}
 TV = dlna.Renderer("客厅电视", "http://192.168.50.20:9090/control", "urn:schemas-upnp-org:service:AVTransport:1")
-ONLINE = "https://vod.example.org/film.m3u8?key=temporary"
-LOAD = {"action": "load", "title": "测试影片", "label": "正片", "position": 11.2}
+ONLINE = "https://vod.example.org/film.m3u8?key=temporary&second=2"
+LOAD = {"action": "load", "title": "蓝海", "label": "第一集", "position": 11.2, "url": ONLINE}
 ADDRESS = "192.168.50.10"
 
 
 @pytest.fixture
-def env(monkeypatch, tmp_path):
-    for key in ("CINEMA_DLNA_INTERFACE", "CINEMA_DLNA_LOCATIONS", "CINEMA_DLNA_ORIGIN", "CINEMA_LAN_PASSWORD",
-                "JELLYFIN_USER_ID"):
-        monkeypatch.delenv(key, raising=False)
+def env(wall, monkeypatch, tmp_path):
+    monkeypatch.delenv("CINEMA_DLNA_LOCATIONS", raising=False)
     monkeypatch.setenv("CINEMA_LAN_IP", ADDRESS)
-    monkeypatch.setenv("CINEMA_LAN_PORT", "8090")
     monkeypatch.setenv("CINEMA_DLNA_INTERFACE", ADDRESS)
-    monkeypatch.setenv("JELLYFIN_URL", "http://movies.local")
-    monkeypatch.setenv("JELLYFIN_API_KEY", "private-server-key")
     clock = Mock(return_value=500.0)
     monkeypatch.setattr(native, "SOCKET", tmp_path / "missing")
     monkeypatch.setattr(native, "monotonic", clock)
     monkeypatch.setattr(dlna, "discover", AsyncMock(return_value=[TV]))
     monkeypatch.setattr(dlna, "send", AsyncMock(return_value={}))
-    requests = []
 
-    def handle(req):
-        requests.append(req)
-        headers = {"Content-Type": "video/mp4", "Accept-Ranges": "bytes"}
-        if "range" in req.headers:
-            assert req.headers["range"] == "bytes=1-2"
-            return httpx2.Response(206, content=b"BC", headers={**headers, "Content-Range": "bytes 1-2/4"})
-        return httpx2.Response(200, content=b"ABCD" if req.method == "GET" else b"", headers=headers)
+    async def fetch(url):
+        assert url.startswith("https://media.example.org/feed")
+        row = dict(vod_name="蓝海", vod_year="2025", vod_play_url=f"第一集${ONLINE}")
+        return json.dumps({"list": [row] if "wd=" in url else []}).encode()
 
-    app = FastAPI()
-    library = jellyfin.Jellyfin(transport=httpx2.MockTransport(handle))
-    app.state.jellyfin = library
-    local = library._choice("a" * 32, "片名").url
-    app.state.casting = cast.Casting()
-    app.state.native = native.Native(app.state.casting, library)
-    app.include_router(cast.router)
-    app.include_router(native.router)
-    app.include_router(native.media)
-    with TestClient(app) as client:
-        def call(path, data, expected=200):
-            result = client.post(BASE + path, json=data, headers=HEADERS)
-            assert result.status_code == expected, result.text
+    monkeypatch.setattr(fnos_sites, "fetch", fetch)
+    configure(wall, SOURCE).raise_for_status()
+
+    def call(path, data, expected=200):
+        result = wall.post(BASE + path, json=data, headers=HEADERS)
+        assert result.status_code == expected, result.text
+        if expected == 200:
             assert "no-store" in result.headers["cache-control"]
-            assert TV.control not in result.text and "private-server-key" not in result.text
-            assert ONLINE not in result.text and local not in result.text
-            return result.json()
+        assert TV.control not in result.text and ONLINE not in result.text
+        assert "fixture-query-credential" not in result.text
+        return result.json()
 
-        yield SimpleNamespace(client=client, call=call, clock=clock, local=local, requests=requests)
-        client.portal.call(library.close)
+    return SimpleNamespace(client=wall, call=call, clock=clock)
 
 
 def connect(env):
@@ -113,127 +97,109 @@ def test_unavailable_discovery_worker_preserves_fixed_device_fallback(env, monke
     dlna.discover.assert_awaited_once_with("", ["http://192.168.50.20/root.xml"])
 
 
-@pytest.mark.parametrize("route", ["devices", "connect", "airplay"])
-def test_same_origin_required(env, route):
-    for headers in ({}, {**HEADERS, "Origin": "http://elsewhere.test"}, {**HEADERS, "Sec-Fetch-Site": "cross-site"}):
-        assert env.client.post(BASE + route, json={}, headers=headers).status_code == 403
-    dlna.discover.assert_not_called()
+@pytest.mark.parametrize("route", ["devices", "connect", "command", "state", "close"])
+def test_cast_needs_login_and_same_origin(env, route):
+    # Authentication comes from the same wall router as search and subscriptions.
+    body = {"devices": {}, "connect": {"id": "unknown"}, "command": {"token": "x", "action": "play"},
+            "state": {"token": "x"}, "close": {"token": "x"}}[route]
+    for bad in ({"origin": "https://other.test"}, {"x-cinema-action": "request"},
+                {"sec-fetch-site": "cross-site"}):
+        result = env.client.post(BASE + route, json=body, headers={**HEADERS, **bad})
+        assert result.status_code == 403
+    env.client.cookies.clear()
+    assert env.client.post(BASE + route, json=body, headers=HEADERS).status_code in (401, 403)
 
 
-def test_load_uses_lan_link_and_disconnecting_preserves_range_playback(env):
-    owner = connect(env)
-    assert env.call("state", owner)["phase"] == "idle"
-    env.call("command", {**owner, "action": "stop"}, 409)
-    dlna.send.assert_not_called()
-    env.call("command", {**owner, **LOAD, "url": env.local})
-    args = dlna.send.await_args
-    assert args.args == (TV, "load")
-    assert args.kwargs["position"] == LOAD["position"] and args.kwargs["mime"] == "video/mp4"
-    remote = args.kwargs["url"]
-    assert remote.startswith("http://" + ADDRESS + ":8090" + native.PREFIX)
-    assert env.local.split("/")[-1] not in remote and remote.endswith(".mp4")
-    dlna.send.return_value = {"phase": "playing", "position": 17, "duration": 65, "url": remote}
-    assert env.call("state", owner) == {
-        "phase": "playing", "title": LOAD["title"], "label": "正片", "device": TV.name,
-        "position": 17, "duration": 65, "online": True, "resumed": True,
-    }
-    env.call("close", owner)
-    env.call("state", owner, 410)
-    assert dlna.send.await_count == 2
-    path = urlsplit(remote).path
-    result = env.client.get(path, headers={"Range": "bytes=1-2"})
-    assert result.status_code == 206 and result.content == b"BC"
-    assert result.headers["content-range"] == "bytes 1-2/4"
-    assert result.headers["transfermode.dlna.org"] == "Streaming"
-    assert "private-server-key" not in str(result.headers)
-    assert env.requests[-1].url.host == "movies.local"
+def test_direct_play_requires_current_wall_search_and_exact_credential_filtered_url(env):
+    linked = connect(env)
+    env.call("command", {**linked, **LOAD}, 422)
+    assert search(env.client).json()["items"][0]["url"] == ONLINE
+    for url in (ONLINE + "0", ONLINE.replace("https:", "http:"), "https://localhost/video.mp4",
+                "https://vod.example.org/movie.mp4", SOURCE):
+        env.call("command", {**linked, **LOAD, "url": url}, 422)
+    dlna.send.assert_not_awaited()
+    result = env.call("command", {**linked, **LOAD})
+    assert result == {"ok": True, "resumed": True}
+    dlna.send.assert_awaited_once_with(TV, "load", url=ONLINE, title="蓝海",
+                                       mime="application/vnd.apple.mpegurl", position=11.2)
+    env.clock.return_value += 901
+    env.call("command", {**linked, **LOAD}, 422)
+    search(env.client).raise_for_status()
+    configure(env.client).raise_for_status()
+    env.call("command", {**linked, **LOAD}, 422)
+    assert dlna.send.await_count == 1
 
 
-def test_airplay_can_only_delegate_a_valid_local_stream(env, monkeypatch):
-    for url in [ONLINE, TV.control, env.local + "?x=1", env.local + "/other", native.PREFIX + "unknown.mp4"]:
-        env.call("airplay", {"url": url}, 422)
-    assert not env.requests
-    path = env.call("airplay", {"url": env.local})["url"]
-    assert env.client.head(path).status_code == 200
-    assert env.client.get(path).content == b"ABCD"
-    assert env.client.get(path + ".mp4").status_code == 404
-    assert env.client.post(path).status_code == 405
-    assert env.client.get(path, headers={"Range": "bytes=0-3,7-8"}).status_code == 416
-    lan = {"X-Cinema-Receiver": "lan"}
-    assert env.client.get(path, headers=lan).status_code == 403
-    monkeypatch.setenv("CINEMA_LAN_PASSWORD", "fixture-only-password")
-    assert env.client.get(path, headers=lan).status_code == 200
-    path2 = env.call("airplay", {"url": env.local})["url"]
-    assert path2 != path
-    env.clock.return_value += cast.SESSION_SECONDS
-    assert env.client.get(path).status_code == 404
-    assert env.client.get(path2).status_code == 404
-
-
-def test_controls_and_replacing_or_stopping_revokes_media(env):
-    owner = connect(env)
-    load = {**owner, **LOAD, "url": env.local}
-    env.call("command", load)
-    first = urlsplit(dlna.send.await_args.kwargs["url"]).path
-    for action in ["pause", "play", "seek"]:
-        env.call("command", {**owner, "action": action, **({"position": 21} if action == "seek" else {})})
-        assert dlna.send.await_args.args == (TV, action)
-    assert dlna.send.await_args.kwargs["position"] == 21
+def test_control_progress_stop_and_disconnect(env):
+    search(env.client).raise_for_status()
+    linked = connect(env)
+    env.call("command", {**linked, "action": "stop"}, 409)
     dlna.send.return_value = {"resumed": False}
-    assert env.call("command", load)["resumed"] is False
-    second = urlsplit(dlna.send.await_args.kwargs["url"]).path
-    assert env.client.get(first).status_code == 404
-    assert env.client.get(second).status_code == 200
-    env.call("command", {**owner, "action": "stop"})
-    assert env.client.get(second).status_code == 404
-    assert env.call("state", owner)["phase"] == "idle"
+    assert not env.call("command", {**linked, **LOAD})["resumed"]
+    dlna.send.return_value = dict(phase="playing", position=12.5, duration=95, url=ONLINE)
+    state = env.call("state", linked)
+    assert state == dict(title="蓝海", label="第一集", device=TV.name, online=True,
+                         phase="playing", position=12.5, duration=95, resumed=False)
+    for action in ("pause", "play", "seek", "stop"):
+        arg = {"position": 29.5} if action == "seek" else {}
+        assert env.call("command", {**linked, "action": action, **arg})["ok"]
+        dlna.send.assert_awaited_with(TV, action, position=arg.get("position", 0))
+    assert env.call("state", linked)["phase"] == "idle"
+    env.call("close", linked)
+    env.call("state", linked, 410)
 
 
-def test_rapid_remote_commands_are_not_blocked_by_status_polls(env):
-    owner = connect(env)
-    for _ in range(8):
-        env.call("state", owner)
-    env.call("state", owner, 429)
-    env.call("command", {**owner, **LOAD, "url": env.local})
-    for action in ["pause", "play", "pause", "play", "pause", "play", "stop"]:
-        env.call("command", {**owner, "action": action})
-    env.call("command", {**owner, **LOAD, "url": env.local}, 429)
-    assert env.call("close", owner) == {"ok": True}
-
-
-def test_online_url_must_come_from_configured_provider_and_is_not_proxied(env):
-    owner = connect(env)
-    load = {**owner, **LOAD, "url": ONLINE}
-    env.call("command", load, 422)
-    env.client.app.state.casting.allow_online([Choice(label="候选", url=ONLINE)])
-    env.call("command", load)
-    assert dlna.send.await_args.kwargs["url"] == ONLINE
-    assert dlna.send.await_args.kwargs["mime"] == "application/vnd.apple.mpegurl"
-    assert not env.requests
-    dlna.send.return_value = {"phase": "playing", "url": "http://example.com/a-different-video"}
-    env.call("state", owner, 410)
-    env.call("command", {**owner, "action": "stop"}, 410)
-
-
-def test_stale_controller_and_failures_do_not_send_or_disclose_grants(env):
-    prev = connect(env)
-    owner = connect(env)
-    env.call("command", {**prev, **LOAD, "url": env.local}, 410)
-    dlna.send.assert_not_called()
+def test_offline_or_replaced_media_does_not_reveal_a_different_title(env):
+    search(env.client).raise_for_status()
+    linked = connect(env)
+    env.call("command", {**linked, **LOAD})
     dlna.send.side_effect = dlna.DLNAError()
-    env.call("command", {**owner, **LOAD, "url": env.local}, 502)
-    path = urlsplit(dlna.send.await_args.kwargs["url"]).path
-    assert env.client.get(path).status_code == 404
-    env.clock.return_value += cast.SESSION_SECONDS
-    env.call("state", owner, 410)
+    assert env.call("state", linked)["online"] is False
+    env.call("command", {**linked, "action": "play"}, 502)
+    dlna.send.side_effect = None
+    dlna.send.return_value = {"url": "https://external.test/different.mp4"}
+    assert "external" not in str(env.call("state", linked, 410))
+    env.call("command", {**linked, "action": "pause"}, 410)
+    env.clock.return_value += 1
+    another = connect(env)
+    env.clock.return_value += native.SESSION_SECONDS
+    env.call("state", another, 410)
 
 
-@pytest.mark.parametrize("address", [
-    "http://127.0.0.1:9090", "http://0.0.0.0", "https://account:secret@example.org",
-    "http://192.168.1.42:0", "ftp://host", "http://192.168.1.20/other",
-])
-def test_invalid_receiver_origin_never_reaches_renderer(env, monkeypatch, address):
-    monkeypatch.setenv("CINEMA_DLNA_ORIGIN", address)
-    env.call("command", {**connect(env), **LOAD, "url": env.local}, 503)
-    dlna.send.assert_not_called()
-    assert not env.requests
+def test_family_can_cast_without_using_an_admin_grant(env):
+    client = env.client
+    revision = client.get(CONFIG).json()["revision"]
+    client.post(ADMIN + "/wall", json={"revision": revision, "family_enabled": True,
+                                      "family_password": AUTH[1]}).raise_for_status()
+    search(client).raise_for_status()
+    admin_token = connect(env)
+    client.cookies.clear()
+    client.auth = AUTH
+    env.call("state", admin_token, 410)
+    linked = connect(env)
+    env.call("command", {**linked, **LOAD}, 422)
+    search(client).raise_for_status()
+    assert env.call("command", {**linked, **LOAD})["ok"]
+    client.auth = None
+    env.call("state", linked, 401)
+
+
+def test_controls_and_polls_have_separate_limits(env):
+    search(env.client).raise_for_status()
+    linked = connect(env)
+    env.call("command", {**linked, **LOAD})
+    dlna.send.return_value = dict(phase="playing", position=20, duration=50, url=ONLINE)
+    for _ in range(8):
+        env.call("state", linked)
+    env.call("state", linked, 429)
+    env.call("command", {**linked, "action": "pause"})
+    env.clock.return_value += 1
+    env.call("state", linked)
+    assert search(env.client).status_code == 200
+
+
+def test_retired_pairing_and_media_relay_are_absent(env):
+    for path in ("join", "open", "sync", "airplay"):
+        env.call(path, {}, 404)
+    for path in ("receiver/fake.mp4", "play/fake", "library"):
+        assert env.client.get("/api/cinema/" + path).status_code == 404

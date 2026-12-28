@@ -1,4 +1,4 @@
-"""Networkless first-start job. Never print keys, pairing codes or PEM data."""
+"""Certificate helpers for the offline wall initializer. Never print keys, pairing codes or PEM data."""
 import ipaddress
 import os
 from datetime import datetime, timedelta, timezone
@@ -72,22 +72,3 @@ def prepare_tls(tls: Path, custom: Path, setup: Path, host: str):
     write(marker, source)
     fingerprint = cert.fingerprint(hashes.SHA256()).hex(":").upper()
     write(setup / "tls.sha256", (fingerprint + "\n").encode("ascii"))
-
-
-if __name__ == "__main__":
-    os.umask(0o077)
-    setup = Path("/setup-data")
-    try:
-        # Only touch each mount root, never recurse into an existing library.
-        os.chown(setup, 10001, 10001)
-        os.chmod(setup, 0o700)
-        os.chown("/catalog", 10001, 10001)
-        os.chmod("/catalog", 0o755)
-        os.chown("/openlist", 1001, 1001)
-        os.chmod("/tls", 0o700)
-        prepare_tls(Path("/tls"), Path("/certs"), setup, os.getenv("CINEMA_TLS_HOST", "").strip())
-        os.chown(setup / "tls.sha256", 10001, 10001)
-    except OSError:
-        raise SystemExit("检查 setup-data 和持久卷的写入权限，以及 certs 下的证书与私钥是否齐全。") from None
-    except Exception:
-        raise SystemExit("检查证书主机名、有效期、配套私钥和 PEM 格式。") from None

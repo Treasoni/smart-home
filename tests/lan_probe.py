@@ -102,6 +102,7 @@ def probe(ip, port, ca_file, reader, control, calls):
     for path in ("/cinema", "/cinema/tv", "/setup", "/api/admin/session", "/api/cinema/trending",
                  "/internal/cinema-access", "/internal/setup-access"):
         request("GET", path, expected=(404,))
+    request("POST", "/api/cinema/cast/devices", {}, expected=(404,))
     for name, context in ((ip, ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)), ("192.0.2.1", trusted)):
         with closing(_LoopbackTLS(name, port, context)) as conn:
             try:

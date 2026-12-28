@@ -1,0 +1,9 @@
+# Complete Linux deployment with opt-in LAN discovery for DLNA receivers.
+# Set CINEMA_DLNA_INTERFACE to the host's private IPv4 on the TV network.
+name: smart-home-fnos
+include:
+  - path:
+      - compose.fnos.yaml
+      - compose.fnos-cli.yaml
+      - compose.fnos-pansou.yaml
+      - compose.fnos-dlna.yaml

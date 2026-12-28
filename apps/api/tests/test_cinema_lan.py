@@ -2,10 +2,11 @@ from base64 import b64encode
 from unittest.mock import Mock
 
 import pytest
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app import lan
+from app.fnos_main import app
+from test_fnos_main import home
 
 PATH = "/internal/cinema-access"
 PASSWORD = "sample:A&9!? "
@@ -16,20 +17,18 @@ def basic(value):
 
 
 @pytest.fixture
-def client(monkeypatch):
-    monkeypatch.setenv("CINEMA_LAN_PASSWORD", PASSWORD)
-    app = FastAPI()
-    app.include_router(lan.router)
+def client(home):
     with TestClient(app) as client:
+        app.state.setup.values["FNOS_PASSWORD"] = PASSWORD
         yield client
 
 
 @pytest.mark.parametrize("password", [None, "", "a" * 11, " " * 12, "非ASCII-test-password", "12345678901\n"])
 def test_missing_or_invalid_password_denies_access_without_challenge(client, monkeypatch, password):
     if password is None:
-        monkeypatch.delenv("CINEMA_LAN_PASSWORD")
+        monkeypatch.delitem(app.state.setup.values, "FNOS_PASSWORD")
     else:
-        monkeypatch.setenv("CINEMA_LAN_PASSWORD", password)
+        monkeypatch.setitem(app.state.setup.values, "FNOS_PASSWORD", password)
     for value in ("", "Basic invalid", basic("cinema:" + (password or ""))):
         response = client.get(PATH, headers={"Authorization": value})
         assert response.status_code == 403 and not response.content
@@ -52,7 +51,7 @@ def test_basic_challenge_never_echoes_credentials(client, value):
 def test_authentication_uses_both_digest_checks_and_exact_minimum_length(client, monkeypatch):
     compare = Mock(wraps=lan.secrets.compare_digest)
     monkeypatch.setattr(lan.secrets, "compare_digest", compare)
-    monkeypatch.setenv("CINEMA_LAN_PASSWORD", "123456789012")
+    monkeypatch.setitem(app.state.setup.values, "FNOS_PASSWORD", "123456789012")
     for user, status in [("someone", 401), ("cinema", 204)]:
         compare.reset_mock()
         response = client.get(PATH, headers={"Authorization": basic(user + ":123456789012")})
@@ -60,7 +59,7 @@ def test_authentication_uses_both_digest_checks_and_exact_minimum_length(client,
         assert compare.call_count == 2
     assert "no-store" in response.headers["cache-control"]
     assert "www-authenticate" not in response.headers
-    assert PATH not in client.get("/openapi.json").json()["paths"]
+    assert client.get("/openapi.json").status_code == 404
 
 
 def test_credentials_only_accepted_once_and_only_from_authorization(client):

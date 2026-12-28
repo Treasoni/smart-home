@@ -11,7 +11,7 @@ from contextlib import asynccontextmanager
 import httpx2
 from fastapi import HTTPException
 
-from . import cloud_oauth, fnos_drive, quark_oauth, transfer_115 as pan, webdav
+from . import cloud_oauth, fnos_drive, transfer_115 as pan, webdav
 from .fnos_skill_types import Entry, SkillError
 from .transfer_types import name_key, root_names
 
@@ -47,7 +47,7 @@ async def _qr(endpoint, fields=None):
                     if len(body) + len(chunk) > 65536:
                         raise ValueError
                     body.extend(chunk)
-        result = quark_oauth._object(body)
+        result = cloud_oauth.unique_object(body)
         if (type(result.get("state")) not in (bool, int) or result["state"] != 1
                 or result.get("error") or result.get("errno") or not isinstance(result.get("data"), dict)):
             raise HTTPException(422, _INVALID)

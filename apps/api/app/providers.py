@@ -1,16 +1,14 @@
-"""Search explicitly configured MacCMS and PanSou APIs. Never fetch result URLs."""
+"""Shared metadata validation and MacCMS matching for the household wall."""
 import asyncio
 import ipaddress
 import json
 import re
 import unicodedata
-from contextlib import nullcontext
 from urllib.parse import SplitResult, unquote, urlsplit
 
 import httpx2 as httpx
 
 from .media_types import Choice, Selection, Source
-from .settings import setting
 
 MAX_BYTES = 1024 * 1024
 MAX_CMS = 4
@@ -182,38 +180,28 @@ def _streams(row: dict, selection: Selection, number: int, endpoint: httpx.URL) 
     return matches
 
 
-async def _cms_rows(client: httpx.AsyncClient, url: httpx.URL, **params) -> list[dict]:
-    payload = await _json(client, "GET", url.copy_merge_params(params))
-    rows = payload.get("list")
-    if payload.get("code", 1) not in (1, "1") or not isinstance(rows, list):
-        raise ValueError("Invalid CMS response")
-    return [row for row in rows[:50] if isinstance(row, dict)]
-
-
 def _without_credentials(matches: list[Ranked], secrets: list[str]) -> list[Ranked]:
     # A provider may echo server-only credentials as part of its result.
     if not secrets:
         return matches
     return [
         (score, item) for score, item in matches
-        if not any(key in unquote(item.url) or key in item.label or key in item.code for key in secrets)
+        if not any(key in unquote(item.url) or key in item.label for key in secrets)
     ]
 
 
-async def _cms(address: str, selection: Selection, number: int, *, read_rows=None, timeout=7) -> list[Ranked] | None:
+async def _cms(address: str, selection: Selection, number: int, *, read_rows, timeout=7) -> list[Ranked] | None:
     matches = []
     secrets = []
     try:
-        # The household reader creates its own IP-pinned transport. Don't
-        # construct a redundant TLS client for every concurrent lookup.
-        async with asyncio.timeout(timeout), (nullcontext() if read_rows else _client()) as client:
+        # Use the household reader's IP-pinned transport for every CMS lookup.
+        async with asyncio.timeout(timeout):
             url = _endpoint(address)
             secrets = [
                 value for key, value in url.params.multi_items()
                 if value and re.search(r"key|token|auth|secret|pass|pwd|sign|cookie|credential", key, re.I)
             ]
-            read = read_rows or _cms_rows
-            rows = await read(client, url, ac="list", wd=selection.title)
+            rows = await read_rows(None, url, ac="list", wd=selection.title)
             missing = {}
             for row in rows:
                 title = _label(row.get("vod_name"))
@@ -227,79 +215,10 @@ async def _cms(address: str, selection: Selection, number: int, *, read_rows=Non
                         missing[key] = row
             if missing:
                 ids = ",".join(missing)
-                for row in await read(client, url, ac="detail", ids=ids):
+                for row in await read_rows(None, url, ac="detail", ids=ids):
                     original = missing.get(str(row.get("vod_id", "")))
                     if original:
                         matches.extend(_streams(original | row, selection, number, url))
     except _FAILURES:
         return _without_credentials(matches, secrets) or None
     return _without_credentials(matches, secrets)
-
-
-async def search_online(selection: Selection) -> Source:
-    configured = re.split(r"[,\n]", setting("TVBOX_API_URL"))
-    urls = list(dict.fromkeys(item.strip() for item in configured if item.strip()))
-    if not urls:
-        return Source(status="unconfigured")
-    groups = await asyncio.gather(*(
-        _cms(address, selection, i) for i, address in enumerate(urls[:MAX_CMS], 1)
-    ))
-    if all(group is None for group in groups):
-        return Source(status="error")
-    matches = [match for group in groups if group for match in group]
-    return _result(matches, 200 if selection.kind == "tv" else 20)
-
-
-def _drive_matches(selection: Selection, groups: dict, token: str) -> list[Ranked]:
-    matches = []
-    for key, (name, _) in DRIVES.items():
-        entries = groups.get(key, [])
-        if not isinstance(entries, list):
-            continue
-        shares = {}
-        for row in entries[:100]:
-            if not isinstance(row, dict):
-                continue
-            address = _text(row.get("url"))
-            url = share_link(address, key)
-            if not url:
-                continue
-            label = _label(row.get("note")) or "网盘分享"
-            code = _text(row.get("password"))
-            if token and (token in unquote(address) or token in label or token in code):
-                continue
-            # Match duplicate shares even if tracking parameters or access codes differ.
-            share = url.path.rstrip("/")
-            score = _score(selection, label)
-            if share not in shares or score > shares[share][0]:
-                shares[share] = (score, Choice(
-                    label=label, url=address, provider=name,
-                    code=code if re.fullmatch(r"[a-zA-Z0-9]{1,16}", code) else "",
-                ))
-        # Avoid allowing one large result group to crowd out the other drives.
-        matches.extend(sorted(shares.values(), key=lambda pair: -pair[0])[:8])
-    return matches
-
-
-async def search_drives(selection: Selection) -> Source:
-    base = setting("PANSOU_URL").strip().rstrip("/")
-    if not base:
-        return Source(status="unconfigured")
-    token = setting("PANSOU_TOKEN").strip()
-    headers = {"Authorization": f"Bearer {token}"} if token else {}
-    query = {"kw": selection.title, "res": "merge", "cloud_types": list(DRIVES)}
-    try:
-        url = _endpoint(base + "/api/search")
-        if url.query:
-            raise ValueError("Expected a base URL")
-        async with asyncio.timeout(7), _client() as client:
-            payload = await _json(client, "POST", url, headers=headers, json=query)
-        data = payload.get("data", payload)
-        if payload.get("code", 0) not in (0, 200) or not isinstance(data, dict):
-            raise ValueError("Invalid search response")
-        groups = data.get("merged_by_type", {} if data.get("total") == 0 else None)
-        if not isinstance(groups, dict):
-            raise ValueError("Invalid search results")
-        return _result(_drive_matches(selection, groups, token), 8 * len(DRIVES))
-    except _FAILURES:
-        return Source(status="error")
