@@ -150,9 +150,16 @@ test('T-29 心跳维持空闲连接，静默中断后自动恢复授权快照', 
   await page.clock.fastForward(12000)
   expect(await page.evaluate(() => window.testFeeds[0].closed)).toBe(false)
   expect(rest.reads).toBe(reads)
+  // Closing the stream clears stale controls before the authorized GET restores them.
+  const fallback = page.waitForResponse(response =>
+    response.request().method() === 'GET' && new URL(response.url()).pathname === '/api/room-devices')
   await page.clock.fastForward(9000)
   await closed(0)
-  await expect(lamp).not.toBeChecked()
+  const response = await fallback
+  expect(response.ok()).toBe(true)
+  expect(await response.finished()).toBeNull()
+  expect(rest.reads).toBeGreaterThan(reads)
+  await expect(lamp).toHaveAttribute('aria-checked', 'false')
   await page.clock.fastForward(1100)
   await connected(1)
   await send(1, 'snapshot', 1, 'on')
