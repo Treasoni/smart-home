@@ -144,9 +144,13 @@ test('T-29 事件流断开后只读降级，恢复推送即停止轮询，未确
 
 test('T-29 心跳维持空闲连接，静默中断后自动恢复授权快照', async ({ page }) => {
   const { rest, lamp, connected, closed, send } = await household(page)
+  // Pause after the scene is ready. Rendering time must not count towards the 20 s watchdog.
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 5000))
+  const heartbeat = () => page.evaluate(() => window.testFeeds[0].dispatchEvent(new Event('heartbeat')))
+  await heartbeat()
   const reads = rest.reads
   await page.clock.fastForward(12000)
-  await page.evaluate(() => window.testFeeds[0].dispatchEvent(new Event('heartbeat')))
+  await heartbeat()
   await page.clock.fastForward(12000)
   expect(await page.evaluate(() => window.testFeeds[0].closed)).toBe(false)
   expect(rest.reads).toBe(reads)
