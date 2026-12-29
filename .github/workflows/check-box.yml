@@ -39,17 +39,22 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - name: Check the test tag and exact image references
+      - name: Check the tag and exact image references
         shell: bash
         run: |
           if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_EVENT_NAME" == push ]]; then
             tag="$GITHUB_REF_NAME"
-            [[ "$tag" == "ghcr-test-${GITHUB_SHA:0:12}" ]]
+            python3 - <<'PY'
+          import os
+          from deploy.build_release import workflow_target
+          source = os.environ["GITHUB_REPOSITORY"]
+          workflow_target(os.environ["GITHUB_REF_NAME"], os.environ["GITHUB_SHA"], source, "ghcr.io/" + source.lower())
+          PY
           else
             tag=$(jq -er '.tag' deploy/box/test-images.json)
+            [[ "$tag" =~ ^ghcr-test-[a-f0-9]{12}$ ]]
             IMAGES=$(jq -ce '.images' deploy/box/test-images.json)
           fi
-          [[ "$tag" =~ ^ghcr-test-[a-f0-9]{12}$ ]]
           for name in smart-home smart-cinema; do
             ref=$(jq -er --arg name "$name" '.[$name]' <<< "$IMAGES")
             digest=${ref##*:}

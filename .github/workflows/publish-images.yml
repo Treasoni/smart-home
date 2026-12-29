@@ -7,6 +7,7 @@ on:
     branches:
       - feat/docker-release
       - feat/box-compose
+      - 'release/ghcr-v*'
     tags:
       - 'v[0-9]+.[0-9]+.[0-9]+'
       - 'ghcr-test-*'
@@ -15,17 +16,37 @@ permissions:
   contents: read
 
 concurrency:
-  group: docker-release-${{ github.event_name }}-${{ github.ref }}
+  group: docker-release-${{ github.event_name }}-${{ github.ref_type == 'tag' && startsWith(github.ref_name, 'v') && 'production' || github.ref }}
   cancel-in-progress: false
 
 env:
   DOCKER_BUILD_RECORD_UPLOAD: 'false'
 
 jobs:
+  preflight:
+    if: github.event_name == 'push' && github.ref_type == 'branch' && startsWith(github.ref_name, 'release/ghcr-v') && !github.event.deleted
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Confirm the private target and check version availability without publishing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ vars.RELEASE_REPOSITORY }}
+        run: |
+          [[ "$REPOSITORY" == "ghcr.io/${GITHUB_REPOSITORY,,}" ]]
+          python3 -m deploy.ghcr --preflight
+
   verify:
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      (!github.event.deleted && (github.ref_type == 'branch' || (github.event.created && !github.event.forced)))
+      (!github.event.deleted && !startsWith(github.ref_name, 'release/ghcr-v') &&
+      (github.ref_type == 'branch' || (github.event.created && !github.event.forced)))
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     outputs:
@@ -76,7 +97,9 @@ jobs:
         run: python tests/compose_smoke.py
 
   rehearsal:
-    if: github.event_name == 'workflow_dispatch' || (github.ref_type == 'branch' && !github.event.deleted)
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.ref_type == 'branch' && !github.event.deleted && !startsWith(github.ref_name, 'release/ghcr-v'))
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     services:
@@ -157,6 +180,8 @@ jobs:
       github.run_attempt == '1'
     needs: verify
     environment: production
+    outputs:
+      images: ${{ steps.build.outputs.images }}
     permissions:
       contents: read
       packages: write
@@ -180,6 +205,7 @@ jobs:
           username: ${{ secrets.RELEASE_USERNAME }}
           password: ${{ secrets.RELEASE_PASSWORD }}
       - name: Build and check the published release
+        id: build
         uses: ./.github/actions/build-release
         with:
           repository: ${{ needs.verify.outputs.repository }}
@@ -192,3 +218,58 @@ jobs:
             dist/smart-home-${{ github.ref_name }}.tar.gz.sha256
           if-no-files-found: error
           compression-level: 0
+
+  release-pull:
+    needs: [verify, publish]
+    if: needs.verify.outputs.registry == 'ghcr.io' && github.event.repository.private
+    permissions:
+      contents: read
+      packages: read
+    uses: ./.github/workflows/check-box.yml
+    with:
+      images: ${{ needs.publish.outputs.images }}
+
+  latest:
+    needs: [verify, publish, release-pull]
+    if: >-
+      github.event_name == 'push' && github.ref_type == 'tag' &&
+      startsWith(github.ref_name, 'v') && github.event.created && !github.event.forced &&
+      !github.event.deleted && github.run_attempt == '1' && github.event.repository.private &&
+      needs.verify.outputs.registry == 'ghcr.io' && needs.release-pull.result == 'success'
+    environment: production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Package the three verified Compose files and user guides
+        run: |
+          python3 deploy/box.py --tag "$GITHUB_REF_NAME" --output dist/box --bundle \
+            --repository "ghcr.io/${GITHUB_REPOSITORY,,}"
+          cd dist/box
+          sha256sum -c "smart-box-$GITHUB_REF_NAME.zip.sha256"
+          cat "smart-box-$GITHUB_REF_NAME.zip.sha256" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: smart-box-${{ github.ref_name }}
+          path: |
+            dist/box/smart-box-${{ github.ref_name }}.zip
+            dist/box/smart-box-${{ github.ref_name }}.zip.sha256
+          if-no-files-found: error
+          compression-level: 0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Promote verified private indexes without rebuilding and compare both tags
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGES: ${{ needs.publish.outputs.images }}
+        run: python3 -m deploy.ghcr --promote --version "$GITHUB_REF_NAME" | tee -a "$GITHUB_STEP_SUMMARY"

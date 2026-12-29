@@ -11,11 +11,28 @@
 
 | 入口 | 结果 |
 | --- | --- |
-| 推送 `feat/box-compose`、`feat/docker-release` 或手动运行 | 在临时仓库演练，不对外发布 |
+| 推送 `feat/box-compose`、`feat/docker-release` 或手动运行 `Publish versioned Docker images` | 在临时仓库演练，不对外发布 |
+| 推送 `release/ghcr-vX.Y.Z` 分支 | 只读核对仓库地址、已有包的可见性与版本顺序，不写入任何镜像 |
 | 推送新的 `ghcr-test-<提交前12位>` 标签 | 向 GHCR 实际推送私有测试镜像并下载验证，不上传客户包 |
-| 推送新的 `vX.Y.Z` 标签 | 经过验证和 `production` 环境后发布到已配置的仓库，并上传客户包 |
+| 推送新的 `vX.Y.Z` 标签，目标为 GHCR | 经验证和 `production` 环境发布两款私有版本镜像。两种架构回拉验收通过后才更新 `latest` |
 
 ## 交付盒子安装文件
+
+### 正式版
+
+以 `v1.0.0` 为例。若[正式版验收](#核对正式版和-latest)全部通过，打开对应的 [Actions 运行](https://github.com/Treasoni/smart-home/actions/workflows/publish-images.yml)，在 **Artifacts** 下载 `smart-box-v1.0.0`。解开外层归档，保留 `smart-box-v1.0.0.zip` 和 `smart-box-v1.0.0.zip.sha256`。另一个产物 `smart-home-v1.0.0` 供 [`manage.py` 维护包用户](release/README.md)使用。
+
+安装人员在这两个文件所在目录核对校验值，Linux 用 `sha256sum -c smart-box-v1.0.0.zip.sha256`，macOS 用 `shasum -a 256 -c smart-box-v1.0.0.zip.sha256`。确认结果为 `OK` 后再解压 ZIP，按[无屏盒子指南](box/README.md)选一份 YAML。盒子的 Docker 需有相应私有包的读取权限。
+
+如需从源码重新生成同版本盒子包，在已核对的 `v1.0.0` 标签对应的项目根目录运行以下命令，使用空的输出目录。此命令只生成本地文件。
+
+```sh
+python3 deploy/box.py --tag v1.0.0 --output dist/box --bundle
+```
+
+生成的 ZIP 和校验文件位于 `dist/box/`。包内附有 `先读我.txt`、`手机图解.html` 和 `新手图解.pdf`。三份配置固定使用 `v1.0.0`，请保留文件里的版本号。授权客户无需源码或 Python。请勿把密码、令牌或证书私钥写入 YAML。
+
+### 测试版
 
 本次已验证的私有测试版为 `ghcr-test-853cbf3fe086`。[发布记录](https://github.com/Treasoni/smart-home/actions/runs/52513138372) · [两个平台的独立回拉结果](https://github.com/Treasoni/smart-home/actions/runs/52520372163)。ARM64 模拟环境中合装与升级在单次探测时限放宽至 15 秒后通过。原生 ARM64 本地构建使用默认 4 秒通过。现场请核对实际盒子的启动状态。
 
@@ -26,11 +43,11 @@ tag=$(python3 -c 'import json; print(json.load(open("deploy/box/test-images.json
 python3 deploy/box.py --tag "$tag" --output "dist/$tag"
 ```
 
-先核对 [测试清单](box/test-images.json) 的标签和两条镜像摘要与发布记录一致。三份文件对应同一批镜像，无需用户填写版本、安装 Python 或下载源码。新项目用三份中的一份，管理端需要先登录 GHCR 并拥有所选包的只读权限。请勿将密码、令牌或证书私钥发进配置文件。旧测试标签仍按原来的安装流程使用。
+先核对[测试清单](box/test-images.json)的标签和两条镜像摘要与发布记录一致。测试文件只用于对应测试版。旧测试标签仍按原来的安装流程使用。
 
 ### 单独复验已经发布的镜像
 
-发布成功后若回拉失败，保留原标签。把本次发布日志中两款产品的完整镜像摘要和测试标签记入 `deploy/box/test-images.json`。在 `feat/box-compose` 更新清单会启动 `Verify private box images`。此流程只有读取权限，也可以在工作流已进入默认分支后手动运行。正常发新标签时直接检查本次构建结果，不读取旧清单。
+若测试镜像已推送但回拉失败，保留原标签。把本次发布日志中两款产品的完整镜像摘要和测试标签记入 `deploy/box/test-images.json`。在 `feat/box-compose` 更新清单会启动 `Verify private box images`。此流程只有读取权限，也可以[手动运行](https://github.com/Treasoni/smart-home/actions/workflows/check-box.yml)。正常发新标签时直接检查本次构建结果，不读取旧清单。
 
 点开 AMD64 与 ARM64 的任务日志，分别核对实际标签、两条摘要、匿名拉取拒绝，以及 `compose.home.yaml`、`compose.cinema.yaml`、`upgrade` 和 `compose.both.yaml` 的通过记录。显示跳过时不能交付。ARM64 使用 QEMU，若日志显示连续三次健康检查超时且容器未崩溃，模拟环境仅将单次探测时限放宽到 15 秒再试一次。交付文件保持镜像默认值，请另在目标盒子上实测。
 
@@ -91,6 +108,23 @@ git -c push.followTags=false push origin "HEAD:refs/tags/$tag"
 ## 正式发布前
 
 在 **Settings → Secrets and variables → Actions → Variables** 将 `RELEASE_REPOSITORY` 设为 `ghcr.io/treasoni/smart-home`。无需 `RELEASE_USERNAME` 或 `RELEASE_PASSWORD`。保护正式标签和 `production` 环境，并确认当前套餐支持[私有仓库部署环境](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments)。测试不依赖该环境。经审核后按[正式发布步骤](README.md#发布一个已审查版本)执行。
+
+## 核对正式版和 latest
+
+以首次推送 `v1.0.0` 为例。只有在下面各项都通过后，才可[交付正式版](#正式版)。
+
+1. 在 [Actions](https://github.com/Treasoni/smart-home/actions/workflows/publish-images.yml) 打开该标签的运行。确认 `verify` 通过，`production` 环境允许发布。记录 `smart-home:v1.0.0`、`smart-cinema:v1.0.0` 各自的多架构摘要，确认两个包都为 **Private**。
+2. 核对 AMD64 和 ARM64 的回拉结果。每个平台都应拒绝匿名拉取，用只读权限按正式标签下载并核对摘要，中枢单装、影视墙单装和合装都要通过。跳过或失败的检查不能计入通过。
+3. 两个平台都通过后，工作流才更新两个包的 `latest`。在已登录 GHCR、具备读取权限的电脑上，逐个比较下面每组输出顶部的 `Digest`。同一产品的 `v1.0.0`、`latest` 与本次发布记录应一致，并且均包含 `linux/amd64` 和 `linux/arm64`。
+
+```sh
+docker buildx imagetools inspect ghcr.io/treasoni/smart-home/smart-home:v1.0.0
+docker buildx imagetools inspect ghcr.io/treasoni/smart-home/smart-home:latest
+docker buildx imagetools inspect ghcr.io/treasoni/smart-home/smart-cinema:v1.0.0
+docker buildx imagetools inspect ghcr.io/treasoni/smart-home/smart-cinema:latest
+```
+
+若只更新了一个包或摘要不一致，暂停交付并保留发布记录。不要移动或覆盖正式版本标签。`latest` 会随后续正式版改变，客户安装文件固定版本。已有盒子需要维护者备份后再[主动更新](box/README.md#更新已有盒子)。若升级后无法登录或看不到原数据，先停止操作，使用原版本文件及升级前的成套备份恢复。
 
 现场直接下载需要有权读取该包的 GitHub 账号和仅授予 `read:packages` 的经典个人访问令牌。由维护者代装时，使用临时登录环境，结束后清除登录状态，不将发布凭据或个人令牌交给客户。测试中的只读令牌只在 Actions 任务内有效。私有镜像只能限制下载，无法撤回已被复制的镜像或代替软件授权。
 

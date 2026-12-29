@@ -198,3 +198,78 @@ def test_ghcr_permission_errors_are_not_missing_packages(ghcr, monkeypatch):
     with pytest.raises(RuntimeError, match="HTTP 403"):
         ghcr.check(SOURCE, "User", before=True)
     connection.close.assert_called_once()
+
+
+def test_ghcr_release_order_is_numeric_and_strict(ghcr):
+    digest = DIGESTS["smart-home"]
+    tags = {"latest": digest, "ghcr-test-" + SHA[:12]: digest, "v1.9.9": digest}
+    ghcr.ensure_new("v1.10.0", tags)
+    for candidate in ("v1.9.9", "v1.9.8", "v1.2.10", "v0.99.99"):
+        with pytest.raises(RuntimeError):
+            ghcr.ensure_new(candidate, tags)
+
+
+@pytest.fixture
+def promotion(ghcr, monkeypatch):
+    old = "sha256:" + "c" * 64
+    images = {name: f"{GHCR}/{name}@{digest}" for name, digest in DIGESTS.items()}
+    packages = {name: {VERSION: digest, "latest": old} for name, digest in DIGESTS.items()}
+    registry = {f"{GHCR}/{name}:{tag}": digest for name, tags in packages.items() for tag, digest in tags.items()}
+    inspected, writes = set(), []
+
+    def inspect(ref):
+        inspected.add(ref)
+        return registry[ref]
+
+    def retag(image, target):
+        assert all(f"{GHCR}/{name}:{VERSION}" in inspected for name in DIGESTS)
+        writes.append((image, target))
+        registry[target] = image.split("@")[1]
+
+    monkeypatch.setattr(ghcr, "tags", lambda path: packages[path.rsplit("%2F", 1)[1]].copy())
+    monkeypatch.setattr(ghcr, "inspect_digest", inspect)
+    monkeypatch.setattr(ghcr, "retag", retag)
+    monkeypatch.setattr(ghcr, "check_platforms", lambda image: None)
+    return images, packages, registry, writes
+
+
+@pytest.mark.parametrize("case", ["wrong-image", "invalid-version", "changed", "newer", "registry-mismatch"])
+def test_ghcr_rejects_unsafe_promotion_before_writing(ghcr, promotion, case):
+    images, packages, registry, writes = promotion
+    version = VERSION
+    if case == "wrong-image":
+        images["smart-cinema"] = images["smart-home"]
+    elif case == "invalid-version":
+        version = "latest"
+    elif case == "changed":
+        packages["smart-cinema"][VERSION] = DIGESTS["smart-home"]
+    elif case == "newer":
+        packages["smart-cinema"]["v1.10.0"] = DIGESTS["smart-cinema"]
+    else:
+        registry[f"{GHCR}/smart-cinema:{VERSION}"] = DIGESTS["smart-home"]
+    with pytest.raises(ValueError if case in ("wrong-image", "invalid-version") else RuntimeError):
+        ghcr.promote(SOURCE, "User", version, images)
+    assert writes == []
+
+
+def test_ghcr_updates_both_latest_by_digest(ghcr, promotion):
+    images, _, registry, writes = promotion
+    ghcr.promote(SOURCE, "User", VERSION, images)
+    assert writes == [(images[name], f"{GHCR}/{name}:latest") for name in DIGESTS]
+    for name, digest in DIGESTS.items():
+        assert registry[f"{GHCR}/{name}:latest"] == registry[f"{GHCR}/{name}:{VERSION}"] == digest
+
+
+def test_ghcr_restores_first_latest_when_second_write_fails(ghcr, promotion, monkeypatch):
+    images, _, registry, writes = promotion
+    original, retag = registry.copy(), ghcr.retag
+
+    def fail_second(image, target):
+        if target == f"{GHCR}/smart-cinema:latest":
+            raise RuntimeError("write failed")
+        retag(image, target)
+
+    monkeypatch.setattr(ghcr, "retag", fail_second)
+    with pytest.raises(RuntimeError):
+        ghcr.promote(SOURCE, "User", VERSION, images)
+    assert len(writes) == 2 and registry == original

@@ -7,16 +7,25 @@
 | 无屏盒子安装文件或带三份 YAML 的 ZIP | [盒子安装指南](box/README.md)。解压后只导入一份，两个都要就选 `compose.both.yaml`。用手机创建管理员，无需配对码 |
 | 已经装好盒子，想升级或加装另一款 | [更新已有盒子](box/README.md#更新已有盒子) · [从单装改成合装](box/README.md#从单装改成合装) |
 | 一个网址，服务已装好 | [建第一个客厅](../docs/home.md#第一次使用中控)或[选第一部电影](fnos.md#第一次使用影视墙)，跳过安装 |
-| 安装包和校验文件 | [首次安装](release/README.md#首次安装)，选择[中控](release/README.md#安装智能家居中控)或[影视墙](release/README.md#安装家庭影视墙)。一个产品下载一个镜像 |
+| 带 `manage.py` 的维护包和校验文件 | [首次安装](release/README.md#首次安装)，选择[中控](release/README.md#安装智能家居中控)或[影视墙](release/README.md#安装家庭影视墙)。一个产品下载一个镜像 |
 | `manage.py` 和已安装的服务 | [查看状态](release/README.md#日常维护) · [升级](release/README.md#指定客户升级) · [备份和回退](release/README.md#备份回退和中断恢复) |
-| GHCR 私有测试镜像的读取权限 | 安装人员可[生成带版本的盒子文件](ghcr-actions.md#交付盒子安装文件)，也可[在电脑上临时试玩](ghcr-actions.md#在电脑上临时试玩) |
+| GHCR 私有镜像的读取权限 | 安装人员可[选取或生成带版本的盒子文件](ghcr-actions.md#交付盒子安装文件)。有测试版权限时也可[在电脑上临时试玩](ghcr-actions.md#在电脑上临时试玩) |
 | 完整源码 | 先[准备新机器](../README.md#准备新机器)，再从下表选一套配置 |
 
-给盒子用户提供已填版本的 YAML、[打印版 PDF](../docs/quick-start.pdf)或[手机离线版 HTML](../docs/quick-start.html)。若已安装好，直接发实际网址。合装家庭使用中枢网址，单独影视墙的家人使用观看网址。带 `manage.py` 的安装包按随包说明操作。
+## 选择交付文件
+
+以 GHCR 正式版 `v1.0.0` 为例。如果[正式发布任务](https://github.com/Treasoni/smart-home/actions/workflows/publish-images.yml)全部通过，安装人员可在对应运行的 **Artifacts** 按下表选一个包。先解开 Actions 下载的外层归档，核对其中安装包的校验值。
+
+| 安装方式 | Actions 产物名称 | 解开外层归档后保留的文件 |
+| --- | --- | --- |
+| 新装无屏盒子，或更新已有盒子项目 | `smart-box-v1.0.0` | `smart-box-v1.0.0.zip` 和 `smart-box-v1.0.0.zip.sha256`。[校验后解压](ghcr-actions.md#正式版)，只导入一份 YAML，镜像固定在 `v1.0.0` |
+| 使用 `manage.py` 安装或维护 | `smart-home-v1.0.0` | `smart-home-v1.0.0.tar.gz` 和 `smart-home-v1.0.0.tar.gz.sha256`。按[随包说明](release/README.md)操作，镜像按摘要锁定 |
+
+已有项目沿用原安装方式。更新前保留旧文件和数据备份。盒子用户可搭配[打印版 PDF](../docs/quick-start.pdf)或[手机离线版 HTML](../docs/quick-start.html)。若已安装好，直接发实际网址。合装家庭使用中枢网址，单独影视墙的家人使用观看网址。
 
 ## 用源码自建
 
-下面的文件和命令只用于源码部署。安装包用户直接使用包内的 `manage.py`。维护者可跳到[发布客户部署包](#发布客户部署包)。
+下面的文件和命令只用于源码部署。维护者可跳到[发布客户部署包](#发布客户部署包)。
 
 | 用途 | 配置入口 | 操作说明 |
 | --- | --- | --- |
@@ -60,7 +69,9 @@ git -c push.followTags=false push origin refs/tags/v1.0.0
 
 [GitHub Actions 的标签事件](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#push)先触发 API、部署工具、Web、浏览器和容器验证。通过后，发布任务按 [Docker 多架构构建流程](https://docs.docker.com/build/ci/github-actions/multi-platform/)推送两个产品镜像，逐个按摘要核对 Linux AMD64 和 ARM64 清单，再生成部署包。普通分支推送不会发布。部分镜像已上传而后续步骤失败时，禁止交付不完整版本，修复后用新版本号重发。
 
-在本次 Actions 运行的 **Artifacts** 下载 `smart-home-v1.0.0`，解开下载的归档，保留其中的 `.tar.gz` 和 `.sha256`。维护者自行归档，向目标客户转交这两份文件并另行核验校验值。发布标签对应一个包，包里固定了本次发布的镜像摘要。先给一家试用，核对登录和数据后再逐家执行[升级命令](release/README.md#指定客户升级)。仓库账号能否拉取历史版本取决于实际授权策略。
+如果目标为 GHCR，还要核对两个平台上的中枢单装、影视墙单装和合装共六组检查。全部通过后，工作流才会把两款私有镜像各自的 `latest` 指向该版本已验证的多架构摘要。详情见[正式版验收](ghcr-actions.md#核对正式版和-latest)。其他仓库按各自发布指南交付 `smart-home` 维护包。
+
+发布成功后[选择交付文件](#选择交付文件)，保留安装包、校验文件、镜像摘要及发布记录。先给一家试用，核对登录和数据，再逐家[更新盒子](box/README.md#更新已有盒子)或[升级维护包](release/README.md#指定客户升级)。仓库账号能否拉取历史版本取决于实际授权策略。
 
 ### 不发布的本机验收
 

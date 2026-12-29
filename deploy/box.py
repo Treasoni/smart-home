@@ -1,34 +1,85 @@
-"""Render the three independent installation files for one verified GHCR test build."""
+"""Render pinned GHCR box installers, optionally with an offline customer bundle."""
 
 import argparse
+import hashlib
+from io import BytesIO
 from pathlib import Path
 import re
+from zipfile import ZipFile, ZipInfo
 
 
-TEMPLATES = Path(__file__).resolve().parent / "box"
+ROOT = Path(__file__).resolve().parents[1]
+TEMPLATES = ROOT / "deploy/box"
 SOURCE = "ghcr.io/treasoni/smart-home"
 TAG = "${SMART_BOX_TAG:?请使用已填好版本的安装文件}"
+NUMBER = r"(?:0|[1-9][0-9]*)"
 
 
-def render(tag: str, output: Path, repository: str = SOURCE):
-    if not re.fullmatch(r"ghcr-test-[a-f0-9]{12}", tag):
-        raise ValueError("需要与测试提交对应的 ghcr-test 标签")
+def read_input(path: Path) -> bytes:
+    if not path.is_file() or path.resolve() != path:
+        raise ValueError(f"缺少安装文件或路径包含符号链接：{path.name}")
+    return path.read_bytes()
+
+
+def instructions(tag: str) -> bytes:
+    text = read_input(TEMPLATES / "README.md").decode("utf-8")
+    text = re.sub(r"\[([^\]\n]+)\]\([^)\n]+\)", r"\1", text)
+    lines = [f"盒子安装包 {tag}", ""]
+    for line in text.splitlines():
+        if line.startswith("| ---"):
+            continue
+        if line.startswith("|"):
+            line = "    ".join(cell.strip() for cell in line.strip("|").split("|"))
+        lines.append(line.lstrip("# ").replace("**", "").replace("`", ""))
+    return ("\n".join(lines) + "\n").encode("utf-8")
+
+
+def bundle_bytes(tag: str, installers: dict[str, bytes]) -> bytes:
+    files = {
+        **installers,
+        "先读我.txt": instructions(tag),
+        "手机图解.html": read_input(ROOT / "docs/quick-start.html"),
+        "新手图解.pdf": read_input(ROOT / "docs/quick-start.pdf"),
+    }
+    output = BytesIO()
+    with ZipFile(output, "w") as archive:
+        for name, data in files.items():
+            # Fixed timestamps, Unix permissions and stored bytes make the
+            # checksum reproducible across local and Actions environments.
+            info = ZipInfo(name)
+            info.create_system = 3
+            info.external_attr = 0o100644 << 16
+            archive.writestr(info, data)
+    return output.getvalue()
+
+
+def render(tag: str, output: Path, repository: str = SOURCE, *, bundle: bool = False):
+    if len(tag) > 128 or not re.fullmatch(rf"v{NUMBER}\.{NUMBER}\.{NUMBER}|ghcr-test-[a-f0-9]{{12}}", tag):
+        raise ValueError("需要 vX.Y.Z 版本号或与测试提交对应的 ghcr-test 标签")
     if not re.fullmatch(r"ghcr\.io/[a-z0-9][a-z0-9-]*/[a-z0-9][a-z0-9._-]*", repository):
         raise ValueError("需要 GHCR 私有仓库路径")
     files = {}
     for name in ("home", "cinema", "both"):
         path = TEMPLATES / f"compose.{name}.yaml"
-        text = path.read_text(encoding="utf-8")
-        count = 2 if name == "both" else 1
-        if text.count(TAG) != count or text.count(SOURCE + "/") != count:
+        text = read_input(path).decode("utf-8").replace("\r\n", "\n")
+        products = ("home", "cinema") if name == "both" else (name,)
+        images = [line.strip() for line in text.splitlines() if line.strip().startswith("image:")]
+        expected = [f'image: "{SOURCE}/smart-{product}:{TAG}"' for product in products]
+        if images != expected or text.count(TAG) != len(products) or text.count(SOURCE + "/") != len(products):
             raise ValueError(f"请检查模板 {path.name} 中的镜像版本")
-        files[path.name] = text.replace(SOURCE + "/", repository + "/").replace(TAG, tag)
+        files[path.name] = text.replace(SOURCE + "/", repository + "/").replace(TAG, tag).encode("utf-8")
+    if bundle:
+        name = f"smart-box-{tag}.zip"
+        files[name] = bundle_bytes(tag, files)
+        digest = hashlib.sha256(files[name]).hexdigest()
+        files[name + ".sha256"] = f"{digest}  {name}\n".encode("ascii")
+
     output.mkdir(parents=True, exist_ok=True)
-    if any((output / name).exists() for name in files):
+    if any((output / name).exists() or (output / name).is_symlink() for name in files):
         raise FileExistsError("请指定新的输出目录，避免覆盖已有安装文件")
-    for name, text in files.items():
-        with (output / name).open("x", encoding="utf-8") as target:
-            target.write(text)
+    for name, data in files.items():
+        with (output / name).open("xb") as target:
+            target.write(data)
 
 
 if __name__ == "__main__":
@@ -36,5 +87,9 @@ if __name__ == "__main__":
     parser.add_argument("--tag", required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--repository", default=SOURCE)
+    parser.add_argument("--bundle", action="store_true", help="同时生成三合一安装 ZIP 及 SHA-256 校验文件")
     args = parser.parse_args()
-    render(args.tag, args.output, args.repository)
+    try:
+        render(args.tag, args.output, args.repository, bundle=args.bundle)
+    except (ValueError, OSError) as exc:
+        parser.error(str(exc))
