@@ -2,7 +2,14 @@
 
 ## 进行中
 
-T-DIST-10 · development P5。已在 `feat/box-compose` 完成无屏首次设置、三份独立 Compose、中枢影视免登和按成员授权。修复强制关机后中枢无法重新启动的问题。[首次分支演练](https://github.com/Treasoni/smart-home/actions/runs/52490859481)通过。[首次标签验证](https://github.com/Treasoni/smart-home/actions/runs/52496863960)有一项设备心跳用例超时，未执行发布。修复测试同步后重跑全部检查，保留旧标签。不合并主分支。
+暂无。
+
+## 已完成
+
+T-DIST-10 · `feat/box-compose` 已交付无屏首次设置、三份独立 Compose、中枢影视免登和按成员授权，修复强制关机后中枢无法重新启动的问题。未合并主分支，未发正式版，未更新 latest。下一步在目标 NAS 上验证内网访问、私有下载、证书和真实投屏。
+
+- [独立回拉复验](https://github.com/Treasoni/smart-home/actions/runs/52520372163)用提交 `afb3ee7` 核对了 `ghcr-test-853cbf3fe086` 的两条发布摘要、平台、匿名拒绝和只读下载。AMD64 和 ARM64 各自通过中枢单装、影视墙单装、合装和升级。QEMU 合装、升级时两容器均无重启或内存耗尽，探测连续超时后只在模拟环境将单次时限由 4 秒改为 15 秒重试通过。原生 ARM64 本地构建按默认时限通过。成品 ZIP 六份文件校验通过，三份 YAML 分别用两组 IP 检查了地址、镜像和端口。[复验脚本提交的附加回归](https://github.com/Treasoni/smart-home/actions/runs/52520371966)独立运行，产品镜像与模板未变。
+- [首次分支演练](https://github.com/Treasoni/smart-home/actions/runs/52490859481)通过。[首次标签验证](https://github.com/Treasoni/smart-home/actions/runs/52496863960)有一项设备心跳用例超时，未执行发布。保留失败的旧标签。
 
 - 设备断线会清空旧状态。心跳测试改为等待读取设备的响应完成，再核对开关存在且已关闭，保留重连和防止重复写入的断言。[第二次分支演练](https://github.com/Treasoni/smart-home/actions/runs/52501894894)通过。[第二次标签验证](https://github.com/Treasoni/smart-home/actions/runs/52505073143)因心跳提前超时未发布。对照测试加入 9.5 秒真实延迟，原用例复现提前断开，场景加载后暂停模拟时钟的用例通过。`npm --prefix apps/web run test:e2e -- e2e/device-events.spec.ts --grep 心跳维持 --repeat-each=10 --workers=1` 连续 10 次通过。
 - 提交 `853cbf3` [演练](https://github.com/Treasoni/smart-home/actions/runs/52510470560)通过后，[测试发布](https://github.com/Treasoni/smart-home/actions/runs/52513138372)将两个私有镜像推到 `ghcr-test-853cbf3fe086`。AMD64 通过，ARM64 首轮合装未通过健康检查，单独重跑任务显示跳过。增加只读复验工作流，按原标签和两条原始摘要回拉，未重发镜像。
@@ -10,8 +17,6 @@ T-DIST-10 · development P5。已在 `feat/box-compose` 完成无屏首次设置
 - 另用 `tests/release_smoke.py` 的安装与恢复流程，在本地用 T-DIST-08 与本次两组不同的 ARM64 镜像执行跨版本升级和回退，验证原账号、房间、管理密码、设置密钥及证书保留，错误镜像启动失败后自动恢复。
 - `tests/box_smoke.py --directory <安装文件目录> --platform linux/arm64` 在独立项目验证首次注册、重建、单装升级合装、保留数据、拒绝旧密码、实际片单、成员授权及撤权、退出和停用。隔离容器强制停止中枢，确认拒绝观看。中枢重启后原会话可再次观看。
 - Chrome 用本机 ARM64 镜像及模拟手机窗口走通创建管理员、设置影视墙、添加家人、授权、点击「影视」、播放本地测试短片和撤权。未连接真实片源、电视或客户 NAS。旧安装包 `tests/release_smoke.py` 的升级、回退、迁移验证通过。`deploy/check.py` 的 9 项检查、actionlint、离线图解的 6 种屏宽和两页 PDF 检查通过。
-
-## 已完成
 
 T-DIST-09 · 新手文档调整完成。首页按已有网址、安装包、测试镜像和源码分流，安装包内的说明可独立阅读。中控、影视墙和家庭访问手册补齐首次操作、账号权限和常见问题。新增[两页图解](../quick-start.pdf)和[手机离线版](../quick-start.html)，供单独交付。离线版的 6 张内嵌截图和两处页面跳转已核对。未改应用和工作流。
 
