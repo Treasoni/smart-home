@@ -512,6 +512,7 @@ data/
 
 # 发布配置和受审阅的安装工具。生成的包、客户状态与备份不可提交。
 !/.github/workflows/publish-images.yml
+!/.github/workflows/check-box.yml
 !/.github/actions/build-release/action.yml
 !/deploy/ghcr-actions.md
 !/deploy/ghcr.py
@@ -544,6 +545,7 @@ data/
 !/deploy/box/compose.cinema.yaml
 !/deploy/box/compose.both.yaml
 !/deploy/box/README.md
+!/deploy/box/test-images.json
 !/deploy/product/bridge.conf
 !/tests/box_smoke.py
 !/apps/api/tests/test_box.py

@@ -1,0 +1,7 @@
+{
+  "tag": "ghcr-test-853cbf3fe086",
+  "images": {
+    "smart-home": "ghcr.io/treasoni/smart-home/smart-home@sha256:5b7f01bbc9d8fd7ac84c5a9f1e94c52ea713ce87754c243cfd0ad63390acd0e1",
+    "smart-cinema": "ghcr.io/treasoni/smart-home/smart-cinema@sha256:a21d52e083d70f5e0e050c7a89a3741eb4d8e153d082d96cf853767fc82c5894"
+  }
+}

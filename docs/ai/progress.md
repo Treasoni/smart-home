@@ -5,7 +5,8 @@
 T-DIST-10 · development P5。已在 `feat/box-compose` 完成无屏首次设置、三份独立 Compose、中枢影视免登和按成员授权。修复强制关机后中枢无法重新启动的问题。[首次分支演练](https://github.com/Treasoni/smart-home/actions/runs/52490859481)通过。[首次标签验证](https://github.com/Treasoni/smart-home/actions/runs/52496863960)有一项设备心跳用例超时，未执行发布。修复测试同步后重跑全部检查，保留旧标签。不合并主分支。
 
 - 设备断线会清空旧状态。心跳测试改为等待读取设备的响应完成，再核对开关存在且已关闭，保留重连和防止重复写入的断言。[第二次分支演练](https://github.com/Treasoni/smart-home/actions/runs/52501894894)通过。[第二次标签验证](https://github.com/Treasoni/smart-home/actions/runs/52505073143)因心跳提前超时未发布。对照测试加入 9.5 秒真实延迟，原用例复现提前断开，场景加载后暂停模拟时钟的用例通过。`npm --prefix apps/web run test:e2e -- e2e/device-events.spec.ts --grep 心跳维持 --repeat-each=10 --workers=1` 连续 10 次通过。
-- 修正后重跑 `apps/api/.venv/bin/python3 .ai/agent.py verify --run development T-DIST-10` 四项通过，含 1,759 项 API 和部署测试、Web 构建、237 项浏览器测试和原有 Compose 回归。`git diff --cached --check` 通过。
+- 提交 `853cbf3` [演练](https://github.com/Treasoni/smart-home/actions/runs/52510470560)通过后，[测试发布](https://github.com/Treasoni/smart-home/actions/runs/52513138372)将两个私有镜像推到 `ghcr-test-853cbf3fe086`。AMD64 通过，ARM64 首轮合装未通过健康检查，单独重跑任务显示跳过。增加只读复验工作流，按原标签和两条原始摘要回拉，未重发镜像。
+- 补充诊断后重跑 `apps/api/.venv/bin/python3 .ai/agent.py verify --run development T-DIST-10` 四项通过，含 1,760 项 API 和部署测试、Web 构建、237 项浏览器测试和原有 Compose 回归。`git diff --cached --check` 通过。
 - 另用 `tests/release_smoke.py` 的安装与恢复流程，在本地用 T-DIST-08 与本次两组不同的 ARM64 镜像执行跨版本升级和回退，验证原账号、房间、管理密码、设置密钥及证书保留，错误镜像启动失败后自动恢复。
 - `tests/box_smoke.py --directory <安装文件目录> --platform linux/arm64` 在独立项目验证首次注册、重建、单装升级合装、保留数据、拒绝旧密码、实际片单、成员授权及撤权、退出和停用。隔离容器强制停止中枢，确认拒绝观看。中枢重启后原会话可再次观看。
 - Chrome 用本机 ARM64 镜像及模拟手机窗口走通创建管理员、设置影视墙、添加家人、授权、点击「影视」、播放本地测试短片和撤权。未连接真实片源、电视或客户 NAS。旧安装包 `tests/release_smoke.py` 的升级、回退、迁移验证通过。`deploy/check.py` 的 9 项检查、actionlint、离线图解的 6 种屏宽和两页 PDF 检查通过。

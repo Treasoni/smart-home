@@ -33,6 +33,7 @@ class Stack:
         self.project = project
         self.ip = args.ip
         self.platform = args.platform
+        self.qemu = getattr(args, "qemu", False)
         self.mode = mode
         path = args.directory / f"compose.{mode}.yaml"
         self.config = None
@@ -73,8 +74,49 @@ class Stack:
             check=True, timeout=300,
         ).stdout.strip()
 
+    def probe_timeouts(self):
+        # Never dump the environment, certificate, credentials or application logs.
+        ids = self.compose("ps", "--all", "--quiet").split()
+        if not ids:
+            return False
+        states = json.loads(subprocess.check_output(
+            ["docker", "inspect", *ids], env=smoke_environment(), timeout=20))
+        timed_out = False
+        for item in states:
+            state = item["State"]
+            health = state.get("Health", {})
+            recent = health.get("Log", [])[-3:]
+            probes = [(p["ExitCode"], "exceeded timeout" in p["Output"].lower()) for p in recent]
+            print(f"{item['Name']}: {state['Status']}, health={health.get('Status')}, "
+                  f"oom={state['OOMKilled']}, restarts={item['RestartCount']}, "
+                  f"probes (exit, timeout)={probes}", flush=True)
+            if not state["Running"] or state["OOMKilled"] or item["RestartCount"]:
+                return False
+            if health.get("Status") == "unhealthy":
+                if len(probes) < 3 or not all(timeout for _, timeout in probes):
+                    return False
+                timed_out = True
+        return timed_out
+
     def start(self):
-        self.compose("up", "-d", "--no-build", "--pull", "never", "--wait", "--wait-timeout", "240")
+        up = ("up", "-d", "--no-build", "--pull", "never", "--wait", "--wait-timeout", "240")
+        try:
+            self.compose(*up)
+        except subprocess.CalledProcessError:
+            if not self.probe_timeouts() or not self.qemu or self.platform != "linux/arm64":
+                raise
+            # Emulation can exhaust Docker's 4 s budget just starting Python. Keep the
+            # image health command, retries and all product assertions unchanged.
+            print("QEMU only: repeated Docker probe timeouts, retrying with a 15s probe limit", flush=True)
+            config = json.loads(self.config)
+            for service in config["services"].values():
+                service.setdefault("healthcheck", {})["timeout"] = "15s"
+            self.config = json.dumps(config)
+            try:
+                self.compose(*up)
+            except subprocess.CalledProcessError:
+                self.probe_timeouts()
+                raise
         self.routes = {}
         for service in PORTS if self.mode == "both" else [self.mode]:
             cert = self.compose("exec", "-T", service, "cat", "/tls/server.crt")
@@ -281,6 +323,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--directory", required=True, type=Path)
     parser.add_argument("--platform", required=True, choices=("linux/amd64", "linux/arm64"))
+    parser.add_argument("--qemu", action="store_true", help="Allow a longer probe after confirmed emulation timeouts")
     parser.add_argument("--ip", default="127.0.0.1", help="Test transport only, must be loopback")
     options = parser.parse_args()
     check(IPv4Address(options.ip).is_loopback, "Test ports can only be published to loopback")

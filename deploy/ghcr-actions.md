@@ -17,14 +17,20 @@
 
 ## 交付盒子安装文件
 
-客户使用[无屏盒子指南](box/README.md)和安装人员发来的成品 YAML。请在两个平台的 `ghcr-pull` 都通过后，在对应的测试提交执行以下步骤。
+客户使用[无屏盒子指南](box/README.md)和安装人员发来的成品 YAML。请在两个平台的 `ghcr-pull` 都通过后，使用**已验证的测试标签**生成文件。如果当前分支在发布后有新提交，请勿把当前提交号当作镜像版本。
 
 ```sh
-tag="ghcr-test-$(git rev-parse HEAD | cut -c1-12)"
+tag=$(python3 -c 'import json; print(json.load(open("deploy/box/test-images.json"))["tag"])')
 python3 deploy/box.py --tag "$tag" --output "dist/$tag"
 ```
 
-同一提交、同一测试标签生成三份独立文件，无需用户填写版本、安装 Python 或下载源码。确认镜像路径与 Actions 结果一致。新项目用三份中的一份，管理端需要先登录 GHCR 并拥有所选包的只读权限。请勿将密码、令牌或证书私钥发进配置文件。旧测试标签仍按原来的安装流程使用。
+先核对 [测试清单](box/test-images.json) 的标签和两条镜像摘要与发布记录一致。三份文件对应同一批镜像，无需用户填写版本、安装 Python 或下载源码。新项目用三份中的一份，管理端需要先登录 GHCR 并拥有所选包的只读权限。请勿将密码、令牌或证书私钥发进配置文件。旧测试标签仍按原来的安装流程使用。
+
+### 单独复验已经发布的镜像
+
+发布成功后若回拉失败，保留原标签。把本次发布日志中两款产品的完整镜像摘要和测试标签记入 `deploy/box/test-images.json`。在 `feat/box-compose` 更新清单会启动 `Verify private box images`。此流程只有读取权限，也可以在工作流已进入默认分支后手动运行。正常发新标签时直接检查本次构建结果，不读取旧清单。
+
+点开 AMD64 与 ARM64 的任务日志，分别核对实际标签、两条摘要、匿名拉取拒绝，以及 `compose.home.yaml`、`compose.cinema.yaml`、`upgrade` 和 `compose.both.yaml` 的通过记录。显示跳过时不能交付。ARM64 使用 QEMU，若日志显示连续三次健康检查超时且容器未崩溃，模拟环境仅将单次探测时限放宽到 15 秒再试一次。交付文件保持镜像默认值，请另在目标盒子上实测。
 
 ## 在电脑上临时试玩
 

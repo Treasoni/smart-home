@@ -1,0 +1,109 @@
+name: Verify private box images
+
+# Independent read-only checks can be retried without publishing another tag.
+on:
+  workflow_call:
+    inputs:
+      images:
+        type: string
+        required: true
+  workflow_dispatch:
+  push:
+    branches: [feat/box-compose]
+    paths:
+      - deploy/box/test-images.json
+      - .github/workflows/check-box.yml
+      - tests/box_smoke.py
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  ghcr-pull:
+    if: github.event.repository.private
+    # The classic Docker image store cannot keep two platforms under one index digest.
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [linux/amd64, linux/arm64]
+    env:
+      PLATFORM: ${{ matrix.platform }}
+      IMAGES: ${{ inputs.images }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Check the test tag and exact image references
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_EVENT_NAME" == push ]]; then
+            tag="$GITHUB_REF_NAME"
+            [[ "$tag" == "ghcr-test-${GITHUB_SHA:0:12}" ]]
+          else
+            tag=$(jq -er '.tag' deploy/box/test-images.json)
+            IMAGES=$(jq -ce '.images' deploy/box/test-images.json)
+          fi
+          [[ "$tag" =~ ^ghcr-test-[a-f0-9]{12}$ ]]
+          for name in smart-home smart-cinema; do
+            ref=$(jq -er --arg name "$name" '.[$name]' <<< "$IMAGES")
+            digest=${ref##*:}
+            [[ "$digest" =~ ^[0-9a-f]{64}$ && "$ref" == "ghcr.io/${GITHUB_REPOSITORY,,}/$name@sha256:$digest" ]]
+          done
+          echo "Verifying $tag for $PLATFORM"
+          echo "BOX_TAG=$tag" >> "$GITHUB_ENV"
+          echo "IMAGES=$(jq -ce . <<< "$IMAGES")" >> "$GITHUB_ENV"
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
+        if: matrix.platform == 'linux/arm64'
+        with:
+          platforms: arm64
+      - name: Confirm anonymous pulls are denied
+        run: |
+          config=$(mktemp -d)
+          for name in smart-home smart-cinema; do
+            ref=$(jq -er --arg name "$name" '.[$name]' <<< "$IMAGES")
+            if result=$(docker --config "$config" pull --platform "$PLATFORM" "$ref" 2>&1); then
+              echo "::error::Unexpected anonymous access to $ref"
+              exit 1
+            fi
+            grep -Eiq 'denied|unauthorized|authentication required|403 Forbidden|401 Unauthorized' <<< "$result" || { echo "$result"; exit 1; }
+            echo "Anonymous pull denied: $ref"
+          done
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Pull with read-only access and match the platform and bundle digest
+        shell: bash
+        run: |
+          for name in smart-home smart-cinema; do
+            ref=$(jq -er --arg name "$name" '.[$name]' <<< "$IMAGES")
+            target="${ref%@*}:$BOX_TAG"
+            docker pull --platform "$PLATFORM" "$target"
+            docker image inspect "$target" | jq -e --arg ref "$ref" --arg platform "$PLATFORM" '
+              .[0] | (.Os + "/" + .Architecture == $platform) and (.RepoDigests | index($ref) != null)'
+            echo "Private, anonymous pull denied, verified $PLATFORM: $ref" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+
+      - name: Start each downloaded product independently and check its UI and API
+        shell: bash
+        run: |
+          python3 tests/product_smoke.py --platform "$PLATFORM" \
+            --home "$(jq -er '.["smart-home"]' <<< "$IMAGES")" \
+            --cinema "$(jq -er '.["smart-cinema"]' <<< "$IMAGES")"
+      - name: Verify the three tagged box installations on this platform
+        shell: bash
+        run: |
+          directory=$(mktemp -d)
+          python3 deploy/box.py --tag "$BOX_TAG" --output "$directory" \
+            --repository "ghcr.io/${GITHUB_REPOSITORY,,}"
+          args=()
+          if [[ "$PLATFORM" == linux/arm64 ]]; then args+=(--qemu); fi
+          python3 tests/box_smoke.py --directory "$directory" --platform "$PLATFORM" "${args[@]}"
+          echo "Compose home, cinema and both passed for $PLATFORM on $BOX_TAG" >> "$GITHUB_STEP_SUMMARY"

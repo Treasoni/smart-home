@@ -1,5 +1,6 @@
 """Test the release-time box renderer without a registry login."""
 from importlib.util import module_from_spec, spec_from_file_location
+import json
 from pathlib import Path
 import socket
 
@@ -69,3 +70,28 @@ def test_only_disconnected_bridge_is_recovered(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError):
         start.recover_bridge(path)
     assert path.read_text() == "unrelated"
+
+
+def test_emulation_probe_retry_requires_repeated_timeouts(monkeypatch, capsys):
+    monkeypatch.syspath_prepend(str(box.TEMPLATES.parents[1] / "tests"))
+    import box_smoke
+
+    stack = object.__new__(box_smoke.Stack)
+    monkeypatch.setattr(stack, "compose", lambda *args: "container-id")
+    timeout = {"ExitCode": -1, "Output": "Health check exceeded timeout (4s)"}
+    health = {"Status": "unhealthy", "Log": [timeout] * 3}
+    state = {"Running": True, "Status": "running", "OOMKilled": False, "Health": health}
+    item = {"Name": "test", "State": state, "RestartCount": 0}
+    monkeypatch.setattr(box_smoke.subprocess, "check_output", lambda *a, **kw: json.dumps([item]))
+    assert stack.probe_timeouts()
+    item["RestartCount"] = 1
+    assert not stack.probe_timeouts()
+    item["RestartCount"] = 0
+    state["OOMKilled"] = True
+    assert not stack.probe_timeouts()
+    state["OOMKilled"] = False
+    health["Log"].pop()
+    assert not stack.probe_timeouts()
+    health["Log"].append({"ExitCode": 1, "Output": "sensitive diagnosis"})
+    assert not stack.probe_timeouts()
+    assert "sensitive diagnosis" not in capsys.readouterr().out
