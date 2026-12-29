@@ -1,23 +1,21 @@
 # Only discovery may use the host network. The socket belongs to this project.
 services:
-  init:
+  api:
     environment:
       FNOS_DLNA_INIT: "1"
     volumes:
       - dlna_socket:/dlna-socket
-
-  api:
-    volumes:
       - dlna_socket:/run/dlna:ro
 
   dlna:
-    image: "${RELEASE_API_IMAGE:?请指定基础 API 镜像}"
+    image: "${RELEASE_PRODUCT_IMAGE:?请指定家庭影视墙镜像}"
     pull_policy: never
+    user: "10001:10001"
     command: ["python", "-m", "uvicorn", "app.discovery:app", "--uds", "/run/dlna/discovery.sock", "--no-access-log"]
     restart: unless-stopped
     depends_on:
-      init:
-        condition: service_completed_successfully
+      api:
+        condition: service_healthy
     network_mode: host
     read_only: true
     cap_drop: [ALL]

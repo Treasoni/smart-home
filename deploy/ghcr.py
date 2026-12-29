@@ -1,4 +1,4 @@
-"""Guard the three GHCR destinations before and after a workflow push."""
+"""Guard the product packages on GHCR before and after a workflow push."""
 
 import argparse
 from http.client import HTTPSConnection

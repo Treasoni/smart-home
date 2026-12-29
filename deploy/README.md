@@ -18,7 +18,7 @@
 
 **先演练**　推送 `feat/docker-release` 分支，或在工作流进入默认分支后点 **Run workflow**。两种方式都在 GitHub 托管机上并行运行 `verify` 和 `rehearsal`，无需私库凭据，不发布客户包。详见[演练步骤](harbor-actions.md#先在-github-演练)。
 
-**GHCR 实际测试**　用[专用测试标签](ghcr-actions.md#实际发布测试)将三种双架构镜像推到私有仓库，验证匿名访问被拒绝、只读下载成功。测试不上传客户包。
+**GHCR 实际测试**　用[专用测试标签](ghcr-actions.md#实际发布测试)将两款产品的双架构镜像推到私有仓库，验证匿名拉取被拒绝，再用只读权限下载，分别启动并检查页面、接口和重启后的登录。测试不上传客户包。
 
 **正式发布**　按实际仓库选择 [GHCR 发布指南](ghcr-actions.md#正式发布前)或 [Harbor 发布指南](harbor-actions.md)或[腾讯云 TCR 教程](tencent-tcr-actions.md)。使用其他仓库时按下方通用步骤配置。
 
@@ -28,10 +28,10 @@
 
 下列账号和密钥配置适用于外部仓库。GHCR 使用工作流自带的临时令牌，按 [GHCR 说明](ghcr-actions.md)操作。
 
-1. 在可从国内访问的私有仓库建立私有命名空间和 `api`、`web`、`api-fnos` 三个仓库，保留旧版本，建议开启版本标签不可变。确认构建节点能访问 GitHub、基础镜像和依赖源、目标仓库，客户能访问目标仓库及其认证与镜像下载地址。
+1. 在可从国内访问的私有仓库建立私有命名空间和 `smart-home`、`smart-cinema` 两个仓库，保留旧版本，建议开启版本标签不可变。确认构建节点能访问 GitHub、基础镜像和依赖源、目标仓库，客户能访问目标仓库及其认证与镜像下载地址。
 2. 在 GitHub 仓库 **Settings → Secrets and variables → Actions → Variables** 设置 `RELEASE_REPOSITORY`，如 `registry.example.com/smart-home`。不加协议、末尾斜杠、凭据或标签。若仓库限制入口 IP，可将仓库变量 `RELEASE_RUNNER` 设为有固定出口的专用 Linux Runner 标签，支持 Docker、Buildx 和 QEMU。默认构建节点为 `ubuntu-24.04`。
 3. 在 **Settings → Environments → production** 设置环境机密 `RELEASE_USERNAME` 和 `RELEASE_PASSWORD`，仅授予发布所需仓库读写权限。保护 `v*` 标签和发布环境，限制有权创建标签的维护者和可部署的标签。套餐支持时可要求部署审批，仅对已审查提交发布。客户分别使用私有仓库的只读账号，禁用某个客户的凭据不会停止其已安装的本地版本。
-4. 新版本上线前检查第三方声明，确认有权分发镜像、素材和可选组件。客户包默认使用基础影视墙，提供可选的飞牛 CLI 和投屏发现配置，不自动打包或拉取 PanSou。
+4. 新版本上线前检查第三方声明，确认有权分发镜像、素材和可选组件。每款产品的镜像都包含对应网页和后端。只有影视墙镜像内置飞牛 CLI，默认关闭。可选的投屏发现复用它启动独立容器。不会打包或拉取 PanSou。
 
 ### 发布一个已审查版本
 
@@ -44,7 +44,7 @@ git tag -a v1.0.0 -m "发布 v1.0.0" HEAD &&
 git -c push.followTags=false push origin refs/tags/v1.0.0
 ```
 
-[GitHub Actions 的标签事件](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#push)先触发 API、部署工具、Web、浏览器和容器验证。通过后，发布任务按 [Docker 多架构构建流程](https://docs.docker.com/build/ci/github-actions/multi-platform/)推送三种镜像，逐个按摘要核对 Linux AMD64 和 ARM64 清单，再生成部署包。普通分支推送不会发布。部分镜像已上传而后续步骤失败时，禁止交付不完整版本，修复后用新版本号重发。
+[GitHub Actions 的标签事件](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#push)先触发 API、部署工具、Web、浏览器和容器验证。通过后，发布任务按 [Docker 多架构构建流程](https://docs.docker.com/build/ci/github-actions/multi-platform/)推送两个产品镜像，逐个按摘要核对 Linux AMD64 和 ARM64 清单，再生成部署包。普通分支推送不会发布。部分镜像已上传而后续步骤失败时，禁止交付不完整版本，修复后用新版本号重发。
 
 在本次 Actions 运行的 **Artifacts** 下载 `smart-home-v1.0.0`，解开下载的归档，保留其中的 `.tar.gz` 和 `.sha256`。维护者自行归档，向目标客户转交这两份文件并另行核验校验值。发布标签对应一个包，包里固定了本次发布的镜像摘要。先给一家试用，核对登录和数据后再逐家执行[升级命令](release/README.md#指定客户升级)。仓库账号能否拉取历史版本取决于实际授权策略。
 
@@ -53,6 +53,9 @@ git -c push.followTags=false push origin refs/tags/v1.0.0
 ```sh
 apps/api/.venv/bin/python -m pytest -q apps/api/tests/test_release*.py
 apps/api/.venv/bin/python tests/compose_smoke.py
+docker buildx build --load -f deploy/product/Dockerfile --target smart-home -t smart-home:smoke .
+docker buildx build --load -f deploy/product/Dockerfile --target smart-cinema -t smart-cinema:smoke .
+apps/api/.venv/bin/python tests/product_smoke.py --home smart-home:smoke --cinema smart-cinema:smoke
 apps/api/.venv/bin/python tests/release_smoke.py
 ```
 

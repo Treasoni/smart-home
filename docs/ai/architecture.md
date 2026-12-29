@@ -8,11 +8,11 @@ smart-home 使用 Monorepo、模块化单体后端和 Docker Compose。Web 使�
 
 ### 镜像分发与客户维护
 
-T-DIST-05 · `verify` 验证应用和部署工具。分支及手动演练时，`rehearsal` 在独立托管机上通过回环地址连接临时仓库。正式标签通过验证后由 `publish` 登录配置的私有仓库。两条路径共用 `.github/actions/build-release/action.yml` 构建三份双架构镜像、检查摘要、打包并核对校验值。
+T-DIST-08 · `verify` 验证应用和部署工具。分支及手动演练时，`rehearsal` 在独立托管机上通过回环地址连接临时仓库。正式标签通过验证后由 `publish` 登录配置的私有仓库。演练、GHCR 测试和正式发布都用 `.github/actions/build-release/action.yml` 构建两份双架构镜像、检查摘要、打包并核对校验值。GHCR 测试以独立标签触发，两种架构各自下载并独立启动两个产品，验证匿名访问被拒绝、网页、接口隔离和重启登录。
 
-T-DIST-01 · `.github/workflows/publish-images.yml` 验证后发布标准 API、Web 和带飞牛 CLI 的 API。打包工具 `deploy/build_release.py` 校验镜像平台、按白名单生成部署包和校验文件。开发 Compose 继续从源码构建。
+`deploy/product/Dockerfile` 的 `smart-home` 和 `smart-cinema` 目标分别打包所需网页和 Python 模块。Tini 配合 `start.py` 监管 Nginx 与仅监听回环地址的 API。影视墙自行初始化证书与配对文件，内置飞牛工具，按需启用。可选投屏发现复用影视墙镜像且单独使用主机网络。打包工具 `deploy/build_release.py` 校验镜像平台、按白名单生成部署包和校验文件。开发 Compose 继续从源码构建。
 
-客户包的 `manage.py` 读取版本清单，管理独立的中控或影视墙项目。状态目录中的版本缓存、运行配置、挂载信息、备份和操作记录独立于解压目录。使用本机文件锁串行化同一实例的维护，先预拉取，后停写备份，成功启动并校验后再切换版本记录。恢复时 `snapshot.py` 借助已有 API 镜像在禁网容器中还原到新建卷，Web 和 API 服务均无需 Docker 套接字。
+客户包的 `manage.py` 读取版本清单，按产品拉取一个镜像。新清单使用 schema 2，保留旧版分离服务的升级和回退支持。状态目录中的版本缓存、运行配置、挂载信息、备份和操作记录独立于解压目录。使用本机文件锁串行化同一实例的维护，先预拉取，后停写备份，成功启动并校验后再切换版本记录。恢复时 `snapshot.py` 借助已有 API 镜像在禁网容器中还原到新建卷，Web 和 API 服务均无需 Docker 套接字。
 
 ### 应用代码与服务
 

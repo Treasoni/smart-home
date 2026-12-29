@@ -67,7 +67,7 @@ SOFTWARE.
 
 [PanSou](https://github.com/fish2018/pansou) 由可选的 Compose 配置从上游镜像仓库拉取，使用前请阅读上游的学习研究和非营利使用说明。基础部署不启动该服务。
 
-[fnOS CLI 与 Skill](https://github.com/fnnas-labs/fnos-cli-skill) 的[上游许可](https://github.com/fnnas-labs/fnos-cli-skill/blob/main/LICENSE)为 MIT。可选部署从上游下载并校验官方 v0.9.0 命令行程序和同版本 Skill 参考文件（含许可证），基础部署不包含 CLI。独立诊断工具只调用本机已有的程序。NAS 和应用服务需要另行授权。
+[fnOS CLI 与 Skill](https://github.com/fnnas-labs/fnos-cli-skill) 的[上游许可](https://github.com/fnnas-labs/fnos-cli-skill/blob/main/LICENSE)为 MIT。影视墙成品镜像和启用该组件的源码构建从上游下载并校验官方 v0.9.0 命令行程序和同版本 Skill 参考文件（含许可证）。智能家居成品镜像不包含 CLI。独立诊断工具只调用本机已有的程序。NAS 和应用服务需要另行授权。
 
 ### fnOS CLI
 

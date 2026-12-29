@@ -1,5 +1,9 @@
 # 当前开发进度
 
+## 进行中
+
+T-DIST-08 · 两款产品的构建、安装和发布脚本已改为每款一个镜像。本机 ARM64 独立启动、页面和接口隔离、重启登录、安装和回退已实测。P3 验收中，待完整回归与 GHCR 实测均通过后再合入主分支。
+
 ## 已完成
 
 T-DIST-07 · 合并交接。整理任务、进度、决策、问题和变更记录。合并前 `main` 为 `ac9d405`，已通过验收的功能提交为 `648adab`。`git merge-base --is-ancestor main HEAD` 确认可以快进合并，`git diff --check` 和 `apps/api/.venv/bin/python3 .ai/agent.py check` 通过。本次仅补齐文档，保留 `feat/docker-release` 和独立工作树，不创建发布标签。后续在目标 NAS 上核对安装和升级。

@@ -11,17 +11,15 @@ import pytest
 ROOT = Path(__file__).resolve().parents[3]
 pytestmark = pytest.mark.skipif(not shutil.which("docker"), reason="Docker CLI is not installed")
 
-API = "registry.example.invalid/house/api@sha256:" + "1" * 64
-WEB = "registry.example.invalid/house/web@sha256:" + "2" * 64
-CLI = "registry.example.invalid/house/cli@sha256:" + "3" * 64
-IMAGES = {"RELEASE_API_IMAGE": API, "RELEASE_WEB_IMAGE": WEB}
-HOME = {**IMAGES, "RELEASE_ROOM_DATA": "customer-room-v1", "SMART_HOME_PORT": "18080"}
+HOUSE = "registry.example.invalid/house/smart-home@sha256:" + "1" * 64
+CINEMA = "registry.example.invalid/house/smart-cinema@sha256:" + "2" * 64
+HOME = {"RELEASE_PRODUCT_IMAGE": HOUSE, "RELEASE_ROOM_DATA": "customer-room-v1", "SMART_HOME_PORT": "18080"}
 WALL = {
-    **IMAGES, "RELEASE_FNOS_DATA": "customer-media-v1", "RELEASE_FNOS_TLS": "customer-tls-v1",
+    "RELEASE_PRODUCT_IMAGE": CINEMA, "RELEASE_FNOS_DATA": "customer-media-v1", "RELEASE_FNOS_TLS": "customer-tls-v1",
     "FNOS_SETUP_DIR": str(ROOT / "customer settings"), "FNOS_CERT_DIR": str(ROOT / "customer certs"),
     "FNOS_BIND_IP": "127.0.0.1", "FNOS_ADMIN_PORT": "28621", "FNOS_FAMILY_PORT": "28622",
 }
-OPTIONS = {"cli": {"RELEASE_FNOS_IMAGE": CLI}, "dlna": {"CINEMA_DLNA_INTERFACE": "192.168.1.5"},
+OPTIONS = {"cli": {}, "dlna": {"CINEMA_DLNA_INTERFACE": "192.168.1.5"},
            "lan": {"SMART_HOME_LAN_IP": "192.168.1.6", "SMART_HOME_TLS_DIR": str(ROOT / "home tls")}}
 
 
@@ -37,13 +35,12 @@ def render(app, *overlays, missing=None, source=False):
 
     args = ["docker", "compose", "-p", f"customer-a-{app}"]
     if source:
-        files = {"home": "compose.yaml", "wall": "deploy/compose.fnos.yaml",
+        files = {"home": "compose.yaml", "wall": "deploy/compose.fnos.yaml", "lan": "compose.lan.yaml",
                  "cli": "deploy/compose.fnos-cli.yaml", "dlna": "deploy/compose.fnos-dlna.yaml"}
     else:
         # In the tarball the release YAMLs are at the root, beside deploy/.
         args.extend(["--project-directory", str(ROOT)])
-        files = {name: f"deploy/release/compose.{name}.yaml" for name in ("home", "wall", "cli", "dlna")}
-    files["lan"] = "compose.lan.yaml"
+        files = {name: f"deploy/release/compose.{name}.yaml" for name in ("home", "wall", "cli", "dlna", "lan")}
     for name in (app, *overlays):
         args.extend(["-f", files[name]])
     result = subprocess.run([*args, "config", "--format", "json"], cwd=ROOT, env=env,
@@ -83,31 +80,53 @@ def test_different_bind_settings_still_fail_comparison(fields):
     ("home", ()), ("home", ("lan",)),
     ("wall", ()), ("wall", ("cli",)), ("wall", ("dlna",)), ("wall", ("cli", "dlna")),
 ])
-def test_release_matches_source_except_images_and_persistent_storage(app, overlays):
+def test_product_preserves_ports_settings_mounts_and_optional_discovery(app, overlays):
     project = render(app, *overlays)
     original = render(app, *overlays, source=True)
     assert project["name"] == f"customer-a-{app}"
-    expected = {"api": CLI if "cli" in overlays else API, "web": WEB}
-    if app == "wall":
-        expected["init"] = API
-    if "dlna" in overlays:
-        expected["dlna"] = API
+    source = original["services"]
     services = project["services"]
-    assert {name: service["image"] for name, service in services.items()} == expected
-    for name, service in services.items():
+    product = services["api"]
+    image = HOUSE if app == "home" else CINEMA
+    assert set(services) == ({"api", "dlna"} if "dlna" in overlays else {"api"})
+    for service in services.values():
+        assert service["image"] == image
         assert "build" not in service and service["pull_policy"] == "never"
-        # Compare all other settings, including privileges, health checks, LAN and port isolation.
-        reference = original["services"][name]
-        reference.pop("build", None)
-        reference.update(image=expected[name], pull_policy="never")
-        for mount in reference.get("volumes", []):
-            if mount["target"] == "/certs":
+        assert service["security_opt"] == ["no-new-privileges:true"]
+    assert "network_mode" not in product and "privileged" not in product
+    assert all(product.get(name) is None for name in ("command", "entrypoint", "healthcheck", "user"))
+    assert product["ports"] == source["web"]["ports"]
+    assert 8000 not in {port["target"] for port in product["ports"]}
+    assert product["environment"] == {
+        "EXPECTED_PRODUCT": app, **source["api"]["environment"], **source.get("init", {}).get("environment", {}),
+    }
+    assert product.get("tmpfs") == source["api"].get("tmpfs")
+    assert product.get("restart") == source["api"].get("restart")
+
+    # The wall now initializes certificates in the same container. The CLI
+    # and gateway config ship in the image, never from a host code mount.
+    mounted = {mount["target"]: mount for mount in product["volumes"]}
+    expected = {}
+    for role in (["api", "web"] if app == "home" else ["api", "init"]):
+        for mount in source[role].get("volumes", []):
+            target = mount["target"]
+            if target in ("/init.py", "/init_fnos.py"):
+                continue
+            if target == "/certs":
                 mount["source"] = WALL["FNOS_CERT_DIR"]
             if mount["type"] == "bind":
                 mount["bind"] = {"create_host_path": False}
-        for mount in service.get("volumes", []):
-            normalize_bind(mount)
-        assert service == reference
+            expected[target] = mount
+    for mount in mounted.values():
+        normalize_bind(mount)
+    assert mounted == expected
+
+    if "dlna" in overlays:
+        reference = source["dlna"]
+        reference.pop("build")
+        dependency = {**reference["depends_on"]["init"], "condition": "service_healthy"}
+        reference.update(image=CINEMA, pull_policy="never", user="10001:10001", depends_on={"api": dependency})
+        assert services["dlna"] == reference
 
     volumes = project["volumes"]
     data = {"room_data": HOME["RELEASE_ROOM_DATA"]} if app == "home" else {
@@ -122,10 +141,12 @@ def test_release_matches_source_except_images_and_persistent_storage(app, overla
 
 
 @pytest.mark.parametrize(("app", "overlays", "missing"), [
-    *(("home", (), key) for key in (*IMAGES, "RELEASE_ROOM_DATA")),
-    *(("wall", (), key) for key in (*IMAGES, "RELEASE_FNOS_DATA", "RELEASE_FNOS_TLS",
+    *(("home", (), key) for key in ("RELEASE_PRODUCT_IMAGE", "RELEASE_ROOM_DATA")),
+    *(("wall", (), key) for key in ("RELEASE_PRODUCT_IMAGE", "RELEASE_FNOS_DATA", "RELEASE_FNOS_TLS",
                                    "FNOS_CERT_DIR", "FNOS_SETUP_DIR")),
-    ("wall", ("cli",), "RELEASE_FNOS_IMAGE"),
+    ("wall", ("cli",), "RELEASE_PRODUCT_IMAGE"),
+    ("home", ("lan",), "SMART_HOME_TLS_DIR"),
+    ("home", ("lan",), "SMART_HOME_LAN_IP"),
     ("wall", ("dlna",), "CINEMA_DLNA_INTERFACE"),
 ])
 def test_release_rejects_missing_inputs(app, overlays, missing):

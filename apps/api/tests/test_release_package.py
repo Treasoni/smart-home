@@ -17,11 +17,11 @@ release = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(release)
 VERSION = "v1.2.3"
 REPO = "127.0.0.1:5011/team"
-DIGESTS = {"api": "sha256:" + "a" * 64, "web": "sha256:" + "b" * 64, "api-fnos": "sha256:" + "c" * 64}
+DIGESTS = {"smart-home": "sha256:" + "a" * 64, "smart-cinema": "sha256:" + "b" * 64}
 ALLOWED = {
     "README.md", "THIRD_PARTY_NOTICES.md", "compose.lan.yaml", "compose.home.yaml",
     "compose.wall.yaml", "compose.cli.yaml", "compose.dlna.yaml", "manage.py", "snapshot.py",
-    "deploy/lan.py", "deploy/lan_cert.py", "deploy/init.py", "deploy/init_fnos.py", "deploy/nginx.fnos.conf",
+    "deploy/lan.py", "deploy/lan_cert.py",
 }
 
 
@@ -47,7 +47,7 @@ def test_bundle_layout_digests_and_reproducibility(checkout, tmp_path):
         assert sorted(tar.getnames()) == sorted(prefix + name for name in ALLOWED | {"manifest.json"})
         assert all(entry.isfile() for entry in tar)
         manifest = json.load(tar.extractfile(prefix + "manifest.json"))
-        assert manifest["schema"] == 1
+        assert manifest["schema"] == 2
         assert manifest["version"] == manifest["package_version"] == VERSION
         assert manifest["database_compatibility"] == "snapshot-required"
         assert manifest["platforms"] == ["linux/amd64", "linux/arm64"]
@@ -86,8 +86,10 @@ def test_registry_host_and_namespace():
 
 
 @pytest.mark.parametrize("digests", [
-    {"api": DIGESTS["api"]}, {**DIGESTS, "web": "v1.2.3"}, {**DIGESTS, "api-fnos": "sha256:" + "x" * 64},
-    {**DIGESTS, "api": "sha256:" + "a" * 63},
+    {"smart-home": DIGESTS["smart-home"]}, {**DIGESTS, "smart-cinema": "v1.2.3"},
+    {**DIGESTS, "smart-cinema": "sha256:" + "x" * 64},
+    {**DIGESTS, "api-fnos": DIGESTS["smart-cinema"]},
+    {**DIGESTS, "smart-home": "sha256:" + "a" * 63},
 ])
 def test_bad_digest_is_rejected_before_writing(checkout, tmp_path, digests):
     with pytest.raises(ValueError):

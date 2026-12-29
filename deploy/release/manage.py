@@ -25,11 +25,13 @@ BUNDLE = Path(__file__).resolve().parent
 VERSION = re.compile(r"v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)", re.ASCII)
 PROJECT = re.compile(r"[a-z0-9][a-z0-9_-]{0,62}")
 IMAGE = re.compile(r"([a-z0-9][a-z0-9.-]*(?::\d+)?/(?:[a-z0-9][a-z0-9._-]*/)+)"
-                   r"(api|web|api-fnos)@sha256:[a-f0-9]{64}")
+                   r"(smart-home|smart-cinema|api|web|api-fnos)@sha256:[a-f0-9]{64}")
+PRODUCT = {"home": "smart-home", "wall": "smart-cinema"}
 FILES = {"manage.py", "snapshot.py", "compose.home.yaml", "compose.wall.yaml",
          "compose.lan.yaml", "compose.dlna.yaml", "compose.cli.yaml", "README.md",
-         "THIRD_PARTY_NOTICES.md", "deploy/init.py", "deploy/init_fnos.py",
-         "deploy/lan.py", "deploy/lan_cert.py", "deploy/nginx.fnos.conf"}
+         "THIRD_PARTY_NOTICES.md", "deploy/lan.py", "deploy/lan_cert.py"}
+# Existing installations retain their original, integrity-checked deployment files.
+LEGACY_FILES = FILES | {"deploy/init.py", "deploy/init_fnos.py", "deploy/nginx.fnos.conf"}
 VOLUMES = {"home": ("room_data",), "wall": ("fnos_data", "fnos_tls")}
 LABEL = "smart-home.release.project"
 UP = ("up", "-d", "--no-build", "--pull", "never", "--wait", "--wait-timeout", "120", "--force-recreate")
@@ -69,14 +71,16 @@ def version(value):
 
 def manifest(folder):
     data = read(folder / "manifest.json")
-    require(data["schema"] == 1, "无法识别的安装包格式")
+    schema = data["schema"]
+    require(type(schema) is int and schema in (1, 2), "无法识别的安装包格式")
     version(data["version"])
-    require(set(data["files"]) == FILES, "部署包文件清单有误")
+    require(set(data["files"]) == (LEGACY_FILES if schema == 1 else FILES), "部署包文件清单有误")
     for name, expected in data["files"].items():
         path = folder / name
         require(path.resolve() == path and path.is_file() and sha(path) == expected,
                 f"部署文件校验失败：{name}")
-    require(set(data["images"]) == {"api", "web", "api-fnos"}, "镜像清单不完整")
+    expected_images = {"api", "web", "api-fnos"} if schema == 1 else set(PRODUCT.values())
+    require(set(data["images"]) == expected_images, "镜像清单不完整")
     repositories = set()
     for name, ref in data["images"].items():
         match = IMAGE.fullmatch(ref)
@@ -95,7 +99,7 @@ def cache_bundle(state):
         require(manifest(destination) == data, "同版本包内容不同，请使用新版本号")
     else:
         with tempfile.TemporaryDirectory(dir=destination.parent) as tmp:
-            for name in (*FILES, "manifest.json"):
+            for name in (*data["files"], "manifest.json"):
                 target = Path(tmp) / name
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(BUNDLE / name, target)
@@ -172,28 +176,45 @@ class Deployment:
         require(data["version"] == cfg["version"], "清单版本不匹配")
         self.images = data["images"]
         self.storage = cfg["storage"]
-        self.api = self.images["api"]
+        self.legacy = data["schema"] == 1
+        self.api = self.images["api" if self.legacy else PRODUCT[self.app]]
         self.lan = cfg.get("lan")
+
+    def services(self):
+        """Map live service names to pinned images, including archived split releases."""
+        images = {"api": self.api}
+        if self.legacy:
+            images["web"] = self.images["web"]
+            if self.app == "wall":
+                images["init"] = self.api
+                if self.config.get("cli"):
+                    images["api"] = self.images["api-fnos"]
+        if self.app == "wall" and "CINEMA_DLNA_INTERFACE" in self.config["env"]:
+            images["dlna"] = self.api
+        return images
 
     def prepare(self, cached):
         start = time.monotonic()
         arch = output("info", "--format", "{{.OSType}}/{{.Architecture}}")
         arch = {"linux/aarch64": "linux/arm64", "linux/x86_64": "linux/amd64"}.get(arch, arch)
         require(arch in ("linux/arm64", "linux/amd64"), "需要 Linux AMD64 或 ARM64 Docker 引擎")
-        for name in (["api", "web", "api-fnos"] if self.config.get("cli") else ["api", "web"]):
-            image = self.images[name]
+        for image in dict.fromkeys(self.services().values()):
             if not cached:
                 docker("pull", image)
             platform = output("image", "inspect", "--format", "{{.Os}}/{{.Architecture}}", image)
-            require(platform == arch, f"{name} 镜像平台 {platform} 与 {arch} 不匹配")
+            require(platform == arch, f"{image} 镜像平台 {platform} 与 {arch} 不匹配")
         print(f"镜像就绪，耗时 {time.monotonic()-start:.1f} 秒", flush=True)
 
     def compose(self, *args, capture=False):
         # Do not let a developer's .env, profile or Compose overrides leak into a customer project.
         excluded = ("COMPOSE_", "SMART_HOME_", "FNOS_", "CINEMA_", "RELEASE_")
         env = {k: v for k, v in os.environ.items() if not k.startswith(excluded)}
-        env.update(self.config["env"], COMPOSE_DISABLE_ENV_FILE="1", RELEASE_API_IMAGE=self.api,
-                   RELEASE_WEB_IMAGE=self.images["web"], RELEASE_FNOS_IMAGE=self.images["api-fnos"])
+        env.update(self.config["env"], COMPOSE_DISABLE_ENV_FILE="1")
+        if self.legacy:
+            env.update(RELEASE_API_IMAGE=self.api, RELEASE_WEB_IMAGE=self.images["web"],
+                       RELEASE_FNOS_IMAGE=self.images["api-fnos"])
+        else:
+            env["RELEASE_PRODUCT_IMAGE"] = self.api
         files = [f"compose.{self.app}.yaml"]
         for name in VOLUMES[self.app]:
             env["RELEASE_" + name.upper()] = self.storage[name]
@@ -223,32 +244,29 @@ class Deployment:
 
     def check_owner(self, *, partial=False):
         live = containers(self.project)
-        expected = {"api", "web"}
-        if self.app == "wall":
-            expected.add("init")
-            if "CINEMA_DLNA_INTERFACE" in self.config["env"]:
-                expected.add("dlna")
-        require(set(live) <= expected if partial else set(live) == expected, "项目服务不符，拒绝操作")
+        expected = self.services()
+        require(live.keys() <= expected.keys() if partial else live.keys() == expected.keys(),
+                "项目服务不符，拒绝操作")
+        gateway, initializer = ("web", "init") if self.legacy else ("api", "api")
         for name, item in live.items():
             files = item["Config"]["Labels"].get("com.docker.compose.project.config_files", "").split(",")
             require(files and Path(files[0]).parent.parent == self.state / "versions",
                     "项目名被其他部署占用，拒绝操作")
             if not partial:
                 require(Path(files[0]).parent == self.folder, "运行中的版本与本地记录不一致")
-                image = "web" if name == "web" else "api-fnos" if name == "api" and self.config.get("cli") else "api"
-                require(item["Config"]["Image"] == self.images[image], f"{name} 容器镜像与记录不一致")
+                require(item["Config"]["Image"] == expected[name], f"{name} 容器镜像与记录不一致")
                 mounts = {m["Destination"]: m.get("Name") or m["Source"] for m in item["Mounts"]}
                 expected_mounts = {}
                 if name == "api":
                     expected_mounts["/data"] = self.storage[VOLUMES[self.app][0]]
                 if self.app == "wall":
-                    if name in ("api", "init"):
+                    if name in ("api", initializer):
                         expected_mounts["/setup-data"] = self.storage["setup"]
-                    if name in ("web", "init"):
+                    if name in (gateway, initializer):
                         expected_mounts["/tls"] = self.storage["fnos_tls"]
-                    if name == "init":
+                    if name == initializer:
                         expected_mounts["/certs"] = self.storage["certs"]
-                if self.lan and name == "web":
+                if self.lan and name == gateway:
                     for file in ("tls.crt", "tls.key"):
                         expected_mounts["/etc/nginx/tls/" + file] = str(Path(self.storage["lan"]) / "server" / file)
                 for dest, source in expected_mounts.items():
@@ -316,11 +334,17 @@ def resume(state):
         (state / "pending.json").unlink()
         return
     old = Deployment(state, pending["original"])
-    old.check_owner(partial=True)
+    # A failed cross-format rollback can leave the old web/init services in this project.
+    layout = old
+    if "legacy_layout" in pending:
+        layout = Deployment(state, pending["legacy_layout"])
+        require(layout.legacy and (layout.project, layout.app) == (old.project, old.app),
+                "中断的操作记录与原项目不一致")
+    layout.check_owner(partial=True)
     if pending.get("backup"):
         # Prepare a separate restoration first. A failed copy must never overwrite live files.
         target = restored(old, pending["backup"])
-        old.compose("stop")
+        layout.compose("down" if "legacy_layout" in pending else "stop")
     else:
         # No upgraded process has had access to these volumes.
         target = old
@@ -365,7 +389,12 @@ def change(old, action, cached, token=None):
         old.compose("stop")
         backup_id = backup_stopped(old)
         if action != "backup":
+            if old.legacy != new.legacy:
+                journal["legacy_layout"] = (old if old.legacy else new).config
             save(pending, {**journal, "backup": backup_id})
+            if "legacy_layout" in journal:
+                # Drop only this stopped project's old service layout. Never delete volumes.
+                old.compose("down")
             if action != "renew":
                 new.config["previous"] = backup_id
         activate(new)
@@ -408,28 +437,39 @@ def settings(args):
 
 
 def import_stopped(target, source, lan_dir):
-    """Copy a stopped legacy project, without changing its files, volumes or containers."""
+    """Copy a stopped project without changing its files, volumes or containers."""
     require(source != target.project, "迁移必须使用新项目名，原项目保留供回退")
     records = containers(source)
-    require("api" in records and "web" in records and
-            all(item["State"]["Status"] in ("exited", "created") for item in records.values()),
+    require("api" in records and all(item["State"]["Status"] in ("exited", "created")
+                                     for item in records.values()),
             "旧项目必须存在且已停止，请核对项目名和全部服务")
-    require(set(records) <= {"api", "web", "init", "dlna"}, "旧项目含额外服务，请先核对第三方组件")
+    integrated = "web" not in records
+    gateway, initializer = ("api", "api") if integrated else ("web", "init")
+    if integrated:
+        match = IMAGE.fullmatch(records["api"].get("Config", {}).get("Image", ""))
+        require(match and match[2] == PRODUCT[target.app], "来源项目不是所选产品的标准单镜像部署")
+    expected = {"api", gateway}
+    if target.app == "wall":
+        expected.add(initializer)
+        if "dlna" in records:
+            expected.add("dlna")
+    require(records.keys() == expected, "旧项目的服务与所选产品不符，请核对部署方式及第三方组件")
     mounts = {name: {m["Destination"]: m for m in item["Mounts"]} for name, item in records.items()}
     old = {}
     for service, dest, key in ([("api", "/data", "room_data")] if target.app == "home" else [
-            ("api", "/data", "fnos_data"), ("web", "/tls", "fnos_tls"),
-            ("api", "/setup-data", "setup"), ("init", "/certs", "certs")]):
+            ("api", "/data", "fnos_data"), (gateway, "/tls", "fnos_tls"),
+            ("api", "/setup-data", "setup"), (initializer, "/certs", "certs")]):
+        require(dest in mounts[service], f"原项目缺少 {dest} 挂载，请核对部署方式")
         mount = mounts[service][dest]
         require(mount["Type"] == ("volume" if key in VOLUMES[target.app] else "bind"),
                 "旧版挂载方式与标准配置不符")
         old[key] = mount.get("Name") or mount["Source"]
     if target.app == "home":
-        require(("/etc/nginx/tls/tls.crt" in mounts["web"]) == bool(target.lan) == bool(lan_dir),
+        require(("/etc/nginx/tls/tls.crt" in mounts[gateway]) == bool(target.lan) == bool(lan_dir),
                 "旧项目使用家庭 HTTPS 时必须提供 --lan-ip 和 --lan-dir")
         if lan_dir:
             old["lan"] = str(lan_dir.resolve(strict=True))
-            require(mounts["web"]["/etc/nginx/tls/tls.crt"]["Source"] ==
+            require(mounts[gateway]["/etc/nginx/tls/tls.crt"]["Source"] ==
                     str(lan_dir.resolve() / "server/tls.crt"), "家庭证书目录不匹配")
     else:
         require(("dlna" in records) == ("CINEMA_DLNA_INTERFACE" in target.config["env"]),

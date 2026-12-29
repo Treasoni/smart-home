@@ -1,7 +1,6 @@
-# Only the wall API needs the optional CLI.
+# Enable the bundled fnOS tool without pulling a second image.
 services:
   api:
-    image: "${RELEASE_FNOS_IMAGE:?请指定包含飞牛 CLI 的 API 镜像}"
     environment:
       FNOS_CLI_BIN: /usr/local/bin/fnos-cli
     tmpfs:

@@ -16,15 +16,14 @@ ROOT = Path(__file__).resolve().parents[1]
 FILES = {
     **{name: f"deploy/release/{name}" for name in (
         "manage.py", "snapshot.py", "compose.home.yaml", "compose.wall.yaml",
-        "compose.cli.yaml", "compose.dlna.yaml", "README.md",
+        "compose.cli.yaml", "compose.dlna.yaml", "compose.lan.yaml", "README.md",
     )},
-    "compose.lan.yaml": "compose.lan.yaml",
     "THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md",
     **{f"deploy/{name}": f"deploy/{name}" for name in (
-        "lan.py", "lan_cert.py", "init.py", "init_fnos.py", "nginx.fnos.conf",
+        "lan.py", "lan_cert.py",
     )},
 }
-IMAGE_NAMES = ("api", "web", "api-fnos")
+IMAGE_NAMES = ("smart-home", "smart-cinema")
 PLATFORMS = ("linux/amd64", "linux/arm64")
 NUMBER = r"(?:0|[1-9][0-9]*)"
 HOST_LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
@@ -39,7 +38,7 @@ def validate_target(version: str, repository: str) -> str:
         rf"(?P<host>{HOST_LABEL}(?:\.{HOST_LABEL})*)(?::(?P<port>[0-9]{{1,5}}))?(?:/{PATH_PART})+",
         repository,
     )
-    if not target or len(repository + "/api-fnos") > 255:
+    if not target or len(repository + "/smart-cinema") > 255:
         raise ValueError("仓库格式为 registry.example.com[:端口]/命名空间，不要包含协议、凭据或标签")
     host, port = target.group("host", "port")
     if "." not in host and host != "localhost" and not port:
@@ -91,10 +90,10 @@ def build(root: Path, output: Path, version: str, repository: str, digests: dict
     if set(digests) != set(IMAGE_NAMES) or not all(
         re.fullmatch("sha256:[0-9a-f]{64}", value) for value in digests.values()
     ):
-        raise ValueError("需要 api、web、api-fnos 三个多架构镜像的 sha256 摘要")
+        raise ValueError("需要 smart-home、smart-cinema 两个多架构镜像的 sha256 摘要")
     files = read_inputs(root)
     manifest = {
-        "schema": 1,
+        "schema": 2,
         "version": version,
         "package_version": version,
         "platforms": PLATFORMS,
@@ -132,7 +131,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", required=True)
     parser.add_argument("--repository", required=True)
-    parser.add_argument("--verify-published", action="store_true", help="打包前从已登录的仓库核对三份多架构清单")
+    parser.add_argument("--verify-published", action="store_true", help="打包前从已登录的仓库核对两种产品的多架构清单")
     parser.add_argument("--output", type=Path, required=True)
     for name in IMAGE_NAMES:
         parser.add_argument(f"--{name}", required=True, metavar="sha256:…")

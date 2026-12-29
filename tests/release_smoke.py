@@ -3,6 +3,7 @@
 No registry, build, production Compose file, user-supplied project or volume is used.
 Both successful package versions use the same application binaries.
 """
+import argparse
 from contextlib import closing, ExitStack
 from http.client import HTTPSConnection
 import json
@@ -24,7 +25,6 @@ ENV = {k: v for k, v in smoke_environment().items() if not k.startswith("RELEASE
 PYTHON = [sys.executable, "-B"]
 PREFIX = "release-" + secrets.token_hex(10)
 REPOSITORY = "localhost:5011/" + PREFIX
-API, WEB = "smart-home-api:smoke", "smart-home-web:smoke"
 
 
 def docker(*args):
@@ -42,10 +42,9 @@ def tag(stack, source, name, suffix="smoke"):
     return digest
 
 
-def bundle(output, version, api, web):
-    # No CLI in this test. A CLI lookup would fail because we never tag that repository.
+def bundle(output, version, home_digest, cinema_digest):
     subprocess.run([*PYTHON, ROOT / "deploy/build_release.py", "--output", output, "--version", version,
-                    "--repository", REPOSITORY, "--api", api, "--web", web, "--api-fnos", api],
+                    "--repository", REPOSITORY, "--smart-home", home_digest, "--smart-cinema", cinema_digest],
                    env=ENV, check=True, stdout=subprocess.DEVNULL)
     with tarfile.open(output / f"smart-home-{version}.tar.gz") as archive:
         archive.extractall(output, filter="data")
@@ -87,8 +86,8 @@ def cleanup(project):
     check(not any(resources(project)), "测试资源未全部清理")
 
 
-def reclaim_setup(state):
-    # On Linux the offline initializer changes the setup directory owner to UID 10001.
+def reclaim_setup(state, cinema):
+    # On Linux the cinema initializer changes the setup directory owner to UID 10001.
     # Restore just that directory's owner so TemporaryDirectory can unlink its contents.
     for path in (state / "data").glob("*/setup"):
         if os.access(path, os.W_OK | os.X_OK):
@@ -96,13 +95,13 @@ def reclaim_setup(state):
         check(path.resolve() == path and path.is_dir(), "测试设置目录无效")
         docker("run", "--rm", "--pull=never", "--network=none", "--read-only", "--user=0:0",
                "--cap-drop=ALL", "--cap-add=CHOWN", "--mount", f"type=bind,source={path},target=/setup",
-               "--entrypoint", "python", API, "-c", "import os, sys; os.chown('/setup', int(sys.argv[1]), -1)",
+               "--entrypoint", "python", cinema, "-c", "import os, sys; os.chown('/setup', int(sys.argv[1]), -1)",
                str(os.getuid()))
 
 
 def live(project):
     ids = docker("container", "ls", "-q", "--filter", "label=com.docker.compose.project=" + project).split()
-    check(len(ids) == 2, f"{project} 服务数量异常")
+    check(len(ids) == 1, f"{project} 必须独立运行一个容器")
     result = {}
     for item in json.loads(docker("inspect", *ids)):
         name = item["Config"]["Labels"]["com.docker.compose.service"]
@@ -110,9 +109,9 @@ def live(project):
         ports = item["NetworkSettings"]["Ports"]
         for bindings in ports.values():
             for port in bindings or []:
-                check(name == "web" and port["HostIp"] == "127.0.0.1", "只允许 Web 回环访问")
+                check(port["HostIp"] == "127.0.0.1", "只允许回环访问")
         result[name] = (item["Id"], item["State"]["StartedAt"])
-    check(set(result) == {"api", "web"}, "出现计划外服务")
+    check(set(result) == {"api"}, "出现计划外服务")
     return result
 
 
@@ -130,7 +129,7 @@ def home(port, login, room=None):
 def wall(project, port, password, *, claim=False):
     services = live(project)
     api = services["api"][0]
-    certificate = docker("exec", services["web"][0], "cat", "/tls/server.crt")
+    certificate = docker("exec", api, "cat", "/tls/server.crt")
     context = ssl.create_default_context(cadata=certificate)
     data = {"password": password}
     if claim:
@@ -156,7 +155,7 @@ def wall(project, port, password, *, claim=False):
     return key, certificate
 
 
-def exercise(root, stack):
+def exercise(root, stack, images):
     # Reserve distinct ephemeral loopback ports for both installations and the wall.
     with ExitStack() as sockets:
         ports = []
@@ -164,22 +163,25 @@ def exercise(root, stack):
             sock = sockets.enter_context(socket.socket())
             sock.bind(("127.0.0.1", 0))
             ports.append(str(sock.getsockname()[1]))
-    api = tag(stack, API, "api")
-    web = tag(stack, WEB, "web")
-    first = bundle(root, "v1.0.0", api, web)
-    second = bundle(root, "v1.1.0", api, web)
-    missing = bundle(root, "v1.2.0", api, "sha256:" + secrets.token_hex(32))
-    broken = bundle(root, "v1.3.0", tag(stack, WEB, "api", "broken"), web)
+    home_digest = tag(stack, images.home, "smart-home")
+    cinema_digest = tag(stack, images.cinema, "smart-cinema")
+    absent = "sha256:" + secrets.token_hex(32)
+    # The other product is intentionally unavailable. Neither installer may try to use it.
+    first = bundle(root, "v1.0.0", home_digest, absent)
+    wall_first = bundle(root, "v1.0.1", absent, cinema_digest)
+    second = bundle(root, "v1.1.0", home_digest, cinema_digest)
+    missing = bundle(root, "v1.2.0", absent, cinema_digest)
+    broken = bundle(root, "v1.3.0", tag(stack, images.cinema, "smart-home", "broken"), cinema_digest)
 
     a, b, media = (root / (PREFIX + suffix) for suffix in ("-a", "-b", "-wall"))
-    stack.callback(reclaim_setup, media)
+    stack.callback(reclaim_setup, media, images.cinema)
     for state in (a, b, media):
         check(not any(resources(state.name)), "测试项目已存在")
         stack.callback(cleanup, state.name)
     for state, port in ((a, ports[0]), (b, ports[1])):
         manage(first, state, "install", "home", "--project", state.name, "--port", port, "--cached")
-    manage(first, media, "install", "wall", "--project", media.name, "--bind-ip", "127.0.0.1",
-           "--admin-port", ports[2], "--family-port", ports[3], "--cached")
+    manage(wall_first, media, "install", "wall", "--project", media.name, "--bind-ip", "127.0.0.1",
+           "--admin-port", ports[2], "--family-port", ports[3], "--fnos-cli", "--cached")
     login, other, password = credentials(), credentials(), secrets.token_hex(18)
     _, room = home(ports[0], login)
     _, other_room = home(ports[1], other)
@@ -187,11 +189,12 @@ def exercise(root, stack):
     original = current(a, "v1.0.0")
     # Subsequent commands must not rely on files from the initial extraction directory.
     first.parent.rename(root / "moved-old-package")
+    wall_first.parent.rename(root / "moved-old-cinema-package")
     old_a, old_b, old_wall = live(a.name), live(b.name), live(media.name)
     print("三个隔离实例安装、首次设置和健康检查通过。", flush=True)
 
     error = manage(missing, a, "update", "--cached", failure=True)
-    check(f"{REPOSITORY}/web@" in error and not (a / "pending.json").exists(), "未检测到缺少的 Web 镜像\n" + error)
+    check(f"{REPOSITORY}/smart-home@" in error and not (a / "pending.json").exists(), "未检测到缺少的中控镜像\n" + error)
     check(live(a.name) == old_a and current(a, "v1.0.0") == original, "镜像缺失时不应停机")
     manage(second, a, "update", "--cached")
     current(a, "v1.1.0")
@@ -199,7 +202,7 @@ def exercise(root, stack):
     client("POST", ROOMS, {"name": "升级后新增"}, 201)
     check(live(b.name) == old_b and live(media.name) == old_wall, "升级中控影响了其他实例")
     current(b, "v1.0.0")
-    current(media, "v1.0.0")
+    current(media, "v1.0.1")
     print("缺镜像不停机、单独升级和旧账号数据保留通过。", flush=True)
 
     manage(second, a, "rollback", "--confirm-restore")
@@ -207,7 +210,7 @@ def exercise(root, stack):
     check(restored["room_data"] != original["room_data"], "未使用新卷恢复")
     home(ports[0], login, room)
 
-    # The cached image exists but is Nginx instead of the API. Startup must fail
+    # The cached cinema image cannot serve the home HTTP endpoint. Startup must fail
     # after backup and the old release must become healthy without manual steps.
     error = manage(broken, a, "update", "--cached", failure=True)
     check(current(a, "v1.0.0")["room_data"] != restored["room_data"] and not (a / "pending.json").exists(),
@@ -224,7 +227,7 @@ def exercise(root, stack):
     home(ports[1], other, other_room)
     print("影视墙升级后原管理员、设置密钥和证书均保留，其他实例未重启。", flush=True)
     manage(second, media, "rollback", "--confirm-restore")
-    current(media, "v1.0.0")
+    current(media, "v1.0.1")
     check(wall(media.name, ports[2], password) == keys, "影视墙回退丢失设置密钥或证书")
     check(live(a.name) == recovered_a and live(b.name) == old_b, "影视墙回退影响了中控")
 
@@ -241,11 +244,15 @@ def exercise(root, stack):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--home", default="smart-home:smoke")
+    parser.add_argument("--cinema", default="smart-cinema:smoke")
+    images = parser.parse_args()
     endpoint = os.environ.get("DOCKER_HOST") if not os.environ.get("DOCKER_CONTEXT") else None
     endpoint = endpoint or docker("context", "inspect", "--format", '{{(index .Endpoints "docker").Host}}')
     check(endpoint.startswith("unix://"), "只允许使用本机 Docker Unix 套接字")
     folder = Path(os.environ.get("SMART_HOME_TLS_TEST_ROOT") or ROOT / "workspace" / "tls-tests").resolve()
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=folder, prefix=PREFIX) as temporary, ExitStack() as cleanup_stack:
-        exercise(Path(temporary), cleanup_stack)
+        exercise(Path(temporary), cleanup_stack, images)
     print("测试临时标签、容器、网络、卷及目录已清理。")

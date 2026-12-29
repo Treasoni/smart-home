@@ -13,7 +13,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[3]
 OLD, NEW = "v1.9.0", "v1.10.0"
 REPO = "registry.example.invalid/home"
-DIGESTS = {name: "sha256:" + digit * 64 for name, digit in zip(("api", "web", "api-fnos"), "123")}
+DIGESTS = {name: "sha256:" + digit * 64 for name, digit in zip(("smart-home", "smart-cinema"), "12")}
 
 
 def load(name, path):
@@ -66,15 +66,43 @@ def installed(bundle, tmp_path):
     return manage.Deployment(state, config)
 
 
-@pytest.mark.parametrize("change", ["missing", "modified", "symlink", "schema", "version",
+def as_wall(home, extras=False):
+    env = {"FNOS_BIND_IP": "127.0.0.1"}
+    if extras:
+        env["CINEMA_DLNA_INTERFACE"] = "192.168.1.3"
+    cfg = {**home.config, "app": "wall", "cli": extras, "env": env,
+           "storage": {"fnos_data": "client-media", "fnos_tls": "client-tls",
+                       "setup": str(home.state / "setup"), "certs": str(home.state / "certs")}}
+    return manage.Deployment(home.state, cfg)
+
+
+@pytest.fixture
+def legacy(installed):
+    """Simulate an existing customer's intact, split-image deployment archive."""
+    path = installed.folder / "manifest.json"
+    data = manage.read(path)
+    data["schema"] = 1
+    data["images"] = {name: f"{REPO}/{name}@sha256:" + digit * 64
+                      for name, digit in zip(("api", "web", "api-fnos"), "123")}
+    for name in ("deploy/init.py", "deploy/init_fnos.py", "deploy/nginx.fnos.conf"):
+        file = installed.folder / name
+        file.write_text("archived file")
+        data["files"][name] = manage.sha(file)
+    manage.save(path, data)
+    cfg = {**installed.config, "manifest": manage.sha(path)}
+    manage.save(installed.state / "current.json", cfg)
+    return manage.Deployment(installed.state, cfg)
+
+
+@pytest.mark.parametrize("change", ["missing", "modified", "symlink", "schema", "split", "version",
                                     "tag", "mixed", "wrong_role", "incomplete"])
 def test_bad_package_is_rejected_before_caching(bundle, tmp_path, change):
     folder = bundle()
     path = folder / "manifest.json"
     manifest = manage.read(path)
-    script = folder / "deploy" / "init.py"
+    script = folder / "deploy" / "lan.py"
     if change == "missing":
-        del manifest["files"]["deploy/init.py"]
+        del manifest["files"]["deploy/lan.py"]
     elif change == "modified":
         script.write_text("changed")
     elif change == "symlink":
@@ -82,16 +110,18 @@ def test_bad_package_is_rejected_before_caching(bundle, tmp_path, change):
         script.symlink_to(saved)
     elif change == "schema":
         manifest["schema"] = 100
+    elif change == "split":
+        manifest["schema"] = 1
     elif change == "version":
         manifest["version"] = "../v1.0.0"
     elif change == "tag":
-        manifest["images"]["web"] = f"{REPO}/web:latest"
+        manifest["images"]["smart-cinema"] = f"{REPO}/smart-cinema:latest"
     elif change == "mixed":
-        manifest["images"]["web"] = f"{REPO}/other/web@{DIGESTS['web']}"
+        manifest["images"]["smart-cinema"] = f"{REPO}/other/smart-cinema@{DIGESTS['smart-cinema']}"
     elif change == "wrong_role":
-        manifest["images"]["web"] = manifest["images"]["api"]
+        manifest["images"]["smart-cinema"] = manifest["images"]["smart-home"]
     else:
-        del manifest["images"]["api-fnos"]
+        del manifest["images"]["smart-cinema"]
     manage.save(path, manifest)
     with pytest.raises(ValueError):
         manage.cache_bundle(tmp_path)
@@ -104,7 +134,7 @@ def test_cached_bundle_is_immutable_and_checked_on_reentry(installed):
     assert manage.cache_bundle(deployment.state) == expected
     path = manage.BUNDLE / "manifest.json"
     replacement = manage.read(path)
-    replacement["images"]["web"] = f"{REPO}/web@sha256:" + "f" * 64
+    replacement["images"]["smart-cinema"] = f"{REPO}/smart-cinema@sha256:" + "f" * 64
     manage.save(path, replacement)
     with pytest.raises(ValueError):
         manage.cache_bundle(deployment.state)
@@ -117,15 +147,9 @@ def test_cached_bundle_is_immutable_and_checked_on_reentry(installed):
 @pytest.mark.parametrize("wall", [False, True])
 def test_compose_uses_explicit_project_inputs_and_disables_dotenv(monkeypatch, installed, wall):
     for name in ("COMPOSE_FILE", "COMPOSE_PROFILES", "COMPOSE_PROJECT_NAME", "FNOS_BIND_IP",
-                 "SMART_HOME_PORT", "RELEASE_API_IMAGE", "RELEASE_ROOM_DATA", "CINEMA_DLNA_INTERFACE"):
+                 "SMART_HOME_PORT", "RELEASE_PRODUCT_IMAGE", "RELEASE_API_IMAGE", "RELEASE_ROOM_DATA", "CINEMA_DLNA_INTERFACE"):
         monkeypatch.setenv(name, "unrelated-host-value")
-    deployment = installed
-    if wall:
-        cfg = {**installed.config, "app": "wall", "cli": True,
-               "env": {"FNOS_BIND_IP": "127.0.0.1", "CINEMA_DLNA_INTERFACE": "192.168.1.3"},
-               "storage": {"fnos_data": "client-media", "fnos_tls": "client-tls",
-                           "setup": str(installed.state / "setup"), "certs": str(installed.state / "certs")}}
-        deployment = manage.Deployment(installed.state, cfg)
+    deployment = as_wall(installed, extras=True) if wall else installed
     run = Mock()
     monkeypatch.setattr(subprocess, "run", run)
     deployment.compose(*manage.UP)
@@ -137,13 +161,41 @@ def test_compose_uses_explicit_project_inputs_and_disables_dotenv(monkeypatch, i
     assert files == [deployment.folder / f"compose.{name}.yaml" for name in expected]
     assert "--no-build" in args and args[args.index("--pull") + 1] == "never"
     assert env["COMPOSE_DISABLE_ENV_FILE"] == "1" and "unrelated-host-value" not in env.values()
-    assert env["RELEASE_API_IMAGE"] == deployment.api
+    assert env["RELEASE_PRODUCT_IMAGE"] == deployment.api == deployment.images["smart-cinema" if wall else "smart-home"]
+    assert not {"RELEASE_API_IMAGE", "RELEASE_WEB_IMAGE", "RELEASE_FNOS_IMAGE"}.intersection(env)
     if wall:
-        assert env["RELEASE_FNOS_IMAGE"] == deployment.images["api-fnos"]
         assert env["RELEASE_FNOS_TLS"] == "client-tls"
         assert env["FNOS_SETUP_DIR"] == deployment.storage["setup"]
     else:
         assert env["SMART_HOME_PORT"] == "18080" and env["RELEASE_ROOM_DATA"] == "old-room"
+
+
+@pytest.mark.parametrize("kind", ["home", "wall", "wall-extras"])
+def test_pull_only_the_selected_product(installed, monkeypatch, kind):
+    deployment = installed if kind == "home" else as_wall(installed, extras=kind == "wall-extras")
+    command = Mock()
+    monkeypatch.setattr(manage, "docker", command)
+    monkeypatch.setattr(manage, "output", lambda *args: "linux/x86_64" if args[0] == "info" else "linux/amd64")
+    deployment.prepare(False)
+    deployment.prepare(True)
+    image = installed.images["smart-home" if kind == "home" else "smart-cinema"]
+    command.assert_called_once_with("pull", image)
+    assert deployment.services() == ({"api": image, "dlna": image} if kind == "wall-extras" else {"api": image})
+
+
+def test_old_wall_keeps_original_images_and_cli_overlay(legacy, monkeypatch):
+    deployment = as_wall(legacy, extras=True)
+    images = deployment.images
+    assert deployment.services() == {"api": images["api-fnos"], "init": images["api"],
+                                     "web": images["web"], "dlna": images["api"]}
+    run = Mock()
+    monkeypatch.setattr(subprocess, "run", run)
+    deployment.compose("config")
+    env = run.call_args.kwargs["env"]
+    assert env["RELEASE_API_IMAGE"] == images["api"]
+    assert env["RELEASE_WEB_IMAGE"] == images["web"]
+    assert env["RELEASE_FNOS_IMAGE"] == images["api-fnos"]
+    assert "RELEASE_PRODUCT_IMAGE" not in env
 
 
 def test_lock_serializes_the_same_customer_only(tmp_path):
@@ -193,8 +245,9 @@ def backend(monkeypatch):
             events.append("pull")
 
     def compose(self, action, *args, **kwargs):
-        if action == "stop":
-            events.append("stop")
+        if action in ("stop", "down"):
+            assert not args  # Never pass --volumes
+            events.append(action)
         elif action == "up":
             events.append("start " + self.config["version"])
         else:
@@ -242,6 +295,44 @@ def test_upgrade_stops_only_after_preparation_and_tracks_backup(installed, bundl
     assert manage.read(saved / "deployment.json")["version"] == OLD
     assert (saved / "data.tar").read_bytes() == b"pre-update snapshot"
     assert not (installed.state / "pending.json").exists()
+
+
+def test_upgrade_and_rollback_keep_the_original_split_bundle(legacy, bundle, backend):
+    bundle(NEW)
+    update(legacy)
+    assert backend == ["pull", "stop", "capture", "down", "start " + NEW]
+    current = legacy.state / "current.json"
+    assert not manage.Deployment(legacy.state, manage.read(current)).legacy
+    backend.clear()
+    manage.main(["rollback", "--state", str(legacy.state), "--confirm-restore"])
+    assert backend == ["restore", "stop", "capture", "down", "start " + OLD]
+    restored = manage.Deployment(legacy.state, manage.read(current))
+    assert restored.legacy and restored.config["manifest"] == legacy.config["manifest"]
+    assert restored.storage == {"room_data": "restored-room"}
+    assert restored.services() == {"api": legacy.images["api"], "web": legacy.images["web"]}
+
+
+@pytest.mark.parametrize("rollback", [False, True])
+def test_interrupted_format_switch_restores_either_layout(legacy, bundle, backend, rollback, monkeypatch):
+    bundle(NEW)
+    args = ["update"]
+    if rollback:
+        update(legacy)
+        backend.clear()
+        args = ["rollback", "--confirm-restore"]
+    up = manage.Deployment.up
+
+    def interrupt_switch(self):
+        if self.legacy == rollback:
+            raise OSError("switch")
+        up(self)
+
+    monkeypatch.setattr(manage.Deployment, "up", interrupt_switch)
+    with pytest.raises(OSError, match="switch"):
+        manage.main([*args, "--state", str(legacy.state)])
+    assert backend[-4:] == ["down", "restore", "down", "start " + (NEW if rollback else OLD)]
+    active = manage.Deployment(legacy.state, manage.read(legacy.state / "current.json"))
+    assert active.legacy != rollback and not (legacy.state / "pending.json").exists()
 
 
 @pytest.mark.parametrize("failure", ["pull", "capture", "start"])
@@ -293,12 +384,26 @@ def test_import_rejects_unsafe_legacy_projects(installed, monkeypatch, reason):
         manage.import_stopped(installed, installed.project if reason == "self" else "legacy", None)
 
 
-@pytest.mark.parametrize("reason", ["dlna", "cli", "organizer"])
+def test_import_single_product_checks_the_source_and_copies_its_volume(installed, monkeypatch):
+    records = {"api": {"Config": {"Image": installed.api}, "State": {"Status": "exited"}, "Mounts": [
+        {"Destination": "/data", "Type": "volume", "Name": "previous-home"}]}}
+    capture, restore = Mock(), Mock()
+    monkeypatch.setattr(manage, "containers", lambda name: records)
+    monkeypatch.setattr(manage.Deployment, "probe", lambda self: 1024)
+    monkeypatch.setattr(manage.snapshot, "capture", capture)
+    monkeypatch.setattr(manage.snapshot, "restore", restore)
+    manage.import_stopped(installed, "source", None)
+    assert capture.call_args.args[1] == {"room_data": "previous-home"}
+    restore.assert_called_once_with(installed.api, capture.call_args.args[2], installed.storage)
+    records["api"]["Config"]["Image"] = installed.images["smart-cinema"]
+    with pytest.raises(ValueError):
+        manage.import_stopped(installed, "source", None)
+    capture.assert_called_once()
+
+
+@pytest.mark.parametrize("reason", ["dlna", "cli", "organizer", "missing_init", "missing_tls"])
 def test_import_refuses_to_silently_drop_wall_features(installed, monkeypatch, reason):
-    cfg = {**installed.config, "app": "wall", "cli": False, "env": {"FNOS_BIND_IP": "127.0.0.1"},
-           "storage": {"fnos_data": "new-data", "fnos_tls": "new-tls",
-                       "setup": str(installed.state / "setup"), "certs": str(installed.state / "certs")}}
-    deployment = manage.Deployment(installed.state, cfg)
+    deployment = as_wall(installed)
     records = {name: {"State": {"Status": "exited"}, "Config": {"Env": []}, "Mounts": []}
                for name in ("api", "web", "init", "dlna")}
     records["api"]["Mounts"] = [
@@ -309,6 +414,10 @@ def test_import_refuses_to_silently_drop_wall_features(installed, monkeypatch, r
     records["init"]["Mounts"] = [{"Destination": "/certs", "Type": "bind", "Source": "/legacy/certs"}]
     if reason != "dlna":
         del records["dlna"]
+    if reason == "missing_init":
+        del records["init"]
+    if reason == "missing_tls":
+        records["web"]["Mounts"].clear()
     if reason == "cli":
         records["api"]["Config"]["Env"].append("FNOS_CLI_BIN=/usr/local/bin/fnos-cli")
     if reason == "organizer":
@@ -388,13 +497,12 @@ def test_expired_leaf_can_renew_before_stopping_without_modifying_old_chain(inst
 def test_live_deployment_drift_is_rejected(installed, monkeypatch, fault):
     config = str(installed.folder / "compose.home.yaml")
     label = "com.docker.compose.project.config_files"
-    live = {k: {"Config": {"Image": installed.images[k], "Labels": {label: config}}, "Mounts": []}
-            for k in ("api", "web")}
+    live = {"api": {"Config": {"Image": installed.api, "Labels": {label: config}}, "Mounts": []}}
     live["api"]["Mounts"] = [{"Destination": "/data", "Name": "old-room"}]
     monkeypatch.setattr(manage, "containers", lambda name: live)
     installed.check_owner()
     if fault == "image":
-        live["web"]["Config"]["Image"] = "other:latest"
+        live["api"]["Config"]["Image"] = "other:latest"
     elif fault == "volume":
         live["api"]["Mounts"][0]["Name"] = "other-room"
     elif fault == "owner":
@@ -403,3 +511,18 @@ def test_live_deployment_drift_is_rejected(installed, monkeypatch, fault):
         live["api"]["Mounts"].clear()
     with pytest.raises(ValueError):
         installed.check_owner()
+
+
+@pytest.mark.parametrize("missing", ["/data", "/tls", "/certs", "/setup-data"])
+def test_cinema_mounts_belong_to_the_combined_service(installed, monkeypatch, missing):
+    wall = as_wall(installed)
+    config = {"Image": wall.api, "Labels": {"com.docker.compose.project.config_files":
+                                           str(wall.folder / "compose.wall.yaml")}}
+    mounts = [{"Destination": dest, "Source": wall.storage[name]} for dest, name in (
+        ("/data", "fnos_data"), ("/tls", "fnos_tls"), ("/certs", "certs"), ("/setup-data", "setup"))]
+    live = {"api": {"Config": config, "Mounts": mounts}}
+    monkeypatch.setattr(manage, "containers", lambda name: live)
+    wall.check_owner()
+    live["api"]["Mounts"] = [entry for entry in mounts if entry["Destination"] != missing]
+    with pytest.raises(ValueError, match=missing):
+        wall.check_owner()

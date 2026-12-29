@@ -516,6 +516,13 @@ data/
 !/deploy/harbor-actions.md
 !/deploy/tencent-tcr-actions.md
 !/deploy/build_release.py
+!/apps/api/fetch_cli.py
+!/deploy/product/Dockerfile
+!/deploy/product/Dockerfile.dockerignore
+!/deploy/product/nginx.conf
+!/deploy/product/start.py
+!/deploy/release/compose.lan.yaml
+!/tests/product_smoke.py
 !/deploy/release/manage.py
 !/deploy/release/snapshot.py
 !/deploy/release/compose.home.yaml

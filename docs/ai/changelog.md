@@ -2,7 +2,9 @@
 
 ## 未发布
 
-T-DIST-06 · 增加 [GHCR 私有镜像发布与下载验证](../../deploy/ghcr-actions.md)。维护者可用独立测试标签发布 `api`、`web` 和 `api-fnos`。两台运行机分别核对 AMD64 和 ARM64 版本，确认匿名下载被拒绝、只读下载成功且镜像摘要与清单一致。测试不上传客户部署包，也不会升级客户主机。
+T-DIST-08 · 客户安装中控或影视墙时，每款产品只需下载一个镜像。中控用 `smart-home`，影视墙用 `smart-cinema`。旧版安装可使用新版管理工具升级和回退。GHCR 测试会在 AMD64 和 ARM64 上分别启动两款产品并检查登录。
+
+T-DIST-06 · 增加 [GHCR 私有镜像发布与下载验证](../../deploy/ghcr-actions.md)。当时以独立标签测试 `api`、`web` 和 `api-fnos`，现由 T-DIST-08 的产品镜像取代。两台运行机分别核对 AMD64 和 ARM64 版本，确认匿名下载被拒绝、只读下载成功且镜像摘要与清单一致。测试不上传客户部署包，也不会升级客户主机。
 
 T-DIST-05 · 增加 [GitHub Actions 构建演练和 Harbor 发布说明](../../deploy/harbor-actions.md)。无需私库凭据即可在临时仓库验证构建和打包。
 

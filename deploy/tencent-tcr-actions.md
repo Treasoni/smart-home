@@ -2,11 +2,11 @@
 
 如果只想先验证 GitHub Actions，请直接[在 GitHub 演练](harbor-actions.md#先在-github-演练)，无需购买实例或配置私库。使用自建 Harbor 时，按 [Harbor 发布指南](harbor-actions.md) 操作。
 
-照着做一次，目标是在腾讯云 TCR 看到同一版本的三份私有镜像，从 GitHub 下载一份部署包，并在一台测试机上装好智能家居中控。
+照着做一次，目标是在腾讯云 TCR 看到同一版本的两份私有镜像，从 GitHub 下载一份部署包，并在一台测试机上装好智能家居中控。
 
 **只做配置就停在第 6 步。** 第 7 步会向 GitHub 推送代码并演练，第 8 步会触发真实发布。发布后，已安装的客户不会自动升级。下面用 `v1.0.0` 演示，若已用过，请把全文的版本号换成一个新版本。
 
-[建私库](#第-2-步-在腾讯云建一个私有命名空间和三个仓库) · [配网络](#第-3-步-让发布机和测试机都能访问-tcr) · [建账号](#第-4-步-创建两种-tcr-服务级账号) · [接入发布机](#第-5-步-把专用发布机接入-github) · [填变量和密钥](#第-6-步-填两个仓库变量和两个环境密钥) · [首次发布](#第-7-步-首次把发布工作流放到-github) · [试装](#第-10-步-用客户权限试装一次) · [排错](#卡住时从哪里查)
+[建私库](#第-2-步-在腾讯云建一个私有命名空间和两个仓库) · [配网络](#第-3-步-让发布机和测试机都能访问-tcr) · [建账号](#第-4-步-创建两种-tcr-服务级账号) · [接入发布机](#第-5-步-把专用发布机接入-github) · [填变量和密钥](#第-6-步-填两个仓库变量和两个环境密钥) · [首次发布](#第-7-步-首次把发布工作流放到-github) · [试装](#第-10-步-用客户权限试装一次) · [排错](#卡住时从哪里查)
 
 | 在哪里操作 | 这台机器负责什么 | 需要什么权限 |
 | --- | --- | --- |
@@ -26,23 +26,22 @@
 
 **过关标志**　能使用 GitHub 环境，知道哪台机器负责发布、哪台负责试装，以及它们分别从哪里访问仓库。
 
-## 第 2 步 在腾讯云建一个私有命名空间和三个仓库
+## 第 2 步 在腾讯云建一个私有命名空间和两个仓库
 
 这里选 **TCR 企业版的基础规格**，方便使用公网白名单、独立服务级账号和版本不可变。个人版缺少本教程使用的网络控制与版本保护。按[腾讯云规格表](https://cloud.tencent.com/document/product/1141/104731)，基础版有 10 个服务级账号名额，发布账号也会占用一个。
 
 1. 打开[腾讯云 TCR 控制台](https://console.cloud.tencent.com/tcr)，进入 **企业版 → 实例管理**。已有合适的企业版实例可以复用。新建前先看[费用组成](https://cloud.tencent.com/document/product/1141/40540)。按量实例按小时结算，另外还有对象存储（COS）的存储、访问和公网流量费用。
 2. 按[创建实例说明](https://cloud.tencent.com/document/product/1141/51110)完成实名认证及所需服务授权。点 **新建**，选靠近发布机和客户的地域、企业版基础规格，输入全局唯一的实例名。确认订单金额后再购买。实例名会影响默认域名，购买后不能修改。
 3. 等实例可用，复制控制台显示的**默认实例域名**。下文以 `myhome.tencentcloudcr.com` 举例，**所有地址都要换成你自己的**。全程在页面顶部选同一个地域、同一个实例。
-4. 进入 [命名空间](https://cloud.tencent.com/document/product/1141/41803) → **新建**，名称填 `smart-home`，访问级别选 **私有**。进入 [镜像仓库](https://cloud.tencent.com/document/product/1141/41811) → **新建**，每次选这个命名空间，分别创建下表中的三个仓库。
+4. 进入 [命名空间](https://cloud.tencent.com/document/product/1141/41803) → **新建**，名称填 `smart-home`，访问级别选 **私有**。进入 [镜像仓库](https://cloud.tencent.com/document/product/1141/41811) → **新建**，每次选这个命名空间，分别创建下表中的两个仓库。
 5. 进入 [版本管理 → 版本不可变](https://cloud.tencent.com/document/product/1141/58200) → **新建规则**，选择 `smart-home` 并启用保护。若页面提供 `latest` 预设，它保护除 `latest` 之外的所有版本，能覆盖本项目的 `v1.0.0` 等标签。保留已交付和回退所需的镜像，检查自动清理策略。
 
 | 仓库名称栏只填 | 用途 | 首次成功后会看到 |
 | --- | --- | --- |
-| `api` | 标准后端 | `smart-home/api:v1.0.0` |
-| `web` | 网页前端 | `smart-home/web:v1.0.0` |
-| `api-fnos` | 带飞牛 CLI 的后端 | `smart-home/api-fnos:v1.0.0` |
+| `smart-home` | 智能家居网页和后端 | `smart-home/smart-home:v1.0.0` |
+| `smart-cinema` | 家庭影视墙网页、后端和可选飞牛工具 | `smart-home/smart-cinema:v1.0.0` |
 
-**过关标志**　同一私有命名空间里能看到三个仓库。现在版本列表为空很正常。即使只装中控，当前流程也会构建这三份镜像。
+**过关标志**　同一私有命名空间里能看到两个仓库。现在版本列表为空很正常。发布时构建两份镜像，现场只下载所选产品。
 
 ## 第 3 步 让发布机和测试机都能访问 TCR
 
@@ -76,6 +75,8 @@ curl -sS -i --connect-timeout 10 --max-time 20 "https://$registry/v2/"
 | --- | --- | --- | --- |
 | `smart-ci` | `tcr$smart-ci` | 读写 | 第 6 步 GitHub 的 `production` 环境 |
 | `pilot-a` | `tcr$pilot-a` | 只读 | 只交给测试机的维护者 |
+
+示例账号的权限覆盖整个命名空间。只购买一款产品的客户如需自行下载，请先将读取权限限制到对应仓库，并验证另一款无法下载。
 
 复制控制台生成的**完整用户名**，包括 `tcr$` 前缀。在 GitHub 网页中原样粘贴，不加引号。这里用的是 TCR 服务级账号密码，腾讯云登录密码、云 API 密钥和 GitHub 令牌都用不上。
 
@@ -131,7 +132,7 @@ sudo ./svc.sh status
 
 进入 [Settings → Secrets and variables → Actions → Variables](https://github.com/Treasoni/smart-home/settings/variables/actions)，点 **New repository variable**，输入 **Name** 和 **Value**，点 **Add variable**。重复一次，保存表格前两行。[GitHub 变量说明](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-variables)
 
-- `RELEASE_REPOSITORY` 只拼接域名和命名空间。不要带 `https://`、末尾斜杠、`/api`、版本号或凭据。工作流会追加仓库名和标签。
+- `RELEASE_REPOSITORY` 只拼接域名和命名空间。不要带 `https://`、末尾斜杠、产品仓库名、版本号或凭据。工作流会追加仓库名和标签。
 - `RELEASE_RUNNER` 填单个标签，避免填主机名、IP 或列表。留空时 `publish` 会使用 GitHub 托管的 `ubuntu-24.04`，不适合上面配置的固定出口白名单。
 - 正式发布需要在进入 `production` 前确定仓库地址和发布机。这两个值建在**仓库级**。演练固定使用 GitHub 托管机和临时仓库。[变量生效时间](https://docs.github.com/en/actions/reference/workflows-and-actions/variables)
 
@@ -205,7 +206,7 @@ git ls-remote --tags origin refs/tags/v1.0.0
 只有以下项目都通过才继续。
 
 - [ ] `git fetch` 成功，提交编号与审查过的 `main` 提交一致，文件列表包含工作流、共用构建步骤、打包脚本和安装工具。
-- [ ] 最后两条命令成功且无输出，TCR 的三个仓库也都没有 `v1.0.0`。
+- [ ] 最后两条命令成功且无输出，TCR 的两个仓库也都没有 `v1.0.0`。
 - [ ] 发布机在线且空闲。第 6 步的配置已复核，镜像、素材和附带组件允许分发。
 
 **以下命令会触发真实发布，可能产生费用。** 在刚才同一个终端执行。只推这一个新标签。格式须为 `v主版本.次版本.修订号`，如 `v1.0.0`。避免 `v1.0`、`v1.0.0-beta`、`v01.0.0` 或 `latest`。
@@ -220,11 +221,11 @@ git -c push.followTags=false push origin refs/tags/v1.0.0
 ## 第 9 步 检查任务、镜像和部署包
 
 1. 点开本次标签推送触发的运行。先看 `verify`，它在 GitHub 托管机上运行 API、部署、网页、浏览器及 Compose 测试。失败时发布任务会跳过。
-2. `verify` 通过后看 `publish`。如果环境有审批并显示 **Waiting**，由授权人核对标签与提交后批准。专用发布机会登录 TCR，依次上传 `api`、`web`、`api-fnos`，按摘要检查每份镜像包含 `linux/amd64` 和 `linux/arm64`，最后打包。
-3. 到 TCR 的 **镜像仓库** 依次点开三个仓库，确认都出现 `v1.0.0`。在 GitHub 本次运行的 **Summary → Artifacts** 点击 `smart-home-v1.0.0`。[下载构建产物](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts)
+2. `verify` 通过后看 `publish`。如果环境有审批并显示 **Waiting**，由授权人核对标签与提交后批准。专用发布机会登录 TCR，依次上传 `smart-home`、`smart-cinema`，按摘要检查每份镜像包含 `linux/amd64` 和 `linux/arm64`，最后打包。
+3. 到 TCR 的 **镜像仓库** 依次点开两个仓库，确认都出现 `v1.0.0`。在 GitHub 本次运行的 **Summary → Artifacts** 点击 `smart-home-v1.0.0`。[下载构建产物](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts)
 4. 解开下载的外层 ZIP，妥善归档 `smart-home-v1.0.0.tar.gz` 和 `smart-home-v1.0.0.tar.gz.sha256`。GitHub 上的产物有保留期限。当前工作流只上传到 Actions，不会自动创建 GitHub Release。
 
-**过关标志**　两个任务都绿、三个仓库版本齐全，手上有压缩包和校验文件。包内 `manifest.json` 用摘要锁定镜像，镜像本身仍需从 TCR 下载。客户只需要这两个文件和自己的只读凭据，凭据用独立的安全渠道交付。
+**过关标志**　两个任务都绿、两个仓库版本齐全，手上有压缩包和校验文件。包内 `manifest.json` 用摘要锁定镜像，镜像本身仍需从 TCR 下载。客户只需要这两个文件和自己的只读凭据，凭据用独立的安全渠道交付。
 
 ## 第 10 步 用客户权限试装一次
 
@@ -263,7 +264,7 @@ curl -fsS http://127.0.0.1:18080/api/health
 | `publish` 一直排队 | 看 Runners 是否在线、标签是否与 `RELEASE_RUNNER` 完全一致。若显示环境等待或拒绝，查 `production` 的批准和 **Tag** 规则。 |
 | 登录失败、`unauthorized` 或 `denied` | 先用第 3 步确认网络。再查完整用户名、有效期、环境密钥和命名空间权限。发布用读写，试装用只读。 |
 | 能登录但拉取中断 | 检查测试机出口是否变化，防火墙能否访问 TCR 返回的下载地址和 COS。登录成功只验证了认证环节。 |
-| 构建失败，尤其是 `api-fnos` | 查看失败步骤首条错误。检查磁盘、Docker 权限、QEMU、Docker Hub、GitHub Releases 与 npm 的连通性。不要跳过下载校验。 |
+| 构建失败，尤其是 `smart-cinema` | 查看失败步骤首条错误。检查磁盘、Docker 权限、QEMU、Docker Hub、GitHub Releases 与 npm 的连通性。不要跳过下载校验。 |
 | 只出现部分镜像，或没有部署包 | 暂停交付，记录失败的运行和已上传版本。修复后换新版本重新发布，不要移动旧标签或覆盖已有镜像。 |
 
 **日常维护**　到期前轮换账号并验证新凭据，再停用旧账号。客户退出时撤销其只读账号和不再需要的白名单。撤销访问可阻止后续拉取，无法远程删除客户已下载的镜像。若凭据泄露，立即禁用、换发并核查访问记录。

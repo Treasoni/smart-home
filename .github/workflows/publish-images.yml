@@ -103,7 +103,7 @@ jobs:
           repository: 127.0.0.1:5000/smart-home
           version: v0.0.0
       - name: Record rehearsal result
-        run: echo 'Three images verified for linux/amd64 and linux/arm64. Test bundle checked locally. No external publication.' >> "$GITHUB_STEP_SUMMARY"
+        run: echo 'Both product images verified for linux/amd64 and linux/arm64. Test bundle checked locally. No external publication.' >> "$GITHUB_STEP_SUMMARY"
 
   ghcr-test:
     if: >-
@@ -151,12 +151,20 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
+      contents: read
       packages: read
     steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
+        if: matrix.platform == 'linux/arm64'
+        with:
+          platforms: arm64
       - name: Confirm anonymous pulls are denied
         run: |
           config=$(mktemp -d)
-          for name in api web api-fnos; do
+          for name in smart-home smart-cinema; do
             ref=$(jq -er --arg name "$name" '.[$name]' <<< "$IMAGES")
             if result=$(docker --config "$config" pull --platform "$PLATFORM" "$ref" 2>&1); then
               echo "::error::Unexpected anonymous access to $ref"
@@ -173,7 +181,7 @@ jobs:
       - name: Pull with read-only access and match the platform and bundle digest
         shell: bash
         run: |
-          for name in api web api-fnos; do
+          for name in smart-home smart-cinema; do
             ref=$(jq -er --arg name "$name" '.[$name]' <<< "$IMAGES")
             target="$ref"
             if [[ "$PLATFORM" == linux/amd64 ]]; then
@@ -184,6 +192,13 @@ jobs:
               .[0] | (.Os + "/" + .Architecture == $platform) and (.RepoDigests | index($ref) != null)'
             echo "Private, anonymous pull denied, verified $PLATFORM: $ref" | tee -a "$GITHUB_STEP_SUMMARY"
           done
+
+      - name: Start each downloaded product independently and check its UI and API
+        shell: bash
+        run: |
+          python3 tests/product_smoke.py --platform "$PLATFORM" \
+            --home "$(jq -er '.["smart-home"]' <<< "$IMAGES")" \
+            --cinema "$(jq -er '.["smart-cinema"]' <<< "$IMAGES")"
 
   publish:
     # Re-running a previous release keeps its original push event and tag.

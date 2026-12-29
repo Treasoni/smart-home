@@ -1,5 +1,6 @@
 **
 !requirements.txt
+!fetch_cli.py
 !app/
 app/**
 !app/__init__.py
