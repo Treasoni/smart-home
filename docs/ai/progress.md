@@ -1,10 +1,14 @@
 # 当前开发进度
 
-## 进行中
-
-T-DIST-08 · 两款产品的构建、安装和发布脚本已改为每款一个镜像。本机 ARM64 独立启动、页面和接口隔离、重启登录、安装和回退已实测。首次完整回归通过。P4 复查发现电视发现服务的通信目录存在额外可写挂载，已移除。待重新验收与 GHCR 实测均通过后再合入主分支。
-
 ## 已完成
+
+T-DIST-08 · 两款产品各用一个镜像。开发分支 `feat/docker-release` 的 `2cd1d24` 在 [GHCR 实测](https://github.com/Treasoni/smart-home/actions/runs/52445783804) 和 [分支演练](https://github.com/Treasoni/smart-home/actions/runs/52445783747) 通过后，使用 `git merge --ff-only feat/docker-release` 合入 `main`。保留开发分支与独立工作树。P5 交接仅补充验收记录。
+
+- **私有发布**　测试标签 `ghcr-test-2cd1d2496e0d`。两个包均为私有，匿名拉取被拒绝。AMD64 按标签、ARM64 按摘要用只读权限下载，核对平台和摘要后，`python3 tests/product_smoke.py` 分别验证独立启动、页面、接口隔离、首次设置与重启登录。ARM64 使用 QEMU。未上传客户包或发布正式版。
+- **本机验证**　`apps/api/.venv/bin/python3 .ai/agent.py verify --run development T-DIST-08` 通过 1,744 项后端和部署测试、前端构建、232 项浏览器测试及 Compose 验收。`actionlint`、14 组工作流条件、`git diff --check` 和开发工作树的配置检查均通过。
+- **安装和恢复**　ARM64 本机构建两个产品，用 `tests/product_smoke.py`、`tests/release_smoke.py` 和 Chrome 检查独立安装、首次设置、升级、错误镜像自动恢复及迁移。另用旧版 `40417b1` 的部署工具做两款产品的跨版本升级和回退，运行容器数均为 2 → 1 → 2，账号、房间、影视墙密钥和证书保留。
+- **复核**　移除电视发现通信卷的额外可写挂载后重新通过完整验收。实测中控局域网 HTTPS、产品错配拦截、飞牛工具开关和投屏发现服务。影视墙后端可连接套接字且不能写入通信卷。未接触客户主机，真实网络与设备验证见[待验证事项](issues.md)。软件授权暂缓。
+- **本地配置**　主工作树的 `.ai/agent.py check` 提示四个未纳入 Git 的 Codex 和 Claude Hook 配置文件待同步。`preview` 确认范围，合并前后 `.ai` 公共源相同，保留本机设置。
 
 T-DIST-07 · 合并交接。整理任务、进度、决策、问题和变更记录。合并前 `main` 为 `ac9d405`，已通过验收的功能提交为 `648adab`。`git merge-base --is-ancestor main HEAD` 确认可以快进合并，`git diff --check` 和 `apps/api/.venv/bin/python3 .ai/agent.py check` 通过。本次仅补齐文档，保留 `feat/docker-release` 和独立工作树，不创建发布标签。后续在目标 NAS 上核对安装和升级。
 
