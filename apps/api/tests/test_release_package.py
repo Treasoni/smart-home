@@ -136,3 +136,63 @@ def test_published_checks_all_indexes_before_creating_bundle(checkout, tmp_path,
     with pytest.raises(ValueError, match="linux/arm64"):
         release.build(checkout, out, "v1.2.4", REPO, DIGESTS, verify_published=True)
     assert not (out / "smart-home-v1.2.4.tar.gz").exists()
+
+
+SHA = "a1b2c3d4e5f6" + "0" * 28
+SOURCE = "Owner/Smart-Home"
+GHCR = "ghcr.io/owner/smart-home"
+
+
+def test_ghcr_test_tag_uses_only_this_commit_and_registry():
+    assert release.workflow_target("ghcr-test-" + SHA[:12], SHA, SOURCE, REPO) == ("ghcr.io", GHCR)
+    assert release.workflow_target(VERSION, SHA, SOURCE, GHCR) == ("ghcr.io", GHCR)
+    assert release.workflow_target(VERSION, SHA, SOURCE, REPO) == ("127.0.0.1:5011", REPO)
+
+
+@pytest.mark.parametrize("tag, target", [
+    ("ghcr-test-wrong", GHCR), ("ghcr-test-" + "b" * 12, GHCR),
+    ("ghcr-test-" + SHA[:12] + "-extra", GHCR), ("GHCR-TEST-" + SHA[:12], GHCR),
+    ("latest", GHCR), (VERSION, "ghcr.io/another/project"), (VERSION, ""),
+    (VERSION, "ghcr.io:443/another/project"),
+])
+def test_no_implicit_ghcr_release_or_cross_project_push(tag, target):
+    with pytest.raises(ValueError):
+        release.workflow_target(tag, SHA, SOURCE, target)
+
+
+@pytest.fixture
+def ghcr(monkeypatch):
+    monkeypatch.syspath_prepend(str(ROOT))
+    from deploy import ghcr
+    return ghcr
+
+
+def test_ghcr_visibility_checks_all_encoded_package_names(ghcr, monkeypatch):
+    calls = []
+    monkeypatch.setattr(ghcr, "visibility", lambda path: calls.append(path))
+    ghcr.check(SOURCE, "User", before=True)
+    assert calls == [f"/users/owner/packages/container/smart-home%2F{name}" for name in release.IMAGE_NAMES]
+    monkeypatch.setattr(ghcr, "visibility", lambda path: "private" if path.startswith("/orgs/owner/") else "public")
+    ghcr.check(SOURCE, "Organization", before=False)
+
+
+@pytest.mark.parametrize("status, before", [
+    ("public", True), ("internal", True), ("public", False), (None, False),
+])
+def test_ghcr_guard_fails_closed(ghcr, monkeypatch, status, before):
+    monkeypatch.setattr(ghcr, "visibility", lambda path: status)
+    monkeypatch.setattr(ghcr.time, "sleep", lambda delay: None)
+    with pytest.raises(RuntimeError, match="Expected private"):
+        ghcr.check(SOURCE, "User", before=before)
+
+
+def test_ghcr_permission_errors_are_not_missing_packages(ghcr, monkeypatch):
+    from unittest.mock import Mock
+
+    connection = Mock()
+    connection.getresponse.return_value.status = 403
+    monkeypatch.setenv("GH_TOKEN", "test-only")
+    monkeypatch.setattr(ghcr, "HTTPSConnection", lambda *args, **kwargs: connection)
+    with pytest.raises(RuntimeError, match="HTTP 403"):
+        ghcr.check(SOURCE, "User", before=True)
+    connection.close.assert_called_once()

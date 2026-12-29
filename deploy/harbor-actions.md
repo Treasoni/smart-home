@@ -1,5 +1,7 @@
 # 在 GitHub Actions 演练并发布到 Harbor
 
+[GHCR 私有镜像测试](ghcr-actions.md)使用独立标签，不访问 Harbor。下表只列出与 Harbor 相关的入口。
+
 **Harbor 上线前就能演练。** 先用 [GitHub Actions 工作流](../.github/workflows/publish-images.yml)检查构建和打包。只有正式发布需要配置私库，发布成功也不会自动升级客户主机。
 
 | 触发方式 | 运行的任务 | 结果 |

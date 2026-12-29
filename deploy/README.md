@@ -1,6 +1,6 @@
 # 部署入口
 
-使用预构建镜像时，维护者先看[GitHub Actions 演练与 Harbor 发布](harbor-actions.md)或[通用发布说明](#发布客户部署包)，现场按[安装包说明](release/README.md)操作。
+使用预构建镜像时，维护者先看[GitHub Actions 与 GHCR 私有镜像](ghcr-actions.md)或[通用发布说明](#发布客户部署包)，现场按[安装包说明](release/README.md)操作。
 
 本仓库提供两套独立应用。第一次安装先看[主分支部署与使用指南](../README.md)。下表中的命令从仓库根目录执行，两套应用可分别安装。
 
@@ -18,11 +18,15 @@
 
 **先演练**　推送 `feat/docker-release` 分支，或在工作流进入默认分支后点 **Run workflow**。两种方式都在 GitHub 托管机上并行运行 `verify` 和 `rehearsal`，无需私库凭据，不发布客户包。详见[演练步骤](harbor-actions.md#先在-github-演练)。
 
-**正式发布**　按实际仓库选择 [Harbor 发布指南](harbor-actions.md)或[腾讯云 TCR 教程](tencent-tcr-actions.md)。使用其他仓库时按下方通用步骤配置。
+**GHCR 实际测试**　用[专用测试标签](ghcr-actions.md#实际发布测试)将三种双架构镜像推到私有仓库，验证匿名访问被拒绝、只读下载成功。测试不上传客户包。
 
-维护者只需在构建端准备好发布环境。客户不需要 GitHub 账号或源码。发布动作和现场升级分别进行。已有的源码部署不受工作流影响。
+**正式发布**　按实际仓库选择 [GHCR 发布指南](ghcr-actions.md#正式发布前)或 [Harbor 发布指南](harbor-actions.md)或[腾讯云 TCR 教程](tencent-tcr-actions.md)。使用其他仓库时按下方通用步骤配置。
+
+维护者只需在构建端准备好发布环境。客户无需源码。直接从 GHCR 下载私有镜像的操作者需要获授权的 GitHub 身份。发布动作和现场升级分别进行。已有的源码部署不受工作流影响。
 
 ### 配置一次
+
+下列账号和密钥配置适用于外部仓库。GHCR 使用工作流自带的临时令牌，按 [GHCR 说明](ghcr-actions.md)操作。
 
 1. 在可从国内访问的私有仓库建立私有命名空间和 `api`、`web`、`api-fnos` 三个仓库，保留旧版本，建议开启版本标签不可变。确认构建节点能访问 GitHub、基础镜像和依赖源、目标仓库，客户能访问目标仓库及其认证与镜像下载地址。
 2. 在 GitHub 仓库 **Settings → Secrets and variables → Actions → Variables** 设置 `RELEASE_REPOSITORY`，如 `registry.example.com/smart-home`。不加协议、末尾斜杠、凭据或标签。若仓库限制入口 IP，可将仓库变量 `RELEASE_RUNNER` 设为有固定出口的专用 Linux Runner 标签，支持 Docker、Buildx 和 QEMU。默认构建节点为 `ubuntu-24.04`。

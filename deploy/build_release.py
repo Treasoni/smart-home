@@ -49,6 +49,19 @@ def validate_target(version: str, repository: str) -> str:
     return repository.split("/", 1)[0]
 
 
+def workflow_target(tag: str, sha: str, source: str, configured: str) -> tuple[str, str]:
+    """Only a commit-specific test tag can bypass production registry settings."""
+    ghcr = f"ghcr.io/{source.lower()}"
+    if tag.startswith("ghcr-test-"):
+        if not re.fullmatch("[0-9a-f]{40}", sha) or tag != f"ghcr-test-{sha[:12]}":
+            raise ValueError("测试标签必须是 ghcr-test- 加当前提交的前 12 位")
+        return validate_target("v0.0.0", ghcr), ghcr
+    registry = validate_target(tag, configured)
+    if registry.partition(":")[0] == "ghcr.io" and configured != ghcr:
+        raise ValueError("GHCR 只允许发布到当前项目的私有镜像路径")
+    return registry, configured
+
+
 def read_inputs(root: Path) -> dict[str, bytes]:
     root = root.resolve(strict=True)
     files = {}

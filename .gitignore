@@ -511,6 +511,8 @@ data/
 # 发布配置和受审阅的安装工具。生成的包、客户状态与备份不可提交。
 !/.github/workflows/publish-images.yml
 !/.github/actions/build-release/action.yml
+!/deploy/ghcr-actions.md
+!/deploy/ghcr.py
 !/deploy/harbor-actions.md
 !/deploy/tencent-tcr-actions.md
 !/deploy/build_release.py

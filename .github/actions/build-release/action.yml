@@ -5,12 +5,31 @@ inputs:
     description: Validated registry host and project path
     required: true
   version:
-    description: Validated vX.Y.Z tag
+    description: Validated vX.Y.Z bundle version
     required: true
+  image-tag:
+    description: Optional test tag, separate from the bundle version
+    required: false
+outputs:
+  images:
+    description: JSON map of image names to immutable registry references
+    value: ${{ steps.bundle.outputs.images }}
 
 runs:
   using: composite
   steps:
+    - name: Reject existing non-private GHCR packages before uploading
+      if: startsWith(inputs.repository, 'ghcr.io/')
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: python -m deploy.ghcr --before
+    - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+      if: startsWith(inputs.repository, 'ghcr.io/')
+      with:
+        registry: ghcr.io
+        username: ${{ github.actor }}
+        password: ${{ github.token }}
     - name: Publish standard API
       id: api
       uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
@@ -18,7 +37,7 @@ runs:
         context: ./apps/api
         target: standard
         platforms: linux/amd64,linux/arm64
-        tags: ${{ inputs.repository }}/api:${{ inputs.version }}
+        tags: ${{ inputs.repository }}/api:${{ inputs.image-tag || inputs.version }}
         push: true
     - name: Publish Web
       id: web
@@ -26,7 +45,7 @@ runs:
       with:
         context: ./apps/web
         platforms: linux/amd64,linux/arm64
-        tags: ${{ inputs.repository }}/web:${{ inputs.version }}
+        tags: ${{ inputs.repository }}/web:${{ inputs.image-tag || inputs.version }}
         push: true
     - name: Publish API with fnOS CLI
       id: fnos
@@ -35,9 +54,16 @@ runs:
         context: ./apps/api
         target: fnos-cli
         platforms: linux/amd64,linux/arm64
-        tags: ${{ inputs.repository }}/api-fnos:${{ inputs.version }}
+        tags: ${{ inputs.repository }}/api-fnos:${{ inputs.image-tag || inputs.version }}
         push: true
+    - name: Confirm all three GHCR packages are private
+      if: startsWith(inputs.repository, 'ghcr.io/')
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: python -m deploy.ghcr --after
     - name: Package the three published image digests
+      id: bundle
       shell: bash
       env:
         REPOSITORY: ${{ inputs.repository }}
@@ -50,4 +76,7 @@ runs:
           --api "$API_DIGEST" --web "$WEB_DIGEST" --api-fnos "$FNOS_DIGEST" --output dist
         cd dist
         sha256sum -c "smart-home-$VERSION.tar.gz.sha256"
-        tar -xOf "smart-home-$VERSION.tar.gz" "smart-home-$VERSION/manifest.json"
+        tar -xOf "smart-home-$VERSION.tar.gz" "smart-home-$VERSION/manifest.json" > manifest.json
+        cat manifest.json
+        python -c 'import json, sys; print("images=" + json.dumps(json.load(sys.stdin)["images"]))' \
+          < manifest.json >> "$GITHUB_OUTPUT"

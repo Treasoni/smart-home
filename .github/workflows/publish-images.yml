@@ -8,6 +8,7 @@ on:
       - feat/docker-release
     tags:
       - 'v[0-9]+.[0-9]+.[0-9]+'
+      - 'ghcr-test-*'
 
 permissions:
   contents: read
@@ -44,10 +45,12 @@ jobs:
         run: |
           python - <<'PY' >> "$GITHUB_OUTPUT"
           import os
-          from deploy.build_release import ROOT, read_inputs, validate_target
+          from deploy.build_release import ROOT, read_inputs, workflow_target
           read_inputs(ROOT)
-          repo = os.environ["REPOSITORY"]
-          registry = validate_target(os.environ["GITHUB_REF_NAME"], repo)
+          registry, repo = workflow_target(
+              os.environ["GITHUB_REF_NAME"], os.environ["GITHUB_SHA"],
+              os.environ["GITHUB_REPOSITORY"], os.environ["REPOSITORY"],
+          )
           print(f"registry={registry}")
           print(f"repository={repo}")
           PY
@@ -102,14 +105,90 @@ jobs:
       - name: Record rehearsal result
         run: echo 'Three images verified for linux/amd64 and linux/arm64. Test bundle checked locally. No external publication.' >> "$GITHUB_STEP_SUMMARY"
 
+  ghcr-test:
+    if: >-
+      github.event_name == 'push' && github.ref_type == 'tag' &&
+      startsWith(github.ref_name, 'ghcr-test-') &&
+      github.event.created && !github.event.deleted && !github.event.forced &&
+      github.run_attempt == '1'
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      images: ${{ steps.build.outputs.images }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
+        with:
+          platforms: arm64,amd64
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      - name: Publish private test images without a customer artifact
+        id: build
+        uses: ./.github/actions/build-release
+        with:
+          repository: ${{ needs.verify.outputs.repository }}
+          version: v0.0.0
+          image-tag: ${{ github.ref_name }}
+
+  ghcr-pull:
+    needs: ghcr-test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      packages: read
+    steps:
+      - name: Confirm anonymous pulls are denied
+        env:
+          IMAGES: ${{ needs.ghcr-test.outputs.images }}
+        run: |
+          config=$(mktemp -d)
+          for name in api web api-fnos; do
+            ref=$(jq -er --arg name "$name" '.[$name]' <<< "$IMAGES")
+            if result=$(docker --config "$config" pull "$ref" 2>&1); then
+              echo "::error::Unexpected anonymous access to $ref"
+              exit 1
+            fi
+            grep -Eiq 'denied|unauthorized|authentication required|403 Forbidden|401 Unauthorized' <<< "$result" || { echo "$result"; exit 1; }
+            echo "Anonymous pull denied: $ref"
+          done
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Pull both platforms with read-only access and match the tag to the bundle
+        env:
+          IMAGES: ${{ needs.ghcr-test.outputs.images }}
+        run: |
+          for name in api web api-fnos; do
+            ref=$(jq -er --arg name "$name" '.[$name]' <<< "$IMAGES")
+            tag="${ref%@*}:$GITHUB_REF_NAME"
+            docker pull --platform linux/amd64 "$tag"
+            docker image inspect "$tag" --format '{{json .RepoDigests}}' | jq -e --arg ref "$ref" 'index($ref) != null'
+            docker pull --platform linux/arm64 "$ref"
+            echo "Private, anonymous pull denied, AMD64 + ARM64 pulled: $ref" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+
   publish:
     # Re-running a previous release keeps its original push event and tag.
     if: >-
       github.event_name == 'push' && github.ref_type == 'tag' &&
+      startsWith(github.ref_name, 'v') &&
       github.event.created && !github.event.deleted && !github.event.forced &&
       github.run_attempt == '1'
     needs: verify
     environment: production
+    permissions:
+      contents: read
+      packages: write
     runs-on: ${{ vars.RELEASE_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 90
     steps:
@@ -124,6 +203,7 @@ jobs:
           platforms: arm64,amd64
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        if: needs.verify.outputs.registry != 'ghcr.io'
         with:
           registry: ${{ needs.verify.outputs.registry }}
           username: ${{ secrets.RELEASE_USERNAME }}
