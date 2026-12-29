@@ -537,3 +537,31 @@ data/
 !/apps/api/tests/test_release_snapshot.py
 !/apps/api/tests/test_release_manage.py
 !/tests/release_smoke.py
+
+# 受管 HA 隔离验证。只允许测试源文件和说明，镜像、密钥和家庭数据不入库。
+!/tests/ha_cn/README.md
+!/tests/ha_cn/smoke.py
+!/tests/ha_cn/guest.py
+!/tests/ha_cn/hub.py
+!/tests/ha_cn/catalog.py
+!/tests/ha_cn/onboard.py
+!/apps/api/tests/test_ha_cn_smoke.py
+!/apps/api/tests/test_ha_cn_hub.py
+!/apps/api/tests/test_ha_cn_catalog.py
+!/apps/api/tests/test_ha_cn_onboard.py
+!/tests/ha_cn/consent.cjs
+
+# 第 03 项数据约定与离线样本。密钥、真实状态与发布物继续忽略。
+!/deploy/ha_cn/__init__.py
+!/deploy/ha_cn/fields.py
+!/deploy/ha_cn/release.py
+!/deploy/ha_cn/identity.py
+!/deploy/ha_cn/recovery.py
+!/deploy/ha_cn/README.md
+!/tests/ha_cn/contracts.json
+!/apps/api/tests/test_ha_cn_release.py
+!/apps/api/tests/test_ha_cn_identity.py
+!/apps/api/tests/test_ha_cn_recovery.py
+!/apps/api/tests/test_ha_cn_contracts.py
+!/deploy/ha_cn/legacy.py
+!/apps/api/tests/test_ha_cn_legacy.py

@@ -1,0 +1,205 @@
+{
+  "current": {
+    "format": "smart-home.release/3",
+    "product": "home",
+    "version": "v1.9.0",
+    "platform": "linux/arm64",
+    "minimum_installer": "v1.2.0",
+    "components": [
+      {
+        "name": "smart-home",
+        "version": "v1.9.0",
+        "kind": "image",
+        "license_id": "LicenseRef-Private",
+        "archive_sha256": "sha256:f654ca21debf7ab795a4e0c3ddd05548acc48e9889aacb85df52ebfe9e78dbbc",
+        "size": 25,
+        "requires": [],
+        "image_id": "sha256:aaf6d47c97c7e5b24d1629f5f317ae080f340b1a6a718a67b3e3226c9ad83db1"
+      },
+      {
+        "name": "home-assistant",
+        "version": "2026.12.3",
+        "kind": "image",
+        "license_id": "LicenseRef-Example",
+        "archive_sha256": "sha256:810ff1105461ead3bb82e4d67536d697942d00dd16e3038178159fc00d63cc62",
+        "size": 32,
+        "requires": [],
+        "image_id": "sha256:68b780fd61a8e707866da85bb560742beb540e871b3748aec5754a03589bb362"
+      },
+      {
+        "name": "cn_probe",
+        "version": "1.0.0",
+        "kind": "integration",
+        "license_id": "LicenseRef-Example",
+        "archive_sha256": "sha256:a053d6be974fe50b2314ecc07874496363e95e9b6a7ab72ee1d84811f7bbf536",
+        "size": 22,
+        "requires": [
+          "home-assistant"
+        ]
+      }
+    ]
+  },
+  "candidate": {
+    "format": "smart-home.release/3",
+    "product": "home",
+    "version": "v1.10.0",
+    "platform": "linux/arm64",
+    "minimum_installer": "v1.2.0",
+    "components": [
+      {
+        "name": "smart-home",
+        "version": "v1.10.0",
+        "kind": "image",
+        "license_id": "LicenseRef-Private",
+        "archive_sha256": "sha256:489a55442921ccd0797e8d536881f3f1fd1542e3fabc31c7f35ef2fad1d5a3ea",
+        "size": 26,
+        "requires": [],
+        "image_id": "sha256:70fbdbbb7766a0c376cd532c99bbaf9af8fa56ff1b76046f3e8f71f0e2e648b9"
+      },
+      {
+        "name": "home-assistant",
+        "version": "2026.12.4",
+        "kind": "image",
+        "license_id": "LicenseRef-Example",
+        "archive_sha256": "sha256:01fdbb2f2931c16305faac80c87a0bac56b1912b7c9ebba59ba9ea756c6df681",
+        "size": 32,
+        "requires": [],
+        "image_id": "sha256:a5481a0ba4f467b7d489e00bbd24070c69a0564d03cc24faf12cfbe3f6033dbe"
+      },
+      {
+        "name": "cn_probe",
+        "version": "1.1.0",
+        "kind": "integration",
+        "license_id": "LicenseRef-Example",
+        "archive_sha256": "sha256:385f309ffb6008005c2668c6724eb54271bebe37be54a989d4ccfe7b4a51e45b",
+        "size": 22,
+        "requires": [
+          "home-assistant"
+        ]
+      }
+    ]
+  },
+  "wall": {
+    "format": "smart-home.release/3",
+    "product": "wall",
+    "version": "v1.10.0",
+    "platform": "linux/arm64",
+    "minimum_installer": "v1.2.0",
+    "components": [
+      {
+        "name": "smart-cinema",
+        "version": "v1.10.0",
+        "kind": "image",
+        "license_id": "LicenseRef-Private",
+        "archive_sha256": "sha256:c80578771282b9a9db126b94665989bc2eb48c33edfe19828ab7924806f9e0fb",
+        "size": 28,
+        "requires": [],
+        "image_id": "sha256:21a358b219b773f204e645a79d6c18870b04fe81a66b5aae7ae01aeaf8f6fadb"
+      }
+    ]
+  },
+  "activation": {
+    "schema_version": 1,
+    "license_id": "lic-1",
+    "device_id": "nas-a",
+    "activated_at": "2026-01-01T00:00:00Z"
+  },
+  "local_credential": {
+    "schema_version": 1,
+    "license_id": "lic-1",
+    "device_id": "nas-a",
+    "credential_ref": "vault:device-a",
+    "issued_at": "2026-01-01T00:00:00Z"
+  },
+  "registry": {
+    "schema_version": 1,
+    "instances": [
+      {
+        "family_id": "family1",
+        "instance_id": "ha1",
+        "kind": "managed",
+        "url": "http://ha:8123",
+        "token_ref": "vault:ha-a",
+        "permissions": [
+          "read",
+          "control",
+          "integrations",
+          "upgrade",
+          "backup",
+          "restore"
+        ],
+        "binding_ids": [
+          "light-1"
+        ]
+      },
+      {
+        "family_id": "family2",
+        "instance_id": "ha2",
+        "kind": "external",
+        "url": "http://192.168.1.27:8123",
+        "token_ref": "vault:ha-b",
+        "permissions": [
+          "read",
+          "control"
+        ]
+      }
+    ]
+  },
+  "same_family_new_url": {
+    "family_id": "family1",
+    "instance_id": "ha1",
+    "url": "http://192.168.1.28:8123",
+    "token_ref": "vault:ha-updated"
+  },
+  "same_url_other_family": {
+    "family_id": "family2",
+    "instance_id": "ha1",
+    "url": "http://ha:8123",
+    "token_ref": "vault:ha-foreign"
+  },
+  "upgrade": {
+    "schema_version": 1,
+    "task_id": "upgrade1",
+    "old": {
+      "release": {
+        "manifest_format": "smart-home.release/3",
+        "product": "home",
+        "version": "v1.9.0",
+        "platform": "linux/arm64",
+        "manifest_sha256": "sha256:e1b8d020b2852ca4a238e623433d9ab864bf8300b9e4eed89f08a92b6102a906"
+      },
+      "hub_volume": "hub1",
+      "ha_volume": "config1",
+      "components_volume": "components1"
+    },
+    "new": {
+      "release": {
+        "manifest_format": "smart-home.release/3",
+        "product": "home",
+        "version": "v1.10.0",
+        "platform": "linux/arm64",
+        "manifest_sha256": "sha256:613c0fea8ccd062f527dcf48a0d33edbb9c7a78ba7c5d39e98eaed1fe71d94e8"
+      },
+      "hub_volume": "hub2",
+      "ha_volume": "config2",
+      "components_volume": "components2"
+    },
+    "backup": {
+      "schema_version": 1,
+      "family_id": "family1",
+      "instance_id": "ha1",
+      "release": {
+        "manifest_format": "smart-home.release/3",
+        "product": "home",
+        "version": "v1.9.0",
+        "platform": "linux/arm64",
+        "manifest_sha256": "sha256:e1b8d020b2852ca4a238e623433d9ab864bf8300b9e4eed89f08a92b6102a906"
+      },
+      "data_format": 1,
+      "created_at": "2026-12-29T00:00:00Z",
+      "backup_sha256": "sha256:4162e17cfffb7d0e0b0cbc9b68515dbc3912f1fffb7924503eefc2ecceed72e8"
+    },
+    "last_step": "backed_up",
+    "result": "pending"
+  }
+}

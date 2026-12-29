@@ -1,6 +1,30 @@
 # 当前开发进度
 
+## 已暂停
+
+T-HA-CN-04 · 开发流程 P2 因换机暂停。已完成第 03 项，尚未生成 AMD64 或 ARM64 完整离线包。仅试构建过 AMD64 runtime 并试导出本地中控镜像用于格式检查，未完成整包导入、断网启用集成和实机验收，未发布。
+
+- 按用户要求清理本任务的临时镜像归档及 6 条独立构建缓存。用 `docker buildx du` 按 ID 核对、`docker system df`、`docker ps` 和 `df -k` 复核。Docker 虚拟盘已回收空闲块，原有容器和数据卷保留。仅清理产物及记录进度，未重新运行业务回归。
+- 新机器检出 `research/ha-cn` 并恢复开发依赖，无需重复应用迁移补丁。本机工作流记录不随 Git 同步，按仓库约定打开 T-HA-CN-04 并核对流程状态，再继续 P2 的安装工具、签名整包、精选集成许可与双架构验证。核验镜像身份时须区分索引摘要、单平台清单摘要和配置摘要。
+
 ## 已完成
+
+T-HA-CN-SYNC · 换机交接保留第 01–03 项的开发源码、测试、样本与记录。核对 30 个文件，不包含安装包、镜像、补丁或本机凭据。`git diff --check` 和 `apps/api/.venv/bin/python -B .ai/agent.py check --offline` 通过。`apps/api/.venv/bin/python -B -m pytest -q apps/api/tests/test_ha_cn_*.py apps/api/tests/test_release_manage.py apps/api/tests/test_release_package.py apps/api/tests/test_release_snapshot.py --tb=short` 通过 308 项。此次交接未重跑全量回归，双架构整包仍待开发。
+
+T-HA-CN-03 · 完成原型补测及[第 03 项数据约定](../../deploy/ha_cn/README.md)。[共享样本](../../tests/ha_cn/contracts.json)供签名、实例接入、激活和恢复共同复测。旧安装器仅兼容模块与脚本两种导入方式，生产应用、已有家庭及默认出包格式不变。
+
+- **原型补测。** 用 `apps/api/.venv/bin/python -B tests/ha_cn/smoke.py --hub-old smart-home-dist-08:latest --hub-new ghcr.io/treasoni/smart-home/smart-home:ghcr-test-000000000010` 重跑 ARM64 真实容器。本轮引擎已有镜像缓存。HA 2026.12.3 初始化中途强制重启中控后能续办。损坏镜像及模拟零复制额度在停机前拦截。新版进程退出后恢复 16.87 秒，容器存活但未提供服务时恢复 54.96 秒（含 8 秒探测预算与容器停止等待）。正常升级至 HA 2026.12.4 用时 16.26 秒，各次均重登原管理员、核对房间和绑定、双向开关模拟灯并从 HA 读回。抽查容器未暴露端口、Docker 套接字、代理或特权模式。日志仍有 Radio Browser 连接失败，测试家庭及本次新拉的两个镜像已清理。
+- **兼容和独立升级。** 用 `git show 40417b1:<文件>` 取 14 个历史部署文件和模拟镜像摘要重建旧清单，对中控、影视墙及两种平台共四个组合只读校验。用 `SMART_HOME_TLS_TEST_ROOT=<已共享测试目录> apps/api/.venv/bin/python -B tests/release_smoke.py --home smart-home-dist-08:latest --cinema smart-cinema-dist-08:latest` 验证安装、单独升级回退、失败恢复与迁移，其他实例保持运行。用 `docker image save` 导出 72,539,136 字节的 ARM64 影视墙测试镜像归档，临时签名后连续两次通过 `release.verify`，修改临时副本一字节后被拒绝。
+- **测试与交接。** `apps/api/.venv/bin/python -B -m pytest -q apps/api/tests/test_ha_cn_*.py` 通过 196 项。补测令牌过期、设备暂离、三处集成目录切换中断、写入空间不足、签名与摘要冲突、原机请求延迟重试及任务重放。修复后用 `SMART_HOME_TLS_TEST_ROOT=<已共享测试目录> CINEMA_TEST_PORT=27241 apps/api/.venv/bin/python .ai/agent.py verify --run development T-HA-CN-03` 完整通过 1,940 项 Python 测试、前端构建、232 项浏览器测试和 Compose 回归。P5 交接范围为验证工具、数据模型与决策规则。国内宽带、真实双架构 NAS、手机、厂商登录和断电留在 [T-HA-CN-01-02-FIELD](issues.md)，不计为已支持。下一项按约定组装实际双架构离线包。
+
+T-HA-CN-01-02 · 第 01、02 项已完成 ARM64 隔离原型，现场验收仍待 T-HA-CN-01-02-FIELD。交付[验证工具和复测步骤](../../tests/ha_cn/README.md)、模拟集成与自动化测试。未变更生产应用、安装包或已部署家庭。
+
+- **环境。** 用 `apps/api/.venv/bin/python -B tests/ha_cn/smoke.py --hub-old smart-home-dist-08:latest --hub-new ghcr.io/treasoni/smart-home/smart-home:ghcr-test-000000000010 --empty-context <空白测试引擎>` 复测。开发机提前取镜像，目标为新建的 Colima Linux ARM64 引擎，2 核、2 GiB 内存、8 GiB 数据盘，Docker 29.5.2，Compose 5.8.1。初始无容器、镜像或数据卷。运行容器仅用内部网络或关闭网络，清空代理变量并禁止自动拉取。
+- **离线导入。** 两组本地文件各含中控、HA、签名清单和一个无额外依赖的自研模拟集成。HA 2026.12.3 组合为 746,649,764 字节，2026.12.4 组合为 747,618,468 字节。第二次导入及切换期间每 2 秒采样，Docker 数据盘已用空间最高观测值约 6.64 GiB，不含源端存档。此数值只供复测参考，未测全套精选集成的体积或最低磁盘需求。
+- **初始化与控灯。** 预置测试认领，模拟 HA 所有者已创建但响应丢失，下一进程能续办授权。离线浏览器在 320 和 390 像素视口演练风险确认、取消和重试。集成从 1.0.0 升至 1.1.0 再切回，逐次重启 HA，通过中控接口开关模拟灯并读回实体状态。独立补测在两个目录切换点让受限安装容器退出，均观测到退出码 73，重试后重新验签确认 1.1.0。
+- **切换与恢复。** 镜像文件损坏时停机前拒绝导入，旧版仍可控灯。新版 HA 容器用失败入口启动后，恢复旧镜像和原卷并验证控制用时 20.46 秒，随后正常升级并验证用时 17.44 秒。均从停旧容器开始计时，包含复制和验证，原管理员、房间及绑定均保留。上述为首次空缓存试验的测量。之后将退出检测放入通用就绪检查，使用本机中控镜像代替 HA 单独验证容器退出码 1 和资源清理，未重新计时或重跑完整空缓存试验。
+- **回归。** `apps/api/.venv/bin/python -m pytest -q apps/api/tests/test_ha_cn_*.py` 通过 59 项。飞牛片库首次设置用例曾超时，`npm --prefix apps/web run test:e2e -- e2e/fnos-integration.spec.ts:41 --repeat-each=3` 三次通过。默认临时证书路径未共享给 Docker，改用已共享的测试目录，单跑 `tests/lan_smoke.py` 和 `tests/fnos_smoke.py` 均通过。最终 `SMART_HOME_TLS_TEST_ROOT=<已共享测试目录> CINEMA_TEST_PORT=27241 apps/api/.venv/bin/python .ai/agent.py verify --run development T-HA-CN-01-02` 一轮通过 1,803 项 Python 测试、前端构建、232 项浏览器测试和 Compose 验收。
+- **交接。** P5 交接范围为隔离原型，实验容器、卷、网络及临时虚拟机已清理。下一步按[现场清单](issues.md)补齐原生 AMD64、国内网络、真实设备与授权回调等证据，再判定具体版本是否可用。
 
 T-DIST-09 · 新手文档调整完成。首页按已有网址、安装包、测试镜像和源码分流，安装包内的说明可独立阅读。中控、影视墙和家庭访问手册补齐首次操作、账号权限和常见问题。新增[两页图解](../quick-start.pdf)和[手机离线版](../quick-start.html)，供单独交付。离线版的 6 张内嵌截图和两处页面跳转已核对。未改应用和工作流。
 

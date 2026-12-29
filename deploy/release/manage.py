@@ -19,7 +19,10 @@ import tempfile
 import time
 from uuid import uuid4
 
-import snapshot
+if __package__:
+    from . import snapshot
+else:
+    import snapshot
 
 BUNDLE = Path(__file__).resolve().parent
 VERSION = re.compile(r"v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)", re.ASCII)
