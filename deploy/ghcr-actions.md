@@ -1,6 +1,6 @@
 # 用 GitHub Actions 发布 GHCR 私有镜像
 
-工作流用 GitHub 自动签发的短期 `GITHUB_TOKEN` 推送，无需保存个人令牌或配置 Harbor 账号。源码仓库须为私有。两款镜像均支持 Linux AMD64 和 ARM64。每款都能独立启动，安装时只拉取所选的一个镜像。
+工作流用 GitHub 自动签发的短期 `GITHUB_TOKEN` 推送，无需保存个人令牌或配置 Harbor 账号。源码仓库须为私有。两款镜像均支持 Linux AMD64 和 ARM64。单装只拉取所选产品的一个镜像，合装由同一份 Compose 文件拉取两款镜像。
 
 | 产品 | GHCR 镜像 | 包含内容 |
 | --- | --- | --- |
@@ -16,6 +16,8 @@
 | 推送新的 `vX.Y.Z` 标签 | 经过验证和 `production` 环境后发布到已配置的仓库，并上传客户包 |
 
 ## 交付盒子安装文件
+
+本次已验证的私有测试版为 `ghcr-test-853cbf3fe086`。[发布记录](https://github.com/Treasoni/smart-home/actions/runs/52513138372) · [两个平台的独立回拉结果](https://github.com/Treasoni/smart-home/actions/runs/52520372163)。ARM64 模拟环境中合装与升级在单次探测时限放宽至 15 秒后通过。原生 ARM64 本地构建使用默认 4 秒通过。现场请核对实际盒子的启动状态。
 
 客户使用[无屏盒子指南](box/README.md)和安装人员发来的成品 YAML。请在两个平台的 `ghcr-pull` 都通过后，使用**已验证的测试标签**生成文件。如果当前分支在发布后有新提交，请勿把当前提交号当作镜像版本。
 
@@ -34,7 +36,7 @@ python3 deploy/box.py --tag "$tag" --output "dist/$tag"
 
 ## 在电脑上临时试玩
 
-已经获得私有测试镜像读取权限、想先看界面时，用这条路线。需要在这台电脑上运行 Linux 容器，并有浏览器。以下用[已通过测试的版本](https://github.com/Treasoni/smart-home/actions/runs/52445783804)举例。拿到其他测试版本时按维护者给的标签替换。长期使用请走[安装包流程](release/README.md#首次安装)。
+已经获得私有测试镜像读取权限、想在电脑上临时体验单款产品时，用这条路线。需要在这台电脑上运行 Linux 容器，并有浏览器。以下命令未启用盒子模式，保留本机初始化与影视墙配对步骤。无屏设备请直接用[盒子安装指南](box/README.md)。
 
 **仅用于临时体验。** 下方命令只开放本机端口，不挂载原数据。停止试玩容器后，这次创建的账号和数据会随容器删除。使用临时密码，不要连接真实设备或网盘。
 
@@ -47,7 +49,7 @@ docker login ghcr.io
 ### 试玩中控
 
 ```sh
-docker run -d --rm --name smart-home-demo -p 127.0.0.1:18080:8080 ghcr.io/treasoni/smart-home/smart-home:ghcr-test-2cd1d2496e0d
+docker run -d --rm --name smart-home-demo -p 127.0.0.1:18080:8080 ghcr.io/treasoni/smart-home/smart-home:ghcr-test-853cbf3fe086
 ```
 
 在 `docker ps` 里看到 `smart-home-demo` 显示 `healthy` 后，在这台电脑打开 [http://127.0.0.1:18080/](http://127.0.0.1:18080/)。创建一个临时管理员，按[第一次使用中控](../docs/home.md#第一次使用中控)搭一个客厅。这次用的是 `18080`。
@@ -55,7 +57,7 @@ docker run -d --rm --name smart-home-demo -p 127.0.0.1:18080:8080 ghcr.io/treaso
 ### 试玩影视墙
 
 ```sh
-docker run -d --rm --name smart-cinema-demo -p 127.0.0.1:18621:8443 -p 127.0.0.1:18622:8444 ghcr.io/treasoni/smart-home/smart-cinema:ghcr-test-2cd1d2496e0d
+docker run -d --rm --name smart-cinema-demo -p 127.0.0.1:18621:8443 -p 127.0.0.1:18622:8444 ghcr.io/treasoni/smart-home/smart-cinema:ghcr-test-853cbf3fe086
 ```
 
 在 `docker ps` 里看到 `smart-cinema-demo` 显示 `healthy` 后，用这条命令查看测试证书指纹和一次性配对码。

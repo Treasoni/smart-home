@@ -4,13 +4,15 @@
 
 | 你手上有什么 | 从这里开始 |
 | --- | --- |
+| 无屏盒子安装文件或带三份 YAML 的 ZIP | [盒子安装指南](box/README.md)。解压后只导入一份，两个都要就选 `compose.both.yaml`。用手机创建管理员，无需配对码 |
+| 已经装好盒子，想升级或加装另一款 | [更新已有盒子](box/README.md#更新已有盒子) · [从单装改成合装](box/README.md#从单装改成合装) |
 | 一个网址，服务已装好 | [建第一个客厅](../docs/home.md#第一次使用中控)或[选第一部电影](fnos.md#第一次使用影视墙)，跳过安装 |
 | 安装包和校验文件 | [首次安装](release/README.md#首次安装)，选择[中控](release/README.md#安装智能家居中控)或[影视墙](release/README.md#安装家庭影视墙)。一个产品下载一个镜像 |
 | `manage.py` 和已安装的服务 | [查看状态](release/README.md#日常维护) · [升级](release/README.md#指定客户升级) · [备份和回退](release/README.md#备份回退和中断恢复) |
-| GHCR 私有测试镜像的读取权限 | [在电脑上临时试玩](ghcr-actions.md#在电脑上临时试玩) |
+| GHCR 私有测试镜像的读取权限 | 安装人员可[生成带版本的盒子文件](ghcr-actions.md#交付盒子安装文件)，也可[在电脑上临时试玩](ghcr-actions.md#在电脑上临时试玩) |
 | 完整源码 | 先[准备新机器](../README.md#准备新机器)，再从下表选一套配置 |
 
-交付给家人或客户时，可以把[打印版 PDF](../docs/quick-start.pdf)或[手机离线版 HTML](../docs/quick-start.html)下载后，连同实际使用的网址发给他们。安装包内自带文字说明，图解需单独提供。
+给盒子用户提供已填版本的 YAML、[打印版 PDF](../docs/quick-start.pdf)或[手机离线版 HTML](../docs/quick-start.html)。若已安装好，直接发实际网址。合装家庭使用中枢网址，单独影视墙的家人使用观看网址。带 `manage.py` 的安装包按随包说明操作。
 
 ## 用源码自建
 
@@ -28,7 +30,7 @@
 
 ## 发布客户部署包
 
-**先演练**　推送 `feat/docker-release` 分支，或在工作流进入默认分支后点 **Run workflow**。两种方式都在 GitHub 托管机上并行运行 `verify` 和 `rehearsal`，无需私库凭据，不发布客户包。详见[演练步骤](harbor-actions.md#先在-github-演练)。
+**先演练**　推送 `feat/box-compose` 或 `feat/docker-release` 分支，或在 `Publish versioned Docker images` 中点 **Run workflow**。两种方式都会并行运行 `verify` 和 `rehearsal`，不发布客户包。另有[私有镜像只读复验](ghcr-actions.md#单独复验已经发布的镜像)，用于核对已经发布的测试版本。
 
 **GHCR 实际测试**　用[专用测试标签](ghcr-actions.md#实际发布测试)将两款产品的双架构镜像推到私有仓库，验证匿名拉取被拒绝，再用只读权限下载，分别启动并检查页面、接口和重启后的登录。测试不上传客户包。
 

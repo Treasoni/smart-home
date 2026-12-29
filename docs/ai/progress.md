@@ -6,7 +6,14 @@
 
 ## 已完成
 
-T-DIST-10 · `feat/box-compose` 已交付无屏首次设置、三份独立 Compose、中枢影视免登和按成员授权，修复强制关机后中枢无法重新启动的问题。未合并主分支，未发正式版，未更新 latest。下一步在目标 NAS 上验证内网访问、私有下载、证书和真实投屏。
+T-DIST-11 · 已用 `git merge --ff-only feat/box-compose` 将五个提交合入 `main`，保留开发分支。主分支另行更新入口、盒子安装、手机登录、影视使用、权限与迁移说明。没有重新发布镜像或改动客户设备。
+
+- [分支回归与演练](https://github.com/Treasoni/smart-home/actions/runs/52520371966)通过，含 1,760 项 API 和部署测试、网页构建、237 项浏览器测试与容器回归。[两平台只读复验](https://github.com/Treasoni/smart-home/actions/runs/52520372163)通过。镜像版本仍为 `ghcr-test-853cbf3fe086`，后续改动只涉及验证、工作流和说明。
+- `git diff --check`、8 份文档的 190 处本地链接和 30 个命令示例的 `bash -n` 检查通过。对三份成品文件分别用两个内网地址运行 `docker compose config`，核对镜像与绑定端口。新版安装 ZIP 只变更「先读我.txt」，图解与安装文件均保持原样。
+- `python3 .ai/agent.py check` 在开发工作区通过。主工作区的 `check` 与 `preview` 显示 4 份被忽略的本机 Claude 和 Codex Hook 配置待同步。本次没有改动公共源或本机配置。
+- ARM64 的模拟合装及升级需要将单次探测限时放宽到 15 秒。原生 ARM64 本地构建按默认值通过。下一步在目标 NAS 实测下载、证书、手机访问和真实投屏。
+
+T-DIST-10 · `feat/box-compose` 已交付无屏首次设置、三份独立 Compose、中枢影视免登和按成员授权，修复强制关机后中枢无法重新启动的问题。此阶段未发正式版、未更新 latest。后续合并见 T-DIST-11。
 
 - [独立回拉复验](https://github.com/Treasoni/smart-home/actions/runs/52520372163)用提交 `afb3ee7` 核对了 `ghcr-test-853cbf3fe086` 的两条发布摘要、平台、匿名拒绝和只读下载。AMD64 和 ARM64 各自通过中枢单装、影视墙单装、合装和升级。QEMU 合装、升级时两容器均无重启或内存耗尽，探测连续超时后只在模拟环境将单次时限由 4 秒改为 15 秒重试通过。原生 ARM64 本地构建按默认时限通过。成品 ZIP 六份文件校验通过，三份 YAML 分别用两组 IP 检查了地址、镜像和端口。[复验脚本提交的附加回归](https://github.com/Treasoni/smart-home/actions/runs/52520371966)独立运行，产品镜像与模板未变。
 - [首次分支演练](https://github.com/Treasoni/smart-home/actions/runs/52490859481)通过。[首次标签验证](https://github.com/Treasoni/smart-home/actions/runs/52496863960)有一项设备心跳用例超时，未执行发布。保留失败的旧标签。
