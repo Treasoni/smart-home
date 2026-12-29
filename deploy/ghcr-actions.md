@@ -15,6 +15,44 @@
 | 推送新的 `ghcr-test-<提交前12位>` 标签 | 向 GHCR 实际推送私有测试镜像并下载验证，不上传客户包 |
 | 推送新的 `vX.Y.Z` 标签 | 经过验证和 `production` 环境后发布到已配置的仓库，并上传客户包 |
 
+## 在电脑上临时试玩
+
+已经获得私有测试镜像读取权限、想先看界面时，用这条路线。需要在这台电脑上运行 Linux 容器，并有浏览器。以下用[已通过测试的版本](https://github.com/Treasoni/smart-home/actions/runs/52445783804)举例。拿到其他测试版本时按维护者给的标签替换。长期使用请走[安装包流程](release/README.md#首次安装)。
+
+**仅用于临时体验。** 下方命令只开放本机端口，不挂载原数据。停止试玩容器后，这次创建的账号和数据会随容器删除。使用临时密码，不要连接真实设备或网盘。
+
+在电脑终端登录。输入有该产品读取权限的 GitHub 用户名，在密码提示处粘贴只读令牌。看到 `Login Succeeded` 后只运行想试的那一款。
+
+```sh
+docker login ghcr.io
+```
+
+### 试玩中控
+
+```sh
+docker run -d --rm --name smart-home-demo -p 127.0.0.1:18080:8080 ghcr.io/treasoni/smart-home/smart-home:ghcr-test-2cd1d2496e0d
+```
+
+在 `docker ps` 里看到 `smart-home-demo` 显示 `healthy` 后，在这台电脑打开 [http://127.0.0.1:18080/](http://127.0.0.1:18080/)。创建一个临时管理员，按[第一次使用中控](../docs/home.md#第一次使用中控)搭一个客厅。这次用的是 `18080`。
+
+### 试玩影视墙
+
+```sh
+docker run -d --rm --name smart-cinema-demo -p 127.0.0.1:18621:8443 -p 127.0.0.1:18622:8444 ghcr.io/treasoni/smart-home/smart-cinema:ghcr-test-2cd1d2496e0d
+```
+
+在 `docker ps` 里看到 `smart-cinema-demo` 显示 `healthy` 后，用这条命令查看测试证书指纹和一次性配对码。
+
+```sh
+docker exec smart-cinema-demo cat /setup-data/tls.sha256 /setup-data/pairing.txt
+```
+
+打开 [https://127.0.0.1:18621/setup](https://127.0.0.1:18621/setup)，按[首次配对](fnos.md#首次配对)核对证书、创建临时管理员。点「打开影视墙」就能选片。若另开了家人入口，在同一台电脑用 [https://127.0.0.1:18622/cinema](https://127.0.0.1:18622/cinema) 测试。
+
+### 试玩结束
+
+确认没有需要保留的数据且名称与本次试玩一致，再运行 `docker stop smart-home-demo` 或 `docker stop smart-cinema-demo`。只停止自己刚创建的容器。使用临时登录的维护者结束后执行 `docker logout ghcr.io`。若提示端口或名称已占用，先检查已有服务，别删除原来的容器。
+
 ## 实际发布测试
 
 1. 在 GitHub 的 **Settings → Actions → General** 确认可以运行工作流，允许使用 `actions/` 和 `docker/` 下的动作。检查账户余量。工作流只对发布任务请求 `packages: write`，无需全局放开写权限。

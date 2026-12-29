@@ -328,6 +328,8 @@
 
 # 共享文档
 !/docs/home.md
+!/docs/quick-start.pdf
+!/docs/quick-start.html
 !/docs/legacy-cinema.md
 !/docs/development.md
 !/docs/ai/architecture.md

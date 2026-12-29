@@ -1,24 +1,78 @@
 # 家庭影视墙
 
-家人打开影视墙，可选「在线观影」或「网盘观影」。前者直接找可播放的线路，后者可选画质、点「想看」，优先查找家里已有的网盘资源。管理员可以[扫码连接网盘](fnos-skills.md)，自动转存新想看，也可以另行整理已有视频。浏览精选片单和直接搜索在线片源都可以跳过飞牛授权和 TMDB 配置。
+## 第一次使用影视墙
+
+先试着找到一部电影，打开简介，再把它收藏起来。**这几步只要浏览器就能完成。** 没有飞牛 NAS、网盘或片源也能选片。精选片单提供影片资料，播放正片需要另接有权使用的片源或自己的视频。
+
+| 你手上有什么 | 从这里开始 |
+| --- | --- |
+| 家人发来的观看网址和密码 | 连家中 Wi-Fi，打开网址。浏览器询问账号时填 `cinema`，输入观看密码，然后[选第一部影片](#第一次打开影视墙)。 |
+| 安装人员给的管理网址，或自己已经装好了 | [首次配对](#首次配对)。如果页面显示「管理员登录」，直接用原管理员密码登录。 |
+| 带 `manage.py` 的安装包 | 跟着[安装包说明](release/README.md)安装 `wall`，只需一个 `smart-cinema` 镜像。装好后回来配对。 |
+| 完整的项目源码，想自己搭建 | 看[在 NAS 或电脑上安装](#在-nas-或电脑上安装)。 |
+
+### 首次配对
+
+这一步由管理影视墙的人完成一次。下文假设运行影视墙的电脑或 NAS 地址是 `192.168.1.20`，请换成自家设备的地址。如果安装时改过端口，使用安装人员提供的网址。
+
+1. 打开管理页 `https://192.168.1.20:18621/setup`。仅在运行影视墙的电脑上、服务允许本机访问时，才用 [127.0.0.1](https://127.0.0.1:18621/setup)。
+2. 使用默认证书时，先将浏览器显示的证书 SHA-256 指纹与主机上 `tls.sha256` 的内容逐位核对。指纹不同或无法核实时，先请安装人员确认，不要输入密码。安装包用户按[随包说明](release/README.md)读取指纹和配对码，源码用户看[源码部署后的配对信息](#源码部署后的配对信息)。
+3. 在「设置家庭影视墙」页面填写「一次性配对码」，输入两遍自己设定的管理员密码（10–128 个字符），点「创建管理员」。配对码有效期为 15 分钟，过期先刷新网页，再重新读取 `pairing.txt`。创建成功后文件会消失。
+4. 看到「影视墙设置」后，直接点页面顶部的 **「打开影视墙」**。先跳过「已有 PanSou 吗？」和飞牛授权。以后点影视墙的齿轮「影院设置」就能回来。
+
+### 第一次打开影视墙
+
+1. 在顶部选「网盘观影」→「电影」。这个模式可以先查片单，不用登录网盘。
+2. 在搜索框输入 `千与千寻`，点结果中的片名或海报。新安装的精选片单里有这部电影。看到年份和简介，就说明选片功能可用了。
+3. 点「收藏」，等按钮变成「已收藏」。点 × 关闭详情，再点**顶部导航栏的「想看」**，到「本机收藏」里找到它。
+
+**「收藏」和「想看」有什么区别？** 详情中的「收藏」只记在当前浏览器。详情中的「想看」会发起全家的找片任务。只想记下片名时选「收藏」。
+
+| 下一步想做什么 | 怎么选 |
+| --- | --- |
+| 在浏览器里看正片 | 管理员先[添加在线片源](#在线观影)。再选「在线观影」，输入片名，点「搜索在线片源」，选择线路和正片或集数。 |
+| 自动寻找网盘分享 | PanSou 用来查找网盘分享。[配置找片来源](#按需设置)后，可按需[连接网盘](fnos-skills.md)。安装包不附带 PanSou。 |
+| 已经有飞牛影视 | 在「常用播放器」选「飞牛影视」。请安装人员确认已启用飞牛工具，再从[飞牛授权教程](fnos-cli.md#安装和使用)第 2 步开始。没有飞牛设备就保留「暂不选择」。 |
+| 在电视上看 | 先确认手机能播放正片，再看[如何投屏](#把在线影片投到电视)。 |
+
+### 让家人用手机打开影视墙
+
+1. 管理员打开「影视墙设置」→「家人入口」，勾选「开放给家人」。
+2. 设置单独的观看密码（12–128 位英文字母、数字或英文符号），点「保存家人入口」。
+3. 让家人连家中 Wi-Fi，打开保存后显示的观看网址，例如 `https://192.168.1.20:18622/cinema`，使用账号 `cinema` 和观看密码。只分享观看网址和观看凭据，管理员密码、配对码自己保管。
+
+### 遇到问题先看这里
+
+| 看到的情况 | 先试这一步 |
+| --- | --- |
+| 电脑能开，手机打不开 | 手机上 `127.0.0.1` 指手机自己。请换成电脑或 NAS 的家庭网络地址。如果当初只允许本机访问，请安装人员先开放家庭网络访问。 |
+| 家人看到「管理员登录」或无法进入 | 检查网址末尾，默认是 `:18622/cinema`。请管理员确认「家人入口」已保存并开放。 |
+| 能看海报，页面提示先添加在线片源 | 切换到「网盘观影」可继续查精选片单。想在线播放，请管理员先[设置片源](#在线观影)。 |
+| 显示「此部署未包含 PanSou」 | 可以直接点「打开影视墙」。随包安装的用户要用 PanSou 时，请接入已有服务，跳过源码安装命令。 |
 
 ## 在 NAS 或电脑上安装
+
+**以下命令仅适用于源码自建。** 如果已经有可用的网址或用安装包部署，请跳过本节。
 
 标准版可直接使用 Safari AirPlay。Linux 主机想让家人自动搜索 DLNA 电视，可直接选择[电视版安装](#dlna-自动发现)，两版只需部署一个。
 
 在运行 Docker 的设备上保留完整的 `main` 源码，进入项目根目录。使用支持 [include](https://docs.docker.com/compose/how-tos/multiple-compose-files/include/) 的 Docker Compose v2 和 BuildKit。首次构建需要联网。
 
-和智能家居同机运行时，按[主分支部署指南](../README.md#部署家庭影视墙)分别启动两套服务。下文命令默认影视墙的项目名为 `smart-home-fnos`。如果环境变量或 `.env` 中指定了中控的 `COMPOSE_PROJECT_NAME`，请在所有影视墙命令的 `docker compose` 后加 `-p smart-home-fnos`。已有影视墙则沿用其原项目名。第二套影视墙还需独立的 `FNOS_SETUP_DIR` 和端口。
+和智能家居同机运行时，按[主分支部署指南](../README.md#部署家庭影视墙)分别启动两套服务。下文用 `-p smart-home-fnos` 指定影视墙的项目名，防止与中控混用。已有影视墙则沿用原项目名。第二套影视墙还需独立的 `FNOS_SETUP_DIR` 和端口。
 
-模板默认监听全部网卡。仅供家庭使用时，在运行命令前将 `FNOS_BIND_IP` 设为本机家庭网卡的固定 IPv4 地址。只在服务器本机试用可先执行 `export FNOS_BIND_IP=127.0.0.1`。重建时保持相同设置。
+下面的示例只在运行 Docker 的电脑上试用。要从手机或另一台电脑打开 NAS 上的影视墙，请先把 `127.0.0.1` 换成 NAS 在家中的固定地址。重建时保持相同设置。若省略该变量，源码模板默认监听全部网卡。
 
 ```sh
-docker compose -f deploy/compose.fnos-easy.yaml up -d --build --wait
+export FNOS_BIND_IP=127.0.0.1
+docker compose -p smart-home-fnos -f deploy/compose.fnos-easy.yaml up -d --build --wait
+docker compose -p smart-home-fnos -f deploy/compose.fnos-easy.yaml ps -a
 ```
 
-只用网盘时可省去飞牛组件，改用 `docker compose -f deploy/compose.fnos.yaml -f deploy/compose.fnos-pansou.yaml up -d --build --wait`。已有 PanSou 还可去掉第二个 `-f` 参数和其文件名。后续管理命令沿用同一组配置。
+看到 `init` 以状态码 0 退出、`api`、`web` 和 `pansou` 显示 `healthy`，就可以[读取配对信息](#源码部署后的配对信息)。
 
-完整命令安装影视墙、飞牛官方 CLI 和同版本 Skill，并启动配套 PanSou。首次使用在网页选择找片服务。仅在可信家庭网络开放管理端口 `18621` 和家庭端口 `18622`，不要转发到公网。
+只用网盘时可省去飞牛组件，改用 `docker compose -p smart-home-fnos -f deploy/compose.fnos.yaml -f deploy/compose.fnos-pansou.yaml up -d --build --wait`。已有 PanSou 还可去掉第二个 `-f` 参数和其文件名。后续管理命令沿用同一组配置。
+
+完整命令安装影视墙、飞牛官方 CLI 和同版本 Skill，并启动配套 PanSou。需要找片时再到网页启用。仅在可信家庭网络开放管理端口 `18621` 和家庭端口 `18622`，不要转发到公网。
 
 如果 Compose 不支持 `include`，可以按顺序组合这三个文件，功能与完整命令相同。后续查看状态、读取配对码或升级时也要沿用这三个文件。
 
@@ -27,17 +81,18 @@ docker compose -p smart-home-fnos -f deploy/compose.fnos.yaml \
   -f deploy/compose.fnos-cli.yaml -f deploy/compose.fnos-pansou.yaml up -d --build --wait
 ```
 
-### 首次配对
+### 源码部署后的配对信息
 
-1. 在部署目录查看 `deploy/fnos-setup/tls.sha256`。打开 `https://主机地址:18621/setup`，将主机地址换成 NAS 的局域网地址，本机可用 [127.0.0.1](https://127.0.0.1:18621/setup)。使用默认自签证书时，先在浏览器核对 SHA-256 指纹，指纹不一致时停止输入。
-2. 首次打开时，用 `deploy/fnos-setup/pairing.txt` 中的配对码创建管理员。配对码 15 分钟内有效，过期后刷新网页再读取。配对后文件会消失。文件管理器无法查看时，在项目根目录用下方两条命令分别查看指纹和配对码。不要将密钥、密码或配对码发送给其他人。
+在默认的 `deploy/fnos-setup` 目录查看 `tls.sha256` 和 `pairing.txt`。文件管理器无法读取时，在项目根目录执行下列命令。第一条显示证书指纹，第二条显示一次性配对码。不要截图转发配对码。
 
-   ```sh
-   docker compose -f deploy/compose.fnos-easy.yaml exec -T api cat /setup-data/tls.sha256
-   docker compose -f deploy/compose.fnos-easy.yaml exec -T api cat /setup-data/pairing.txt
-   ```
+```sh
+docker compose -p smart-home-fnos -f deploy/compose.fnos-easy.yaml exec -T api cat /setup-data/tls.sha256
+docker compose -p smart-home-fnos -f deploy/compose.fnos-easy.yaml exec -T api cat /setup-data/pairing.txt
+```
 
-### 第一次打开影视墙
+回到[首次配对](#首次配对)，创建管理员并开始选片。
+
+## 按需设置
 
 点「打开影视墙」即可挑片。默认有 25 部精选电影和剧集，可在片单内搜索。海报需要联网。片单展示影片资料，实际可播放内容以播放器能访问的文件为准。
 
@@ -45,7 +100,7 @@ docker compose -p smart-home-fnos -f deploy/compose.fnos.yaml \
 
 自动找片和新「想看」的转存归档按规则工作，不需要购买 AI 模型。找片要启用 PanSou 或补充来源，自动转存还需连接网盘并指定保存目录。需要用 AI 整理网盘已有视频时，再配置模型和整理目录。
 
-管理员按需在「影视墙设置」配置以下项目，顺序不限。
+管理员按需在「影视墙设置」配置以下项目，顺序不限。安装包用户在查看下方专题教程时，请跳过源码启动命令。飞牛授权需要安装时启用 `--fnos-cli`，请先向安装人员核实。
 
 | 想做什么 | 怎么设置 |
 | --- | --- |
@@ -53,7 +108,7 @@ docker compose -p smart-home-fnos -f deploy/compose.fnos.yaml \
 | 连接网盘 | 在「连接网盘」点夸克、百度或 115 旁的「扫码连接」。按[授权教程](fnos-skills.md)选一个专用保存目录，点「确认并开启自动转存」。无需另装组件、申请 App ID 或配置 AI。115 登录可能使其他网页端下线。 |
 | 选择播放器 | 在「常用播放器」直接点选或选「暂不选择」。推荐标签仅供参考。按[连接教程](players.md)把同一保存目录添加到播放器。 |
 | 让家人直接选片 | 在「家人入口」勾选「开放给家人」，设置 12–128 位独立观看密码并保存。把 `https://主机地址:18622/cinema`、账号 `cinema` 和观看密码告诉家人。 |
-| 自动找片 | 在「自动找片」选择是否已有 PanSou。已有服务填根地址和可选令牌，没有就点「启用配套 PanSou」。可在「添加其他网站」试搜并启用[补充来源](fnos-pansou.md)。 |
+| 自动找片 | 已有 PanSou 时选「有，接入现有服务」，填写服务地址和可选令牌，点「检查并保存」。源码部署已安装配套服务时，选「没有，使用配套服务」再点「启用配套 PanSou」。也可在「添加其他网站」试搜并启用[补充来源](fnos-pansou.md)。 |
 | 自购 AI 模型 | 在「AI 模型 API」填完整 Chat Completions 地址、模型名称和密钥，按需测试后保存。可选，不影响普通找片。 |
 | 整理已有视频 | 进入「连接网盘 → 管理 → [用 AI 整理已有影片](fnos-skills.md#用-ai-整理已有影片)」，配置模型，另选两个专用目录。也可选「高级设置 → [WebDAV 手动整理](fnos-cloud.md)」。 |
 | 接入飞牛 | 选「飞牛影视」后，在「飞牛官方授权」填写 NAS 的 HTTPS 地址，按[授权与网盘教程](fnos-cli.md)操作。网盘在飞牛里挂载，切换播放器会保留原有授权。 |
@@ -67,7 +122,7 @@ docker compose -p smart-home-fnos -f deploy/compose.fnos.yaml \
 ### 在线观影
 
 1. 管理员打开「影视墙设置 → 在线观影」。每行填写一个公网 HTTPS 地址，最多四行。可用苹果 CMS（MacCMS）JSON 接口或包含兼容 JSON 站点（类型 1）的 TVBox 订阅。系统不附带片源，不执行脚本、插件或第三方解析器。
-2. 点击「验证并保存片源」。系统检验接口并保存最多四个站点。订阅内容更新后需要重新导入。为保护地址中的凭据，设置里只显示数量。替换时一起填入希望保留的地址。验证失败会保留原设置。
+2. 首次添加时点「验证并保存片源」。系统检验接口并保存最多四个站点。订阅内容更新后需要重新导入。为保护地址中的凭据，设置里只显示数量。替换时一起填入希望保留的地址，再点「验证并替换全部片源」。验证失败会保留原设置。
 3. 家人在影视墙选「在线观影」，点海报或直接输入片名。系统会向已配置的站点并发搜索，每站最多等待约 5 秒。个别站点超时仍会保留已找到的结果。搜索不创建网盘任务，也不需要 AI。
 4. 片源通过验证只表示能读取目录。视频还需提供浏览器支持的 HTTPS MP4、WebM 或 HLS（M3U8）直链，允许匿名跨域访问。播放不成功可以换线路。需要登录、特殊请求头或外部解析的线路暂不支持。
 5. 在「优先画质」选自动、4K、1080p 或 720p，再点正片或集数。自动模式优先选择检测成功的高清线路。指定画质时先找相同档位，再找更高档位。只剩较低或画质未知的线路时，点「使用备选画质」才会继续，不改变日常偏好。
@@ -82,9 +137,9 @@ docker compose -p smart-home-fnos -f deploy/compose.fnos.yaml \
 
 | 设备与网络 | 选择哪种方式 |
 | --- | --- |
-| iPhone、iPad 或 Mac 上的 Safari，家里有 Apple TV 或兼容电视 | 使用标准版和系统 AirPlay 选屏器 |
-| Linux 家庭服务器或支持主机网络的 NAS，电视已开启 DLNA 接收 | 使用电视版，在指定家庭网卡上自动发现 |
-| 虚拟机不支持多播，或已知电视设备描述地址 | 标准版配置固定 DLNA 地址，服务器须能直达电视 |
+| iPhone、iPad 或 Mac 上的 Safari，家里有 Apple TV 或兼容电视 | 使用系统 AirPlay 选屏器 |
+| Linux 家庭服务器或支持主机网络的 NAS，电视已开启 DLNA 接收 | 让安装人员开启 DLNA 自动发现 |
+| 虚拟机不支持多播，或已知电视设备描述地址 | 源码部署可配置固定 DLNA 地址，服务器须能直达电视 |
 
 #### AirPlay
 
@@ -92,8 +147,10 @@ docker compose -p smart-home-fnos -f deploy/compose.fnos.yaml \
 
 #### DLNA 自动发现
 
+**安装包用户**请在安装影视墙时加 `--dlna-ip 192.168.1.20`，将示例地址换成主机连接电视所在网络的地址。发现服务会用同一份影视墙镜像多启动一个容器。已装好的用户请先向安装人员确认是否启用。启用后看第 1 和第 4 步，跳过源码命令。
+
 1. 在电视上开启 DLNA 或 UPnP 媒体渲染器（MediaRenderer）。启用前确认服务主机和电视在同一可信家庭网络，允许 SSDP 多播。只有发现组件使用 Linux 主机网络，API 和网页仍运行在容器网络里。发现组件与 API 通过内部 Unix 套接字通信。
-2. 在服务器的仓库根目录执行下面的命令。例子中 `192.168.1.20` 是**服务器**所在家庭网卡的地址。若网页和电视使用不同的网卡，单独指定电视所在网卡的 IPv4。已有部署保留原来的项目名、绑定地址、端口和设置路径。切换配置会短暂重建有关容器。
+2. 源码自建时，在服务器的仓库根目录执行下面的命令。例子中 `192.168.1.20` 是**服务器**所在家庭网卡的地址。若网页和电视使用不同的网卡，单独指定电视所在网卡的 IPv4。已有部署保留原来的项目名、绑定地址、端口和设置路径。切换配置会短暂重建有关容器。
 
 ```sh
 export FNOS_BIND_IP=192.168.1.20
@@ -107,6 +164,8 @@ docker compose -p smart-home-fnos -f deploy/compose.fnos-tv.yaml ps -a
 5. 不再使用自动发现时，先在原服务器用相同设置执行 `docker compose -p smart-home-fnos -f deploy/compose.fnos-tv.yaml stop dlna`，再按原项目名重建标准版。保留已有卷与设置文件。
 
 #### 固定 DLNA 地址
+
+以下环境变量和命令仅适用于源码自建。
 
 从电视厂商或已知的设备配置中取得 UPnP 设备描述 XML 的完整 HTTP 地址。仅填写自己管理的家庭网络设备，地址中的 IP 是**电视**的内网 IPv4。下例仅演示格式，请替换路径和端口。多个地址用英文逗号分隔，最多 12 个。无需发布新的宿主机端口。
 
@@ -133,11 +192,13 @@ docker compose -p smart-home-fnos -f deploy/compose.fnos-easy.yaml up -d --build
 
 ### 自动整理和本地 NFO
 
+以下目录挂载仅适用于源码自建。安装包没有配置本地整理目录，请勿在安装包上叠加源码配置。
+
 如果希望整理已下载的视频，先在 NAS 新建两个互不包含的专用目录。让容器用户 `10001` 能读取收件目录、读写片库目录。把下面的示例路径换成实际路径，用这条命令启动或更新同一个项目。
 
 ```sh
 FNOS_INBOX_DIR=/path/to/inbox FNOS_MEDIA_DIR=/path/to/library \
-  docker compose -f deploy/compose.fnos.yaml -f deploy/compose.fnos-cli.yaml \
+  docker compose -p smart-home-fnos -f deploy/compose.fnos.yaml -f deploy/compose.fnos-cli.yaml \
   -f deploy/compose.fnos-pansou.yaml -f deploy/compose.fnos-organize.yaml up -d --build --wait
 ```
 
@@ -151,10 +212,10 @@ FNOS_INBOX_DIR=/path/to/inbox FNOS_MEDIA_DIR=/path/to/library \
 
 日常选片用上面的设置即可。以下选项供已有部署、需要查询真实片库或演练模拟流程的管理员使用。已有安装沿用原项目名、端口、目录和数据卷。若 NAS 不支持 `include`，可按上面的四文件顺序部署。无需整理时去掉最后一个 `-f` 参数和两项目录变量。
 
-基础版只运行 API 和 Web，可接已有 PanSou。需要官方授权时在 `up` 前追加 `-f deploy/compose.fnos-cli.yaml`。
+源码自建的基础版只运行 API 和 Web，可接已有 PanSou。需要官方授权时在 `up` 前追加 `-f deploy/compose.fnos-cli.yaml`。使用安装包时，影视墙镜像已内置飞牛工具，安装时选用 `--fnos-cli` 启用，不需要运行下面的命令。
 
 ```sh
-docker compose -f deploy/compose.fnos.yaml up -d --build --wait
+docker compose -p smart-home-fnos -f deploy/compose.fnos.yaml up -d --build --wait
 ```
 
 ### 首次连接飞牛影视
@@ -367,6 +428,8 @@ docker compose -f deploy/compose.fnos.yaml up -d --build --wait
 - **停用或切换**　切回模拟片库或更换飞牛主机、共享库会清除三家网盘的登记与独立转存设置。已确认但尚未写出的请求在配置变化后需要重新选择。停用本机连接后可在原服务撤销会话。登录会话、分享和文件信息在服务端加密保存，家庭入口不提供管理权限、分享、提取码或内部文件名。
 
 ## 升级、恢复和排查
+
+**安装包用户**请保留原状态目录，按[随包说明](release/README.md)用 `manage.py` 操作。以下配置和命令仅适用于源码自建。
 
 - 可按需设置 `FNOS_ADMIN_PORT`、`FNOS_FAMILY_PORT`、`FNOS_BIND_IP`、`FNOS_TLS_HOST` 和 `FNOS_SETUP_DIR`。默认设置目录为 `deploy/fnos-setup`，只可用专用空目录或本项目的配置备份。自备证书可放在 `deploy/fnos-certs/server.crt` 和 `server.key`。只读挂载的网关配置和初始化脚本必须在 Docker 主机上可见。如果命令找不到 `/init_fnos.py`，请检查 Docker 使用的文件共享目录。
 - 在同一目录、同一 Compose 项目名下重跑原启动命令即可重建。停机时保留原命令中的目录变量和所有 `-f` 参数，将 `up -d --build --wait` 换成 `down`，保留数据卷。备份应在停机后成套保存 `fnos_data` 卷中的 `fnos.sqlite3`、`fnos-setup/settings.key` 和 `fnos_tls` 卷，使用自有证书时另备份 `fnos-certs`。恢复时使用原配置的独立副本，数据库和密钥要配套。请勿把旧版独立影院的原始数据卷直接挂到本项目。

@@ -2,6 +2,12 @@
 
 ## 已完成
 
+T-DIST-09 · 新手文档调整完成。首页按已有网址、安装包、测试镜像和源码分流，安装包内的说明可独立阅读。中控、影视墙和家庭访问手册补齐首次操作、账号权限和常见问题。新增[两页图解](../quick-start.pdf)和[手机离线版](../quick-start.html)，供单独交付。离线版的 6 张内嵌截图和两处页面跳转已核对。未改应用和工作流。
+
+- `git diff --check`、7 份用户文档的 166 处本地链接、45 个 Shell 示例的 `bash -n` 语法检查通过。用 `deploy.build_release.build` 构造本地测试包，运行 `sha256sum -c`、解压、清单校验及 `manage.py --help`，核对 10 条管理命令参数。`apps/api/.venv/bin/python -m pytest -q apps/api/tests/test_release_package.py apps/api/tests/test_release_manage.py` 通过 100 项。
+- `apps/api/.venv/bin/python3 -B tests/release_smoke.py --home smart-home-dist-08:latest --cinema smart-cinema-dist-08:latest` 验证独立安装、升级、回退、失败恢复和迁移。Chrome 对本机 ARM64 镜像实测建房、保存示例布局、配对、选片收藏和家人登录。`pdfinfo`、`pdftoppm`、`pdftotext` 核对两页图解，离线网页版检查 320 至 1024 像素视口。测试资源已清理。
+- 未重新发布镜像，未验证实体手机、家庭设备、外部片源和真实客户网络。无文档交付阻塞。下一步可让首次使用者独立试读并记录卡住的步骤。
+
 T-DIST-08 · 两款产品各用一个镜像。开发分支 `feat/docker-release` 的 `2cd1d24` 在 [GHCR 实测](https://github.com/Treasoni/smart-home/actions/runs/52445783804) 和 [分支演练](https://github.com/Treasoni/smart-home/actions/runs/52445783747) 通过后，使用 `git merge --ff-only feat/docker-release` 合入 `main`。保留开发分支与独立工作树。P5 交接仅补充验收记录。
 
 - **私有发布**　测试标签 `ghcr-test-2cd1d2496e0d`。两个包均为私有，匿名拉取被拒绝。AMD64 按标签、ARM64 按摘要用只读权限下载，核对平台和摘要后，`python3 tests/product_smoke.py` 分别验证独立启动、页面、接口隔离、首次设置与重启登录。ARM64 使用 QEMU。未上传客户包或发布正式版。
