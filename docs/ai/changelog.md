@@ -2,7 +2,9 @@
 
 ## 未发布
 
-T-DIST-05 · 增加[GitHub Actions 构建演练和 Harbor 发布说明](../../deploy/harbor-actions.md)。可先在独立托管机确认三种镜像及部署包，再配置正式私库。
+T-DIST-06 · 增加 [GHCR 私有镜像发布与下载验证](../../deploy/ghcr-actions.md)。维护者可用独立测试标签发布 `api`、`web` 和 `api-fnos`。两台运行机分别核对 AMD64 和 ARM64 版本，确认匿名下载被拒绝、只读下载成功且镜像摘要与清单一致。测试不上传客户部署包，也不会升级客户主机。
+
+T-DIST-05 · 增加 [GitHub Actions 构建演练和 Harbor 发布说明](../../deploy/harbor-actions.md)。无需私库凭据即可在临时仓库验证构建和打包。
 
 T-DIST-01 · 支持通过 [GitHub Actions 和私有镜像仓库](../../deploy/README.md#发布客户部署包)交付中控和影视墙。[客户安装工具](../../deploy/release/README.md)可独立安装、迁移、按版本升级、备份、回退和续签中控家庭证书。
 

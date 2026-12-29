@@ -2,6 +2,20 @@
 
 ## 已完成
 
+T-DIST-07 · 合并交接。整理任务、进度、决策、问题和变更记录。合并前 `main` 为 `ac9d405`，已通过验收的功能提交为 `648adab`。`git merge-base --is-ancestor main HEAD` 确认可以快进合并，`git diff --check` 和 `apps/api/.venv/bin/python3 .ai/agent.py check` 通过。本次仅补齐文档，保留 `feat/docker-release` 和独立工作树，不创建发布标签。后续在目标 NAS 上核对安装和升级。
+
+T-DIST-06 · [GHCR 私有镜像工作流](../../deploy/ghcr-actions.md)通过实际发布和下载测试。源码仓库已恢复私有，匿名访问仓库 API 返回 404。未发布正式版本，未改动客户部署，软件授权暂缓。
+
+- **验收结果**　`648adab` 的[分支演练](https://github.com/Treasoni/smart-home/actions/runs/52437305571)和[测试发布](https://github.com/Treasoni/smart-home/actions/runs/52437305373)均成功。验收标签为 `ghcr-test-648adabd40ad`。三种镜像在推送前后均为私有。六次匿名下载均被拒绝，六次只读下载均通过架构和摘要核对。正式发布任务跳过，制品列表为空。
+- **问题处理**　[首次测试](https://github.com/Treasoni/smart-home/actions/runs/52433799101)已推送 `ghcr-test-9eb439524aaa`，同机拉取第二种架构时发生摘要冲突，随后改为分机验证。分支演练的设备心跳测试曾超时，`npm --prefix apps/web run test:e2e -- e2e/device-events.spec.ts:145 --repeat-each=5 --workers=1` 五次通过，[原任务重跑](https://github.com/Treasoni/smart-home/actions/runs/52433799011)也通过。
+- **本机验证**　`actionlint`、`git diff --check`、14 组触发条件和权限检查通过。`apps/api/.venv/bin/python -m pytest -q apps/api/tests/test_release_*.py` 通过 118 项。首次验收因修正端口检查主动停止，第二次因证书目录未共享而失败。通过 `SMART_HOME_TLS_TEST_ROOT` 指定可挂载的临时目录后，两版 `apps/api/.venv/bin/python3 .ai/agent.py verify --run development T-DIST-06` 均通过，包含 1728 项 Python 测试、Web 构建、232 项浏览器测试及 Compose 回归。
+
+T-DIST-05 · [GitHub Actions 演练与 Harbor 接入](../../deploy/harbor-actions.md)完成。该阶段只在临时仓库演练，没有向 Harbor 推送。后续交付目标见 T-DIST-06。
+
+- [首次托管运行](https://github.com/Treasoni/smart-home/actions/runs/52286625909)中，5 项配置比对因不同 Compose 版本对空绑定选项的表示差异失败。修正空对象处理，保留其他差异检查，增加正式标签重跑保护。
+- `c66d453` 的[托管运行](https://github.com/Treasoni/smart-home/actions/runs/52287686592)通过。临时仓库完成三种镜像的 AMD64、ARM64 清单和部署包校验，正式发布跳过。
+- 本机 `actionlint`、`git diff --check`、10 种事件条件、9 组发布参数和干净副本双架构演练通过。首次验收因整理文件末尾空行主动停止，后续两次完整验收通过。`apps/api/.venv/bin/python3 .ai/agent.py verify --run development T-DIST-05` 通过 1713 项 Python 测试、Web 构建、232 项浏览器测试和 Compose 回归。`apps/api/.venv/bin/python -m pytest -q apps/api/tests/test_release_*.py` 通过 103 项。
+
 T-DIST-04 · 新增本地 Word《智能家居软件商业化交付与授权方案》，以自动打包、客户下载、设备激活为主，服务器申请为辅。用 `render_docx.py` 调用 LibreOffice 渲染并检查单页版式，Python 核对文件、表格和链接通过。文档无阻塞。未操作服务器，设备授权尚待开发，后续按模拟订单验证。
 
 T-DIST-03 · 已在本地工作目录生成一页《智能家居项目服务器升级申请》Word 文档，说明客户交付、配置建议、询价和费用审批。用 `render_docx.py` 调用 LibreOffice 渲染，检查中文、表格与单页排版，用 Python 核对文档结构和引用链接。无文档阻塞。现有服务器余量、实际下载耗时和费用待核实，下一步按需向服务商询价。未变更服务或下单。
