@@ -20,7 +20,7 @@ git -c push.followTags=false push origin "HEAD:refs/tags/$tag"
 ```
 
 4. 在 [Actions](https://github.com/Treasoni/smart-home/actions/workflows/publish-images.yml) 查看对应标签。正常顺序是 `verify` → `ghcr-test` → `ghcr-pull`，正式任务 `publish` 跳过。构建前拒绝非私有包，推送后检查每个包的可见性、两种架构的清单和临时部署包校验值。临时包版本为 `v0.0.0`，不创建这个版本的镜像标签。
-5. 核对最后一个任务的摘要。独立运行机先匿名拉取，必须明确被拒绝。随后使用只有 `packages: read` 权限的运行令牌，按标签拉取 AMD64，核对清单摘要，再按摘要拉取 ARM64。三份镜像都通过才能视为测试成功。
+5. 核对两个 `ghcr-pull` 任务的摘要。每种架构使用独立运行机，避免 Docker 本地存储的同摘要冲突。两台运行机先确认匿名拉取被拒绝，随后使用只有 `packages: read` 权限的运行令牌，AMD64 按标签拉取，ARM64 按摘要拉取。两边分别核对平台和部署清单中的摘要，三份镜像都通过才能视为测试成功。
 
 测试不会更新 `latest`、创建正式版本或部署到客户主机。遇到权限错误先核查包的可见性、仓库关联和工作流权限。若部分镜像已推送，请停止交付。修复后使用新提交及对应的新测试标签。重新运行旧的 Actions 任务不会再次推送。
 

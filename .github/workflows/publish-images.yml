@@ -140,19 +140,25 @@ jobs:
 
   ghcr-pull:
     needs: ghcr-test
+    # The classic Docker image store cannot keep two platforms under one index digest.
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [linux/amd64, linux/arm64]
+    env:
+      PLATFORM: ${{ matrix.platform }}
+      IMAGES: ${{ needs.ghcr-test.outputs.images }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
       packages: read
     steps:
       - name: Confirm anonymous pulls are denied
-        env:
-          IMAGES: ${{ needs.ghcr-test.outputs.images }}
         run: |
           config=$(mktemp -d)
           for name in api web api-fnos; do
             ref=$(jq -er --arg name "$name" '.[$name]' <<< "$IMAGES")
-            if result=$(docker --config "$config" pull "$ref" 2>&1); then
+            if result=$(docker --config "$config" pull --platform "$PLATFORM" "$ref" 2>&1); then
               echo "::error::Unexpected anonymous access to $ref"
               exit 1
             fi
@@ -164,17 +170,19 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Pull both platforms with read-only access and match the tag to the bundle
-        env:
-          IMAGES: ${{ needs.ghcr-test.outputs.images }}
+      - name: Pull with read-only access and match the platform and bundle digest
+        shell: bash
         run: |
           for name in api web api-fnos; do
             ref=$(jq -er --arg name "$name" '.[$name]' <<< "$IMAGES")
-            tag="${ref%@*}:$GITHUB_REF_NAME"
-            docker pull --platform linux/amd64 "$tag"
-            docker image inspect "$tag" --format '{{json .RepoDigests}}' | jq -e --arg ref "$ref" 'index($ref) != null'
-            docker pull --platform linux/arm64 "$ref"
-            echo "Private, anonymous pull denied, AMD64 + ARM64 pulled: $ref" | tee -a "$GITHUB_STEP_SUMMARY"
+            target="$ref"
+            if [[ "$PLATFORM" == linux/amd64 ]]; then
+              target="${ref%@*}:$GITHUB_REF_NAME"
+            fi
+            docker pull --platform "$PLATFORM" "$target"
+            docker image inspect "$target" | jq -e --arg ref "$ref" --arg platform "$PLATFORM" '
+              .[0] | (.Os + "/" + .Architecture == $platform) and (.RepoDigests | index($ref) != null)'
+            echo "Private, anonymous pull denied, verified $PLATFORM: $ref" | tee -a "$GITHUB_STEP_SUMMARY"
           done
 
   publish:
