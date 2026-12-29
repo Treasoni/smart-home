@@ -2,13 +2,17 @@
 
 ## 进行中
 
-T-DIST-12 · release P3。用户确认从 main 的 a5e266a 准备并执行两款 GHCR 私有镜像的 v1.0.0 发布、验证和 latest 更新。不改可见性或升级客户设备。已核对目标及两个私有包。待远端预检、正式推送及双平台实际回拉。
+暂无。
+
+## 已完成
+
+T-DIST-12 · [v1.0.0](https://github.com/Treasoni/smart-home/tree/v1.0.0) 对应提交 `1721361`，已快进合入 `main`。保留开发及发布分支。[只读预检](https://github.com/Treasoni/smart-home/actions/runs/52527914988)与[正式发布](https://github.com/Treasoni/smart-home/actions/runs/52528067328)均通过。发布前后两个 GHCR 包均为私有。未升级客户设备。
 
 `python3 .ai/agent.py verify --run release T-DIST-12` 四项通过，含 1,784 项后端及部署测试、网页构建、237 项浏览器测试、隔离 Compose 验收。两份工作流用 actionlint 检查通过。本地临时仓库实测两个双架构样本按摘要添加 latest 后保持一致。三份 YAML 用两组内网 IP 逐一执行 `docker compose config`，核对版本、服务、端口和地址通过。ZIP 六个文件与校验值已检查。
 
-首个正式版无更早稳定标签。产品和数据结构相对 main 未改。由发布维护者核对两款产品、两种架构和两种标签。任一失败停止交付，保留原测试版本 ghcr-test-853cbf3fe086 和已有盒子的原文件。客户更新前需停机备份原卷、设置和密钥，如数据异常按原项目与旧版成套恢复。不要删除卷或移动版本标签。
-
-## 已完成
+- [云端回归](https://github.com/Treasoni/smart-home/actions/runs/52528067328/job/162514117724)同样通过 1,784 项后端和部署测试、237 项浏览器测试、构建及容器验收。[AMD64](https://github.com/Treasoni/smart-home/actions/runs/52528067328/job/162530091782) 和 [ARM64 模拟运行](https://github.com/Treasoni/smart-home/actions/runs/52528067328/job/162530091834) 均拒绝匿名拉取，使用只读权限下载的版本摘要与发布清单一致。中枢单装、影视墙单装、合装、升级都通过，含首次设置、持久化、授权、免登、撤权、退出及停用旧共用登录。本轮 ARM64 未触发延长健康检查的重试。
+- [标签复核](https://github.com/Treasoni/smart-home/actions/runs/52528067328/job/162533311064)确认两个包先前均无 latest。每个包的 `v1.0.0` 和 `latest` 对应同一个双架构镜像索引。中枢为 `sha256:218862259d6d8726504a4c1d3d034494fbad54c761f95ec8eed07080f41eaaf7`，影视墙为 `sha256:d6e1036ca265873add774ae493f8c309c5a8c8f91f0463d8377b6b64900ac87b`。两个 Actions 产物均已上传。用 Actions 内层 ZIP 的 SHA-256 在本地执行 `shasum -a 256 -c` 通过。
+- 首次正式发布，无上一稳定版。维护者应在目标 NAS 验证实际下载、手机证书及投屏。已有客户更新前需停机备份原卷、设置和密钥，如登录或数据异常应暂停交付，按原项目、旧版文件和备份成套恢复。保留原测试版 `ghcr-test-853cbf3fe086`，不要删除卷或移动版本标签。
 
 T-DIST-11 · 已用 `git merge --ff-only feat/box-compose` 将五个提交合入 `main`，保留开发分支。主分支另行更新入口、盒子安装、手机登录、影视使用、权限与迁移说明。没有重新发布镜像或改动客户设备。
 

@@ -1,8 +1,14 @@
 # 重要变更
 
-## 未发布
+## v1.0.0 · 2026-12-29
 
-T-DIST-12 · 准备首个 GHCR 私有正式版 `v1.0.0`。两款镜像各含完整网页和后端。[盒子安装包](../../deploy/ghcr-actions.md#正式版)内含中枢、影视墙及合装三份配置，按需选一份填写盒子的内网 IP。新装无需配对码。合装时由中枢管理成员影视权限。已有安装请先[备份再更新](../../deploy/box/README.md#更新已有盒子)。
+T-DIST-12 · 智能家居中枢与家庭影视墙已发布到私有 GHCR，各含完整网页和后端。两款的 `v1.0.0` 与 `latest` 在发布时分别指向同一份镜像。Linux AMD64、ARM64 的单装、合装和升级[验收通过](https://github.com/Treasoni/smart-home/actions/runs/52528067328)。
+
+安装人员登录有仓库权限的 GitHub 账号后下载[盒子安装包](https://github.com/Treasoni/smart-home/actions/runs/52528067328/artifacts/18149227802)。解开外层归档，按[校验步骤](../../deploy/ghcr-actions.md#正式版)检查 `smart-box-v1.0.0.zip`。三份配置选一份，填写盒子内网 IP。新装无需配对码，合装时由中枢管理成员影视权限。已有安装请先[备份再更新](../../deploy/box/README.md#更新已有盒子)。使用 `manage.py` 的项目请选用[维护包](https://github.com/Treasoni/smart-home/actions/runs/52528067328/artifacts/18149426629)。
+
+盒子内层 ZIP 的 SHA-256 为 `dcfe5e40ef89b56a2bb8d567a520bcd8c84c9d67308c52cc65a5fe6046df3572`。若 Actions 下载过期，可从 [v1.0.0 源码](https://github.com/Treasoni/smart-home/tree/v1.0.0) 按上述步骤重新生成并核对校验值。
+
+## 首次正式发布前的开发记录
 
 T-DIST-11 · 盒子功能已合入主分支。[安装指南](../../deploy/box/README.md)区分单装、合装及保留数据升级。[中枢使用手册](../home.md#给家人开通影视)说明如何给家人开通或收回影视访问，[影视墙手册](../../deploy/fnos.md#让家人用手机打开影视墙)区分中枢免登与单装观看密码。本次未发布新镜像。
 
