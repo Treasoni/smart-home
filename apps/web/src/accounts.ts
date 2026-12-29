@@ -2,12 +2,16 @@ import { request } from './http'
 import type { Access, Kind } from './rooms'
 
 export type Role = 'admin' | 'member'
-export type User = { id: string; username: string; role: Role; enabled: boolean }
-export type Session = { setup_required: boolean; user: User | null }
-export type UserChanges = { role?: Role; enabled?: boolean } | { password: string }
+export type User = { id: string; username: string; role: Role; enabled: boolean; cinema?: boolean }
+export type Session = { setup_required: boolean; user: User | null; box?: boolean }
+export type UserChanges = { role?: Role; enabled?: boolean; cinema?: boolean } | { password: string }
 
 export type RoomPermission = { room_id: string; name: string; kind: Kind; access: Access }
 type PermissionChange = { room_id: string; previous: Access; access: Access }
+
+// Both HTTPS services share the same host. Never put a credential in the URL.
+export const cinemaUrl = (page: 'watch' | 'manage') =>
+  'https://' + location.hostname + (page === 'watch' ? ':18622/cinema' : ':18621/setup')
 
 export const roles = { admin: '管理员', member: '家庭成员' }
 export const accounts = {

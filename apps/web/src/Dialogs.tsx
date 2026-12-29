@@ -157,11 +157,16 @@ export function RoomDialog({ selection, close, onSuccess, onError, canEdit, mana
   </Modal>
 }
 
-export function Help({ close, canEdit, devices, plan, control }: {
-  close: () => void; canEdit: boolean; devices: boolean; plan: boolean; control: boolean
+export function Help({ close, canEdit, devices, plan, control, cinema }: {
+  close: () => void; canEdit: boolean; devices: boolean; plan: boolean; control: boolean; cinema?: boolean
 }) {
   if (control) return <Modal title="使用 3D 家庭" close={close}>
     <div className="guide">
+      {cinema && <>
+        <h3>如何进入家庭影视墙？</h3>
+        <p>点顶部的“影视”直接进入片单，无需再输入观看密码。</p>
+        {canEdit && <p>首次使用时，点头像进入“影视墙设置”。为家人开通时，点头像 → 成员管理 → 选择成员，勾选“影视访问”并保存。</p>}
+      </>}
       <h3>如何查看整层设备？</h3>
       <p>登录后直接看整层。多层住宅默认分层展开，点楼面或楼层名称进入整层。点房间查看设备，点空白处逐级返回，也可以点“全屋”直接回到整栋。家庭成员只看到获授权的房间。</p>
       <p>点“详细视图”查看房间布局和设备列表。多层住宅可以点“整栋总览”逐层浏览，或点“立体分层”切换实际高度、调整间距和隐藏楼层。点“返回首页”回到全屋。</p>

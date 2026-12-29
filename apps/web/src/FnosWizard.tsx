@@ -23,7 +23,7 @@ export type FnosConfig = Partial<PlayerPreferences> & {
   revision: number; configured: boolean; mode: 'simulation' | 'live'; live?: boolean
   libraries: { id: string; name: string; description: string }[]
   library_id: string; scenario: Scenario; imported: boolean
-  tmdb_enabled: boolean; family_enabled: boolean; family_port: string
+  tmdb_enabled: boolean; family_enabled: boolean; family_port: string; combined?: boolean
   bundled_pansou?: boolean; wall_only?: boolean; proxy?: string; cli_available?: boolean; organizer_enabled?: boolean
 }
 export type WizardProps = { config: FnosConfig; saved: (data: FnosConfig) => void; reload: () => void }
@@ -57,9 +57,9 @@ function Ready({ config, edit, search }: { config: FnosConfig; edit: () => void;
       <div><dt>共享片库</dt><dd>{config.live ? '已连接飞牛影视' : config.libraries.find(item => item.id === config.library_id)?.name}</dd></div>
       <div><dt>影视资料</dt><dd>{config.tmdb_enabled ? 'TMDB' : '示例影片'}</dd></div>
       {!config.live && <div><dt>模拟场景</dt><dd>{scenarios[config.scenario]}{config.imported && ' · 已模拟补集'}</dd></div>}
-      <div><dt>家人入口</dt><dd>{config.family_enabled ? '已开放' : '仅管理员使用'}</dd></div>
+      <div><dt>家人入口</dt><dd>{config.combined ? '由中枢管理' : config.family_enabled ? '已开放' : '仅管理员使用'}</dd></div>
     </dl>
-    {config.family_enabled && <div className="lan-address">
+    {!config.combined && config.family_enabled && <div className="lan-address">
       <strong>家人访问地址</strong>
       <a href={url} target="_blank" rel="noreferrer">{url}<ExternalLink size={14} /></a>
       使用账号 <strong>cinema</strong> 和观看密码登录。请勿分享管理员密码。
@@ -203,7 +203,8 @@ function WizardForm({ config, saved, reload, cancel, direct, chooseDirect }: Wiz
           <TmdbHelp />
         </div> : config.tmdb_enabled && <p className="safety">保存后会清除已存的 TMDB 令牌。</p>}
       </>}
-      {step === 2 && <>
+      {step === 2 && config.combined && <p>请在中枢的「成员管理」中为家人开启「影视访问」。开通后，家人登录中枢即可点「影视」观看。</p>}
+      {step === 2 && !config.combined && <>
         <Choice icon={LockKeyhole} title="仅管理员使用" description="从管理页进入影视墙，暂不分享。"
           selected={!family} choose={() => { setFamily(false); setPassword('') }} />
         <Choice icon={Users} title="开放给家人" description="家人使用账号 cinema 和独立的观看密码登录。"

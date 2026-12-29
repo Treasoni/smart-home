@@ -49,7 +49,9 @@ COPY apps/api/app/auth.py apps/api/app/device_events.py apps/api/app/devices.py 
 COPY apps/web/nginx.conf /opt/product/site.conf
 COPY apps/web/smart-home.inc /etc/nginx/smart-home.inc
 COPY apps/web/lan.conf.template /etc/nginx/lan/lan.conf.template
+COPY deploy/init.py deploy/product/bridge.conf /opt/product/
 RUN echo home > /opt/product/product \
+    && install -d -m 0700 /tls /certs \
     && sed -i 's/api:8000/127.0.0.1:8000/g' /etc/nginx/smart-home.inc
 COPY --from=home-ui /web/dist/ /usr/share/nginx/html/
 EXPOSE 8080 8443

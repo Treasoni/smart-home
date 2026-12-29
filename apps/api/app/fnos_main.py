@@ -9,6 +9,7 @@ from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Literal
 
+import httpx2
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -57,6 +58,11 @@ async def lifespan(app: FastAPI):
         linked = db.execute("SELECT profile IS NOT NULL FROM fn_official WHERE id=1").fetchone()[0]
     app.state.default_player = "fnos" if linked or _selection(store) or app.state.organizer.enabled else "none"
     app.state.request_times = deque()
+    if store.combined:
+        app.state.home_bridge = httpx2.AsyncClient(
+            base_url="http://home", trust_env=False, timeout=2, follow_redirects=False,
+            transport=httpx2.AsyncHTTPTransport(uds="/run/bridge/home.sock", trust_env=False),
+        )
     workers = [asyncio.create_task(app.state.jobs.run(), name="fnos-subscriptions")]
     workers.append(asyncio.create_task(app.state.skills.schedule(), name="native-drive-skills"))
     workers.append(asyncio.create_task(app.state.receiver.run(), name="receive-wall-shares"))
@@ -67,6 +73,8 @@ async def lifespan(app: FastAPI):
     finally:
         for worker in workers:
             worker.cancel()
+        if store.combined:
+            await app.state.home_bridge.aclose()
         await app.state.skills.close()
         for worker in workers:
             with suppress(asyncio.CancelledError):
@@ -136,7 +144,8 @@ def _public(state):
         "scenario": selected.scenario if selected else "normal", "imported": bool(selected and selected.imported),
         "family_port": os.getenv("CINEMA_LAN_PORT", "18622"),
         "tmdb_enabled": bool(store.values.get("FNOS_TOKEN")),
-        "family_enabled": bool(store.values.get("FNOS_PASSWORD")),
+        "combined": store.combined,
+        "family_enabled": not store.combined and bool(store.values.get("FNOS_PASSWORD")),
     }
 
 
@@ -162,6 +171,8 @@ class WallEdit(BaseModel):
 def _current(request: Request, edit: Edit | WallEdit):
     if not setup._signed_in(request):
         raise HTTPException(401, "请重新登录")
+    if request.app.state.setup.combined and (edit.family_enabled or edit.family_password):
+        raise HTTPException(403, "请在智能家居中枢的「成员管理」中设置影视访问权限")
     if request.app.state.setup.revision != edit.revision:
         raise HTTPException(409, "其他页面已修改设置，请刷新后再试")
 
@@ -192,7 +203,9 @@ async def _validate(request: Request, edit: Edit, *, retest: bool):
         # A TMDB outage must not prevent disabling the family listener or changing scope.
         if retest or token != saved.get("FNOS_TOKEN"):
             await setup_checks.verify("tmdb", {"TMDB_READ_TOKEN": token, "FNOS_PROXY": saved.get("FNOS_PROXY", "")})
-    changes = {"FNOS_LIBRARY": selection.model_dump_json(), "FNOS_TOKEN": token, "FNOS_PASSWORD": password}
+    changes = {"FNOS_LIBRARY": selection.model_dump_json(), "FNOS_TOKEN": token}
+    if not store.combined:
+        changes["FNOS_PASSWORD"] = password
     if edit.connect:
         # Keep the family listener closed until the library and services are verified.
         if edit.bundled:
@@ -267,7 +280,7 @@ async def configure_wall(request: Request, edit: WallEdit):
             changes["FNOS_PROXY"] = fnos_proxy.normalize(edit.proxy)
         except ValueError:
             raise HTTPException(422, "请输入 HTTP 代理的 IPv4 地址，可附带端口，如 192.168.1.20:7890") from None
-    if edit.family_enabled is not None:
+    if edit.family_enabled is not None and not store.combined:
         password = ""
         if edit.family_enabled:
             password = edit.family_password or saved.get("FNOS_PASSWORD", "")
@@ -308,6 +321,15 @@ app.include_router(admin)
 @app.get("/internal/cinema-access")
 async def family_access(request: Request):
     store = request.app.state.setup
+    if store.combined:
+        headers = {"Cache-Control": "private, no-store"}
+        if not store.claimed:
+            headers["X-Wall-Status"] = "unconfigured"
+        elif await setup.home_allowed(request, manage=False):
+            return Response(status_code=204, headers=headers)
+        else:
+            headers["X-Wall-Status"] = "no-access"
+        return Response(status_code=403, headers=headers)
     password = store.values.get("FNOS_PASSWORD", "")
     with using({"CINEMA_LAN_PASSWORD": password}):
         return await lan.cinema_access(request)
@@ -315,9 +337,13 @@ async def family_access(request: Request):
 
 async def _audience(request: Request):
     if setup._signed_in(request):
+        if request.app.state.setup.combined and not await setup.home_allowed(request, manage=True):
+            raise HTTPException(403, "请重新登录智能家居中枢")
         return
     access = await family_access(request)
     if access.status_code != 204:
+        if request.app.state.setup.combined:
+            raise HTTPException(403, "请登录中枢并确认管理员已开通影视访问")
         raise HTTPException(access.status_code, "请使用已开启的家庭入口或登录管理员账号",
                             headers={"WWW-Authenticate": access.headers["www-authenticate"]}
                             if "www-authenticate" in access.headers else None)

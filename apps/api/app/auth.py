@@ -8,15 +8,17 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .database import connect
 from .security import (
-    Credentials, Password, User, authorized, clear_session_cookie, cookie_digest, create_user,
+    Credentials, Password, User, authorized, cinema_access, clear_session_cookie, cookie_digest, create_user,
     current_user, hash_password, issue_session,
 )
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
+internal = APIRouter(prefix="/internal", include_in_schema=False)
 
 
 class Session(BaseModel):
     setup_required: bool
+    box: bool | None = Field(default=None, exclude_if=lambda value: value is None)
     user: User | None
 
 
@@ -62,12 +64,29 @@ def verify_credentials(
 @router.get("/session")
 def session(request: Request) -> Session:
     with connect(request.app.state.db_path) as db:
-        return Session(setup_required=needs_setup(db), user=current_user(db, request))
+        return Session(setup_required=needs_setup(db), user=current_user(db, request),
+                       box=True if request.state.lan and request.app.state.box else None)
+
+
+@internal.get("/watch")
+@internal.get("/manage")
+def check_cinema_session(request: Request) -> Response:
+    # Internal gateway subrequests only. Recheck the grant for each call,
+    # including requests from a tab opened before access was revoked.
+    if not request.state.combined:
+        return Response(status_code=404)
+    with connect(request.app.state.db_path) as db:
+        db.execute("BEGIN")
+        user = current_user(db, request)
+        if user is None:
+            return Response(status_code=401)
+        allowed = user.role == "admin" if request.url.path == "/internal/manage" else user.cinema
+        return Response(status_code=204 if allowed else 403)
 
 
 @router.post("/setup", status_code=201)
 def setup(data: Credentials, request: Request, response: Response) -> User:
-    if request.state.lan:
+    if request.state.lan and not request.app.state.box:
         raise HTTPException(403, "请先在服务主机上通过本机地址创建管理员")
     with connect(request.app.state.db_path) as db:
         db.execute("BEGIN IMMEDIATE")
@@ -75,7 +94,7 @@ def setup(data: Credentials, request: Request, response: Response) -> User:
             raise HTTPException(409, "管理员已创建，请登录")
         user = create_user(db, data, "admin")
         issue_session(db, request, response, user.id)
-        return user
+        return cinema_access(db, request, user)
 
 
 @router.post("/login")
@@ -84,7 +103,7 @@ def login(data: Credentials, request: Request, response: Response) -> User:
         db.execute("BEGIN IMMEDIATE")
         user = verify_credentials(db, data.username, data.password)
         issue_session(db, request, response, user.id)
-        return user
+        return cinema_access(db, request, user)
 
 
 @router.post("/logout", status_code=204)

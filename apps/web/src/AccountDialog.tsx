@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { ChevronRight, DoorOpen, KeyRound, LogOut, ShieldCheck, UserPlus, Users } from 'lucide-react'
-import { accounts, roles, type Role, type User, type UserChanges } from './accounts'
+import { ChevronRight, Clapperboard, DoorOpen, KeyRound, LogOut, ShieldCheck, UserPlus, Users } from 'lucide-react'
+import { accounts, cinemaUrl, roles, type Role, type User, type UserChanges } from './accounts'
 import { Alert, Password, Username } from './Auth'
 import { Modal } from './Dialogs'
 import { RoomPermissions } from './RoomPermissions'
@@ -14,10 +14,10 @@ const titles = {
 
 function Identity({ user, self }: { user: User; self?: boolean }) {
   return <>
-    <span className="avatar">{Array.from(user.username)[0]}</span>
+    <span className="avatar" aria-hidden="true">{Array.from(user.username)[0]}</span>
     <span className="identity">
       <strong>{user.username}{self && '（我）'}</strong>
-      <small>{roles[user.role]}{!user.enabled && ' · 已停用'}</small>
+      <small>{roles[user.role]}{user.role === 'member' && user.cinema && ' · 可看影视'}{!user.enabled && ' · 已停用'}</small>
     </span>
   </>
 }
@@ -40,6 +40,7 @@ export function AccountDialog({ user, close, signOut }: {
   const [selected, setSelected] = useState<User>()
   const [role, setRole] = useState<Role>('member')
   const [enabled, setEnabled] = useState(true)
+  const [cinema, setCinema] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -68,8 +69,12 @@ export function AccountDialog({ user, close, signOut }: {
     setSelected(member)
     setRole(member.role)
     setEnabled(member.enabled)
+    setCinema(!!member.cinema)
     show('edit')
   }
+
+  const cinemaChanged = role === 'member' && selected?.role === 'member' &&
+    selected.cinema !== undefined && selected.cinema !== cinema
 
   async function save(data: FormData) {
     const password = String(data.get('password'))
@@ -90,6 +95,7 @@ export function AccountDialog({ user, close, signOut }: {
         : {
             ...(role !== selected.role && { role }),
             ...(enabled !== selected.enabled && { enabled }),
+            ...(cinemaChanged && { cinema }),
           }
       const updated = await accounts.update(selected.id, changes)
       setMembers(members.map(item => item.id === updated.id ? updated : item))
@@ -103,7 +109,7 @@ export function AccountDialog({ user, close, signOut }: {
     else show('profile')
   }
 
-  const unchanged = panel === 'edit' && enabled === selected?.enabled && role === selected.role
+  const unchanged = panel === 'edit' && enabled === selected?.enabled && role === selected.role && !cinemaChanged
   function openPermissions(member: User) {
     setSelected(member)
     show('permissions')
@@ -121,6 +127,8 @@ export function AccountDialog({ user, close, signOut }: {
         setMembers(await accounts.list())
         show('list')
       })}><Users />成员管理<ChevronRight /></button>}
+      {user.role === 'admin' && user.cinema && <a className="account-link" href={cinemaUrl('manage')}
+        target="_blank" rel="noopener noreferrer"><Clapperboard />影视墙设置<ChevronRight /></a>}
       <button className="account-link" disabled={busy} onClick={() => show('password')}>
         <KeyRound />修改密码<ChevronRight />
       </button>
@@ -163,6 +171,12 @@ export function AccountDialog({ user, close, signOut }: {
           <RoleField role={role} change={setRole} />
           <label className="enable-account"><input type="checkbox" checked={enabled}
             onChange={event => setEnabled(event.target.checked)} />允许此账号登录</label>
+          {role === 'member' && selected.role === 'member' && selected.cinema !== undefined &&
+            <div className="cinema-access">
+              <label className="enable-account"><input type="checkbox" checked={cinema} aria-describedby="cinema-note"
+                onChange={event => setCinema(event.target.checked)} />影视访问</label>
+              <p id="cinema-note" className="account-note">允许看影片、投屏和提交“想看”。如果已开启自动转存，“想看”可能把影片保存到家庭网盘。</p>
+            </div>}
           {selected.role === 'member' && <button type="button" className="account-link" disabled={!unchanged}
             onClick={() => openPermissions(selected)}><DoorOpen />房间权限<ChevronRight /></button>}
           <button type="button" className="account-link" disabled={!unchanged} onClick={() => show('reset')}>
@@ -174,6 +188,8 @@ export function AccountDialog({ user, close, signOut }: {
               ? role === 'admin' ? '改为管理员后可管理所有房间，原有房间授权会清除。'
                 : '改为家庭成员后默认无权限，需要重新分配房间。'
             : panel === 'edit' && !enabled ? '停用后，该成员将无法登录，房间数据保留。'
+            : panel === 'edit' && cinemaChanged && enabled === selected?.enabled
+              ? '影视权限保存后生效，无需重新登录。'
             : '保存后，该成员需要在所有设备上重新登录。'}</p>}
       </fieldset>
       <Alert message={error} />

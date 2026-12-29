@@ -18,6 +18,8 @@ from .security import lan_host, local_requests
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     app.state.lan_host = lan_host(os.getenv("SMART_HOME_LAN_IP"), os.getenv("SMART_HOME_HTTPS_PORT"))
+    app.state.box = os.getenv("SMART_HOME_BOX") == "1"
+    app.state.combined = app.state.box and os.getenv("SMART_HOME_COMBINED") == "1"
     app.state.db_path = Path(os.getenv("SMART_HOME_DB", "data/smart-home.sqlite3"))
     initialize(app.state.db_path)
     app.state.active_lights = set()
@@ -40,6 +42,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="Smart Home", lifespan=lifespan, docs_url=None, redoc_url=None)
 app.middleware("http")(local_requests)
 app.include_router(auth.router)
+app.include_router(auth.internal)
 app.include_router(users.router)
 app.include_router(permissions.router)
 app.include_router(rooms.router)

@@ -1,6 +1,7 @@
 """End-to-end tests of the setup API using an isolated SQLite database."""
 from concurrent.futures import ThreadPoolExecutor
 
+import httpx2
 import pytest
 from fastapi.testclient import TestClient
 
@@ -123,3 +124,135 @@ def test_missing_key_does_not_reset_account(home):
         with TestClient(app, base_url=BASE):
             pass
     assert not (home / "setup/pairing.txt").exists()
+
+
+def test_single_box_first_password_is_atomic_and_survives_restart(home, monkeypatch):
+    monkeypatch.setenv("SMART_HOME_BOX", "1")
+    pair = home / "setup" / "pairing.txt"
+    passwords = (PWD, PWD + "-second")
+    with TestClient(app, base_url=BASE, headers=HEADERS) as client:
+        info = client.get(ADMIN + "session").json()
+        assert info["box"] and not info["combined"] and not info["claimed"]
+        assert not pair.exists()
+        submit = lambda pwd: client.post(ADMIN + "claim", json={"password": pwd}).status_code
+        assert submit("short") == 422
+        assert client.post(ADMIN + "login", json={"password": PWD}).status_code == 401
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            statuses = list(pool.map(submit, passwords))
+        assert sorted(statuses) == [200, 409]
+        assert client.get(CONFIG).status_code == 200
+    with TestClient(app, base_url=BASE, headers=HEADERS) as restarted:
+        assert restarted.get(ADMIN + "session").json()["claimed"] and not pair.exists()
+        assert restarted.post(ADMIN + "claim", json={"password": PWD}).status_code == 409
+        for status, password in zip(statuses, passwords):
+            response = restarted.post(ADMIN + "login", json={"password": password})
+            assert response.status_code == (200 if status == 200 else 401)
+
+
+ADMIN_TOKEN = "A" * 43
+MEMBER_TOKEN = "B" * 43
+WATCH = "/internal/cinema-access"
+FEED = "/api/cinema/trending"
+
+
+@pytest.fixture
+def bridge(monkeypatch):
+    """Select the same private socket as Compose and model live hub decisions."""
+    grants = {ADMIN_TOKEN: {"watch", "manage"}, MEMBER_TOKEN: {"watch"}}
+
+    def reply(request):
+        assert request.method == "GET" and request.url.host == "home"
+        assert request.url.path in ("/internal/manage", "/internal/watch")
+        assert "authorization" not in request.headers
+        token = request.headers["cookie"].removeprefix("smart_home_session=")
+        assert len(token) == 43
+        if token not in grants:
+            raise httpx2.ConnectError("No bridge")
+        return httpx2.Response(204 if request.url.path.split("/")[-1] in grants[token] else 403)
+
+    def transport(*, uds, trust_env):
+        assert uds == "/run/bridge/home.sock" and trust_env is False
+        return httpx2.MockTransport(reply)
+
+    monkeypatch.setattr(httpx2, "AsyncHTTPTransport", transport)
+    monkeypatch.setenv("SMART_HOME_BOX", "1")
+    monkeypatch.setenv("SMART_HOME_COMBINED", "1")
+    return grants
+
+
+def test_combined_claim_and_settings_require_active_home_administrator(home, bridge):
+    data = {"password": PWD}
+    with TestClient(app, base_url=BASE, headers=HEADERS) as client:
+        for token in ("", "invalid", MEMBER_TOKEN):
+            client.cookies.set("smart_home_session", token)
+            assert not client.get(ADMIN + "session").json()["home_admin"]
+            assert client.post(ADMIN + "claim", json=data, headers={"X-Home-Admin": "1"}).status_code == 403
+        client.cookies.set("smart_home_session", ADMIN_TOKEN)
+        assert client.get(WATCH).headers["x-wall-status"] == "unconfigured"
+        assert client.post(ADMIN + "claim", json=data).status_code == 200
+        assert client.post(ADMIN + "claim", json=data).status_code == 409
+        assert client.get(ADMIN + "session").json()["authenticated"]
+        assert client.get("/internal/setup-access").status_code == 204
+        assert client.get(CONFIG).json()["combined"]
+        assert client.post(ADMIN + "fnos/wall", json={
+            "revision": 0, "family_enabled": True, "family_password": "old-family-pass",
+        }).status_code == 403
+        # A stale movie administrator cookie cannot be inherited by another account.
+        client.cookies.set("smart_home_session", MEMBER_TOKEN)
+        assert client.post(ADMIN + "login", json=data).status_code == 403
+        assert client.get("/internal/setup-access").status_code == 403
+        assert client.get(CONFIG).status_code == 403
+        assert not client.get(ADMIN + "session").json()["authenticated"]
+        bridge[MEMBER_TOKEN].add("manage")
+        assert client.get(CONFIG).status_code == 401
+        assert client.post(ADMIN + "login", json=data).status_code == 200
+        assert client.get(CONFIG).status_code == 200
+        bridge[MEMBER_TOKEN].clear()
+        assert client.get(CONFIG).status_code == 403
+        assert client.get(FEED).status_code == 403
+
+
+def test_combined_permissions_are_live_and_do_not_fall_back_to_shared_password(home, bridge):
+    with TestClient(app, base_url=BASE, headers=HEADERS) as client:
+        client.cookies.set("smart_home_session", ADMIN_TOKEN)
+        client.post(ADMIN + "claim", json={"password": PWD}).raise_for_status()
+        app.state.setup.values["FNOS_PASSWORD"] = "old-family-pass"
+        client.cookies.clear()
+        client.auth = ("cinema", "old-family-pass")
+        assert client.get(WATCH).status_code == 403
+        client.cookies.set("smart_home_session", MEMBER_TOKEN)
+        assert client.get(WATCH).status_code == 204
+        assert client.get(FEED).status_code == 200
+        assert client.get("/api/cinema/requests").status_code == 200
+        bridge[MEMBER_TOKEN].clear()
+        assert client.get(WATCH).headers["x-wall-status"] == "no-access"
+        assert client.get(FEED).status_code == 403
+        assert client.get("/api/cinema/requests").status_code == 403
+        bridge[MEMBER_TOKEN].add("watch")
+        assert client.get(FEED).status_code == 200
+        del bridge[MEMBER_TOKEN]
+        assert client.get(FEED).status_code == 403
+        assert "www-authenticate" not in client.get(WATCH).headers
+
+
+def test_old_wall_upgrade_keeps_settings_and_requires_home_access_when_combined(home, monkeypatch):
+    family = ("cinema", "family-password")
+    with TestClient(app, base_url=BASE, headers=HEADERS) as client:
+        assert client.post(ADMIN + "claim", json={"password": PWD}).status_code == 403
+        claim(client)
+        client.post(ADMIN + "fnos/wall", json={
+            "revision": 0, "family_enabled": True, "family_password": family[1],
+        }).raise_for_status()
+    key = (home / "setup/settings.key").read_bytes()
+    monkeypatch.setenv("SMART_HOME_BOX", "1")
+    with TestClient(app, base_url=BASE, headers=HEADERS) as client:
+        assert client.post(ADMIN + "claim", json={"password": "test-replace-password"}).status_code == 409
+        assert client.post(ADMIN + "login", json={"password": PWD}).status_code == 200
+        assert client.get(CONFIG).json()["family_enabled"]
+        assert client.get(WATCH, auth=family).status_code == 204
+    monkeypatch.setenv("SMART_HOME_COMBINED", "1")
+    with TestClient(app, base_url=BASE, headers=HEADERS) as client:
+        assert client.get(ADMIN + "session").json()["claimed"]
+        assert client.post(ADMIN + "login", json={"password": PWD}).status_code == 403
+        assert client.get(WATCH, auth=family).status_code == 403
+        assert (home / "setup/settings.key").read_bytes() == key

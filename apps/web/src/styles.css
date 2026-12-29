@@ -3,7 +3,7 @@ body { margin: 0; background: var(--bg); color: var(--text); -webkit-font-smooth
 button, input { font: inherit; color: inherit }
 button { border: none; background: none; cursor: pointer; padding: 0; transition: box-shadow .17s, transform .17s }
 button:disabled { cursor: default; opacity: .55 }
-button:focus-visible, a.icon-button:focus-visible, select:focus-visible, input:focus-visible, .options label:has(:focus-visible) { outline: 3px solid var(--focus); outline-offset: 3px }
+button:focus-visible, a:focus-visible, select:focus-visible, input:focus-visible, .options label:has(:focus-visible) { outline: 3px solid var(--focus); outline-offset: 3px }
 h1,h2,h3,p,dl,dd { margin: 0 }
 svg { flex-shrink: 0; stroke-width: 1.8 }
 .container { max-width: 1296px; margin: auto; padding-inline: 48px }
@@ -14,17 +14,32 @@ header { background: var(--surface); border-bottom: 1px solid var(--stroke) }
 .topbar { height: 78px }
 .brand { gap: 11px; font-size: 21px; font-weight: 690; letter-spacing: -.85px; white-space: nowrap }
 .home-nav { display: flex; align-items: center; gap: 5px; margin: 0 auto 0 46px }
-.home-nav button { white-space: nowrap }
+.home-nav :is(button, a) { white-space: nowrap; text-decoration: none }
+@media (min-width:811px) and (max-width:1250px) {
+  .topbar:has(.home-nav a) .tools :is(.status, .divider) { display: none }
+}
+@media (min-width:811px) and (max-width:1000px) {
+  .topbar .home-nav:has(a) { margin-left: 12px; gap: 0 }
+  .topbar .home-nav:has(a) :is(button, a) { padding-inline: 7px; gap: 4px; font-size: 14px }
+}
+@media (max-width:540px) {
+  .topbar .home-nav:has(:nth-child(5)) { gap: 2px }
+  .topbar .home-nav:has(:nth-child(5)) :is(button, a) { padding-inline: 3px; flex: auto }
+  .topbar .home-nav:has(:nth-child(5)) svg { display: none }
+}
+@media (min-width:811px) and (max-width:870px) {
+  .topbar .home-nav:has(:nth-child(5)) svg { display: none }
+}
 @media (min-width:811px) and (max-width:1120px) {
   .topbar:has(.home-nav) .tools :is(.status,.divider) { display: none }
 }
 @media (max-width:480px) {
-  .topbar .home-nav button { padding-inline: 3px; gap: 5px }
+  .topbar .home-nav :is(button, a) { padding-inline: 3px; gap: 5px }
 }
 @media (max-width:405px) {
   .topbar .home-nav:has(button:nth-child(4)) svg { display: none }
 }
-.home-nav button {
+.home-nav :is(button, a) {
   display: flex; align-items: center; justify-content: center; gap: 8px;
   padding-inline: 18px; color: var(--muted); height: 40px; border-radius: 22px; font-size: 15px; font-weight: 550;
 }
@@ -32,7 +47,7 @@ header { background: var(--surface); border-bottom: 1px solid var(--stroke) }
 .home-nav button[aria-current] { color: var(--accent); background: var(--tint); font-weight: 630 }
 @media (min-width:811px) and (max-width:940px) {
   .topbar .home-nav { margin-left: 14px; gap: 0 }
-  .topbar .home-nav button { padding-inline: 10px; gap: 5px; font-size: 14px }
+  .topbar .home-nav :is(button, a) { padding-inline: 10px; gap: 5px; font-size: 14px }
 }
 .tools { gap: 5px }
 .hint {
@@ -180,7 +195,7 @@ dt { color: var(--muted); flex-shrink: 0 }
   .danger:hover { background: #a1352a }
   .icon-button:hover, .secondary:hover, .options label:hover { background: var(--bg); color: var(--text) }
   .hero .add:hover:not(:disabled) { background: #fff; transform: translateY(-1px) }
-  .home-nav button:not([aria-current]):hover { color: var(--text); background: var(--bg) }
+  .home-nav :is(button, a):not([aria-current]):hover { color: var(--text); background: var(--bg) }
   .tile:hover { transform: translateY(-3px); box-shadow: 0 10px 26px #45281012, 0 0 0 1px var(--orange-6) }
   .tile:hover .trailing { color: var(--accent) }
   .presets .tile:hover .trailing { background: var(--tint) }
@@ -189,7 +204,7 @@ dt { color: var(--muted); flex-shrink: 0 }
 @media (max-width: 1040px) {
   .container { padding-inline: 32px }
   .home-nav { margin-left: 28px }
-  .home-nav button { padding-inline: 13px }
+  .home-nav :is(button, a) { padding-inline: 13px }
   .tile-caption { padding: 12px 14px }
   .presets, .cards { gap: 15px }
   .cards { grid-template-columns: repeat(3, minmax(0, 1fr)) }
@@ -200,7 +215,7 @@ dt { color: var(--muted); flex-shrink: 0 }
   .topbar { height: 66px }
   .topbar:has(.home-nav) { flex-wrap: wrap; height: auto; padding-block: 14px 11px; gap: 12px }
   .home-nav { order: 3; margin: 0; width: 100%; gap: 6px }
-  .home-nav button { flex: 1; height: 38px; font-size: 14px; border-radius: 13px }
+  .home-nav :is(button, a) { flex: 1; height: 38px; font-size: 14px; border-radius: 13px }
   main.container { padding-top: 23px }
   .hero { min-height: 234px }
   .summary { padding: 28px 5% }

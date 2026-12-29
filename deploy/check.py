@@ -167,7 +167,10 @@ class Deploy(unittest.TestCase):
         self.assertIn("<html data-fnos data-cinema-lan", family)
         self.assertIn("auth_request /internal/cinema-access;", family)
         self.assertIn("proxy_set_header Authorization $http_authorization;", family)
-        self.assertIn('proxy_set_header Cookie "";', family)
+        self.assertIn('map $cookie_smart_home_session $viewer_cookie {', shared)
+        self.assertIn('"~^[A-Za-z0-9_-]{43}$" "smart_home_session=$cookie_smart_home_session";', shared)
+        self.assertEqual(family.count("proxy_set_header Cookie $viewer_cookie;"), 2)
+        self.assertNotIn("$cookie_fnos_setup_session", shared + family)
         self.assertIn("proxy_hide_header Set-Cookie;", family)
         for forbidden in ("/setup", "/api/admin", "$http_cookie", "/api/cinema/receiver"):
             self.assertNotIn(forbidden, family)

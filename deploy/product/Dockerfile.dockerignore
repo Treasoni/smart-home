@@ -20,6 +20,7 @@
 !apps/web/smart-home.inc
 !deploy/product/start.py
 !deploy/product/nginx.conf
+!deploy/product/bridge.conf
 !deploy/init.py
 !deploy/init_fnos.py
 !deploy/nginx.fnos.conf

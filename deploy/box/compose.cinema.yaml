@@ -1,0 +1,29 @@
+# 家庭影视墙。只改下一行的 IP，启动后打开 https://盒子IP:18621/setup
+x-box-ip: &box-ip "192.168.1.20"
+name: smart-box
+services:
+  cinema:
+    image: "ghcr.io/treasoni/smart-home/smart-cinema:${SMART_BOX_TAG:?请使用已填好版本的安装文件}"
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      EXPECTED_PRODUCT: wall
+      SMART_HOME_BOX: "1"
+      FNOS_TLS_HOST: *box-ip
+      CINEMA_LAN_PORT: "18622"
+    ports:
+      - target: 8443
+        published: "18621"
+        host_ip: *box-ip
+      - target: 8444
+        published: "18622"
+        host_ip: *box-ip
+    volumes:
+      - fnos_data:/data
+      - fnos_setup:/setup-data
+      - fnos_tls:/tls
+
+volumes:
+  fnos_data:
+  fnos_setup:
+  fnos_tls:

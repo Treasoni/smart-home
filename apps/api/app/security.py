@@ -38,6 +38,16 @@ class User(BaseModel):
     username: str
     role: Role
     enabled: bool
+    # Only the combined LAN gateway advertises the cinema capability.
+    cinema: bool | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
+def cinema_access(db: sqlite3.Connection, request: Request, user: User) -> User:
+    if request.state.combined:
+        user.cinema = user.role == "admin" or db.execute(
+            "SELECT 1 FROM user_cinema_access WHERE user_id = ?", (user.id,)
+        ).fetchone() is not None
+    return user
 
 
 def lan_host(address: str | None, port: str | None) -> str | None:
@@ -70,6 +80,7 @@ async def local_requests(request: Request, call_next):
     if (lan or protocols) and protocols != [scheme]:
         return JSONResponse({"detail": "访问协议无效"}, status_code=400)
     request.state.lan = lan
+    request.state.combined = lan and request.app.state.combined
     request.scope["scheme"] = scheme
     if request.method not in {"GET", "HEAD", "OPTIONS"}:
         origins = headers.getlist("origin")
@@ -115,6 +126,10 @@ def cookie_digest(request: Request, token: str | None = None) -> bytes:
     # Preserve local digests. The leading 0xff cannot occur in a UTF-8 cookie,
     # and each HTTPS authority gets a separate session scope.
     scope = b"\xff" + request.app.state.lan_host.encode() + b"\0" if request.state.lan else b""
+    # A legacy /api cookie cannot satisfy a cinema request. Require a fresh
+    # sign-in on switching modes, even when the IP, port and data are reused.
+    if request.state.combined:
+        scope += b"combined\0"
     return hashlib.sha256(scope + token.encode()).digest()
 
 
@@ -126,15 +141,21 @@ def issue_session(db: sqlite3.Connection, request: Request, response: Response, 
         "INSERT INTO sessions (digest, user_id, expires_at) VALUES (?, ?, ?)",
         (cookie_digest(request, token), user_id, now + SESSION_SECONDS),
     )
+    if request.state.lan and COOKIE in request.cookies:
+        # Remove the other path before switching between standalone and
+        # combined installations. Both ports share the same host cookie jar.
+        response.delete_cookie(COOKIE, path="/api" if request.state.combined else "/",
+                               httponly=True, secure=True, samesite="strict")
     response.set_cookie(
-        COOKIE, token, path="/api", max_age=SESSION_SECONDS, httponly=True,
+        COOKIE, token, path="/" if request.state.combined else "/api", max_age=SESSION_SECONDS, httponly=True,
         secure=request.url.scheme == "https", samesite="strict",
     )
 
 
 def clear_session_cookie(request: Request, response: Response) -> None:
     response.delete_cookie(
-        COOKIE, path="/api", httponly=True, secure=request.url.scheme == "https", samesite="strict",
+        COOKIE, path="/" if request.state.combined else "/api", httponly=True,
+        secure=request.url.scheme == "https", samesite="strict",
     )
 
 
@@ -144,7 +165,7 @@ def current_user(db: sqlite3.Connection, request: Request) -> User | None:
            WHERE digest = ? AND expires_at > ? AND enabled = 1""",
         (cookie_digest(request), int(time.time())),
     ).fetchone()
-    return User(**row) if row else None
+    return cinema_access(db, request, User(**row)) if row else None
 
 
 @contextmanager

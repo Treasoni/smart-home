@@ -1,4 +1,4 @@
-"""Local installer proof, administrator sessions and versioned cinema preferences."""
+"""First-run policy, administrator sessions and versioned cinema preferences."""
 import asyncio
 import hashlib
 import json
@@ -31,12 +31,16 @@ class SetupStore:
     def __init__(self, database: Path):
         self.database = database
         self.enabled = os.getenv("CINEMA_SETUP") == "1"
+        self.box_mode = os.getenv("SMART_HOME_BOX") == "1"
+        self.combined = os.getenv("SMART_HOME_COMBINED") == "1"
+        if self.combined and not self.box_mode:
+            raise RuntimeError("合装影视墙需要同时启用 SMART_HOME_BOX")
         self.values: dict[str, str] = {}
         self.lock = asyncio.Lock()
         self.auth_lock = asyncio.Lock()
         self.claimed = False
         self.revision = 0
-        self.sessions: dict[str, float] = {}
+        self.sessions: dict[str, tuple[float, bytes]] = {}
         self.failures: deque[float] = deque()
         if not self.enabled:
             return
@@ -63,13 +67,13 @@ class SetupStore:
                 self.claimed = True
         except (ValueError, InvalidToken):
             raise RuntimeError("无法读取影院配置，请核对 settings.key 与数据库备份") from None
-        if self.claimed:
+        if self.claimed or self.box_mode:
             self.pair_file.unlink(missing_ok=True)
         else:
             self.refresh_code()
 
     def refresh_code(self):
-        if self.claimed or not self.enabled or self.deadline > monotonic():
+        if self.box_mode or self.claimed or not self.enabled or self.deadline > monotonic():
             return
         # A supplied installer secret is accepted only in the first window.
         supplied = os.getenv("CINEMA_PAIRING_CODE", "") if not self.deadline else ""
@@ -79,28 +83,35 @@ class SetupStore:
         self.code = code
         self.deadline = monotonic() + PAIRING_SECONDS
 
-    def valid(self, token: str) -> bool:
-        return bool(token and self.sessions.get(token, 0) > monotonic())
+    def valid(self, token: str, *, home_session: str | None = None) -> bool:
+        session = self.sessions.get(token)
+        if not session or session[0] <= monotonic():
+            return False
+        # Pending background operations carry only the already verified cinema session.
+        if self.combined and home_session is not None:
+            return bool(home_session) and session[1] == hashlib.sha256(home_session.encode()).digest()
+        return True
 
     def _encrypted(self, values):
         return self.box.encrypt(json.dumps(values, ensure_ascii=False).encode())
 
-    async def identify(self, password: str, code: str | None) -> str:
+    async def identify(self, password: str, *, claim: bool, code: str | None, home_session: str) -> str:
         async with self.auth_lock:
             now = monotonic()
             while self.failures and self.failures[0] < now - 60:
                 self.failures.popleft()
             if len(self.failures) >= 8:
                 raise HTTPException(429, "尝试次数过多，请等一分钟再试")
-            if code is not None:
+            if claim:
                 if self.claimed:
                     raise HTTPException(409, "管理员已创建，请直接登录")
                 if not 10 <= len(password) <= 128 or not password.strip():
                     raise HTTPException(422, "管理员密码请使用 10 至 128 个字符")
-                self.refresh_code()
-                if not secrets.compare_digest(code.strip().encode(), self.code.encode()):
-                    self.failures.append(now)
-                    raise HTTPException(403, "配对码不正确或已过期，请重新打开 pairing.txt")
+                if not self.box_mode:
+                    self.refresh_code()
+                    if not code or not secrets.compare_digest(code.strip().encode(), self.code.encode()):
+                        self.failures.append(now)
+                        raise HTTPException(403, "配对码不正确或已过期，请重新打开 pairing.txt")
                 salt = secrets.token_bytes(16)
                 verifier = await asyncio.to_thread(_derive, password, salt)
                 with connect(self.database) as db:
@@ -120,11 +131,12 @@ class SetupStore:
                     self.failures.append(now)
                     raise HTTPException(401, "管理员密码不正确")
             self.failures.clear()
-            self.sessions = {k: v for k, v in self.sessions.items() if v > now}
+            self.sessions = {k: v for k, v in self.sessions.items() if v[0] > now}
             if len(self.sessions) >= 16:
                 del self.sessions[next(iter(self.sessions))]
             token = secrets.token_urlsafe(32)
-            self.sessions[token] = now + SESSION_SECONDS
+            binding = hashlib.sha256(home_session.encode()).digest() if self.combined else b""
+            self.sessions[token] = (now + SESSION_SECONDS, binding)
             return token
 
     def save(self, changes: dict[str, str]):

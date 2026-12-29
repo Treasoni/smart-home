@@ -1,0 +1,24 @@
+# 智能家居中枢。只改下一行的 IP，启动后在浏览器打开 https://盒子IP:8443/
+x-box-ip: &box-ip "192.168.1.20"
+name: smart-box
+services:
+  home:
+    image: "ghcr.io/treasoni/smart-home/smart-home:${SMART_BOX_TAG:?请使用已填好版本的安装文件}"
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      EXPECTED_PRODUCT: home
+      SMART_HOME_BOX: "1"
+      SMART_HOME_LAN_IP: *box-ip
+      SMART_HOME_HTTPS_PORT: "8443"
+    ports:
+      - target: 8443
+        published: "8443"
+        host_ip: *box-ip
+    volumes:
+      - room_data:/data
+      - home_tls:/tls
+
+volumes:
+  room_data:
+  home_tls:

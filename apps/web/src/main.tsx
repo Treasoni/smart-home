@@ -3,7 +3,7 @@ import { Provider as TooltipProvider } from '@radix-ui/react-tooltip'
 import { applyTheme, Brand, Hint, RoomView } from './Design'
 import { createRoot } from 'react-dom/client'
 import {
-  Box, CalendarDays, Check, ChevronRight, CircleHelp, Cpu, DoorOpen, House, Moon,
+  Box, CalendarDays, Check, ChevronRight, CircleHelp, Clapperboard, Cpu, DoorOpen, House, Moon,
   PanelsTopLeft, Plus, RotateCw, Scan, Search, Sun, WifiOff, X,
 } from 'lucide-react'
 import { api, allKinds, kinds, type Kind, type Room } from './rooms'
@@ -13,7 +13,7 @@ import { deviceEventsLive } from './deviceEvents'
 import { Auth } from './Auth'
 import { DeviceCenter } from './DeviceCenter'
 import { AccountDialog } from './AccountDialog'
-import { type User } from './accounts'
+import { cinemaUrl, type User } from './accounts'
 import './theme.css'
 import './styles.css'
 import './accounts.css'
@@ -184,6 +184,9 @@ function Home({ user, signOut }: { user: User; signOut: (message?: string) => vo
         <nav className="home-nav" aria-label="家庭管理">
           <button aria-current={page === 'control' ? 'page' : undefined} onClick={() => navigate('control')}><Box />3D 家庭</button>
           <button aria-current={page === 'rooms' ? 'page' : undefined} onClick={() => navigate('rooms')}><House />房间</button>
+          {user.cinema && <a href={cinemaUrl('watch')} rel="noreferrer" onClick={event => {
+            if (dirty.current && !window.confirm('户型尚未保存，确定放弃修改并离开吗？')) event.preventDefault()
+          }}><Clapperboard />影视</a>}
           {canEdit && <button aria-current={page === 'plan' ? 'page' : undefined} onClick={() => navigate('plan')}><PanelsTopLeft />户型设计</button>}
           {canEdit && <button aria-current={page === 'devices' ? 'page' : undefined} onClick={() => navigate('devices')}><Cpu />设备中心</button>}
         </nav>
@@ -281,7 +284,7 @@ function Home({ user, signOut }: { user: User; signOut: (message?: string) => vo
       </section>)}
     </main>}
     {dialog === 'account' ? <AccountDialog user={user} signOut={signOut} close={() => setDialog(null)} /> :
-      dialog === 'help' ? <Help devices={page === 'devices'} plan={page === 'plan'} control={page === 'control'}
+      dialog === 'help' ? <Help cinema={user.cinema} devices={page === 'devices'} plan={page === 'plan'} control={page === 'control'}
         canEdit={canEdit} close={() => setDialog(null)} /> : dialog &&
       <RoomDialog key={'room' in dialog ? dialog.room.id : 'create'} canEdit={canEdit}
         selection={dialog} close={() => setDialog(null)} onError={handleError}

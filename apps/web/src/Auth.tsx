@@ -31,8 +31,8 @@ export function Alert({ message }: { message: string }) {
   return message && <p className="error-text" role="alert"><CircleAlert size={16} />{message}</p>
 }
 
-function Login({ setup, message, onLogin, refresh }: {
-  setup: boolean; message: string; onLogin: (user: User) => void; refresh: () => void
+function Login({ setup, box, message, onLogin, refresh }: {
+  setup: boolean; box?: boolean; message: string; onLogin: (user: User) => void; refresh: () => void
 }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -59,7 +59,9 @@ function Login({ setup, message, onLogin, refresh }: {
     void submit(new FormData(event.currentTarget))
   }}>
     <h1>{setup ? '创建管理员' : '欢迎回家'}</h1>
-    <p className="subtitle">{setup ? '首次使用，先为这个家设置一个本地账号。' : message || '使用本地账号登录家庭中控。'}</p>
+    <p className="subtitle">{setup
+      ? box ? '第一个注册成功的账号将成为管理员。请在可信的家庭网络中完成设置。' : '首次使用，先为这个家设置一个本地账号。'
+      : message || '使用本地账号登录家庭中控。'}</p>
     <fieldset className="credentials" disabled={busy}>
       <Username />
       <Password label="密码" name="password" current={!setup} />
@@ -147,7 +149,15 @@ export function Auth({ children }: {
     }
   }, [])
 
-  const needsHost = session?.setup_required && location.protocol === 'https:' &&
+  // A member may have no rooms and thus no room event stream. Keep the
+  // shortcut in sync with grant changes without replacing an open dialog.
+  useEffect(() => {
+    if (session?.user?.role !== 'member' || session.user.cinema === undefined) return
+    const timer = window.setInterval(() => void refresh(), 5000)
+    return () => window.clearInterval(timer)
+  }, [session?.user?.role, session?.user?.cinema])
+
+  const needsHost = session?.setup_required && !session.box && location.protocol === 'https:' &&
     !['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
   const title = session?.user ? '' : needsHost ? '等待家庭初始化' : session?.setup_required ? '创建管理员' : '本地登录'
   useEffect(() => { if (title) document.title = title + ' · Smart Home' }, [title])
@@ -166,7 +176,7 @@ export function Auth({ children }: {
           <h1>请先在服务主机上创建管理员</h1>
           <p className="subtitle">在运行中控的电脑上打开本机入口，完成初始设置后再回到这里登录。</p>
           <button className="secondary" onClick={() => void refresh()}><RotateCw />已设置，重新检查</button>
-        </div> : session && !session.user ? <Login key={title} setup={session.setup_required} message={message} refresh={refresh} onLogin={user => {
+        </div> : session && !session.user ? <Login key={title} setup={session.setup_required} box={session.box} message={message} refresh={refresh} onLogin={user => {
           ++generation.current
           setMessage('')
           setSession({ user, setup_required: false })

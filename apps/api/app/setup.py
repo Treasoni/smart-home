@@ -1,5 +1,8 @@
 """Administrator-only first run and runtime integration management."""
 
+import re
+
+import httpx2
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.types import ASGIApp, Receive, Scope, Send
@@ -8,6 +11,27 @@ from .settings import using
 from .setup_store import SESSION_SECONDS, SetupStore
 
 COOKIE = "fnos_setup_session"
+HOME_COOKIE = "smart_home_session"
+
+
+def home_session(request: Request) -> str:
+    token = request.cookies.get(HOME_COOKIE, "")
+    return token if re.fullmatch(r"[A-Za-z0-9_-]{43}", token) else ""
+
+
+async def home_allowed(request: Request, *, manage: bool) -> bool:
+    """Use only the private socket. A stale cookie never grants offline access."""
+    token = home_session(request)
+    if not token or not _https(request):
+        return False
+    path = "/internal/manage" if manage else "/internal/watch"
+    try:
+        response = await request.app.state.home_bridge.get(
+            path, headers={"cookie": f"{HOME_COOKIE}={token}"}
+        )
+    except (httpx2.HTTPError, OSError):
+        return False
+    return response.status_code == 204
 
 
 class SettingsContext:
@@ -59,6 +83,8 @@ async def _guard(request: Request):
         if (not origin or request.headers.get("x-smart-home") != "1"
                 or request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json"):
             raise HTTPException(403, "请使用配置向导提交")
+    if store.combined and not await home_allowed(request, manage=True):
+        raise HTTPException(403, "请先使用管理员账号登录智能家居中枢，再打开「影视墙设置」。")
     if request.url.path not in ("/api/admin/claim", "/api/admin/login") and not _signed_in(request):
         raise HTTPException(401, "请先登录影视墙管理页")
 
@@ -69,7 +95,8 @@ def _cookie(request: Request) -> str:
 
 
 def _signed_in(request: Request) -> bool:
-    return request.app.state.setup.valid(request.cookies.get(_cookie(request), ""))
+    return request.app.state.setup.valid(request.cookies.get(_cookie(request), ""),
+                                         home_session=home_session(request))
 
 
 def _forget_session(request: Request):
@@ -83,6 +110,8 @@ internal = APIRouter(include_in_schema=False)
 
 @internal.get("/internal/setup-access")
 async def access(request: Request):
+    if request.app.state.setup.combined and not await home_allowed(request, manage=True):
+        return Response(status_code=403)
     return Response(status_code=204 if _signed_in(request) else 401)
 
 
@@ -90,8 +119,9 @@ async def access(request: Request):
 async def session(request: Request):
     store: SetupStore = request.app.state.setup
     store.refresh_code()
-    return {"enabled": store.enabled, "claimed": store.claimed,
-            "authenticated": _signed_in(request)}
+    home_admin = not store.combined or await home_allowed(request, manage=True)
+    return {"enabled": store.enabled, "claimed": store.claimed, "authenticated": home_admin and _signed_in(request),
+            "box": store.box_mode, "combined": store.combined, "home_admin": home_admin}
 
 
 class Login(BaseModel):
@@ -100,12 +130,14 @@ class Login(BaseModel):
 
 
 class Claim(Login):
-    code: str = Field(min_length=1, max_length=256)
+    code: str | None = Field(default=None, min_length=1, max_length=256)
 
 
 async def _identify(body: Login, request: Request, response: Response):
     store = request.app.state.setup
-    token = await store.identify(body.password, body.code if isinstance(body, Claim) else None)
+    token = await store.identify(body.password, claim=isinstance(body, Claim),
+                                 code=body.code if isinstance(body, Claim) else None,
+                                 home_session=home_session(request))
     _forget_session(request)
     response.set_cookie(_cookie(request), token, httponly=True, secure=_https(request),
                         samesite="strict", max_age=SESSION_SECONDS)

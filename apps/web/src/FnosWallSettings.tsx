@@ -177,7 +177,12 @@ export function FnosWallSettings({ config, saved, reload, advanced, search }: Pr
         {actions('tmdb', clear ? '确认清除' : '保存 TMDB', !clear && !token.trim())}
       </form>
     </Setting>
-    <Setting title="家人入口" icon={Users} summary={config.family_enabled ? '已开放' : '仅管理员'}>
+    {config.combined ? <Setting title="家人入口" icon={Users} summary="由中枢管理">
+      <div className="fw-block">
+        <p>在智能家居中枢点头像，打开「成员管理」，选择家人并开启「影视访问」。</p>
+        <p>家人登录中枢后点「影视」即可观看。原来的共用观看密码在合装时停用。</p>
+      </div>
+    </Setting> : <Setting title="家人入口" icon={Users} summary={config.family_enabled ? '已开放' : '仅管理员'}>
       <form className="fs-fields" onChange={() => setResult(undefined)}
         onSubmit={event => save(event, 'family', { family_enabled: family, family_password: family ? password : '' })}>
         <label className="fs-check"><input type="checkbox" checked={family}
@@ -192,7 +197,7 @@ export function FnosWallSettings({ config, saved, reload, advanced, search }: Pr
           <p>家人使用账号 cinema 和观看密码登录。其他设备访问时，请把本机地址替换为 NAS 的局域网地址。</p>
         </>}
       </form>
-    </Setting>
+    </Setting>}
     {player === 'fnos' && <Setting title="NAS 本地整理" icon={FolderSync} summary={config.organizer_enabled ? '已启用' : '未启用'}>
       <div className="fw-block">
         {!config.organizer_enabled && <>

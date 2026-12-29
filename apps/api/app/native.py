@@ -74,6 +74,8 @@ def audience(request: Request) -> bytes:
     # the admin gateway strips Basic credentials. Bind grants to that sign-in.
     if setup._signed_in(request):
         principal = request.cookies[request.app.state.setup_cookie]
+    elif request.app.state.setup.combined:
+        principal = setup.home_session(request)
     else:
         principal = request.headers.get("authorization", "")
     return hashlib.sha256((request.headers["host"] + "\0" + principal).encode()).digest()

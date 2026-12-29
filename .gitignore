@@ -537,3 +537,14 @@ data/
 !/apps/api/tests/test_release_snapshot.py
 !/apps/api/tests/test_release_manage.py
 !/tests/release_smoke.py
+
+# 无屏盒子。实际发布标签绑定的交付文件生成在忽略目录中。
+!/deploy/box.py
+!/deploy/box/compose.home.yaml
+!/deploy/box/compose.cinema.yaml
+!/deploy/box/compose.both.yaml
+!/deploy/box/README.md
+!/deploy/product/bridge.conf
+!/tests/box_smoke.py
+!/apps/api/tests/test_box.py
+!/apps/api/tests/test_box_home.py

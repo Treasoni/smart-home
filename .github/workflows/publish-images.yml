@@ -6,6 +6,7 @@ on:
   push:
     branches:
       - feat/docker-release
+      - feat/box-compose
     tags:
       - 'v[0-9]+.[0-9]+.[0-9]+'
       - 'ghcr-test-*'
@@ -149,7 +150,7 @@ jobs:
       PLATFORM: ${{ matrix.platform }}
       IMAGES: ${{ needs.ghcr-test.outputs.images }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 35
     permissions:
       contents: read
       packages: read
@@ -183,10 +184,7 @@ jobs:
         run: |
           for name in smart-home smart-cinema; do
             ref=$(jq -er --arg name "$name" '.[$name]' <<< "$IMAGES")
-            target="$ref"
-            if [[ "$PLATFORM" == linux/amd64 ]]; then
-              target="${ref%@*}:$GITHUB_REF_NAME"
-            fi
+            target="${ref%@*}:$GITHUB_REF_NAME"
             docker pull --platform "$PLATFORM" "$target"
             docker image inspect "$target" | jq -e --arg ref "$ref" --arg platform "$PLATFORM" '
               .[0] | (.Os + "/" + .Architecture == $platform) and (.RepoDigests | index($ref) != null)'
@@ -199,6 +197,14 @@ jobs:
           python3 tests/product_smoke.py --platform "$PLATFORM" \
             --home "$(jq -er '.["smart-home"]' <<< "$IMAGES")" \
             --cinema "$(jq -er '.["smart-cinema"]' <<< "$IMAGES")"
+      - name: Verify the three tagged box installations on this platform
+        shell: bash
+        run: |
+          directory=$(mktemp -d)
+          python3 deploy/box.py --tag "$GITHUB_REF_NAME" --output "$directory" \
+            --repository "ghcr.io/${GITHUB_REPOSITORY,,}"
+          python3 tests/box_smoke.py --directory "$directory" --platform "$PLATFORM"
+          echo "Compose home, cinema and both passed for $PLATFORM on $GITHUB_REF_NAME" >> "$GITHUB_STEP_SUMMARY"
 
   publish:
     # Re-running a previous release keeps its original push event and tag.

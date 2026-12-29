@@ -6,18 +6,18 @@ const button = (page: Page, name: string) => page.getByRole('button', { name, ex
 const room = { id: 'study', name: '南书房', kind: 'study', area: null, access: 'view' }
 
 // Keep an empty home independent of other specs' rooms, accounts and fixtures.
-async function household(page: Page, role: 'admin' | 'member', hasRoom = true, setup = false) {
-  const user = { id: role, username: role === 'admin' ? '管理员' : '家人', role, enabled: true }
+async function household(page: Page, role: 'admin' | 'member', hasRoom = true, setup = false, cinema?: boolean) {
+  const user = { id: role, username: role === 'admin' ? '管理员' : '家人', role, enabled: true, cinema }
   const plan: HousePlan = { revision: 0, levels: [{ ...ground, rooms: [] }] }
   const writes: string[] = []
   const loads: string[] = []
-  const home = { plan, writes, loads, failRead: false, failSave: false }
+  const home = { plan, writes, loads, user, failRead: false, failSave: false }
   let signedIn = false
   await page.route('**/api/**', route => {
     const request = route.request()
     const path = new URL(request.url()).pathname
     if (path === '/api/auth/session') return route.fulfill({ json: {
-      setup_required: setup && !signedIn, user: signedIn ? user : null,
+      setup_required: setup && !signedIn, box: cinema !== undefined, user: signedIn ? user : null,
     } })
     if (path === (setup ? '/api/auth/setup' : '/api/auth/login')) {
       signedIn = true
@@ -158,6 +158,64 @@ test('家居 HTTPS 入口不访问影院接口，也不出现影院或管理链�
     await route.fulfill({ response, body: (await response.text()).replace('<html', '<html data-home-lan') })
   })
   await login(page, '管理员')
-  await expect(page.getByRole('link', { name: /家庭影院|影院设置/ })).toHaveCount(0)
+  await expect(page.getByRole('link', { name: /影视|影院/ })).toHaveCount(0)
   expect(media).toEqual([])
+})
+
+test('合装中枢可从手机设置管理员、管理影视墙并按人开放影视', async ({ page }) => {
+  const admin = await household(page, 'admin', false, true, true)
+  const member = { id: 'm', username: '小林', role: 'member', enabled: true, cinema: false }
+  await page.route('**/api/users', route => route.fulfill({ json: [admin.user, member] }))
+  await page.route('**/api/users/m', route => {
+    const changes = route.request().postDataJSON()
+    expect(changes).toEqual({ cinema: !member.cinema })
+    member.cinema = changes.cinema
+    return route.fulfill({ json: member })
+  })
+  await page.setViewportSize({ width: 375, height: 800 })
+  await page.goto('/')
+  await expect(page.getByText(/第一个注册成功/)).toBeVisible()
+  const password = randomUUID()
+  await page.getByLabel('用户名', { exact: true }).fill('管理员')
+  for (const label of ['密码', '确认密码']) await page.getByLabel(label, { exact: true }).fill(password)
+  await button(page, '创建并进入').click()
+  await expectHome(page)
+  const watch = page.getByRole('link', { name: '影视', exact: true })
+  await expect(watch).toHaveAttribute('href', 'https://127.0.0.1:18622/cinema')
+  for (const width of [320, 375, 540, 541, 810, 811, 871, 1041, 1121, 1280]) {
+    await page.setViewportSize({ width, height: 800 })
+    await expect(watch).toBeInViewport()
+    expect(await page.locator('header').evaluate(el => el.scrollWidth), String(width)).toBeLessThanOrEqual(width)
+  }
+  await button(page, '我的账号').click()
+  await expect(page.getByRole('link', { name: '影视墙设置' })).toHaveAttribute('href', 'https://127.0.0.1:18621/setup')
+  await button(page, '成员管理').click()
+  for (const expected of [true, false]) {
+    await page.getByRole('button', { name: /^小林/ }).click()
+    const access = page.getByRole('checkbox', { name: '影视访问' })
+    await expect(access).toBeChecked({ checked: !expected })
+    await access.click()
+    await expect(page.getByText('影视权限保存后生效，无需重新登录。')).toBeVisible()
+    await button(page, '保存修改').click()
+    await expect(page.getByText('成员权限已更新')).toBeVisible()
+    expect(member.cinema).toBe(expected)
+  }
+})
+
+test('无房间的成员打开中枢后也能获得或失去影视入口，且看不到影视管理页', async ({ page }) => {
+  const home = await household(page, 'member', false, false, false)
+  await page.setViewportSize({ width: 360, height: 780 })
+  await login(page, '家人')
+  const watch = page.getByRole('link', { name: '影视', exact: true })
+  await expect(watch).toHaveCount(0)
+  home.user.cinema = true
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect(watch).toBeInViewport()
+  await button(page, '我的账号').click()
+  await expect(page.getByRole('link', { name: '影视墙设置' })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  home.user.cinema = false
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect(watch).toHaveCount(0)
+  await expectHome(page)
 })

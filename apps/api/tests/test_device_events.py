@@ -36,7 +36,7 @@ async def open_feed(client, *ids):
     # infinite response, so proxy and browser tests exercise the wire format.
     cookie = f"{COOKIE}={client.cookies.get(COOKIE)}"
     request = Request({"type": "http", "method": "GET", "app": app, "scheme": "http",
-                       "path": ENDPOINT, "query_string": b"", "state": {"lan": False},
+                       "path": ENDPOINT, "query_string": b"", "state": {"lan": False, "combined": False},
                        "headers": [(b"host", b"127.0.0.1"), (b"cookie", cookie.encode()),
                                    (b"last-event-id", b"999")]})
     response = await device_events.stream(request, list(ids))

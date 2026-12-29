@@ -45,6 +45,14 @@ def initialize(path: Path) -> None:
             BEGIN
                 DELETE FROM room_permissions WHERE user_id = NEW.id;
             END;
+            CREATE TABLE IF NOT EXISTS user_cinema_access (
+                user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE
+            );
+            CREATE TRIGGER IF NOT EXISTS clear_cinema_on_role_change
+                AFTER UPDATE OF role ON users WHEN OLD.role != NEW.role
+            BEGIN
+                DELETE FROM user_cinema_access WHERE user_id = NEW.id;
+            END;
             CREATE TABLE IF NOT EXISTS sessions (
                 digest BLOB PRIMARY KEY,
                 user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
