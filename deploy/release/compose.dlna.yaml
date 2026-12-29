@@ -1,10 +1,8 @@
-# Only discovery may use the host network. The socket belongs to this project.
+# Docker seeds the volume from /run/dlna in the image (10001:10001, 0700).
+# Only discovery needs write access and the host network.
 services:
   api:
-    environment:
-      FNOS_DLNA_INIT: "1"
     volumes:
-      - dlna_socket:/dlna-socket
       - dlna_socket:/run/dlna:ro
 
   dlna:

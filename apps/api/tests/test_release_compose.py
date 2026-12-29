@@ -97,9 +97,10 @@ def test_product_preserves_ports_settings_mounts_and_optional_discovery(app, ove
     assert all(product.get(name) is None for name in ("command", "entrypoint", "healthcheck", "user"))
     assert product["ports"] == source["web"]["ports"]
     assert 8000 not in {port["target"] for port in product["ports"]}
-    assert product["environment"] == {
-        "EXPECTED_PRODUCT": app, **source["api"]["environment"], **source.get("init", {}).get("environment", {}),
-    }
+    init_env = dict(source.get("init", {}).get("environment", {}))
+    if "dlna" in overlays:
+        assert init_env.pop("FNOS_DLNA_INIT") == "1"
+    assert product["environment"] == {"EXPECTED_PRODUCT": app, **source["api"]["environment"], **init_env}
     assert product.get("tmpfs") == source["api"].get("tmpfs")
     assert product.get("restart") == source["api"].get("restart")
 
@@ -110,7 +111,7 @@ def test_product_preserves_ports_settings_mounts_and_optional_discovery(app, ove
     for role in (["api", "web"] if app == "home" else ["api", "init"]):
         for mount in source[role].get("volumes", []):
             target = mount["target"]
-            if target in ("/init.py", "/init_fnos.py"):
+            if target in ("/init.py", "/init_fnos.py", "/dlna-socket"):
                 continue
             if target == "/certs":
                 mount["source"] = WALL["FNOS_CERT_DIR"]
@@ -122,6 +123,9 @@ def test_product_preserves_ports_settings_mounts_and_optional_discovery(app, ove
     assert mounted == expected
 
     if "dlna" in overlays:
+        # Keep the API on the read-only socket path, with no writable alias.
+        assert [m["target"] for m in product["volumes"] if m["source"] == "dlna_socket"] == ["/run/dlna"]
+        assert mounted["/run/dlna"]["read_only"] is True
         reference = source["dlna"]
         reference.pop("build")
         dependency = {**reference["depends_on"]["init"], "condition": "service_healthy"}
