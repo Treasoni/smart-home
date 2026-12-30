@@ -19,7 +19,7 @@ type Row = {
   edited?: boolean; ignored?: boolean; receipt?: 'pending' | 'skipped' | 'copied'
 }
 type List = { total: number; items: Row[] }
-type Action = 'preview' | 'watch' | 'scan' | 'copy' | 'pause' | 'hide' | 'show' | 'remove'
+type Action = 'preview' | 'preview_saved' | 'share_watch' | 'watch' | 'scan' | 'copy' | 'pause' | 'hide' | 'show' | 'remove'
 const receipts = { copied: '已复制', pending: '副本待核对，不会重试', skipped: '未复制，已跳过' }
 
 function directory(path: string) {
@@ -201,18 +201,41 @@ export function FnosDriveLibrary({ profile, revision, request, update, picker }:
       <small>{library?.shared ? '家庭可见' : '仅管理员可见'}</small>
     </div>
     {!library ? <>
-      <p>选一个影视文件夹，预览已有影片和子目录。可定时整理新下载的影片，无需配置 AI。</p>
+      {profile.destination ? <>
+        <p>转存目录还没有加入网盘片库。先扫描已有影片和子目录，预览后再决定是否共享。</p>
+        <Button radius="full" className="commit" disabled={profile.running} onClick={() => void act('preview_saved')}>
+          <FolderSearch size={16} />只读扫描保存目录
+        </Button>
+      </> : <p>选一个影视文件夹，只读扫描已有影片和子目录。预览后可共享到网盘片库，无需配置 AI。</p>}
       <Button radius="full" disabled={profile.running} onClick={() => setSelect('source')}>
         <FolderSearch size={16} />选择影视文件夹
       </Button>
     </> : <>
       <div className="ns-path"><Folder size={16} /><bdi>{library.source}</bdi></div>
+      {profile.destination && profile.destination !== library.source &&
+        <p>片库扫描的是上方文件夹。更改转存保存目录不会更换已选的片库目录。</p>}
       {library.running ? <p role="status" className="fw-ok"><Spinner />正在整理，离开页面后仍会继续。</p>
         : library.message && <div className="ns-report" role="status">
           <small>{library.at && new Date(library.at * 1000).toLocaleString('zh-CN')}</small>
           <p>{library.message}</p>
           {library.copy && <p>已复制 {library.copied} 项，跳过 {library.conflicts} 项，等待下次核对 {library.pending} 项。</p>}
         </div>}
+      {library.scanned && <div className="ns-share">
+        {library.count === 0 && <p>{library.review
+          ? '有视频尚未识别，请在下方补充片名。待确认和已忽略的视频不会展示给家人。'
+          : '尚未识别出影片。可以先开启定时扫描，等文件转存完成后再查看。'}</p>}
+        <p>{library.shared ? '家庭共享已开启。' : '目前仅自己可见。'}共享范围包括已识别和后续新增的片名、季集、画质和大小，家人无法通过片库访问网盘文件。</p>
+        <div className="fs-row">
+          {!library.shared && choosing && !copy && <Button radius="full" className="commit" onClick={() => void act('share_watch')}>
+            共享并每 30 分钟只读更新
+          </Button>}
+          <Button radius="full" variant="soft" disabled={!library.shared && profile.running}
+            onClick={() => void act(library.shared ? 'hide' : 'show')}>
+            {library.shared ? '关闭家庭共享' : '共享到网盘片库'}
+          </Button>
+          {library.shared && <a className="fw-text" href="/cinema?section=local#drive-library">查看网盘片库</a>}
+        </div>
+      </div>}
       {library.scanned && !profile.running && <details className="ns-advanced fw-help" open>
         <summary>预览与纠正<small>{library.count} 已识别 · {library.review} 待确认 · {library.ignored} 已忽略</small>
           <ChevronDown size={16} /></summary>
@@ -248,12 +271,6 @@ export function FnosDriveLibrary({ profile, revision, request, update, picker }:
           </Button>}
         </div>
       </>}
-      {library.scanned && <div className="ns-line">
-        <p>共享后，家人可在「网盘片库」查看已识别和后续新增的片名、季集和版本，不会获得网盘登录信息。</p>
-        <button className="fw-text" disabled={!library.shared && profile.running} onClick={() => void act(library.shared ? 'hide' : 'show')}>
-          {library.shared ? '关闭家庭共享' : '共享到网盘片库'}
-        </button>
-      </div>}
       {!profile.running && (remove ? <>
         <p>将停止定时整理和家庭共享，清除本机索引和纠正记录。网盘原件和副本都保留。</p>
         <div className="fs-row">

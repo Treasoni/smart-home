@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from . import fnos_acquire as acquire, fnos_catalog as catalog, fnos_live, fnos_sources, providers, setup
-from . import fnos_companion as companion, fnos_discovery as discovery, fnos_quality, settings
+from . import fnos_companion as companion, fnos_discovery as discovery, fnos_quality, fnos_resources, fnos_review, settings
 from .transfer_types import Drive
 from .fnos_follows import Preview, Rule
 
@@ -39,6 +39,12 @@ class Manual(Body):
 
 class Revision(Body):
     revision: int = Field(ge=0)
+
+
+class ReceiveExisting(Revision):
+    generation: int = Field(ge=0)
+    drive: Drive
+    confirmed: bool
 
 
 class LowerQuality(Body):
@@ -133,6 +139,53 @@ def _current(request, edit):
         raise HTTPException(401, "请重新登录")
     if store.revision != edit.revision:
         raise HTTPException(409, "设置已发生变化，请刷新后重新核对")
+
+
+class ReviewEdit(Body):
+    action: Literal["list", "identify", "probe", "save", "dismiss"]
+    ticket: str = Field(default="", pattern=r"^[0-9a-f]{32}$", repr=False)
+    confirmed: bool = False
+
+
+class VideoSample(Body):
+    action: Literal["sample"] = "sample"
+    ticket: str = Field(pattern=r"^[0-9a-f]{32}$", repr=False)
+    size: int = Field(gt=0, le=2**53 - 1)
+    header: str = Field(max_length=8388608, repr=False)
+    tail: str = Field(max_length=2796204, repr=False)
+
+
+@admin.post("/requests/{job}/review")
+async def review_file(job: str, edit: ReviewEdit, request: Request):
+    if ((edit.action == "list") == bool(edit.ticket)
+            or edit.confirmed and edit.action in ("list", "probe")):
+        raise HTTPException(422, "请重新选择要核对的文件。")
+    return await fnos_review.process(request, job, edit, _session(request))
+
+
+@admin.post("/requests/{job}/sample")
+async def sample_file(job: str, request: Request):
+    # Bound the body before parsing even when the API runs without Nginx.
+    data = bytearray()
+    async for block in request.stream():
+        if len(data) + len(block) > 11 * 1024 * 1024:
+            raise HTTPException(413, "视频样本过大。")
+        data.extend(block)
+    try:
+        edit = VideoSample.model_validate_json(data)
+    except ValidationError:
+        raise HTTPException(422, "视频样本格式有误。") from None
+    del data
+    await setup._guard(request)
+    return await fnos_review.process(request, job, edit, _session(request))
+
+
+@admin.post("/requests/{job}/receive")
+async def receive_existing(job: str, edit: ReceiveExisting, request: Request):
+    _current(request, edit)
+    if not edit.confirmed:
+        raise HTTPException(422, "请确认有权转存这条订阅。")
+    return fnos_resources.enable(request.app.state.jobs, job, edit)
 
 
 @admin.get("/search")
@@ -570,6 +623,18 @@ async def subscription(job: str, request: Request):
 async def subscribe(card: catalog.Card, request: Request, response: Response):
     result, created = request.app.state.jobs.subscribe(card)
     response.status_code = 202 if created else 200
+    return result
+
+
+@family.post("/{job}/resources", dependencies=[Depends(_write)])
+async def resources(job: str, body: Body, request: Request):
+    from .fnos_main import _audience
+
+    admin = not getattr(request.state, "viewer_entry", False) and setup._signed_in(request)
+    result = await fnos_resources.inspect(request.app.state.jobs, request.app.state.skills, job,
+                                          session=_session(request) if admin else "",
+                                          admin=admin, authorized=lambda: not admin or setup._signed_in(request))
+    await _audience(request)  # Access may have been revoked during a slow provider check.
     return result
 
 

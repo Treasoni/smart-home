@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { AlertDialog, Button, IconButton, Spinner } from '@radix-ui/themes'
-import { BellPlus, BellRing, Check, Clapperboard, RefreshCw, Tv, X } from 'lucide-react'
+import { BellPlus, BellRing, Check, ChevronDown, CircleCheck, Clapperboard, RefreshCw, Tv, X } from 'lucide-react'
 import { type Film, offlinePreview } from './catalog'
 import { Art } from './shelf'
+import { ResourceReview } from './ResourceReview'
+import { ReceiveExisting } from './ReceiveExisting'
 import { FollowProgress, type Follow, validFollow } from './FnosFollows'
-import { isQuality, QualityPicker, QualityResult, type Quality } from './FnosQuality'
+import { isQuality, qualityName, QualityPicker, QualityResult, type Quality } from './FnosQuality'
 
 export type Target = Pick<Film, 'id' | 'kind' | 'title' | 'year'> & { season?: number; episode?: number; quality?: Quality }
 const labels = {
@@ -15,12 +17,14 @@ const labels = {
 export type Subscription = {
   id: string; target: Target; status: keyof typeof labels; message: string
   attempts: number; next_run: number | null; updated_at: number; managed?: boolean
+  candidate_count?: number
   quality_editable?: boolean
   qualities?: Quality[]
   other_providers?: string[]
   quality_scope?: 'preferred' | 'alternative'
 }
 export type Requests = ReturnType<typeof useRequests>
+const providers = ['115 网盘', '夸克网盘', '百度网盘', '阿里云盘']
 const endpoint = '/api/cinema/requests'
 const nextCheck = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 class RequestProblem extends Error {}
@@ -34,17 +38,17 @@ function valid(item: Subscription) {
   return item && typeof item.id === 'string' && typeof item.target?.title === 'string'
     && typeof item.target.id === 'string' && Number.isInteger(item.attempts)
     && (item.target.quality == null || isQuality(item.target.quality))
+    && (item.candidate_count === undefined || (Number.isSafeInteger(item.candidate_count) && item.candidate_count >= 0))
     && (item.quality_editable === undefined || typeof item.quality_editable === 'boolean')
     && (item.qualities === undefined || (Array.isArray(item.qualities) && item.qualities.every(isQuality)))
     && (item.other_providers === undefined || (Array.isArray(item.other_providers)
-      && item.other_providers.every(name => ['115 网盘', '夸克网盘', '百度网盘', '阿里云盘'].includes(name))))
+      && item.other_providers.every(name => providers.includes(name))))
     && (item.quality_scope === undefined || item.quality_scope === 'preferred' || item.quality_scope === 'alternative')
     && (item.next_run === null || Number.isFinite(new Date(item.next_run * 1000).getTime()))
     && typeof item.message === 'string' && Object.hasOwn(labels, item.status)
 }
 
-async function call(path = '', body?: object, timeoutMs = 9000) {
-  const controller = new AbortController()
+async function call(path = '', body?: object, timeoutMs = 9000, controller = new AbortController()) {
   const timeout = window.setTimeout(() => controller.abort(), timeoutMs)
   try {
     const response = await fetch(endpoint + path, {
@@ -238,7 +242,122 @@ export function Arrivals({ requests, view }: { requests: Requests; view: () => v
   </div>
 }
 
+type ResourceCheck = {
+  items: { provider: string; quality: Quality | null; size: number }[]
+  unchecked: number; expires_in: number; removed?: number; unmatched?: number
+  review_count?: number
+  receive?: { revision: number; generation: number; drives: string[] }
+}
+
+function resourceSize(bytes: number) {
+  if (!bytes) return '大小未知'
+  return bytes >= 1024 ** 3 ? (bytes / 1024 ** 3).toFixed(2) + ' GB' : Math.ceil(bytes / 1024 ** 2) + ' MB'
+}
+
+function Resources({ item, requests }: { item: Subscription; requests: Requests }) {
+  const { busy, refresh } = requests
+  const owner = document.documentElement.hasAttribute('data-fnos') && !document.documentElement.hasAttribute('data-cinema-lan')
+  const [reviewCount, setReviewCount] = useState(0)
+  const panel = useId()
+  const active = useRef<AbortController | null>(null)
+  const [check, setCheck] = useState<ResourceCheck | 'loading' | 'failed' | 'expired'>()
+  const opened = !!check
+  useEffect(() => () => {
+    active.current?.abort()
+    active.current = null
+  }, [])
+  useEffect(() => {
+    if (typeof check !== 'object' || !check.items.length) return
+    const timer = window.setTimeout(() => setCheck('expired'), Math.min(check.expires_in, 60) * 1000)
+    return () => clearTimeout(timer)
+  }, [check])
+
+  // Only a deliberate click can ask the drive to inspect files. Ordinary
+  // family-list polling and changes of quality must never trigger a check.
+  async function inspect() {
+    const controller = new AbortController()
+    active.current = controller
+    setReviewCount(0)
+    setCheck('loading')
+    try {
+      const data: ResourceCheck = await call('/' + encodeURIComponent(item.id) + '/resources', {}, 30000, controller)
+      if (!Array.isArray(data.items) || !Number.isSafeInteger(data.unchecked) || data.unchecked < 0
+        || !Number.isFinite(data.expires_in) || data.expires_in < 0
+        || !data.items.every(row => providers.includes(row.provider) && Number.isSafeInteger(row.size) && row.size >= 0
+          && (row.quality === null || isQuality(row.quality)))) throw new Error()
+      if (controller === active.current) {
+        setCheck(data.items.length && !data.expires_in ? 'expired' : data)
+        if (owner && data.review_count && data.review_count > 0 && Number.isSafeInteger(data.review_count))
+          setReviewCount(data.review_count)
+      }
+    } catch {
+      if (controller === active.current) setCheck('failed')
+    }
+  }
+
+  function close() {
+    active.current?.abort()
+    active.current = null
+    setCheck(undefined)
+  }
+
+  return <div className="fn-resources">
+    <div className="fn-resources-head">
+      <span className="fn-state" data-status="unverified">找到 {item.candidate_count} 条线索</span>
+      <Button variant="soft" radius="full" aria-expanded={opened} aria-controls={panel}
+        disabled={!opened && busy} onClick={opened ? close : inspect}>
+        {opened ? '收起资源' : '查看可用资源'}<ChevronDown size={16} />
+      </Button>
+    </div>
+    <div id={panel} hidden={!opened} aria-live="polite" className="fn-resources-body">
+      {check === 'loading' && <span><Spinner /> 正在核对网盘文件…</span>}
+      {check === 'failed' && <span role="alert">暂时无法核验，请刷新订阅后重试。</span>}
+      {check === 'expired' && <span>核验结果已过期，请重新核验。</span>}
+      {typeof check === 'object' && <>
+        {check.items.length ? <>
+          <strong><CircleCheck size={16} />已核验 {check.items.length} 条可用资源</strong>
+          <div role="list" aria-label="已核验资源">
+            {check.items.map((row, index) => <div key={index} role="listitem">
+              <b>{row.provider}</b>
+              <span>{row.quality ? qualityName(row.quality) : '画质未知'}</span>
+              <span>{resourceSize(row.size)}</span>
+            </div>)}
+          </div>
+          <small>已核对分享中的文件清单。画质取自文件名，未播放核实视频内容。</small>
+        </> : <span>暂未核验到符合要求的可用资源。</span>}
+        {!!check.removed && Number.isSafeInteger(check.removed) && <small>已剔除 {check.removed} 条失效分享。</small>}
+        {!!check.unmatched && Number.isSafeInteger(check.unmatched) &&
+          <small>{check.unmatched} 条分享中未识别到符合要求的视频。仅凭谐音或乱码无法确认片名，不会自动转存。</small>}
+        {owner && check.receive && Array.isArray(check.receive.drives) &&
+          <ReceiveExisting job={item.id} receive={check.receive} />}
+        {check.unchecked > 0 && <small>{check.unchecked} 条线索暂时无法核验，已隐藏。请稍后重试或请管理员检查网盘授权。</small>}
+      </>}
+      {owner && opened && reviewCount > 0 && <ResourceReview item={item} count={reviewCount} busy={busy}
+        formatSize={resourceSize} onDone={() => { close(); void refresh() }} />}
+      {opened && check !== 'loading' && <Button radius="full" size="1" variant="soft" color="gray"
+        disabled={busy} onClick={inspect}><RefreshCw size={14} />重新核验</Button>}
+    </div>
+  </div>
+}
+
+function RequestStatus({ item, requests, detail = false }: { item: Subscription; requests: Requests; detail?: boolean }) {
+  const found = item.status === 'review' && !!item.candidate_count
+  const label = item.status === 'review' && item.candidate_count === 0 ? '暂无可用资源' : labels[item.status]
+  const ready = item.status === 'ready' || item.status === 'cloud_saved'
+  return <>
+    {detail ? <p role="status"><Check size={17} />已加入家庭订阅{!found && ' · ' + label}
+      {!found && <span>{progress(item, requests)}</span>}</p>
+      : !found && <>
+        <span className="fn-state" data-status={ready ? 'present' : 'unverified'}>{label}</span>
+        <p>{progress(item, requests)}</p>
+      </>}
+    {found && <Resources key={[item.id, item.target.quality, item.updated_at].join(':')} item={item} requests={requests} />}
+    <QualityResult item={item} requests={requests} />
+  </>
+}
+
 function progress(item: Subscription, requests: Requests) {
+  if (item.status === 'review' && item.candidate_count === 0) return '暂时没有可核验的线索。'
   return item.status === 'submitted' && !requests.live && !requests.wallOnly ? '已收到模拟回执，尚未确认入库。' : item.message
 }
 
@@ -250,9 +369,7 @@ export function Want({ requests, target }: { requests: Requests; target: Target 
   return <div className="fn-want">
     {error ? <><p role="alert">{error}</p>
       <Button radius="full" variant="soft" onClick={refresh}>刷新订阅</Button></>
-      : item ? <><p role="status"><Check size={17} />已加入家庭订阅 · {labels[item.status]}
-        <span>{progress(item, requests)}</span></p>
-        <QualityResult item={item} requests={requests} /></>
+      : item ? <RequestStatus item={item} requests={requests} detail />
         : <>
           {!requests.wallOnly && <p>{!target.year ? '年份不详，登记后等待核对。'
             : series ? '仅登记这部剧，等待核对季集。' : '家人共享订阅，关掉页面后仍会继续查找。'}
@@ -320,9 +437,7 @@ export function FamilyList({ requests, films, term, preview }: {
               <span>{[year, episode ? '第' + season + '季第' + episode + '集' : kind === 'movie' ? '电影' : '剧集'].filter(Boolean).join(' · ')}</span>
             </div>
             <div className="fn-request-progress">
-              <span className="fn-state" data-status={ready ? 'present' : 'unverified'}>{labels[item.status]}</span>
-              <p>{progress(item, requests)}</p>
-              <QualityResult item={item} requests={requests} />
+              <RequestStatus item={item} requests={requests} />
               {!ready && <small>已尝试 {item.attempts} 次{item.next_run != null && ' · 下次检查 ' + nextCheck.format(item.next_run * 1000)}</small>}
             </div>
             <div className="fn-request-actions">

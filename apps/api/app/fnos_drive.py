@@ -176,7 +176,7 @@ class _Session:
                                      _digest(row.get("md5")), path))
         return result
 
-    async def files(self, share: Share) -> dict[File, tuple[str, str]]:
+    async def files(self, share: Share, *, for_save: bool = True) -> dict[File, tuple[str, str]]:
         """Bound traversal, reject partial listings and never persist a Quark save token."""
         if self.drive == "quark":
             result = await quark._request(self.client, "/share/sharepage/token", body={
@@ -207,7 +207,7 @@ class _Session:
                     folders.append((row.directory, path + "/"))
                 elif row.size and PurePosixPath(row.name).suffix.lower() in _VIDEO:
                     file = File(row.id, row.name, row.size, path, row.digest)
-                    token = quark._token(row.token) if self.drive == "quark" else ""
+                    token = quark._token(row.token) if for_save and self.drive == "quark" else ""
                     files[file] = (parent or "0", token)
         if not files:
             raise DriveError("empty")
@@ -253,6 +253,12 @@ async def _session(drive, account, share=None):
         raise DriveError("service") from None
     finally:
         _private.reset(context)
+
+
+async def shared_files(drive: Drive, share: Share, account: Account) -> list[File]:
+    """Read the share only, without listing a personal destination or preparing a save."""
+    async with _session(drive, account, share) as session:
+        return list(await session.files(share, for_save=False))
 
 
 async def inspect(drive: Drive, share: Share, account: Account) -> list[File]:

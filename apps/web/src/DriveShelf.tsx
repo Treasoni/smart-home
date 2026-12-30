@@ -35,6 +35,7 @@ function Shared({ query }: { query: string }) {
     return () => controller.abort()
   }, [revision])
 
+  const admin = document.documentElement.hasAttribute('data-fnos') && !document.documentElement.hasAttribute('data-cinema-lan')
   const groups = new Map<string, Title[]>()
   for (const row of rows || []) {
     if (!row.title.toLowerCase().includes(query.toLowerCase())) continue
@@ -52,7 +53,11 @@ function Shared({ query }: { query: string }) {
       }}><RefreshCw size={15} />刷新网盘片库</Button>
     </div>
     {failed ? <p role="alert">暂时无法读取网盘片库，请刷新重试。</p> : !rows ? <Spinner /> :
-      !groups.size ? <p>{query ? '网盘片库中没有匹配的影片。' : '管理员还没有共享网盘影片。'}</p> :
+      !groups.size ? query ? <p>网盘片库中没有匹配的影片。</p> : admin ? <div className="fm-empty">
+        <strong>还没有可展示的网盘影片</strong>
+        <p>连接网盘、选择转存目录后，还要扫描文件夹并开启家庭共享。已开启共享时，请检查目录里是否有已识别的影片。</p>
+        <Button asChild radius="full"><a href="/setup#drive-library">设置网盘片库</a></Button>
+      </div> : <p>尚无已共享的影片。请管理员扫描网盘目录并共享片目。</p> :
         <div className="fl-titles">{[...groups].map(([key, films]) => {
           const item = films[0]
           const episodes = new Set(films.map(f => f.season + '-' + f.episode))
@@ -78,7 +83,15 @@ function Shared({ query }: { query: string }) {
 
 export function DriveShelf({ query }: { query: string }) {
   const [open, setOpen] = useState(false)
-  return <details className="fm-shelf" onToggle={e => setOpen(e.currentTarget.open)}>
+  useEffect(() => {
+    if (location.hash !== '#drive-library') return
+    const section = document.getElementById('drive-library')
+    if (section instanceof HTMLDetailsElement) {
+      section.open = true
+      section.scrollIntoView({ block: 'start' })
+    }
+  }, [])
+  return <details className="fm-shelf" id="drive-library" onToggle={e => setOpen(e.currentTarget.open)}>
     <summary><Cloud size={21} />网盘片库<ChevronDown size={17} /></summary>
     {open && <Shared query={query} />}
   </details>

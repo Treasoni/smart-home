@@ -109,7 +109,7 @@ function Receive({ profile, request, update, initial }: Omit<Controls, 'ai'> & {
         {!receiving && <ChevronRight size={17} />}
       </button>
     </div>
-    {receiving && <p>暂停后可以换目录。也可以选择此目录进行智能整理。</p>}
+    {receiving && <p>暂停后可以换目录。自动转存只负责保存文件，片库需要另行扫描和共享。</p>}
     {!receiving && destination && <>
       <Consent />
       <Button radius="full" className="commit" disabled={profile.running} onClick={() => void receive(true)}>重新开启自动转存</Button>
@@ -285,6 +285,11 @@ function Panel({ drives, receiving, legacy, revision, saved, reload, locked, onB
         const result = await admin<State>(endpoint)
         if (!live || pending.current) return
         if (revision !== result.revision) throw new RequestError(409, '设置已变化，请重新加载。')
+        if (!state && location.hash === '#drive-library') {
+          const saved = result.drives.find(item => item.connected && item.destination)
+            ?? result.drives.find(item => item.connected)
+          if (saved) select(saved.drive)
+        }
         requested.current = refresh
         setState(result)
         setError('')
@@ -341,7 +346,7 @@ function Panel({ drives, receiving, legacy, revision, saved, reload, locked, onB
         const reply = await admin<Poll>(endpoint + '/poll', { drive, revision, ticket: qr.ticket })
         if (!live || pending.current) return
         if (reply.status === 'waiting' || reply.status === 'scanned') {
-          setQR({ ...qr, interval: reply.interval, scanned: reply.status === 'scanned' })
+          setQR({ ...qr, interval: reply.interval, scanned: reply.status === 'scanned' || qr.scanned })
         } else {
           setQR(undefined)
           if (reply.status === 'connected' && reply.state) {
@@ -396,6 +401,7 @@ function Panel({ drives, receiving, legacy, revision, saved, reload, locked, onB
           <div>
             <strong role="status">{qr.scanned ? '已扫码，请在手机上确认' :
               '用' + (drive === 'quark' ? '夸克' : providers[drive]) + ' App 扫码'}</strong>
+            {drive === 'baidu' && qr.scanned && <p>正在等待百度返回登录结果，手机确认后请留在此页。</p>}
             {qr.user_code && <p>确认码 <bdi>{qr.user_code}</bdi></p>}
             <p>请核对账号和权限，不要转发二维码。{drive === '115' && !qr.oauth && '登录后可能会退出其他网页端的 115 账号。'}</p>
             <Button radius="full" onClick={async () => {
@@ -417,6 +423,10 @@ function Panel({ drives, receiving, legacy, revision, saved, reload, locked, onB
     </>}
     {(!valid && !error || action) && <p role="status" className="fs-empty"><Spinner />正在处理…</p>}
     {error && <Alert message={error} />}
+    {error && !conflict && !qr && drive === 'baidu' && profile && !profile.connected &&
+      <Button type="button" radius="full" disabled={disabled} onClick={() => void start('baidu')}>
+        <QrCode size={16} />重新获取百度二维码
+      </Button>}
     {(error || profile?.connected && !running) && <button type="button" className="fw-text"
       disabled={!!action || locked} onClick={() => {
         if (conflict) reload()
@@ -429,6 +439,14 @@ function Panel({ drives, receiving, legacy, revision, saved, reload, locked, onB
 
 export function FnosSkills(props: Props) {
   const [open, setOpen] = useState(false)
+  useEffect(() => {
+    if (location.hash !== '#drive-library') return
+    const section = document.getElementById('drive-library')
+    if (section instanceof HTMLDetailsElement) {
+      section.open = true
+      section.scrollIntoView({ block: 'start' })
+    }
+  }, [])
   return <details id="drive-library" className="fw-setting" onToggle={event => setOpen(event.currentTarget.open)}>
     <summary><Cloud size={21} />连接网盘<small>{props.receiving.length
       ? props.receiving.length + ' 个网盘已开启自动转存' : '夸克 · 百度 · 115'}</small><ChevronDown size={17} /></summary>

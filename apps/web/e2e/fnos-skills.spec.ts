@@ -428,3 +428,20 @@ test('网盘同目录连续纠正先按自然序预览，确认前不写入', as
     { item: '1', match: { title: '归航', year: '', season: 1, episode: 9 } },
   ])
 })
+
+test('百度手机确认失败后保留具体提示并可直接换码', async ({ page }) => {
+  const { stats } = await setup(page)
+  let polls = 0
+  await page.route(endpoint + '/poll', route => ++polls === 1
+    ? route.fulfill({ json: { status: 'scanned', interval: 1 } })
+    : route.fulfill({ status: 422, json: { detail: '百度网盘未能建立登录会话，请重新扫码。' } }))
+  await toggle(page)
+  await button(page, '扫码连接百度网盘').click()
+  await expect(page.getByText(/正在等待百度返回登录结果/)).toBeVisible()
+  await expect(page.getByText(/百度网盘未能建立登录会话/)).toBeVisible()
+  await expect(page.getByAltText('百度网盘授权二维码')).toHaveCount(0)
+  await button(page, '重新获取百度二维码').click()
+  await expect(page.getByAltText('百度网盘授权二维码')).toBeVisible()
+  expect(stats.starts).toEqual([{ drive: 'baidu' }, { drive: 'baidu' }])
+  expect(stats.receives).toEqual([])
+})

@@ -182,14 +182,15 @@ def _merge(card, items, available):
         if old:
             # Do not mix codes or file lists from different sites, or extend a stated lifetime.
             deadlines = [t for t in (item.expires_at, old.expires_at) if t is not None]
-            item = max((old, item), key=lambda c: (_strong(card, c, available), bool(c.files), bool(c.code)))
+            item = max((old, item), key=lambda c: (not c.manual_only, _strong(card, c, available),
+                                                       bool(c.files), bool(c.code)))
             if deadlines:
                 item = item.model_copy(update={"expires_at": min(deadlines)})
         best[item.key] = item
     return list(best.values())
 
 
-async def find(store, card, batch, expired, unmatched, *, active):
+async def find(store, card, batch, expired, unmatched, *, active, original=""):
     revision = store.revision
     config = personal(store)
     url, token = _pan(store)
@@ -209,10 +210,11 @@ async def find(store, card, batch, expired, unmatched, *, active):
         return not preferred or item.key.partition(":")[0] in preferred
 
     def meets(item):
-        return item.key not in unmatched and quality.accepts(card.quality, item.qualities[0] if item.qualities else None)
+        return (not item.manual_only and item.key not in unmatched
+                and quality.accepts(card.quality, item.qualities[0] if item.qualities else None))
 
     def precise(item):
-        return item.key not in unmatched and _strong(card, item, available)
+        return not item.manual_only and item.key not in unmatched and _strong(card, item, available)
 
     async def one(row=None, *, fallback=False):
         name = label(row) if row else "PanSou"
@@ -224,6 +226,8 @@ async def find(store, card, batch, expired, unmatched, *, active):
             async with asyncio.timeout(SITE_SECONDS if row else primary_seconds):
                 if pan:
                     options = {"plugin": row["plugin"]} if row else ({"batch": batch} if batch else {})
+                    if original:
+                        options["original"] = original
                     if preferred:
                         options["drives"] = others if fallback else preferred
                     items = await sources.search(card, url, token, **options)
@@ -237,6 +241,11 @@ async def find(store, card, batch, expired, unmatched, *, active):
             retry_sources.append(row)
         if isinstance(items, sources.Matches):
             withdrawn.update(items.withdrawn)
+            if store.values.get("FNOS_WALL_ONLY") == "1" or not store.values.get("FNOS_LIBRARY"):
+                drives = receiving_drives(store)
+                known = {c.key for c in items}
+                items = [*items, *(c for c in items.uncertain if c.key not in known and
+                                   c.key.partition(":")[0] in drives and owned(c))]
         valid = [c.model_copy(update={"source": name}) for c in items
                  if c.verdict != "invalid" and c.key not in expired and
                  (c.expires_at is None or c.expires_at > time.time())]
@@ -310,7 +319,7 @@ async def find(store, card, batch, expired, unmatched, *, active):
     items = acquire.prioritize(store, items)
     def priority(item):
         best = item.qualities[0] if item.qualities else None
-        return (not owned(item), not precise(item), quality.rank(best) if card.quality else 0)
+        return (item.manual_only, not owned(item), not precise(item), quality.rank(best) if card.quality else 0)
 
     items.sort(key=priority)
     eligible = [c for c in items[:12] if precise(c) and owned(c)]

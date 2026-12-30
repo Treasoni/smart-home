@@ -15,7 +15,7 @@ from . import fnos_acquire as acquire, fnos_catalog as catalog, fnos_drive, fnos
 from .database import connect
 from . import fnos_bundles, fnos_discovery as discovery, fnos_quality as quality, providers, settings
 from .fnos_follows import Follows, SCHEMA as FOLLOW_SCHEMA
-from . import fnos_receive
+from . import fnos_receive, fnos_review
 from .setup_store import SetupStore
 
 LEASE = 110  # live library lookup plus a bounded drive preflight
@@ -96,7 +96,10 @@ class Jobs:
     def __init__(self, store: SetupStore):
         self.store = store
         self.wake = asyncio.Event()
+        self.resource_check = asyncio.Lock()
+        self.reviews = fnos_review.Book()
         self.seen = OrderedDict()
+        self.original_titles = OrderedDict()
         self.batch = sources.SeriesBatch()
         self.tickets = acquire.Tickets()
         with connect(store.database) as db:
@@ -139,6 +142,8 @@ class Jobs:
     def remember(self, feed):
         # A family request may not turn a fabricated title into a PanSou query.
         for film in feed.items:
+            if getattr(film, "original", ""):
+                fnos_receive.remember_original(self, film, film.original)
             self.seen[film.id] = film.title, film.year
             self.seen.move_to_end(film.id)
             if len(self.seen) > 2048:
@@ -191,29 +196,47 @@ class Jobs:
         with connect(self.store.database) as db:
             return self._summary(db, self._get(db, job))
 
+    def active_offers(self, db, job):
+        """Bound by the per-job candidate limit. Never trust an expired search result."""
+        now = time.time()
+        revoked = {self.store.box.decrypt(r[0]).decode() for r in db.execute(
+            "SELECT evidence FROM fn_search_exclusions WHERE job=? AND expired=1 AND until>?", (job, now))}
+        rows = db.execute("""SELECT * FROM fn_candidates WHERE job=? AND expires_at>?
+                             ORDER BY origin='manual' DESC, rowid""", (job, now))
+        return [(row, item) for row in rows if (item := self._evidence(row)).verdict != "invalid"
+                and item.key not in revoked]
+
     def _summary(self, db, row):
         item = public(row)
         item["quality_editable"] = self._quality_editable(db, row)
         if row["status"] == "review":
+            offers = self.active_offers(db, row["id"])
+            item["candidate_count"] = len(offers)
+            if not offers:
+                # Local handoff can also be in review, without any cloud search history.
+                history = db.execute("""SELECT 1 FROM fn_candidates WHERE job=?
+                    UNION ALL SELECT 1 FROM fn_search_exclusions WHERE job=? AND expired=1 LIMIT 1""",
+                    (row["id"], row["id"])).fetchone()
+                if history:
+                    item.update(status="waiting", qualities=[], message="上次找到的资源已过期，继续寻找")
+                else:
+                    del item["candidate_count"]
+                    item["qualities"] = []
+                return item
             preferred = discovery.preferred_drives(self.store)
             if preferred and self.mode in ("sites", "pansou"):
-                summary = self._drive_summary(db, row, item, preferred)
+                summary = self._drive_summary(db, row, item, preferred, offers)
                 if summary:
                     return summary
             # Aggregate only. Family clients never receive file names, links or drive credentials.
-            found = db.execute("""SELECT DISTINCT grade FROM fn_candidates c LEFT JOIN fn_resolutions r
-                                  ON c.id=r.offer WHERE c.job=? AND expires_at>?""",
-                               (row["id"], time.time()))
-            grades = {r["grade"] for r in found}
+            grades = {q for _, candidate in offers for q in candidate.qualities}
             item["qualities"] = [q for q in quality.LEVELS if q in grades]
-            if not grades and db.execute("SELECT 1 FROM fn_candidates WHERE job=?", (row["id"],)).fetchone():
-                item.update(status="waiting", message="上次找到的资源已过期，继续寻找")
-            elif minimum := item["target"].get("quality"):
+            if minimum := item["target"].get("quality"):
                 if not any(quality.accepts(minimum, q) for q in grades):
                     item["message"] = "暂未找到所选画质，仍在继续寻找"
         return item
 
-    def _drive_summary(self, db, row, item, preferred):
+    def _drive_summary(self, db, row, item, preferred, offers):
         """Derive a public hint from *current* offers, even after expiry or a quality change."""
         groups = {"preferred": [], "alternative": []}
         now = time.time()
@@ -221,13 +244,11 @@ class Jobs:
         excluded = {self.store.box.decrypt(r[0]).decode() for r in db.execute(
             "SELECT evidence FROM fn_search_exclusions WHERE job=? AND until>?", (row["id"], now))}
         matched = False
-        for offer in db.execute("SELECT origin,evidence FROM fn_candidates WHERE job=? AND expires_at>?",
-                                (row["id"], now)):
-            candidate = self._evidence(offer)
+        for offer, candidate in offers:
             drive = candidate.key.partition(":")[0]
             if drive in preferred:
                 groups["preferred"].append((drive, candidate.qualities))
-                if candidate.key not in excluded and (not minimum or any(
+                if not candidate.manual_only and candidate.key not in excluded and (not minimum or any(
                         quality.accepts(minimum, q) for q in candidate.qualities)):
                     matched = True
             elif offer["origin"] == "pansou" and drive in providers.DRIVES:
@@ -363,7 +384,7 @@ class Jobs:
     def stop(db, row):
         fnos_bundles.Bundles.stop(db, row["id"])
         _update(db, row, "cancelled", "已停止寻找，保留已收录影片", None)
-        for table in ("fn_candidates", "fn_managed", "fn_search_log", "fn_search_exclusions", "fn_watches"):
+        for table in ("fn_candidates", "fn_managed", "fn_search_log", "fn_search_exclusions", "fn_review_holds", "fn_watches"):
             db.execute(f"DELETE FROM {table} WHERE job=?", (row["id"],))
         db.execute("DELETE FROM fn_saves WHERE job=? AND phase='queued'", (row["id"],))
         db.execute("DELETE FROM fn_receive WHERE job=? AND receipt IS NULL", (row["id"],))
@@ -851,9 +872,14 @@ class Jobs:
                 with connect(self.store.database) as db:
                     return self._owns(db, row)
 
+            # Discovery can reuse a title already verified by the wall, but
+            # never starts another metadata request or sends the alias to PanSou.
+            until, original = self.original_titles.get((card.id, card.title, card.year), (0, ""))
+            if time.monotonic() >= until or not card.year or card.id.startswith("sample-") or original == card.title:
+                original = ""
             with settings.using(self.store.values):
                 result = await discovery.find(self.store, card, self.batch if bundled else None,
-                                              expired, unmatched, active=active)
+                                              expired, unmatched, active=active, original=original)
         elif mode == "demo" and row["attempts"] > 0:
             result.candidates = [sources.simulated(card)]
         candidates, failure = result.candidates, result.failure and not result.candidates

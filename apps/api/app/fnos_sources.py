@@ -39,6 +39,7 @@ class Candidate(fnos.Record):
     expires_at: int | None = None
     source: str = ""
     recommendation: str = ""
+    manual_only: bool = False
     qualities: list[quality.Quality] = Field(default_factory=list)
 
 
@@ -171,10 +172,53 @@ class Matches(list[Candidate]):
     def __init__(self):
         super().__init__()
         self.withdrawn: set[str] = set()
+        self.uncertain: list[Candidate] = []
 
 
-def _collect(card: Card, groups: dict, token: str) -> Matches:
+def _review_lead(card, item, alternate):
+    """Only a hint. Never relax the matcher used for automatic transfers."""
+    from . import fnos_extract as extract
+
+    def possible(value):
+        text = extract._tokens(value.replace(card.title, ""))
+        years = set(_YEAR.findall(text))
+        return not (catalog.EXTRA.search(text) or extract._BONUS.search(text)
+                    or card.year and years - {card.year}
+                    or any(n != card.season for n in extract._numbers(extract._SEASON, text))
+                    or any(n != card.episode for n in extract._numbers(extract._EPISODE, text)))
+
+    videos = [n for n in item.files if PurePosixPath(n).suffix.lower() in _VIDEO and possible(n)]
+    if item.files and not videos or not possible(item.label) or _EXPIRED.search(item.label):
+        return False
+    if any(_evaluate(target, item.label, [], matches=[])[0] == "review"
+           for target in (card, alternate) if target):
+        return True
+    # Some indexes only have a description. A title fragment, or matching
+    # year with a plausible abbreviation, can justify an owner-only lookup.
+    title = catalog._text(card.title).replace(" ", "")
+    if len(title) < 2:
+        return False
+    for text in [item.label, *videos]:
+        normalized = catalog._text(text)
+        if title in normalized.replace(" ", ""):
+            return True
+        if card.year and card.year in _YEAR.findall(text):
+            chars = set(re.findall(r"[\u3400-\u9fff]", normalized))
+            if len(chars.intersection(title)) >= 2:
+                return True
+            if (quality.resolution(text) and re.fullmatch(r"[\u3400-\u9fff]{2,12}", title)
+                    and any(len(w) == len(title) and re.fullmatch("[a-z]+", w)
+                            and w not in {"web", "mkv", "avi", "uhd", "bluray", "remux", "hdr", "hdtv"}
+                            for w in normalized.split())):
+                return True
+    return False
+
+
+def _collect(card: Card, groups: dict, token: str, *, original: str = "") -> Matches:
     results = Matches()
+    # Only a server-side TMDB title can be used as a second exact title.
+    # Keep the localized title for the query and never use aliases from an index.
+    alternate = card.model_copy(update={"title": original}) if original and original != card.title else None
     for drive in providers.DRIVES:
         rows = groups.get(drive, [])
         if not isinstance(rows, list):
@@ -203,10 +247,19 @@ def _collect(card: Card, groups: dict, token: str) -> Matches:
                 continue
             names = [f.get("path") or f.get("name") if isinstance(f, dict) else f for f in files]
             try:
-                item = manual(card, url, note, names, providers._text(row.get("password")))
+                code = providers._text(row.get("password"))
+                item = manual(card, url, note, names, code)
+                if item.verdict == "invalid" and alternate:
+                    item = manual(alternate, url, note, names, code)
             except ValueError:
                 continue
             if item.verdict == "invalid":
+                if (sum(c.key.startswith(drive + ":") for c in results.uncertain) < 3
+                        and _review_lead(card, item, alternate)):
+                    results.uncertain.append(item.model_copy(update={
+                        "verdict": "review", "manual_only": True, "expires_at": expires,
+                        "files": [], "qualities": [], "reason": "名称线索不足，需人工核对。",
+                    }))
                 continue
             previous = unique.get(item.key)
             if previous:
@@ -250,7 +303,7 @@ class SeriesBatch:
 
 
 async def search(card: Card, url: str, token: str, *, batch: SeriesBatch | None = None,
-                 plugin: str = "", drives: tuple[str, ...] | None = None) -> list[Candidate]:
+                 plugin: str = "", drives: tuple[str, ...] | None = None, original: str = "") -> list[Candidate]:
     """Use the existing bounded, no-redirect client. Empty results differ from service failure."""
     base = providers._link(url.strip().rstrip("/"))
     if not base or base.query or base.fragment or "?" in url or "#" in url:
@@ -279,7 +332,7 @@ async def search(card: Card, url: str, token: str, *, batch: SeriesBatch | None 
         batch = None  # A result from the combined index cannot certify a specific plugin.
     try:
         if batch and (cached := batch.lookup(card, drives)) is not None:
-            return _collect(card, cached, token)
+            return _collect(card, cached, token, original=original)
         endpoint = providers._endpoint(base.geturl() + "/api/search")
         bundled = url == BUNDLED_URL == os.getenv("FNOS_BUNDLED_PANSOU_URL") and not token
         async with asyncio.timeout(BUNDLED_SECONDS if bundled else 7), providers._client() as client:
@@ -294,7 +347,7 @@ async def search(card: Card, url: str, token: str, *, batch: SeriesBatch | None 
         if not isinstance(groups, dict):
             raise ValueError
         # Some indexes ignore cloud_types. Discovery needs all revocations before grouping offers.
-        results = _collect(card, groups, token)
+        results = _collect(card, groups, token, original=original)
         if batch:
             batch.store(card, drives, groups)
         return results

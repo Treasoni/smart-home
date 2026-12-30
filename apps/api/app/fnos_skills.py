@@ -57,7 +57,7 @@ class Save(Select):
 
 
 class Organize(Select):
-    action: Literal["preview", "scan", "watch", "copy", "pause", "show", "hide", "remove"]
+    action: Literal["preview", "preview_saved", "scan", "watch", "share_watch", "copy", "pause", "show", "hide", "remove"]
     source: str = Field(default="", max_length=32)
     target: str = Field(default="", max_length=32)
     copy_files: bool = Field(default=False, alias="copy")
@@ -524,8 +524,12 @@ async def organize(request: Request, edit: Organize):
 
     async with _idle(request, edit, require_skill=action != "remove") as (center, current):
         binding = _binding(request, edit)
-        if action == "preview":
-            source = center.resolve(binding, edit.source)
+        if action in ("preview_saved", "share_watch") and (edit.source or edit.target or edit.copy_files):
+            raise HTTPException(422, "此操作仅使用已选目录，只读扫描。")
+        if action in ("preview", "preview_saved"):
+            # Reuse the same account-bound folder identity. Scan revalidates
+            # every ancestor before reading and again before saving its index.
+            source = current.get("destination") if action == "preview_saved" else center.resolve(binding, edit.source)
             if not source or current.get("collection") or edit.target or edit.copy_files:
                 raise HTTPException(422, "请选择一个专用影视子目录。更换前请先移除旧索引。")
             config = current["collection"] = dict(scope=secrets.token_hex(16), action=secrets.token_hex(16),
@@ -554,13 +558,16 @@ async def organize(request: Request, edit: Organize):
                     config["target"] = target
                 elif action == "copy" or edit.target:
                     raise HTTPException(422, "请先确认复制到指定网盘目录。")
-                config.update(action=secrets.token_hex(16), automatic=action == "watch", copy=edit.copy_files)
+                if action == "share_watch":
+                    config["shared"] = True
+                config.update(action=secrets.token_hex(16), automatic=action in ("watch", "share_watch"),
+                              copy=edit.copy_files)
 
         async with center.store.lock:
             _current(request, edit)
             center.store.save({key(drive): json.dumps(current)})
             if action == "remove":
                 collection.clear(center, current["slot"])
-    if action in ("preview", "scan", "copy", "watch"):
+    if action in ("preview", "preview_saved", "scan", "copy", "watch", "share_watch"):
         collection.launch(center, drive, copy=config["copy"])
     return center.public()

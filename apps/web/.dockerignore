@@ -92,6 +92,8 @@ src/**
 !src/Setup.tsx
 !src/FnosWallSettings.tsx
 !src/FnosQuality.tsx
+!src/ReceiveExisting.tsx
+!src/ResourceReview.tsx
 !src/PlayerGuide.tsx
 !src/fnos-quality.css
 !src/fnos-discover.css

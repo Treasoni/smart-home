@@ -448,6 +448,15 @@ function Series({ data, run, busy }: { data: Search; run: Run; busy: boolean }) 
   })}</>
 }
 
+// The section mounts after the settings request, too late for browser hash scrolling.
+function openModelSettings(section: HTMLDetailsElement | null) {
+  if (section && location.hash === '#fnos-model') {
+    section.open = true
+    section.scrollIntoView({ block: 'start' })
+    section.querySelector('input')?.focus({ preventScroll: true })
+  }
+}
+
 export function FnosSearch({ revision, saved, reload, back, onBusy, locked = false }: Props) {
   const [data, setData] = useState<Search>()
   const [busy, setBusy] = useState(false)
@@ -574,7 +583,7 @@ export function FnosSearch({ revision, saved, reload, back, onBusy, locked = fal
           </details>}
         </div>
       </section>
-      {data?.discovery?.ai && <details className="fw-setting" id="fnos-model">
+      {data?.discovery?.ai && <details className="fw-setting" id="fnos-model" ref={openModelSettings}>
         <summary><Sparkles size={21} />AI 模型 API<small>{data.discovery.ai.model || '可选'}</small><ChevronDown size={17} /></summary>
         <fieldset disabled={disabled}>
           <Assistant key={data.revision} revision={data.revision} run={run} request={request} ai={data.discovery.ai} />

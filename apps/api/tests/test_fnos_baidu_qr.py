@@ -1,5 +1,6 @@
 """Offline Baidu web QR and media folder contract. No browser, account or network."""
 import asyncio
+import gzip
 import json
 import logging
 from urllib.parse import parse_qs, urlsplit
@@ -45,7 +46,7 @@ def server(monkeypatch):
     calls, replies = [], []
 
     def respond(req):
-        assert req.url.scheme == "https" and req.url.host in ("passport.baidu.com", "pan.baidu.com")
+        assert req.url.scheme == "https" and req.url.host in ("passport.baidu.com", "pan.baidu.com", "wappass.baidu.com")
         calls.append(req)
         answer = replies.pop(0)
         if isinstance(answer, Exception):
@@ -159,6 +160,85 @@ def test_expired_qr_is_not_polled(server):
     assert error.value.status_code == 410 and len(calls) == 1
 
 
+@pytest.mark.parametrize("callback", [
+    r"""cb({'errno':0,'channel_v':'{\"status\":0,\"v\":\"test-temporary\"}'});""",
+    r"""cb({"errno":0,'channel_v':'{"status":0,\n"v":"test-temporary"}'});""",
+    r"""cb({'errno':0,'msg':"it's ok",'channel_v':'{"status":0,"v":"test-temporary"}'});""",
+])
+def test_confirm_escaped_channel_and_first_party_landing(server, callback, caplog):
+    calls, replies = server
+    caplog.set_level(logging.DEBUG)
+    replies.extend([
+        START, httpx2.Response(200, text=callback), grant(),
+        httpx2.Response(302, headers={"Location": local._MAIN + "?from=login#/index"}),
+        httpx2.Response(200, headers={"Set-Cookie": "BDUSS=test-login; Path=/; Secure"}), TOKEN, EMPTY,
+    ])
+    challenge = asyncio.run(local.start())
+    assert asyncio.run(local.poll(challenge)) == SESSION
+    assert not replies and not challenge.code
+    assert calls[2].url.params["bduss"] == "test-temporary"
+    assert str(calls[4].url) == local._MAIN + "?from=login"
+    assert calls[-1].headers["Cookie"] == SESSION["cookie"]
+    assert not any(word in caplog.text for word in PRIVATE)
+
+
+@pytest.mark.parametrize(("sequence", "message"), [
+    ([httpx2.Response(200, text=r"""cb({'errno':0,'channel_v':'{\"status\":0,\"v\":\"test-temporary\"}'});evil()""")],
+     local._CHANNEL),
+    ([httpx2.Response(200, text=r"""cb({'errno':0,'channel_v':'{\"status\":0,\"status\":1}'});""")],
+     local._CHANNEL),
+    ([CONFIRM, grant(), httpx2.Response(302, headers={"Location": "https://pan.baidu.com.bad.test/disk/main"})],
+     local._AUTH),
+    ([CONFIRM, grant(), httpx2.Response(302, headers={"Location": "http://pan.baidu.com/disk/main"})],
+     local._AUTH),
+    ([CONFIRM, httpx2.ReadTimeout("test-temporary")], local._EXCHANGE),
+    ([CONFIRM, grant(), {}, httpx2.Response(502)], local._LANDING),
+    ([CONFIRM, {"errInfo": {"no": "310004"}}], local._EXPIRED),
+    ([CONFIRM, {"code": 310005}], local._EXPIRED),
+    ([CONFIRM, grant(), {}, httpx2.Response(200, headers={"Set-Cookie": "BDUSS=other; Path=/; Secure"})],
+     local._SESSION),
+    ([CONFIRM, {}, {}, {}], local._SESSION),
+    ([CONFIRM, grant(), {}, {}, TOKEN, {"errno": -6}], local._PROBE),
+    ([CONFIRM, grant(), {}, {}, TOKEN, httpx2.Response(200, text="test-login")], local._PROBE),
+    ([CONFIRM, grant(), {}, {}, TOKEN, {"errno": -62}], local._LIMITED),
+])
+def test_confirm_problems_identify_the_stage_without_leaking_or_retrying(server, sequence, message, caplog):
+    calls, replies = server
+    caplog.set_level(logging.DEBUG)
+    replies.extend([START, *sequence])
+    challenge = asyncio.run(local.start())
+    with pytest.raises(HTTPException) as failure:
+        asyncio.run(local.poll(challenge))
+    assert failure.value.detail == message and not replies
+    assert all(word not in failure.value.detail + caplog.text for word in PRIVATE)
+    assert len(calls) == 1 + len(sequence)
+    if sequence[0] == CONFIRM:
+        assert not challenge.code and not challenge.cookies
+
+
+def test_confirm_prefers_drive_scoped_token_and_ignores_empty_optional_cookie(server, caplog):
+    calls, replies = server
+    caplog.set_level(logging.DEBUG)
+    replies.extend([
+        START, CONFIRM, grant(),
+        httpx2.Response(302, headers=[
+            ("Location", local._MAIN + "?req=test-temporary%2B%3D#ignored"),
+            ("Set-Cookie", "STOKEN=test-passport; Domain=.baidu.com; Path=/; Secure"),
+        ]),
+        httpx2.Response(200, content=gzip.compress(b"<html></html>"), headers=[
+            ("Content-Encoding", "gzip"), ("Content-Type", "text/html"),
+            ("Set-Cookie", "STOKEN=test-drive; Path=/; Secure"),
+            ("Set-Cookie", "PANPSC=; Path=/; Secure"),
+        ]), TOKEN, EMPTY,
+    ])
+    challenge = asyncio.run(local.start())
+    saved = asyncio.run(local.poll(challenge))
+    assert set(saved["cookie"].split("; ")) == {"BDUSS=test-login", "STOKEN=test-drive"}
+    assert calls[4].url.params["req"] == "test-temporary+="
+    assert calls[-1].headers["Cookie"] == saved["cookie"] and not replies
+    assert not any(word in caplog.text for word in PRIVATE + ("test-drive",))
+
+
 def test_root_selection_create_and_copy_are_scoped(server, caplog):
     calls, replies = server
     caplog.set_level(logging.DEBUG)
@@ -229,3 +309,67 @@ def test_async_copy_response_is_not_success(server):
     with pytest.raises(SkillError):
         asyncio.run(local.copy("baidu", SESSION, SOURCE, LEAF.id, NAME + ".mkv"))
     assert len([req for req in calls if req.method == "POST"]) == 1
+
+
+# This is the intermediate callback seen on the first-party auth endpoint.
+MOBILE = ("https://wappass.baidu.com/v3/login/api/auth?notjump=1&return_type=5"
+          "&tpl=netdisk&u=https%3A%2F%2Fpan.baidu.com%2Fdisk%2Fmain")
+
+
+def redirect(to):
+    return httpx2.Response(302, headers={"Location": to})
+
+
+def test_mobile_passport_handoff_then_drive_read(server, caplog):
+    calls, replies = server
+    caplog.set_level(logging.DEBUG)
+    replies.extend([
+        START, CONFIRM, grant(), redirect(MOBILE),
+        httpx2.Response(302, headers={"Location": local._MAIN + "?errno=0&state=ok#/index",
+                                     "Set-Cookie": "STOKEN=test-wap; Path=/; Secure"}),
+        httpx2.Response(200, headers={"Set-Cookie": "STOKEN=test-pan; Path=/; Secure"}), TOKEN, EMPTY,
+    ])
+    qr = asyncio.run(local.start())
+    saved = asyncio.run(local.poll(qr))
+    assert not replies and not qr.code and not qr.cookies
+    assert saved == {"cookie": "BDUSS=test-login; STOKEN=test-pan"}
+    assert calls[2].url.params["u"] == local._MAIN
+    assert str(calls[4].url) == MOBILE
+    assert "BDUSS=test-login" in calls[4].headers["Cookie"]
+    assert "test-passport" not in calls[4].headers["Cookie"]
+    assert str(calls[5].url) == local._MAIN + "?errno=0&state=ok"
+    assert calls[-1].url.path == "/api/list" and calls[-1].headers["Cookie"] == saved["cookie"]
+    assert all("test-temporary" not in str(call.url) for call in calls[3:])
+    assert not any(part in caplog.text for part in PRIVATE + ("test-pan", "test-wap"))
+
+
+@pytest.mark.parametrize("destination", [
+    MOBILE.replace("wappass.baidu.com", "wappass.baidu.com.invalid"),
+    MOBILE.replace("https:", "http:"), MOBILE.replace("/auth?", "/other?"),
+    MOBILE.replace("pan.baidu.com", "external.invalid"), MOBILE.replace("notjump=1", "notjump=0"),
+    MOBILE + "&u=https://external.invalid", MOBILE + "#extra",
+    MOBILE.replace("netdisk", "other"), MOBILE + "&bduss=test-temporary",
+])
+def test_mobile_handoff_rejects_unexpected_destinations(server, destination):
+    calls, replies = server
+    replies.extend([START, CONFIRM, grant(), redirect(destination)])
+    qr = asyncio.run(local.start())
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(local.poll(qr))
+    assert error.value.detail == local._AUTH and len(calls) == 4
+
+
+@pytest.mark.parametrize(("response", "detail"), [
+    (redirect(MOBILE), local._MOBILE),
+    (redirect("https://other.invalid/"), local._MOBILE),
+    (httpx2.Response(429), local._LIMITED),
+    ({"captcha": True}, local._LIMITED),
+    (httpx2.ConnectError("test-temporary"), local._MOBILE),
+])
+def test_mobile_challenge_or_loop_stops_before_grant(server, response, detail):
+    calls, replies = server
+    replies.extend([START, CONFIRM, grant(), redirect(MOBILE), response])
+    qr = asyncio.run(local.start())
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(local.poll(qr))
+    assert error.value.detail == detail and len(calls) == 5 and not qr.code

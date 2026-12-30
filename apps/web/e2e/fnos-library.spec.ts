@@ -14,7 +14,7 @@ const videos = [
   { id: '3'.repeat(32), title: '归途', year: '2025', season: 0, episode: 0 },
 ]
 
-async function entry(page: Page, admin: boolean) {
+async function entry(page: Page, admin: boolean, owner = false) {
   await page.setViewportSize({ width: 320, height: 800 })
   await page.route('**/*', route => {
     expect(new URL(route.request().url()).hostname).toBe('127.0.0.1')
@@ -22,7 +22,7 @@ async function entry(page: Page, admin: boolean) {
   })
   await page.route(admin ? '**/setup' : /\/cinema(?:\?.*)?$/, async route => {
     const response = await route.fetch()
-    const html = admin ? '<html data-fnos ' : '<html data-fnos data-cinema-lan '
+    const html = admin || owner ? '<html data-fnos ' : '<html data-fnos data-cinema-lan '
     await route.fulfill({ response, body: (await response.text()).replace('<html ', html) })
   })
 }
@@ -39,7 +39,7 @@ async function setup(page: Page, mounted = true) {
     return name + (place.path ? ' / ' + place.path : '')
   }
   let pending = { name: '', target: '' }
-  const state = { previews: [] as object[], confirmations: [] as object[], actions: [] as string[], browsed: [] as object[] }
+  const state = { config, previews: [] as object[], confirmations: [] as object[], actions: [] as string[], browsed: [] as object[] }
   const saved = { id, name: '', paused: false, target: '', busy: false, status: '已收录 2 部' }
   const info = () => ({ roots, revision: config.revision, devices: [], entries: saved.name ? [saved] : [] })
   await page.route('**/api/**', route => {
@@ -250,8 +250,8 @@ function clip(route: Route) {
 
 const session = (index: number) => String(index).padStart(32, 'f')
 
-async function library(page: Page, deny = false, items: object[] = videos) {
-  await entry(page, false)
+async function library(page: Page, deny = false, items: object[] = videos, owner = false) {
+  await entry(page, false, owner)
   const state = { played: [] as object[], stopped: [] as string[], failMedia: false }
   await page.route('**/api/**', route => {
     const req = route.request()
@@ -451,6 +451,60 @@ test('同名同年但 TMDB 编号不同的电影分开显示', async ({ page }) 
   await page.getByRole('button', { name: /归途.*TMDB 456/ }).click()
   await expect.poll(() => state.played.at(-1)).toEqual({ id: '6'.repeat(32), convert: false })
   await expect(page.getByRole('group', { name: '选择版本' })).toHaveCount(0)
+})
+
+for (const owner of [false, true]) {
+  test((owner ? '管理员' : '家人') + '查看空网盘片库时只提供对应入口', async ({ page }) => {
+    await library(page, false, videos, owner)
+    await page.route('**/api/cinema/local/cloud', route => route.fulfill({ json: { items: [] } }))
+    await page.goto('/cinema?section=local#drive-library')
+    await page.reload()
+    const shelf = page.locator('.fm-shelf')
+    if (owner) {
+      await expect(shelf.getByRole('link', { name: '设置网盘片库' })).toHaveAttribute('href', '/setup#drive-library')
+    } else {
+      await expect(shelf).toContainText('尚无已共享的影片')
+      await expect(shelf.getByRole('link')).toHaveCount(0)
+    }
+    await fits(page)
+  })
+}
+
+test('打开网盘片库设置，用转存目录只读预览，确认后才共享并更新', async ({ page }) => {
+  const { config } = await setup(page)
+  const requests: string[] = []
+  const collection = { source: '/家庭电影', shared: false, scanned: true, automatic: false, running: false,
+    count: 0, review: 0, ignored: 0, message: '扫描完成，未修改网盘文件。' }
+  const drive = { drive: 'baidu', connected: true, web_session: true, receiving: true, installed: true,
+    destination: collection.source, collection: undefined as typeof collection | undefined }
+  const state = { ai_enabled: false, revision: 0, drives: [{ drive: 'quark', connected: false }, drive] }
+  await page.route('**/api/admin/fnos/skills**', route => {
+    const req = route.request()
+    if (req.method() === 'GET') return route.fulfill({ json: state })
+    if (req.url().endsWith('/items')) return route.fulfill({ json: { total: 0, items: [] } })
+    const { action } = req.postDataJSON()
+    expect(req.postDataJSON()).toEqual({ action, drive: 'baidu', revision: state.revision })
+    requests.push(action)
+    if (action === 'preview_saved') drive.collection = collection
+    else if (action === 'share_watch') Object.assign(collection, { shared: true, automatic: true })
+    else throw new Error('意外操作')
+    state.revision = ++config.revision
+    return route.fulfill({ json: state })
+  })
+  await page.goto('/setup#drive-library')
+  await page.reload()
+  await expect(button(page, '只读扫描保存目录')).toBeVisible()
+  expect(requests).toEqual([])
+  await button(page, '只读扫描保存目录').click()
+  await expect(page.getByText(/尚未识别出影片/)).toBeVisible()
+  expect(requests).toEqual(['preview_saved'])
+  await fits(page)
+  await button(page, '共享并每 30 分钟只读更新').click()
+  await expect(page.getByRole('link', { name: '查看网盘片库' })).toHaveAttribute('href', '/cinema?section=local#drive-library')
+  await expect(button(page, '关闭家庭共享')).toBeVisible()
+  await expect(button(page, '暂停定时整理')).toBeVisible()
+  expect(requests).toEqual(['preview_saved', 'share_watch'])
+  await fits(page)
 })
 
 test('网盘片库按需读取，按季集合并多盘版本，仅主动搜索时查线上片源', async ({ page }) => {

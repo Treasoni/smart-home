@@ -10,6 +10,7 @@ from app.fnos_main import app
 from app.fnos_skill_types import Entry
 from test_fnos_jobs import AUTH, CONFIG, EDIT, home
 from test_fnos_quality import wall
+from test_fnos_receive import enable, portal
 from test_fnos_skills import API, FILM, SECRET, SHOW, login, model, native, paths, post, state, status
 
 D = "quark"
@@ -256,6 +257,45 @@ def test_nested_change_rejects_cross_folder_and_stale_paths(wall, native):
     native.tree["a"][2] = Entry("a1", "下级", True, identity="changed")
     invalid(wall, "collection/correct", **changes[1])
     assert catalog(wall) == rows and not native.copies
+
+
+def test_saved_folder_preview_requires_separate_sharing_and_scans_new_files(wall, monkeypatch):
+    lib = portal(wall, monkeypatch)
+    invalid(wall, action="preview_saved")
+    enable(wall)
+    lib.tree["base"] = [FILM]
+    invalid(wall, action="preview_saved", source="manual")
+    invalid(wall, action="preview_saved", copy=True)
+    post(wall, D, "collection", action="preview_saved")
+    result = wait(wall)
+    assert result["source"] == status(wall, D)["destination"] and result["count"] == 1
+    assert not (result["shared"] or result["automatic"] or result["copy"])
+    assert wall.get("/api/cinema/local/cloud").json()["items"] == []
+    invalid(wall, action="preview_saved")
+    invalid(wall, action="share_watch", copy=True)
+    invalid(wall, action="share_watch", target="other")
+    post(wall, D, "collection", action="share_watch")
+    result = wait(wall)
+    assert result["shared"] and result["automatic"] and not result["copy"]
+    assert len(wall.get("/api/cinema/local/cloud").json()["items"]) == 1
+    lib.tree["base"].append(SHOW)
+    assert tick(wall)["count"] == 2
+    result = wall.get("/api/cinema/local/cloud")
+    assert len(result.json()["items"]) == 2 and "电影库" not in result.text and SECRET not in result.text
+    post(wall, D, "collection", action="hide")
+    assert wall.get("/api/cinema/local/cloud").json()["items"] == []
+    assert status(wall, D)["receiving"] and not lib.created and not lib.writes
+
+
+def test_changed_saved_folder_is_not_scanned_or_shared(wall, monkeypatch):
+    lib = portal(wall, monkeypatch)
+    enable(wall)
+    lib.tree[lib.root] = [Entry("base", "电影库", True, identity="replaced")]
+    lib.tree["base"] = [SHOW]
+    post(wall, D, "collection", action="preview_saved")
+    assert not wait(wall).get("scanned")
+    invalid(wall, action="share_watch")
+    assert not lib.created and not lib.writes and not library.titles(app.state.skills)
 
 
 def test_existing_version_leaf_never_reused(wall, native):

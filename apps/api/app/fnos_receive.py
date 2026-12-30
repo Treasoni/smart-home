@@ -12,6 +12,7 @@ from pathlib import PurePosixPath
 
 from . import fnos_acquire as acquire, fnos_discovery as discovery, fnos_drive as drive, fnos_quality as quality
 from . import fnos_skill_plan as plan, fnos_skill_worker as native, providers
+from . import cinema, fnos_extract, fnos_schedule, settings
 from .database import connect
 from .fnos_catalog import Card
 from .fnos_skill_types import Entry, SkillError
@@ -22,8 +23,27 @@ CREATE TABLE IF NOT EXISTS fn_receive (
     job TEXT PRIMARY KEY REFERENCES fn_jobs(id), grants TEXT NOT NULL,
     receipt BLOB, due INTEGER, checks INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS fn_review_holds (
+    job TEXT NOT NULL REFERENCES fn_jobs(id) ON DELETE CASCADE, fingerprint TEXT NOT NULL,
+    reason TEXT NOT NULL, PRIMARY KEY(job, fingerprint)
+);
 """
 LOG = logging.getLogger(__name__)
+
+
+def fingerprint(key, file):
+    return plan.digest([key, file.id, file.path, file.name, file.size, file.digest])
+
+
+def hold(db, job, key, file, minimum=None):
+    row = db.execute("SELECT reason FROM fn_review_holds WHERE job=? AND fingerprint=?",
+                     (job, fingerprint(key, file))).fetchone()
+    if not row:
+        return ""
+    if row[0] in quality.LEVELS or row[0] == "sd":
+        grade = None if row[0] == "sd" else row[0]
+        return "manual" if quality.accepts(minimum, grade) else "resolution"
+    return row[0]
 
 
 def _grant(store, provider):
@@ -43,11 +63,86 @@ def register(db, store, job, card):
                    (job, json.dumps(grants)))
 
 
-def _choose(card, files):
-    choices = []
+def expire(db, store, offer, key):
+    # Suppress stale index hits only after the provider has confirmed revocation.
+    deleted = db.execute("DELETE FROM fn_candidates WHERE id=? AND job=? AND evidence=?",
+                         (offer["id"], offer["job"], offer["evidence"]))
+    if deleted.rowcount:
+        db.execute("INSERT INTO fn_search_exclusions(job,evidence,until,expired) VALUES(?,?,?,1)",
+                   (offer["job"], store.box.encrypt(key.encode()), int(time.time()) + 86400))
+
+
+def remember_original(jobs, card, original):
+    key = (card.id, card.title, card.year)
+    valid = isinstance(original, str) and original.isprintable() and 1 <= len(original) <= 160
+    jobs.original_titles[key] = (time.monotonic() + 3600, original if valid else "")
+    jobs.original_titles.move_to_end(key)
+    if len(jobs.original_titles) > 2048:
+        jobs.original_titles.popitem(last=False)
+
+
+async def original_title(jobs, card):
+    """Accept only the server's TMDB record. Never use a search label as an alias."""
+    key = (card.id, card.title, card.year)
+    until, title = jobs.original_titles.get(key, (0, ""))
+    if until > time.monotonic():
+        return title
+    token = jobs.store.values.get("FNOS_TOKEN", "")
+    if not card.year or card.id.startswith("sample-") or not re.fullmatch(r"[!-~]{1,4096}", token):
+        return ""
+    # Rehydrate older subscriptions after a restart with only kind and numeric ID.
+    url = f"https://api.themoviedb.org/3/{card.kind}/{card.number}?language=zh-CN"
+    with settings.using(jobs.store.values):
+        try:
+            async with asyncio.timeout(3), fnos_schedule._client() as client:
+                if re.fullmatch(r"[0-9a-fA-F]{32}", token):
+                    data = await providers._json(client, "GET", url + "&api_key=" + token, follow_redirects=False)
+                else:
+                    data = await providers._json(client, "GET", url, headers={"Authorization": "Bearer " + token},
+                                                 follow_redirects=False)
+        except providers._FAILURES:
+            return ""
+    films = cinema._films([data], card.kind)
+    if not films or (films[0].id, films[0].title, films[0].year) != key:
+        return ""
+    remember_original(jobs, card, films[0].original)
+    return jobs.original_titles[key][1]
+
+
+def matching_files(card, files, original=""):
+    titles = [card]
+    if original and original != card.title:
+        titles.append(card.model_copy(update={"title": original}))
+    seen = set()
+    for title in titles:
+        for grade, file in _matching_title(title, files):
+            # Localized and original names may differ only in punctuation or case.
+            if file not in seen:
+                seen.add(file)
+                yield grade, file
+
+
+def _conflicting_metadata(card, path):
+    """Folder names can contradict a match, never establish it on their own."""
+    title = fnos_extract._tokens(card.title)
+    for part in path.split("/"):
+        text = fnos_extract._tokens(part)
+        if any(number != str(card.number) for number in re.findall(r"tmdb(?: *id)? *(\d+)", text)):
+            return True
+        # The marker can itself be part of a legitimate title, e.g. a spin-off.
+        tags = (" " + text + " ").replace(" " + title + " ", " ", 1)
+        if (fnos_extract._BONUS.search(tags)
+                or re.search(r"试看|試看|外传|外傳|速看|集锦|宣传片|(?<!导演)剪辑(?!版)", tags)
+                or any(n != card.season for n in fnos_extract._numbers(fnos_extract._SEASON, tags))
+                or any(n != card.episode for n in fnos_extract._numbers(fnos_extract._EPISODE, tags))):
+            return True
+    return False
+
+
+def _matching_title(card, files):
     for file in files:
         if (not acquire.match(card, file) or not plan.eligible(Entry(file.id, file.name, False, file.size))
-                or any(i != str(card.number) for i in re.findall(r"(?i)tmdb(?:id)?\W*(\d+)", file.path or file.name))):
+                or _conflicting_metadata(card, file.path or file.name)):
             continue
         # Reject sequels or other titles merely containing the requested title.
         stem = PurePosixPath(file.name).stem
@@ -60,8 +155,12 @@ def _choose(card, files):
         if not re.match(rf"(?:{card.year}|s\d+e\d+|第\d+季|4k|2160p|1080p|720p|uhd|bluray|webdl|remux)", suffix):
             continue
         grade = quality.resolution(file.name.replace(card.title, ""))
-        if quality.accepts(card.quality, grade):
-            choices.append((quality.rank(grade), file))
+        yield grade, file
+
+
+def _choose(card, files, original=""):
+    choices = [(quality.rank(grade), file) for grade, file in matching_files(card, files, original)
+               if quality.accepts(card.quality, grade)]
     if choices:
         best = min(rank for rank, _ in choices)
         same = [f for rank, f in choices if rank == best]
@@ -115,7 +214,7 @@ class Receiver:
                     continue
                 item = self.jobs._evidence(offer)
                 provider, _, key = item.key.partition(":")
-                if (item.key not in excluded and provider in grants and item.verdict != "invalid"
+                if (not item.manual_only and item.key not in excluded and provider in grants and item.verdict != "invalid"
                         and (offer["origin"] == "manual" or not preferred or provider in preferred)
                         and _grant(self.store, provider) == grants[provider]):
                     yield provider, Share(key, item.code), offer
@@ -125,17 +224,25 @@ class Receiver:
         data["receipt"] = dict(message=message, at=int(time.time()))
         self.center.journal.put(p["slot"], data)
 
-    async def _try(self, row, card, provider, share, offer, grant):
+    async def _try(self, row, card, provider, share, offer, grant, *, selected=None, authorized=None, reauthorize=None):
         p = native.profile(self.store, provider)
         revision = self.store.revision
 
+        file = None
+
         def current(db):
+            if file:
+                reason = hold(db, row["id"], provider + ":" + share.share_id, file, card.quality)
+                if reason and (selected is None or reason != "manual"):
+                    return False
             return (self.jobs.wall_only and self.store.revision == revision and _grant(self.store, provider) == grant
+                    and (selected is None or authorized is not None and authorized())
                     and db.execute("""SELECT 1 FROM fn_jobs j JOIN fn_candidates c ON j.id=c.job
-                        JOIN fn_receive r ON r.job=j.id WHERE j.id=? AND j.generation=? AND j.status='review'
+                        LEFT JOIN fn_receive r ON r.job=j.id WHERE j.id=? AND j.generation=? AND j.status='review'
                         AND c.id=? AND c.expires_at>? AND j.lease_until=? AND j.lease_until>?
-                        AND r.receipt IS NULL""", (row["id"], row["generation"], offer["id"],
-                                                    time.time(), row["lease_until"], time.time())).fetchone())
+                        AND r.receipt IS NULL AND (r.job IS NOT NULL OR ?)""",
+                        (row["id"], row["generation"], offer["id"], time.time(), row["lease_until"],
+                         time.time(), selected is not None)).fetchone())
 
         def check():
             with connect(self.store.database) as db:
@@ -148,13 +255,32 @@ class Receiver:
         auth = self.center.journal.read(p["slot"])["auth"]
         base, cookie = p["destination"], auth["cookie"]
         folder = await native.verify_path(provider, auth, base)
-        files = await drive.inspect(provider, share, Account(cookie, folder))
-        file = _choose(card, files)
+        try:
+            files = await drive.inspect(provider, share, Account(cookie, folder))
+        except drive.DriveError as exc:
+            if exc.reason == "expired":
+                with self.jobs.transaction() as db:
+                    if current(db):
+                        expire(db, self.store, offer, provider + ":" + share.share_id)
+            raise
+        if selected is not None:
+            # Approval applies only to this exact entry. Never substitute a better match.
+            if selected not in files:
+                raise SkillError("分享文件已改变，请重新核验。")
+            file = selected
+        else:
+            file = _choose(card, files, await original_title(self.jobs, card))
         if not file:
             self._note(p, "暂未找到唯一符合片名、年份、季集和画质要求的视频，继续寻找。")
             return False
+        if selected is None:
+            with connect(self.store.database) as db:
+                if hold(db, row["id"], provider + ":" + share.share_id, file):
+                    return False
         check()
         await native.verify_path(provider, auth, base)
+        if selected is not None:
+            await reauthorize()
         path = await native.prepare_folder(provider, auth, base, _folders(card), check)
         if not path:
             self._note(p, "影片目录已存在，未覆盖或重复转存。请在网盘核对。")
@@ -170,11 +296,20 @@ class Receiver:
                 if not current(db):
                     return False
                 now = int(time.time())
+                if selected is not None:
+                    # A one-file approval authorizes verification of this receipt only.
+                    db.execute("INSERT OR IGNORE INTO fn_receive(job,grants,due) VALUES(?, '{}',NULL)", (row["id"],))
                 db.execute("UPDATE fn_receive SET receipt=?,due=? WHERE job=?", (receipt, now + 8, row["id"]))
                 db.execute("""UPDATE fn_jobs SET status='verifying',message='正在核对网盘转存结果',
                     updated_at=?,generation=generation+1,lease_until=0,next_run=NULL WHERE id=?""", (now, row["id"]))
             submitted = True
             return True
+
+        async def verify_destination():
+            folder = await native.verify_path(provider, auth, path)
+            if selected is not None:
+                await reauthorize()
+            return folder
 
         # Recheck the entire path after share enumeration. A failed preflight leaves
         # the newly created folder untouched and requires manual inspection.
@@ -182,7 +317,7 @@ class Receiver:
             check()
             await drive.save(provider, share, Account(cookie, path[-1][0]), file,
                              before_write=before_write, empty_only=True,
-                             verify_destination=lambda: native.verify_path(provider, auth, path))
+                             verify_destination=verify_destination)
         finally:
             if submitted:
                 self._note(p, "已发起转存，正在核对网盘文件。")
@@ -194,7 +329,7 @@ class Receiver:
                         WHERE id=? AND generation=? AND lease_until=? AND status='review'""",
                         (message, int(time.time()), row["id"], row["generation"], row["lease_until"]))
                 self._note(p, message)
-        return True
+        return selected is None or submitted
 
     async def _verify(self, row):
         saved = json.loads(self.store.box.decrypt(row["receipt"]))

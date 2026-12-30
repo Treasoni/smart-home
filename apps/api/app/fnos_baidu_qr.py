@@ -10,7 +10,7 @@ import re
 import time
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
-from urllib.parse import urlencode
+from urllib.parse import parse_qs, urlencode, urlsplit
 from uuid import uuid4
 
 import httpx2
@@ -23,9 +23,20 @@ from .transfer_types import name_key, root_names
 BINDING = "baidu-local-web-v1"
 _PASSPORT = "https://passport.baidu.com"
 _MAIN = pan._ORIGIN + "/disk/main"
+_MOBILE_AUTH = "https://wappass.baidu.com/v3/login/api/auth"
+_AUTH_PARAMS = {"return_type": "5", "tpl": "netdisk", "u": _MAIN}
+_MOBILE_PARAMS = {"notjump": "1", **_AUTH_PARAMS}
+_MOBILE_HOP = object()
 _LOGIN = "请在百度网盘 App 确认账号，重新扫码连接。"
 _LIMITED = "百度需要进一步验证或暂时限制访问，请先在百度网盘 App 核对后再试。"
-_INVALID = "百度网盘暂时无法确认扫码登录，请重新获取二维码。"
+_INVALID = "百度未返回可用的登录二维码，请稍后重新获取。"
+_CHANNEL = "未能读取百度扫码确认结果，请在百度网盘 App 核对后重新扫码。"
+_EXCHANGE = "已收到手机确认，但百度账号登录接口未正常应答。请重新获取二维码。"
+_AUTH = "百度账号已确认，但网盘授权接口未返回预期的登录结果。请重新扫码。"
+_MOBILE = "手机确认后的百度移动授权未完成。请检查百度网盘 App 中的验证提示。"
+_LANDING = "已收到百度授权回跳，但未能打开网盘主页。请检查主机网络后重试。"
+_SESSION = "百度未建立有效的网盘会话，请在百度网盘 App 核对登录状态后重试。"
+_PROBE = "已收到百度扫码确认，但无法核对网盘目录。请在百度网盘 App 检查登录状态后重试。"
 _EXPIRED = "百度网盘二维码已失效，请重新获取。"
 _READ = "暂时无法核对百度网盘目录，请检查权限和目录内容。"
 _CREATE = "无法确认新目录，请先在百度网盘内核对。"
@@ -47,6 +58,18 @@ def _unique(pairs):
     return result
 
 
+def _quote(match):
+    # Preserve double-quoted JSON as is. In a single-quoted string only
+    # change the delimiters and the escapes that depend on those delimiters.
+    if match[1] is None:
+        return match[0]
+
+    def escape(part):
+        return {r"\'": "'", '"': r'\"', "\r": r"\r", "\n": r"\n"}.get(part[0], part[0])
+
+    return '"' + re.sub(r'\\.|["\r\n]', escape, match[1]) + '"'
+
+
 def _object(raw):
     """Parse JSON and Baidu's quoted JSONP objects strictly as data."""
     if not isinstance(raw, str) or len(raw) > 65536:
@@ -59,7 +82,7 @@ def _object(raw):
         result = json.loads(body, object_pairs_hook=_unique)
     except json.JSONDecodeError:
         # Some responses quote keys and the nested channel JSON with single quotes.
-        body = re.sub(r"'([^'\\]*)'", lambda m: json.dumps(m[1]), body)
+        body = re.sub(r'''"(?:[^"\\]|\\.)*"|'((?:[^'\\]|\\.)*)' ''', _quote, body, flags=re.VERBOSE)
         result = json.loads(body, object_pairs_hook=_unique)
     if not isinstance(result, dict):
         raise ValueError
@@ -67,7 +90,7 @@ def _object(raw):
 
 
 @asynccontextmanager
-async def _login():
+async def _login(invalid=_INVALID):
     private = fnos_drive._private.set(True)
     try:
         async with asyncio.timeout(58), fnos_drive._client() as client:
@@ -76,33 +99,62 @@ async def _login():
     except pan._Refused as exc:
         raise HTTPException(422, _LIMITED if exc.reason == "blocked" else _LOGIN) from None
     except _ERRORS:
-        raise HTTPException(502, _INVALID) from None
+        raise HTTPException(502, invalid) from None
     except (OSError, httpx2.HTTPError):
         raise HTTPException(502, "无法连接百度网盘，请检查家庭主机网络。") from None
     finally:
         fnos_drive._private.reset(private)
 
 
-async def _get(client, url, params=None, *, timeout=10, page=False):
+def _redirect(raw, *, mobile):
+    # Only the Passport auth endpoint can request this one mobile handoff.
+    # Recreate the request locally, with no ticket or arbitrary return URL.
+    if not raw or len(raw) > 8500 or not re.fullmatch(r"[!-~]+", raw):
+        raise ValueError
+    location = urlsplit(raw)
+    if location.scheme != "https":
+        raise ValueError
+    if mobile and location.netloc == "wappass.baidu.com" and location.path == "/v3/login/api/auth":
+        params = parse_qs(location.query, strict_parsing=True, keep_blank_values=True,
+                          max_num_fields=len(_MOBILE_PARAMS))
+        if location.fragment or params != {k: [v] for k, v in _MOBILE_PARAMS.items()}:
+            raise ValueError
+        return _MOBILE_HOP
+    if (location.netloc != "pan.baidu.com" or location.path not in {"/disk/main", "/disk/main/"}
+            or len(location.query) > 8192):
+        raise ValueError
+    return location.query
+
+
+async def _get(client, url, params=None, *, timeout=10, page=False, mobile=False):
     async with client.stream("GET", url, params=params, timeout=timeout, follow_redirects=False) as response:
         if response.status_code in (401, 403, 429):
             raise HTTPException(429 if response.status_code == 429 else 422, _LIMITED)
-        if page and response.status_code in (302, 303) and response.headers.get("location") == _MAIN:
-            return
-        if response.status_code != 200 or response.headers.get("content-encoding", "identity") != "identity":
+        if page and response.status_code in (302, 303):
+            return _redirect(response.headers.get("location", ""), mobile=mobile)
+        if response.status_code != 200:
             raise ValueError
         if page and "json" not in response.headers.get("content-type", "").lower():
-            # Only first-party cookies matter. Never follow links or execute HTML.
+            # Only first-party cookies matter. Never decompress or execute HTML.
             return
+        if response.headers.get("content-encoding", "identity") != "identity":
+            raise ValueError
         data = bytearray()
         async for part in response.aiter_bytes():
             data.extend(part)
             if len(data) > 65536:
                 raise ValueError
     payload = _object(data.decode("utf-8-sig"))
-    if (payload.get("vcode_str") or payload.get("vcode_img") or payload.get("captcha")
-            or page and str(payload.get("errno", 0)) != "0"):
+    if payload.get("vcode_str") or payload.get("vcode_img") or payload.get("captcha"):
         raise HTTPException(422, _LIMITED)
+    if page:
+        info = payload.get("errInfo")
+        codes = {str(payload.get("errno", 0)), str(payload.get("code", 0)),
+                 str(info.get("no", 0)) if isinstance(info, dict) else "0"}
+        if codes.intersection({"310004", "310005"}):
+            raise HTTPException(410, _EXPIRED)
+        if codes != {"0"}:
+            raise HTTPException(422, _LIMITED)
     return payload
 
 
@@ -130,42 +182,75 @@ async def start() -> cloud_oauth.Challenge:
 
 def _session_cookie(client):
     # Let the cookie jar enforce domain, path and expiry. Never persist Passport-only cookies.
-    request = client.build_request("GET", pan._ORIGIN + "/api/list")
+    endpoint = pan._ORIGIN + "/api/list"
+    cookies = httpx2.Cookies(client.cookies)
+    # Passport may also set a generic STOKEN. Prefer the drive-specific one
+    # only when the jar would send it to the actual directory endpoint.
+    scoped = httpx2.Cookies()
+    for cookie in cookies.jar:
+        if cookie.name == "STOKEN" and cookie.domain.lstrip(".") == "pan.baidu.com" and cookie.value:
+            scoped.jar.set_cookie(cookie)
+    if httpx2.Request("GET", endpoint, cookies=scoped).headers.get("cookie"):
+        for cookie in list(cookies.jar):
+            if cookie.name == "STOKEN" and cookie.domain.lstrip(".") == "baidu.com":
+                cookies.jar.clear(cookie.domain, cookie.path, cookie.name)
+    request = httpx2.Request("GET", endpoint, cookies=cookies)
     pairs = {}
     for field in request.headers.get("cookie", "").split(";"):
         name, _, value = field.strip().partition("=")
         if name not in {"BDUSS", "BDUSS_BFESS", "BAIDUID", "BAIDUID_BFESS", "STOKEN", "PANPSC",
                         "csrfToken", "ndut_fmt", "XFI", "XFCS", "XFT"}:
             continue
-        if name in pairs or not re.fullmatch(r"[!-:<-~]{1,8192}", value):
+        if not value and name != "BDUSS":
+            continue
+        if (name in pairs and pairs[name] != value) or not re.fullmatch(r"[!-:<-~]{1,8192}", value):
             raise ValueError
         pairs[name] = value
     cookie = "; ".join(f"{key}={value}" for key, value in pairs.items())
     if not pairs.get("BDUSS") or len(cookie) > 16384:
-        raise HTTPException(422, _LOGIN)
+        raise HTTPException(422, _SESSION)
     return cookie
 
 
-async def _confirm(client, ticket):
+async def _exchange(client, ticket):
     stamp = int(time.time() * 1000)
-    await _get(client, _PASSPORT + "/v3/login/main/qrbdusslogin", {
-        "tpl": "netdisk", "apiver": "v3", "loginVersion": "v4", "qrcode": 1,
-        "bduss": ticket, "tt": stamp, "v": stamp,
-    }, page=True)
-    await _get(client, _PASSPORT + "/v3/login/api/auth/", {
-        "return_type": 5, "tpl": "netdisk", "u": _MAIN,
-    }, page=True)
-    await _get(client, _MAIN, page=True)
+    stage = _EXCHANGE
+    try:
+        await _get(client, _PASSPORT + "/v3/login/main/qrbdusslogin", {
+            "tpl": "netdisk", "apiver": "v3", "loginVersion": "v4", "qrcode": 1,
+            "bduss": ticket, "tt": stamp, "v": stamp, "u": _MAIN,
+        }, page=True)
+        stage = _AUTH
+        query = await _get(client, _PASSPORT + "/v3/login/api/auth/", _AUTH_PARAMS, page=True, mobile=True)
+        if query is _MOBILE_HOP:
+            stage = _MOBILE
+            query = await _get(client, _MOBILE_AUTH, _MOBILE_PARAMS, page=True)
+        stage = _LANDING
+        await _get(client, _MAIN + ("?" + query if isinstance(query, str) and query else ""), page=True)
+    except _ERRORS + (httpx2.HTTPError, OSError):
+        raise HTTPException(502, stage) from None
+
+
+async def _confirm(client, ticket):
+    await _exchange(client, ticket)
     # Require successful read access with precisely the session we will save.
-    headers = {"Cookie": _session_cookie(client), "Referer": _MAIN}
-    token = await pan._token(client, headers)
-    check = await pan._data(await client.get(
-        pan._ORIGIN + "/api/list", headers=headers,
-        params={**pan._WEB, "bdstoken": token, "dir": "/", "num": 1, "page": 1},
-    ))
+    try:
+        headers = {"Cookie": _session_cookie(client), "Referer": _MAIN}
+    except _ERRORS:
+        raise HTTPException(502, _SESSION) from None
+    try:
+        token = await pan._token(client, headers)
+        check = await pan._data(await client.get(
+            pan._ORIGIN + "/api/list", headers=headers,
+            params={**pan._WEB, "bdstoken": token, "dir": "/", "num": 1, "page": 1},
+        ))
+    except pan._Refused as exc:
+        raise HTTPException(422, _LIMITED if exc.reason == "blocked" else _PROBE) from None
+    except _ERRORS + (httpx2.HTTPError, OSError):
+        raise HTTPException(502, _PROBE) from None
     if (check["errno"] or not isinstance(check.get("list"), list)
             or not all(isinstance(row, dict) for row in check["list"])):
-        raise HTTPException(422, _LOGIN)
+        raise HTTPException(422, _PROBE)
     return {"cookie": headers["Cookie"]}
 
 
@@ -173,7 +258,7 @@ async def poll(challenge: cloud_oauth.Challenge) -> str | dict:
     if (not isinstance(challenge, _Challenge) or challenge.drive != "baidu"
             or challenge.verifier != BINDING or not challenge.code or time.monotonic() >= challenge.deadline):
         raise HTTPException(410, _EXPIRED)
-    async with _login() as client:
+    async with _login(_CHANNEL) as client:
         client.cookies = challenge.cookies
         try:
             result = await _get(client, _PASSPORT + "/channel/unicast",

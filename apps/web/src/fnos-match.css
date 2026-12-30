@@ -24,6 +24,11 @@
 .fm-organize h2 { margin: 0; font-size: 20px }
 .fm-organize p { color: var(--muted); font-size: 14px; margin: 6px 0 0; line-height: 1.55 }
 .fm-shelf { border-block: 1px solid #ffffff21; margin-block: 20px; padding-block: 16px }
+.fm-shelf { scroll-margin-top: 110px }
+.fm-empty { margin-top: 12px; background: #151c22; border-radius: 14px; padding: 16px }
+.fm-empty p { color: #c4cbd1; font-size: 14px; line-height: 1.6; margin: 6px 0 14px }
+.ns-share { display: grid; gap: 10px; min-width: 0; padding: 12px; border-radius: 12px; background: #f0f8fa }
+.ns-share .rt-Button { min-height: 40px; height: auto; white-space: normal; text-align: center }
 .fm-shelf summary { display: flex; align-items: center; gap: 10px; cursor: pointer; font-weight: 600 }
 .fm-shelf summary svg:first-child { color: var(--gold) }
 .fm-shelf[open] summary svg:last-child { transform: rotate(180deg) }

@@ -504,3 +504,38 @@ def test_each_rule_keeps_its_own_minimum_when_new_episodes_air(wall, monkeypatch
         assert item["managed"] and not item["quality_editable"]
         edit = {"expected": item["target"]["quality"], "quality": None}
         assert wall.post(f"{BASE}/{item['id']}/quality", json=edit).status_code == 409
+
+
+@pytest.mark.parametrize("cache", ["current", "expired", "wrong_id", "wrong_year", "wrong_title", "missing"])
+def test_discovery_uses_only_trusted_original_for_the_current_card(wall, monkeypatch, cache):
+    queries = []
+
+    def respond(request):
+        assert request.url.host == "index.test"
+        body = json.loads(request.content)
+        if body["kw"] == "连接测试":
+            return httpx2.Response(200, json={"total": 0})
+        queries.append(body["kw"])
+        return httpx2.Response(200, json={"merged_by_type": {"quark": [{
+            "url": "https://pan.quark.cn/s/originalName", "note": "盗梦空间", "original_title": "Inception",
+            "files": ["Inception.2010.4K.mkv"],
+        }]}})
+
+    monkeypatch.setattr(providers, "_client", lambda: httpx2.AsyncClient(transport=httpx2.MockTransport(respond)))
+    configure(wall, monkeypatch, fnos_sources.search)
+    jobs = app.state.jobs
+    app.state.setup.save({"FNOS_TOKEN": "no-new-metadata-request"})
+    assert wall.post(BASE, json=dict(TARGET, original="Inception")).status_code == 422
+    subscribe(wall, TARGET)
+    if cache != "missing":
+        fields = {"wrong_id": {"id": "movie-999"}, "wrong_year": {"year": "2009"},
+                  "wrong_title": {"title": "其他电影"}}.get(cache, {})
+        film = SimpleNamespace(**(MOVIE_CARD | fields), original="Inception")
+        jobs.remember(SimpleNamespace(items=[film]))
+        if cache == "expired":
+            jobs.original_titles[(film.id, film.title, film.year)] = (0, film.original)
+    summary = run()
+    assert queries == [MOVIE_CARD["title"]]
+    assert summary["status"] == ("review" if cache == "current" else "waiting")
+    assert summary.get("candidate_count", 0) == int(cache == "current")
+    assert "Inception" not in wall.get(BASE).text

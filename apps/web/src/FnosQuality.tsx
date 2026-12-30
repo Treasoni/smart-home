@@ -59,7 +59,7 @@ function QualityPanel({ item, requests }: ResultProps) {
     <span>最低画质 {desired}</span>
     {editable && <Button variant="soft" radius="full" disabled={requests.busy}
       onClick={() => setDraft({ value: minimum })}>修改画质</Button>}
-    {item.status === 'review' && <>
+    {item.status === 'review' && item.candidate_count !== 0 && <>
       {others && <strong>{others}有备选，可请管理员核对。</strong>}
       {choice ? <>
         <strong>{scope}暂时没找到 {desired}，只找到标注为 {summary} 的资源。</strong>
@@ -72,8 +72,8 @@ function QualityPanel({ item, requests }: ResultProps) {
           <Button variant="outline" radius="full" disabled={requests.busy}
             onClick={() => setWaiting(state)}>继续等 {desired}</Button>
         </>}
-      </> : found.length ? <span>{scope}找到标注为 {summary} 的资源</span>
-        : <span>{scope}资源未标明画质{minimum && '，继续找 ' + desired}</span>}
+      </> : item.candidate_count === undefined && (found.length ? <span>{scope}找到标注为 {summary} 的资源</span>
+        : <span>{scope}资源未标明画质{minimum && '，继续找 ' + desired}</span>)}
     </>}
   </div>
 }

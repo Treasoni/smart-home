@@ -462,6 +462,16 @@ data/
 !/apps/api/app/fnos_quality.py
 !/apps/api/tests/test_fnos_quality.py
 !/apps/web/src/FnosQuality.tsx
+!/apps/web/src/ReceiveExisting.tsx
+!/apps/api/app/fnos_resources.py
+!/apps/api/app/fnos_review.py
+!/apps/api/app/fnos_video_check.py
+!/apps/api/app/fnos_identify.py
+!/apps/api/tests/test_fnos_review.py
+!/apps/api/tests/test_fnos_video_check.py
+!/apps/api/tests/test_fnos_identify.py
+!/apps/web/src/ResourceReview.tsx
+!/apps/web/e2e/fnos-review.spec.ts
 !/apps/web/src/fnos-quality.css
 !/apps/api/app/fnos_organize.py
 !/apps/api/tests/test_fnos_organize.py
