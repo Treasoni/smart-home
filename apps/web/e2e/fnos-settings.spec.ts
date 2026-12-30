@@ -101,8 +101,8 @@ test('无配套服务时提示安装，允许接入已有 PanSou，修改地址�
   const { config, search, snapshot } = await setup(page, false)
   await field(page, '没有，使用配套服务').check()
   await expect(button(page, '启用配套 PanSou')).toHaveCount(0)
-  await toggle(page, '如何安装配套服务')
-  await expect(page.getByText(/compose.fnos-easy.yaml/)).toBeVisible()
+  await expect(page.getByText(/更新原安装后即可启用/)).toBeVisible()
+  await expect(page.getByText(/docker compose/i)).toHaveCount(0)
   await field(page, '有，接入现有服务').check()
   await field(page, 'PanSou 服务地址').fill('https://old.test')
   await field(page, 'PanSou 令牌').fill('remove-on-change')
@@ -159,8 +159,9 @@ test('代理、TMDB、家人入口独立保存，不配置模拟片库，不串�
   await field(page, '清除已保存的 TMDB 凭据').check()
   await button(page, '确认清除').click()
   await expect(field(page, '清除已保存的 TMDB 凭据')).toHaveCount(0)
-  await toggle(page, 'NAS 本地整理')
-  await expect(page.getByText(/movie.nfo/)).toBeVisible()
+  await expect(button(page, '扫描已有影片')).toBeVisible()
+  await expect(button(page, '整理新下载')).toBeVisible()
+  await expect(page.getByText(/FNOS_INBOX_DIR|compose.fnos-organize/)).toHaveCount(0)
   await fits(page)
   expect(actions).toHaveLength(0)
 })
@@ -290,6 +291,8 @@ test('旧片库到纯影视墙可逆切换，明确确认任务保留并暂停�
   expect(config.revision).toBe(2)
 })
 
+const otherPlayers = (page: Page) => page.getByText('其他播放器设置（可选）').click()
+
 test('切换为网盘播放器只保存偏好，不再访问飞牛接口，刷新后仍可阅读教程', async ({ page }) => {
   const { config } = await setup(page)
   let selected = 'fnos'
@@ -302,14 +305,17 @@ test('切换为网盘播放器只保存偏好，不再访问飞牛接口，刷�
     return route.fulfill({ json: config })
   })
   await page.setViewportSize({ width: 320, height: 800 })
+  await expect(button(page, 'Infuse')).not.toBeVisible()
+  await otherPlayers(page)
   for (const [name, key] of [['Infuse', 'infuse'], ['网易爆米花', 'filmly'], ['暂不选择', 'none']]) {
     selected = key
     await expect(page.locator('summary').filter({ hasText: '手动选择播放器' })).toHaveCount(0)
     await button(page, name).click()
     await expect(button(page, name)).toHaveAttribute('aria-pressed', 'true')
     await page.reload()
+    await otherPlayers(page)
     await expect(button(page, name)).toHaveAttribute('aria-pressed', 'true')
-    await expect(field(page, '飞牛 HTTPS 地址')).toHaveCount(0)
+    await expect(button(page, '扫描已有影片')).toBeVisible()
     await expect(page.locator('summary').filter({ hasText: 'NAS 本地整理' })).toHaveCount(0)
     await expect(page.locator('summary').filter({ hasText: '连接网盘' })).toBeVisible()
     if (key !== 'none') await expect(page.getByText(/WebDAV 或 SMB/)).toBeVisible()
@@ -323,6 +329,7 @@ test('网盘组合只改变播放器上的推荐标签，直接选择不保存�
   let official = 0
   page.on('request', request => { if (request.url().includes('/fnos/official')) official++ })
   const { config } = await setup(page, true, [], false, false, 'none')
+  await otherPlayers(page)
   const suggested = page.getByRole('group', { name: '常用播放器' }).locator('button:has(small)')
   await expect(suggested).toHaveCount(0)
   await expect(page.getByRole('combobox', { name: '观看方式' })).toHaveCount(0)
@@ -345,6 +352,7 @@ test('网盘组合只改变播放器上的推荐标签，直接选择不保存�
   await expect(page.getByRole('heading', { name: '用夸克网盘 App 观看' })).toBeVisible()
   await expect(field(page, '夸克网盘')).toBeChecked()
   await page.reload()
+  await otherPlayers(page)
   await expect(field(page, '夸克网盘')).not.toBeChecked()
   await expect(button(page, '夸克网盘 App')).toHaveAttribute('aria-pressed', 'true')
   await fits(page)
@@ -355,9 +363,11 @@ test('未选网盘时按自动转存目的地推荐，可保留旧观看方式�
   const { config } = await setup(page)
   Object.assign(config, { receiving_drives: ['quark'] })
   await page.reload()
+  await otherPlayers(page)
   await expect(button(page, '夸克网盘 App').locator('small')).toHaveText('推荐')
   Object.assign(config, { player_environment: 'apple_share' })
   await page.reload()
+  await otherPlayers(page)
   await expect(button(page, 'Infuse').locator('small')).toHaveText('推荐')
   const updates = [
     { player_drives: ['baidu', '115'] },
@@ -376,6 +386,7 @@ test('未选网盘时按自动转存目的地推荐，可保留旧观看方式�
   await button(page, '保存偏好').click()
   await expect(button(page, '保存偏好')).toHaveCount(0)
   await page.reload()
+  await otherPlayers(page)
   await expect(field(page, '百度网盘')).toBeChecked()
   await expect(field(page, '115 网盘')).toBeChecked()
   await expect(field(page, '飞牛 HTTPS 地址')).toBeVisible()
@@ -387,6 +398,7 @@ test('未选网盘时按自动转存目的地推荐，可保留旧观看方式�
   await button(page, '清除网盘偏好').click()
   await expect(button(page, '清除网盘偏好')).toHaveCount(0)
   await page.reload()
+  await otherPlayers(page)
   await expect(button(page, 'Infuse')).toHaveAttribute('aria-pressed', 'true')
   await expect(field(page, '百度网盘')).not.toBeChecked()
   await expect(field(page, '115 网盘')).not.toBeChecked()
@@ -395,6 +407,7 @@ test('未选网盘时按自动转存目的地推荐，可保留旧观看方式�
 
 test('旧版片库推荐飞牛，版本冲突时保留草稿并提示重载', async ({ page }) => {
   await setup(page, true, [], false, true)
+  await otherPlayers(page)
   await page.route(api + 'wall', route => {
     post(route, { revision: 0, player_drives: ['115'] })
     return route.fulfill({ status: 409, json: { detail: '其他页面已修改设置' } })

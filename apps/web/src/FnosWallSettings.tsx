@@ -5,10 +5,11 @@ import {
   MonitorPlay, RefreshCw, Server, SlidersHorizontal, Users, type LucideIcon,
 } from 'lucide-react'
 import { admin, Alert, Input, RequestError } from './setup-client'
-import { PlayerGuide, PlayerPicker } from './PlayerGuide'
+import { PlayerPicker } from './PlayerGuide'
 import { FnosOfficial } from './FnosOfficial'
 import { FnosSearch } from './FnosSearch'
 import { FnosCloud } from './FnosCloud'
+import { FnosFolders } from './FnosFolders'
 import { FnosSkills } from './FnosSkills'
 import { OnlineSettings } from './FnosOnline'
 import { TmdbHelp } from './FnosTmdbHelp'
@@ -59,6 +60,7 @@ function OrganizerHistory({ reload }: Pick<WizardProps, 'reload'>) {
 
 export function FnosWallSettings({ config, saved, reload, advanced, search }: Props) {
   const player = config.player ?? 'fnos'
+  const [showOfficial, setShowOfficial] = useState(false)
   const [proxy, setProxy] = useState(config.proxy ?? '')
   const [token, setToken] = useState('')
   const [clear, setClear] = useState(false)
@@ -129,11 +131,24 @@ export function FnosWallSettings({ config, saved, reload, advanced, search }: Pr
     </div>
     <OnlineSettings revision={config.revision} locked={!!pending || finding || cloudBusy || skillBusy}
       reload={reload} onBusy={setOnlineBusy} saved={revision => saved({ ...config, revision })} />
+    <Setting title="本机与 NAS 片库" icon={FolderSync}>
+      <FnosFolders revision={config.revision} reload={reload} locked={!!pending || searchBusy}
+        saved={revision => saved({ ...config, revision })}>
+        {config.organizer_enabled && <details className="fw-help"><summary>旧版 NAS 本地整理<ChevronDown size={16} /></summary>
+          <OrganizerHistory key={String(config.wall_only)} reload={reload} /></details>}
+      </FnosFolders>
+    </Setting>
+    <Setting title="飞牛官方授权" icon={Server}>
+      {player === 'fnos' || showOfficial ? <FnosOfficial reload={reload} /> :
+        <div className="fw-block"><Button radius="full" variant="soft" onClick={() => setShowOfficial(true)}>连接飞牛</Button></div>}
+    </Setting>
+    <FnosSearch key={String(config.wall_only)} revision={config.revision} reload={reload}
+      locked={!!pending || cloudBusy || skillBusy || onlineBusy} onBusy={setFinding} saved={revision => saved({ ...config, revision })} />
     <FnosSkills revision={config.revision} drives={config.player_drives ?? []} legacy={config.wall_only === false}
       receiving={config.receiving_drives ?? []}
       locked={!!pending || finding || cloudBusy || onlineBusy} onBusy={setSkillBusy} reload={reload}
       saved={(revision, receiving_drives) => saved({ ...config, revision, receiving_drives })} />
-    <Setting title="常用播放器" icon={MonitorPlay}>
+    <Setting title="网盘偏好" icon={MonitorPlay}>
       <div className="fw-block">
         <PlayerPicker player={player} preferences={config} receiving={config.receiving_drives ?? []} legacy={config.wall_only === false}
           disabled={!!pending || searchBusy || !!(result?.panel === 'player' && result.conflict)}
@@ -142,15 +157,9 @@ export function FnosWallSettings({ config, saved, reload, advanced, search }: Pr
         {result?.panel === 'player' && result.conflict &&
           <Button onClick={reload}>重新加载设置</Button>}
         {config.wall_only === false && <p>如需改用其他播放器，请先在「飞牛片库」暂停片库查找。</p>}
-        {config.organizer_enabled && <p>只有选中飞牛影视时才运行 NAS 本地整理。切换会保留原来的授权、文件和想看记录。</p>}
-        <PlayerGuide player={player} />
+        {config.organizer_enabled && <p>只有选中飞牛影视时才运行旧版整理。新片库独立运行。切换会保留原来的授权、文件和想看记录。</p>}
       </div>
     </Setting>
-    {player === 'fnos' && <Setting title="飞牛官方授权" icon={Server}>
-      <FnosOfficial reload={reload} />
-    </Setting>}
-    <FnosSearch key={String(config.wall_only)} revision={config.revision} reload={reload}
-      locked={!!pending || cloudBusy || skillBusy || onlineBusy} onBusy={setFinding} saved={revision => saved({ ...config, revision })} />
     <Setting title="网络代理" icon={Globe} summary={config.proxy || '直连'}>
       <form className="fs-fields" onChange={() => setResult(undefined)}
         onSubmit={event => save(event, 'proxy', { proxy: proxy.trim() })}>
@@ -193,17 +202,6 @@ export function FnosWallSettings({ config, saved, reload, advanced, search }: Pr
         </>}
       </form>
     </Setting>
-    {player === 'fnos' && <Setting title="NAS 本地整理" icon={FolderSync} summary={config.organizer_enabled ? '已启用' : '未启用'}>
-      <div className="fw-block">
-        {!config.organizer_enabled && <>
-          <p>准备两个独立目录，已有的专用收件目录 FNOS_INBOX_DIR（只读）和片库目录 FNOS_MEDIA_DIR（可写）。</p>
-          <p>在 compose.fnos.yaml 基础配置上保留 CLI 和 PanSou 等已用文件，追加 -f deploy/compose.fnos-organize.yaml。</p>
-        </>}
-        <p>把已下载完成的视频放进收件目录，也可用任务号建子目录，每个子目录只放一个视频。文件名包含片名、年份和画质，剧集加上季集编号，如 S01E01。整理时保留原文件，不覆盖片库已有内容。电影目录会生成 movie.nfo，由飞牛影视读取。</p>
-        <p>在飞牛影视里将目标目录下的 Movies 和 Shows 分别添加到对应媒体库。</p>
-        {config.organizer_enabled && <OrganizerHistory key={String(config.wall_only)} reload={reload} />}
-      </div>
-    </Setting>}
     {player === 'fnos' && (config.configured || config.wall_only == null) &&
     <Setting title="飞牛片库" icon={Server} summary={config.wall_only ? '已暂停' : '管理连接'}>
       <fieldset disabled={!!pending || searchBusy}>

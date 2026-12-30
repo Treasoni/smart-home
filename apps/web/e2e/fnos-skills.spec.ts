@@ -169,6 +169,7 @@ for (const [drive, name] of [['quark', '夸克网盘'], ['baidu', '百度网盘'
     await start.click()
     await expect(page.getByText('已按影片建立目录')).toBeVisible()
     await expect(button(page, '选择保存目录')).toBeDisabled()
+    await page.getByText('其他播放器设置（可选）').click()
     const player = button(page, drive === 'quark' ? '夸克网盘 App' : '网易爆米花')
     await expect(player.locator('small')).toHaveText('推荐')
     await button(page, '暂停自动转存').click()

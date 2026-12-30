@@ -15,6 +15,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from . import cinema, fnos_catalog, fnos_jobs, fnos_requests, lan, setup, setup_checks, setup_fnos
+from . import fnos_companion, fnos_library, fnos_playback
 from .database import connect
 from .fnos_jobs import selection as _selection
 from .fnos_discovery import BUNDLED_URL, bundled_available, receiving_drives
@@ -49,6 +50,8 @@ async def lifespan(app: FastAPI):
     _refresh(app.state)
     app.state.jobs = fnos_jobs.Jobs(store)
     app.state.organizer = fnos_organize.Organizer(app.state.jobs)
+    app.state.library = fnos_library.Library(app.state.jobs)
+    app.state.local_playback = fnos_playback.Playback()
     app.state.cloud_plans = fnos_cloud.Tickets()
     app.state.skills = fnos_skills.Center(store)
     app.state.receiver = fnos_receive.Receiver(app.state.jobs, app.state.skills)
@@ -57,9 +60,12 @@ async def lifespan(app: FastAPI):
         linked = db.execute("SELECT profile IS NOT NULL FROM fn_official WHERE id=1").fetchone()[0]
     app.state.default_player = "fnos" if linked or _selection(store) or app.state.organizer.enabled else "none"
     app.state.request_times = deque()
-    workers = [asyncio.create_task(app.state.jobs.run(), name="fnos-subscriptions")]
+    workers = [asyncio.create_task(fnos_companion.run_jobs(app.state.jobs), name="fnos-subscriptions")]
     workers.append(asyncio.create_task(app.state.skills.schedule(), name="native-drive-skills"))
     workers.append(asyncio.create_task(app.state.receiver.run(), name="receive-wall-shares"))
+    workers.append(asyncio.create_task(app.state.library.run(), name="local-library"))
+    workers.append(asyncio.create_task(app.state.local_playback.cleanup(), name="local-video"))
+    workers.append(asyncio.create_task(fnos_companion.reconcile(store), name="fnos-companion"))
     if app.state.organizer.enabled:
         workers.append(asyncio.create_task(app.state.organizer.run(), name="fnos-organizer"))
     try:
@@ -71,6 +77,7 @@ async def lifespan(app: FastAPI):
         for worker in workers:
             with suppress(asyncio.CancelledError):
                 await worker
+        app.state.local_playback.close()
         store.sessions.clear()
         app.state.official.pending.clear()
 
@@ -85,6 +92,8 @@ admin.include_router(fnos_official.router)
 admin.include_router(fnos_cloud.router)
 admin.include_router(fnos_skills.router)
 admin.include_router(fnos_online.admin)
+admin.include_router(fnos_companion.router)
+admin.include_router(fnos_library.admin)
 
 
 @app.exception_handler(RequestValidationError)
@@ -123,7 +132,7 @@ def _public(state):
     store = state.setup
     selected = _selection(store)
     return {
-        "bundled_pansou": bundled_available(), "cli_available": fnos_cli.available(),
+        "bundled_pansou": bundled_available() and not fnos_companion.managed(), "cli_available": fnos_cli.available(),
         "player": store.values.get("FNOS_PLAYER", "fnos" if selected else state.default_player),
         "player_drives": store.values.get("FNOS_PLAYER_DRIVES", "").split(),
         "receiving_drives": receiving_drives(store),
@@ -168,6 +177,8 @@ def _current(request: Request, edit: Edit | WallEdit):
 
 async def _validate(request: Request, edit: Edit, *, retest: bool):
     _current(request, edit)
+    if edit.bundled and fnos_companion.managed():
+        raise HTTPException(409, "请在自动找片中单独启用配套服务")
     if edit.bundled and not edit.connect:
         raise HTTPException(422, "请在管理自动找片中选择配套服务")
     if edit.connect:
@@ -324,6 +335,8 @@ async def _audience(request: Request):
 
 
 wall = APIRouter(dependencies=[Depends(_audience)])
+wall.include_router(fnos_library.family)
+wall.include_router(fnos_playback.router)
 wall.include_router(fnos_requests.family)
 wall.include_router(fnos_online.family)
 wall.include_router(fnos_trailers.family)
@@ -401,7 +414,11 @@ async def artwork(request: Request, size: str, file: str):
 
 @wall.post("/api/cinema/fnos/availability")
 async def availability(request: Request, body: fnos_catalog.Batch):
-    return await request.app.state.jobs.lookup(body)
+    result = await request.app.state.jobs.lookup(body)
+    library = request.app.state.library
+    if library.records():
+        await asyncio.to_thread(fnos_library.match, library, body, result)
+    return result
 
 
 app.include_router(wall)

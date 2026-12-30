@@ -9,6 +9,7 @@ import { type Feed, type Film, loadTrending, offlinePreview, readWatchlist } fro
 import { Art, useTitleSearch } from './shelf'
 import { Arrivals, FamilyList, Want, useRequests, type Target } from './FnosRequests'
 import { FollowPicker } from './FnosFollows'
+import { FnosLibrary } from './FnosLibrary'
 import { Trailer, hasTrailer } from './FnosTrailer'
 import '@radix-ui/themes/styles.css'
 import './cinema.css'
@@ -31,7 +32,7 @@ type Result = {
   wallOnly?: boolean
   home?: string
   detail_path?: string
-  play_path?: string
+  local?: string
   reason: string
   entry: 'detail' | 'home' | 'none'
   episodes: Episode[]
@@ -66,7 +67,7 @@ async function lookup(targets: Target[], signal: AbortSignal): Promise<Result[]>
       return {
         ...item, wallOnly: data.mode === 'wall', live: data.mode === 'live', home: data.home_url,
         detail_path: detail ? item.detail_path : undefined,
-        play_path: detail && segment !== 'tv' && item.play_path === '/v/video/' + id ? item.play_path : undefined,
+        local: item.local && /^[a-f0-9]{32}$/.test(item.local) ? item.local : undefined,
       }
     })
   } catch {
@@ -114,29 +115,11 @@ function Facts({ film }: { film: Film }) {
 
 // Family links only come from a verified availability lookup. Share URLs never reach this component.
 function Preview({ name, result, seriesOnly = false }: { name: string; result: Result; seriesOnly?: boolean }) {
-  if (result.live) {
-    let url: URL
-    try {
-      url = new URL(result.home ?? '')
-      if (url.protocol !== 'https:' || result.home !== url.origin + '/v/') throw new Error()
-    } catch { return <p>请打开飞牛影视，搜索《{name}》。</p> }
-    if (result.detail_path) {
-      const label = result.detail_path.startsWith('/v/tv/episode/') ? '本集详情'
-        : result.detail_path.startsWith('/v/tv/') ? '整剧详情' : '影片详情'
-      return <div className="fn-links">
-        {result.play_path && <Button asChild className="fn-open" radius="full">
-          <a href={url.origin + result.play_path} target="_blank" rel="noreferrer"><Play size={16} />在飞牛播放</a>
-        </Button>}
-        <Button asChild radius="full" variant="soft" color="gray">
-          <a href={url.origin + result.detail_path} target="_blank" rel="noreferrer">{label}<ChevronRight size={16} /></a>
-        </Button>
-        {!seriesOnly && <a className="fn-home" href={url.href} target="_blank" rel="noreferrer">飞牛首页</a>}
-      </div>
-    }
-    return <Button asChild className="fn-open" radius="full">
-      <a href={url.href} target="_blank" rel="noreferrer">打开飞牛影视<ChevronRight size={16} /></a>
-    </Button>
-  }
+  if (result.local && !seriesOnly) return <Button asChild radius="full" className="fn-open">
+    <a href={'/cinema?section=local&play=' + result.local}><Play size={16} />在影视墙播放</a>
+  </Button>
+  if (result.live) return seriesOnly ? null :
+    <p>已找到飞牛片目。请管理员在「本机与 NAS 片库」连接影片所在的共享文件夹，再在影视墙播放。</p>
   const home = result.entry === 'home'
   return <Dialog.Root>
     <Dialog.Trigger>
@@ -213,12 +196,12 @@ function Connection({ film, requests, collection }: Item) {
   const result = current ? episode : title
   const name = film.title + (current ? ' 第' + current.season + '季第' + current.episode + '集' : ' ' + film.year)
   const canOpen = result?.status === 'present' && result.entry !== 'none' && (film.kind === 'movie' || current || result.live)
-  if (requests.wallOnly || title?.wallOnly) return <section className="fn-connection" aria-label="找片">
+  if ((requests.wallOnly || title?.wallOnly) && !title?.local) return <section className="fn-connection" aria-label="找片">
     {trackable ? <FollowPicker requests={requests} film={film} /> : <Want requests={requests} target={target(film)} />}
   </section>
   return <section className="fn-connection" aria-label="飞牛影视">
     <div className="fn-heading">
-      <h3>飞牛影视<small>{result?.live || requests.live ? '家庭片库' : '模拟片库'}</small></h3>
+      <h3>{title?.local ? '本地片库' : '飞牛影视'}<small>{title?.local || result?.live || requests.live ? '家庭片库' : '模拟片库'}</small></h3>
       <span role="status"><Status value={result} /></span>
     </div>
     {film.id.startsWith('tv-') && title && <EpisodeLookup select={setSelected} />}
@@ -451,6 +434,7 @@ function Browse({ feed = waitingFeed, reload }: { feed?: Feed; reload: () => voi
     } catch { setFailedWeek(true) }
     finally { setLoadingWeek(false) }
   }
+  const [local, setLocal] = useState(() => new URLSearchParams(location.search).get('section') === 'local')
   const [section, setSection] = useState<Section>(() => new URLSearchParams(location.search).get('section') === 'saved' ? 'saved' : 'all')
   const requests = useRequests(section === 'saved')
   const [query, setQuery] = useState('')
@@ -471,11 +455,11 @@ function Browse({ feed = waitingFeed, reload }: { feed?: Feed; reload: () => voi
     return () => window.removeEventListener('storage', sync)
   }, [storageKey, loading])
   const term = query.trim().toLowerCase()
-  const searching = !online && feed.source === 'tmdb' && section !== 'saved' && !!term
+  const searching = !local && !online && feed.source === 'tmdb' && section !== 'saved' && !!term
   const matches = useTitleSearch(searching ? query.trim() : '', section)
   const waiting = searching && matches === undefined
   const pool = matches ?? (section === 'saved' ? saved : unavailable ? waitingFeed.items : week && weekly ? weekly : feed.items)
-  const targets = useMemo(() => online ? [] : pool.map(film => target(film)), [online, pool, revision, requests.revision])
+  const targets = useMemo(() => online || local ? [] : pool.map(film => target(film)), [online, local, pool, revision, requests.revision])
   const results = useAvailability(targets)
   const items: Item[] = pool.map((film, i) => {
     const active = saved.some(other => other.id === film.id)
@@ -491,17 +475,20 @@ function Browse({ feed = waitingFeed, reload }: { feed?: Feed; reload: () => voi
       } catch { setTemporary(true) }
     } }
   })
-  const discover = section === 'all' && !term && !demo && !unavailable
-  const direct = online && section !== 'saved' && !!term
+  const discover = !local && section === 'all' && !term && !demo && !unavailable
+  const direct = !local && online && section !== 'saved' && !!term
   const candidates = items.filter(({ film }) =>
     (section === 'all' || section === 'saved' || section === film.kind) &&
     (matches != null || [film.title, film.original].some(title => title.toLowerCase().includes(term))))
   const genres = Array.from(new Set(candidates.flatMap(({ film }) => film.genres)))
   const visible = candidates.filter(item =>
     (genre === 'all' || item.film.genres.includes(genre)))
-  function navigate(next: Section) {
+  function navigate(next: Section, library = false) {
+    setLocal(library)
     const url = new URL(location.href)
-    if (next === 'saved') url.searchParams.set('section', 'saved')
+    url.searchParams.delete('play')
+    if (library) url.searchParams.set('section', 'local')
+    else if (next === 'saved') url.searchParams.set('section', 'saved')
     else url.searchParams.delete('section')
     history.replaceState(null, '', url)
     setSection(next)
@@ -510,6 +497,7 @@ function Browse({ feed = waitingFeed, reload }: { feed?: Feed; reload: () => voi
     setGenre('all')
   }
   function chooseMode(next: boolean) {
+    if (local) navigate('all')
     setMode(next)
     if (online === next) return
     setSubmitted('')
@@ -528,28 +516,29 @@ function Browse({ feed = waitingFeed, reload }: { feed?: Feed; reload: () => voi
         </button>
         <nav aria-label="影视分类">
           {(Object.keys(sections) as Section[]).map(key =>
-            <button key={key} aria-current={section === key ? 'page' : undefined}
+            <button key={key} aria-current={!local && section === key ? 'page' : undefined}
               onClick={() => navigate(key)}>{sections[key]}</button>)}
+          <button aria-current={local ? 'page' : undefined} onClick={() => navigate('all', true)}>本地片库</button>
         </nav>
         <ModeSwitch online={online} choose={chooseMode} persist />
         <TextField.Root className="film-search" type="search" radius="full" size="3" variant="soft"
-          aria-label="搜索片名" placeholder={section === 'saved' ? '在想看中搜索' : online ? '搜索在线片源' : collection ? '搜索精选片名' : '搜索片名'}
+          aria-label="搜索片名" placeholder={local ? '搜索本地影片' : section === 'saved' ? '在想看中搜索' : online ? '搜索在线片源' : collection ? '搜索精选片名' : '搜索片名'}
           enterKeyHint="search" maxLength={120} value={query}
           onChange={event => { setQuery(event.target.value); setSubmitted(''); setGenre('all') }}
           onKeyDown={event => {
-            if (event.key === 'Escape') navigate(section)
+            if (event.key === 'Escape') navigate(section, local)
             if (direct && event.key === 'Enter' && !event.nativeEvent.isComposing) setSubmitted(query.trim())
           }}>
           <TextField.Slot><Search size={17} /></TextField.Slot>
           {query && <TextField.Slot side="right"><IconButton aria-label="清空搜索" size="1" variant="ghost"
-            onClick={() => navigate(section)}><X size={16} /></IconButton></TextField.Slot>}
+            onClick={() => navigate(section, local)}><X size={16} /></IconButton></TextField.Slot>}
         </TextField.Root>
         {!family && <a className="home" href="/setup" aria-label="影院设置" title="影院设置"><Settings size={18} /></a>}
       </div>
     </header>
     <main>
-      {!loading && !online && <Arrivals requests={requests} view={() => { navigate('saved'); window.scrollTo(0, 0) }} />}
-      {direct ? <section className="wrap fo-search" aria-label="在线搜索">
+      {!local && !loading && !online && <Arrivals requests={requests} view={() => { navigate('saved'); window.scrollTo(0, 0) }} />}
+      {local ? <FnosLibrary query={term} /> : direct ? <section className="wrap fo-search" aria-label="在线搜索">
         <h2>{query.trim()}</h2>
         {submitted ? <OnlineResults key={submitted} film={{ title: submitted }} fallback={() => chooseMode(false)} />
           : <Button radius="full" onClick={() => setSubmitted(query.trim())}><Search size={16} />搜索在线片源</Button>}
@@ -605,7 +594,7 @@ function Browse({ feed = waitingFeed, reload }: { feed?: Feed; reload: () => voi
           <Dialog.Title>关于影视墙</Dialog.Title>
           <Dialog.Description>{demo ? '当前使用原创示例影片。' : collection ? '当前为精选片单。' : '热榜与片名搜索由 TMDB 提供。'}
             在线观影使用管理员配置的片源，浏览器直接播放，不会自动订阅。
-            {requests.live ? '收录状态来自已连接的飞牛影视。' : requests.wallOnly ? '请在常用播放器中观看已保存的影片。' : '收录状态和详情来自飞牛模拟片库。'}
+            {requests.live ? '收录状态来自已连接的飞牛影视。' : requests.wallOnly ? '已接入本机或 NAS 的影片可以在本地片库播放。' : '收录状态和详情来自飞牛模拟片库。'}
             「想看」会发起家庭订阅，后台持续找片。本机收藏不会自动订阅。</Dialog.Description>
           <a href="https://www.themoviedb.org/" target="_blank" rel="noreferrer"><img className="tmdb-logo" src="/tmdb.svg" width="110" alt="TMDB" /></a>
           <p className="credits" lang="en">This product uses the TMDB API but is not endorsed or certified by TMDB.</p>

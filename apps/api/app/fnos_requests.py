@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from . import fnos_acquire as acquire, fnos_catalog as catalog, fnos_live, fnos_sources, providers, setup
-from . import fnos_discovery as discovery, fnos_quality, settings
+from . import fnos_companion as companion, fnos_discovery as discovery, fnos_quality, settings
 from .transfer_types import Drive
 from .fnos_follows import Preview, Rule
 
@@ -131,12 +131,13 @@ def _current(request, edit):
 @admin.get("/search")
 async def search_settings(request: Request):
     store, jobs = request.app.state.setup, request.app.state.jobs
+    controller = await companion.status(jobs)
     bundled = store.values.get("FNOS_PANSOU_BUNDLED") == "1"
     return {**acquire.settings(store), "revision": store.revision, "follows": jobs.follows.listing(admin=True),
             "player_drives": discovery.preferred_drives(store),
             "discovery": discovery.settings(store),
             "bundles": jobs.bundles.listing(),
-            "bundled_pansou": discovery.bundled_available(), "using_bundled": bundled,
+            "bundled_pansou": discovery.bundled_available(), "using_bundled": bundled, "companion": controller,
             "search_configured": "FNOS_SEARCH_MODE" in store.values,
             "wall_only": jobs.wall_only,
             "mode": jobs.mode, "url": "" if bundled else store.values.get("FNOS_PANSOU_URL", ""),
@@ -144,15 +145,17 @@ async def search_settings(request: Request):
 
 
 async def check_bundled():
+    if companion.managed():
+        raise HTTPException(409, "请在影视墙设置中启用自动找片。")
     if not discovery.bundled_available():
-        raise HTTPException(409, "未部署配套 PanSou，请检查 Compose 配置")
+        raise HTTPException(409, "请更新原安装后重试，或接入已有找片服务。")
     try:
         async with asyncio.timeout(6), providers._client() as client:
             body = await providers._json(client, "GET", discovery.BUNDLED_URL + "/api/health")
         if body.get("status") != "ok" or body.get("auth_enabled") is not False:
             raise ValueError
     except providers._FAILURES:
-        raise HTTPException(422, "配套 PanSou 暂不可用，请检查容器健康状态后重试") from None
+        raise HTTPException(422, "暂时连不上配套找片服务，请稍后重试。") from None
 
 
 @admin.post("/search")
@@ -187,10 +190,14 @@ async def configure(request: Request, edit: SourceConfig):
             raise HTTPException(422, "PanSou 检查失败，请核对服务地址、令牌和网络") from None
     async with store.lock:
         _current(request, edit)
+        stop = companion.managed() and companion.active(store)
         store.save({"FNOS_SEARCH_MODE": edit.mode, "FNOS_PANSOU_URL": url, "FNOS_PANSOU_TOKEN": token,
+                    "FNOS_PANSOU_PAUSED": "",
                     "FNOS_PANSOU_BUNDLED": "1" if edit.bundled else "",
                     **discovery.plugin_reset(store, url, bundled=edit.bundled)})
         jobs.changed(source=True)
+        if stop:
+            await companion._stop()
         return await search_settings(request)
 
 

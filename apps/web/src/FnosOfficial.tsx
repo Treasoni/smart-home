@@ -15,16 +15,6 @@ function trustedLogin(address: string, raw: string) {
   } catch { return false }
 }
 
-export function DeploymentHelp() {
-  return <details className="fw-help">
-    <summary>如何安装配套服务？<ChevronDown size={16} /></summary>
-    <p>只需要影视墙和 PanSou，可在项目根目录运行</p>
-    <code>docker compose -f deploy/compose.fnos.yaml -f deploy/compose.fnos-pansou.yaml up -d --build --wait</code>
-    <p>如需飞牛官方 CLI、同版本 Skill 和 PanSou，用下面的命令。升级时请保留原数据卷和自定义配置，完成后刷新此页。</p>
-    <code>docker compose -f deploy/compose.fnos-easy.yaml up -d --build --wait</code>
-  </details>
-}
-
 function DriveGuide() {
   return <details className="fw-help">
     <summary><BookOpen size={17} />如何在飞牛连接 115、夸克和百度网盘？<ChevronDown size={16} /></summary>
@@ -154,19 +144,21 @@ export function FnosOfficial({ reload }: { reload: () => void }) {
       onClick={() => { reset(); void request<Status>('', undefined, update) }}>重新加载本地状态</Button>}
     {status && processing !== '/finish' && <fieldset disabled={busy || conflict}>
       {!status.available && <>
-        <p>当前部署缺少飞牛官方 CLI，仍可直接浏览影视墙。</p>
-        <DeploymentHelp />
+        <p>此安装尚未准备好飞牛授权。请更新原安装后重新检测，已保存的设置会保留。</p>
+        <Button type="button" radius="full" variant="soft" onClick={() => void request<Status>('', undefined, update)}>
+          重新检测飞牛授权
+        </Button>
       </>}
       {status.available && !status.connected && !challenge && <form className="fs-fields" onSubmit={start}>
         <Input field={{ key: 'official-origin', label: '飞牛 HTTPS 地址', example: 'https://nas.example.com:5667',
-          hint: '填写飞牛系统入口，保留端口，无需添加 /v/。一键部署已包含官方 CLI 和配套 Skill。', max: 1024 }}
+          hint: '填写平时打开飞牛桌面的网址，保留端口。只在飞牛官方页面登录。', max: 1024 }}
           value={origin} change={value => { setOrigin(value); setConsent(false) }} />
         <label className="fs-check"><input type="checkbox" checked={consent}
           onChange={event => setConsent(event.target.checked)} />
           <span>我已了解权限范围，会在飞牛核对文件写入、Docker 管理等权限。授权会话将加密保存。</span>
         </label>
         <div className="fs-row">
-          <Button type="submit" className="commit" radius="full" disabled={!consent || !origin.trim()}>开始授权</Button>
+          <Button type="submit" className="commit" radius="full" disabled={!consent || !origin.trim()}>连接飞牛</Button>
           <a href="https://help.fnnas.com/articles/v1/settings/authorize" target="_blank" rel="noreferrer">查看权限说明<ExternalLink size={13} /></a>
         </div>
       </form>}

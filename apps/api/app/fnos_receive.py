@@ -111,6 +111,8 @@ class Receiver:
             excluded = {self.store.box.decrypt(x[0]).decode() for x in db.execute(
                 "SELECT evidence FROM fn_search_exclusions WHERE job=? AND until>?", (row["id"], time.time()))}
             for offer in offers:
+                if offer["origin"] != "manual" and discovery.paused(self.store):
+                    continue
                 item = self.jobs._evidence(offer)
                 provider, _, key = item.key.partition(":")
                 if (item.key not in excluded and provider in grants and item.verdict != "invalid"

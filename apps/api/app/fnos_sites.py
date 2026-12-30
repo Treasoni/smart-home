@@ -49,12 +49,23 @@ def _public(address):
             and address not in ipaddress.ip_network("3fff::/20"))
 
 
+class NonPublicHost(ValueError):
+    """Identifies a blocked origin without leaking addresses or credentials."""
+
+
 async def _resolve(host: str) -> str:
     answers = await asyncio.get_running_loop().getaddrinfo(host, 443, type=socket.SOCK_STREAM)
     addresses = [ipaddress.ip_address(answer[4][0]) for answer in answers]
     if not addresses or not all(map(_public, addresses)):
-        raise ValueError("域名解析到非公网地址")
+        raise NonPublicHost("域名解析到非公网地址")
     return str(min(addresses, key=lambda ip: ip.version))
+
+
+class Moved(ValueError):
+    """Report a GET redirect as a failure. Only TVBox revalidates destinations."""
+    def __init__(self, location: str):
+        super().__init__("公开服务已跳转")
+        self.location = location
 
 
 class _MissingParameter(ValueError):
@@ -86,6 +97,8 @@ async def fetch(url: str, *, payload: dict | None = None, token: str = "", batch
                 "POST" if payload is not None else "GET", target, headers=headers, json=payload,
                 extensions={"sni_hostname": host},
             ) as response:
+                if payload is None and response.status_code in (301, 302, 303, 307, 308):
+                    raise Moved(response.headers.get("location", ""))
                 if separator and response.status_code in (400, 422):
                     raise _MissingParameter("请核对搜索参数")
                 if response.status_code != 200 or response.headers.get("content-encoding", "identity") != "identity":
@@ -98,7 +111,7 @@ async def fetch(url: str, *, payload: dict | None = None, token: str = "", batch
                 return bytes(body)
     except (TimeoutError, httpx.TimeoutException):
         raise TimeoutError("公开服务请求超时") from None
-    except _MissingParameter:
+    except (_MissingParameter, Moved, NonPublicHost):
         raise
     except providers._FAILURES:
         raise ValueError("公开服务连接失败，请检查网址和返回格式") from None

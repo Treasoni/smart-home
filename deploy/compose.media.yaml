@@ -1,0 +1,5 @@
+# Combine with the original compose.yaml after importing the matching cinema image.
+services:
+  cinema:
+    image: smart-home-cinema:media-21
+    pull_policy: never

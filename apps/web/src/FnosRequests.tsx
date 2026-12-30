@@ -67,7 +67,6 @@ export function useRequests(showList: boolean) {
   const [items, setItems] = useState<Subscription[]>()
   const [follows, setFollows] = useState<Follow[]>()
   const [live, setLive] = useState(false)
-  const [player, setPlayer] = useState('')
   const [wallOnly, setWallOnly] = useState(false)
   const lastLive = useRef<boolean | undefined>(undefined)
   const [error, setError] = useState('')
@@ -102,8 +101,6 @@ export function useRequests(showList: boolean) {
         lastLive.current = mode
         setLive(mode)
         setWallOnly(data.wall_only === true)
-        setPlayer(data.player === 'infuse' ? 'Infuse' : data.player === 'filmly' ? '网易爆米花'
-          : data.player === 'quark' ? '夸克网盘 App' : data.player === 'fnos' ? '飞牛影视' : '常用播放器')
         accept(data.items)
       }
     } catch (cause) {
@@ -195,7 +192,7 @@ export function useRequests(showList: boolean) {
       setBusy(false)
     }
   }
-  return { items, error, busy, refresh, change, lower, revision, live, wallOnly, player, follows, episodes, follow }
+  return { items, error, busy, refresh, change, lower, revision, live, wallOnly, follows, episodes, follow }
 }
 
 // Store opaque IDs only. Acknowledging a notice on one device does not hide it from another.
@@ -303,9 +300,8 @@ export function FamilyList({ requests, films, term, preview }: {
         ? '在影片详情里点「想看」或「智能追剧」，就能在这里查看进度。'
         : '在未入库影片的详情里点「想看」，就能在这里查看找片进度。'}</p>
       : <>
-        <p>关掉页面后仍会继续查找。{requests.wallOnly ? '保存到网盘后，请用「' + requests.player + '」打开影片。'
+        <p>关掉页面后仍会继续查找。{requests.wallOnly ? '影片下载到已连接的文件夹后，就能在本地片库播放。'
           : requests.live ? '飞牛确认收录后会在这里提醒你。' : '当前使用模拟片库，不会下载或转存真实文件。'}</p>
-        {requests.wallOnly && requests.player === '网易爆米花' && <p>若播放器里没有对应网盘，可直接用网盘 App 观看。</p>}
         {follows.map(item => <FollowProgress key={item.id} rule={item} requests={requests} preview={preview}
           film={[...films, ...offlinePreview.items].find(row => row.id === item.target.id)} />)}
         {!!rows.length && <ul>{rows.map(item => {
@@ -325,7 +321,7 @@ export function FamilyList({ requests, films, term, preview }: {
               {!ready && <small>已尝试 {item.attempts} 次{item.next_run != null && ' · 下次检查 ' + nextCheck.format(item.next_run * 1000)}</small>}
             </div>
             <div className="fn-request-actions">
-              {item.status === 'ready' && preview(item.target)}
+              {ready && preview(item.target)}
               <Cancel item={item} requests={requests} />
             </div>
           </li>

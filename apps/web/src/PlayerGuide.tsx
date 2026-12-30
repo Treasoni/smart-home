@@ -29,14 +29,6 @@ export function PlayerPicker({ player, preferences, receiving, legacy, disabled,
   const suggestion = recommend(selected.length ? selected : receiving, legacy ? 'fnos' : mode)
 
   return <fieldset disabled={disabled}>
-    <div className="fw-player" role="group" aria-label="常用播放器">
-      {(Object.keys(players) as Player[]).map(key =>
-        <button type="button" key={key} aria-label={players[key]} aria-pressed={player === key}
-          disabled={legacy && key !== 'fnos'} onClick={event => { if (player !== key) save(event, { player: key }) }}>
-          {players[key]}
-          {suggestion === key && <small>推荐</small>}
-        </button>)}
-    </div>
     <div>
       <strong>优先搜索的网盘</strong>
       <p>可多选。{receiving.length
@@ -54,12 +46,25 @@ export function PlayerPicker({ player, preferences, receiving, legacy, disabled,
     {dirty && <Button type="button" radius="full" onClick={event => save(event, { player_drives: selected })}>
       {selected.length ? '保存偏好' : '清除网盘偏好'}
     </Button>}
+    <details className="fw-help">
+      <summary>其他播放器设置（可选）</summary>
+      <p>在线观影和本地片库直接在影视墙播放，无需另外安装播放器。</p>
+      <div className="fw-player" role="group" aria-label="常用播放器">
+        {(Object.keys(players) as Player[]).map(key =>
+          <button type="button" key={key} aria-label={players[key]} aria-pressed={player === key}
+            disabled={legacy && key !== 'fnos'} onClick={event => { if (player !== key) save(event, { player: key }) }}>
+            {players[key]}
+            {suggestion === key && <small>推荐</small>}
+          </button>)}
+      </div>
+      <PlayerGuide player={player} />
+    </details>
   </fieldset>
 }
 
 export function PlayerGuide({ player }: { player: Player }) {
   if (player === 'none') return <p>不选播放器也可以在线观影或将影片保存到网盘。</p>
-  if (player === 'fnos') return <p>在飞牛上连接网盘，下方「飞牛官方授权」里有挂载教程。</p>
+  if (player === 'fnos') return <p>在飞牛上连接网盘时，可查看「飞牛官方授权」里的挂载教程。</p>
   if (player === 'quark') return <div className="fw-guide">
     <h3>用夸克网盘 App 观看</h3>
     <ol>

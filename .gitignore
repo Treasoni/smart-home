@@ -397,3 +397,37 @@ data/
 !/apps/web/src/FnosTrailer.tsx
 !/apps/web/src/onlineSources.ts
 !/apps/web/src/onlineProbe.ts
+
+# T-FNOS-20
+!/apps/api/app/fnos_library.py
+!/apps/api/app/fnos_library_scan.py
+!/apps/api/app/fnos_playback.py
+!/apps/api/app/fnos_storage.py
+!/apps/api/app/fnos_tvbox.py
+!/apps/api/app/fnos_companion.py
+!/apps/api/tests/test_fnos_library.py
+!/apps/api/tests/test_fnos_playback.py
+!/apps/api/tests/test_fnos_storage.py
+!/apps/api/tests/test_fnos_companion.py
+!/apps/web/src/FnosLibrary.tsx
+!/apps/web/src/FnosFolders.tsx
+!/apps/web/src/fnos-library.css
+!/apps/web/e2e/fnos-library.spec.ts
+!/deploy/media.md
+!/deploy/test_media_setup.py
+!/deploy/companion/controller.py
+!/apps/api/app/fnos_storage_dav.py
+!/apps/api/app/fnos_storage_smb.py
+!/apps/api/tests/test_fnos_tvbox.py
+!/apps/web/e2e/fnos-companion.spec.ts
+!/deploy/media_guard.py
+!/deploy/test_media_guard.py
+!/deploy/prepare_media.py
+!/deploy/media_smoke.py
+!/apps/api/tests/test_fnos_library_scan.py
+
+# T-FNOS-21
+!/deploy/product/Dockerfile
+!/deploy/product/Dockerfile.dockerignore
+!/deploy/product/start.py
+!/deploy/compose.media.yaml

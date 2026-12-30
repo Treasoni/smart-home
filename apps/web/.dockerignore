@@ -29,6 +29,9 @@ src/**
 !src/FnosOfficial.tsx
 !src/fnos-wizard.css
 !src/FnosWall.tsx
+!src/FnosLibrary.tsx
+!src/FnosFolders.tsx
+!src/fnos-library.css
 !src/FnosTrailer.tsx
 !src/FnosOnline.tsx
 !src/onlineSources.ts

@@ -85,6 +85,13 @@ def _later(attempts: int, failure: bool = False, *, wall_search: bool = False) -
     return int(time.time()) + random.randint(delay, delay + delay // 5)
 
 
+# Scope precisely the work affected by a change of automatic search source.
+_PENDING_SEARCH = """library=? AND status IN ('queued','searching','waiting','review')
+    AND NOT EXISTS (SELECT 1 FROM fn_saves WHERE job=fn_jobs.id)
+    AND NOT EXISTS (SELECT 1 FROM fn_watches WHERE job=fn_jobs.id)
+    AND NOT EXISTS (SELECT 1 FROM fn_operations WHERE job=fn_jobs.id)"""
+
+
 class Jobs:
     def __init__(self, store: SetupStore):
         self.store = store
@@ -124,6 +131,8 @@ class Jobs:
 
     @property
     def mode(self):
+        if discovery.paused(self.store):
+            return "manual"
         mode = self.store.values.get("FNOS_SEARCH_MODE", "demo")
         return "manual" if self.wall_only and mode == "demo" else mode
 
@@ -372,19 +381,28 @@ class Jobs:
         if not source:
             self.seen.clear()
 
-    def preferences_changed(self):
+    def search_counts(self):
+        with connect(self.store.database) as db:
+            pending = db.execute("SELECT COUNT(*) FROM fn_jobs WHERE " + _PENDING_SEARCH, (self.scope,)).fetchone()[0]
+            follows = db.execute("SELECT COUNT(*) FROM fn_follows WHERE library=?", (self.scope,)).fetchone()[0]
+        return pending, follows
+
+    def pause_companion(self):
+        self.batch = sources.SeriesBatch()
+        with self.transaction() as db:
+            db.execute("""UPDATE fn_jobs SET generation=generation+1, lease_until=0,
+                          status='waiting', message='自动找片已暂停'
+                          WHERE """ + _PENDING_SEARCH, (self.scope,))
+
+    def preferences_changed(self, message="已更新网盘偏好，正在重新寻找"):
         """Expedite only unfinished discovery, never interrupt saves, watches or imports."""
         self.batch = sources.SeriesBatch()
         if self.mode not in ("sites", "pansou"):
             return
         with self.transaction() as db:
             db.execute("""UPDATE fn_jobs SET generation=generation+1, lease_until=0, next_run=?,
-                          status='queued', message='已更新网盘偏好，正在重新寻找'
-                          WHERE library=? AND status IN ('queued','searching','waiting','review')
-                          AND NOT EXISTS (SELECT 1 FROM fn_saves WHERE job=fn_jobs.id)
-                          AND NOT EXISTS (SELECT 1 FROM fn_watches WHERE job=fn_jobs.id)
-                          AND NOT EXISTS (SELECT 1 FROM fn_operations WHERE job=fn_jobs.id)""",
-                       (int(time.time()), self.scope))
+                          status='queued', message=? WHERE """ + _PENDING_SEARCH,
+                       (int(time.time()), message, self.scope))
 
     def _evidence(self, row):
         return sources.Candidate.model_validate_json(self.store.box.decrypt(row["evidence"]))
@@ -730,10 +748,12 @@ class Jobs:
             db.execute("BEGIN IMMEDIATE")
             db.execute("DELETE FROM fn_candidates WHERE expires_at<=?", (now,))
             db.execute("DELETE FROM fn_search_exclusions WHERE until<=?", (now,))
+            paused = discovery.paused(self.store)
             row = db.execute("""SELECT * FROM fn_jobs WHERE library=? AND next_run<=? AND lease_until<=?
+                                AND (?=0 OR NOT (""" + _PENDING_SEARCH + """))
                                 ORDER BY (attempts=0 AND status='queued' AND NOT EXISTS (
                                   SELECT 1 FROM fn_managed WHERE job=fn_jobs.id)) DESC, next_run, rowid LIMIT 1""",
-                             (self.scope, now, now)).fetchone()
+                             (self.scope, now, now, paused, self.scope)).fetchone()
             if not row:
                 return None
             status, message = ("checking", "正在核对飞牛片库") if self._watch(db, row["id"]) else (
@@ -873,7 +893,7 @@ class Jobs:
             self.wake.clear()
             row = None
             try:
-                if self.wall_only or selection(self.store):
+                if (self.wall_only or selection(self.store)) and not discovery.paused(self.store):
                     await self.follows.tick()
                 if not self.wall_only and selection(self.store):
                     await self.bundles.tick()

@@ -47,9 +47,9 @@ async function setup(page: Page, { configured = false, available = true, connect
 }
 
 async function start(page: Page) {
-  await expect(button(page, '开始授权')).toBeDisabled()
+  await expect(button(page, '连接飞牛')).toBeDisabled()
   await page.getByRole('checkbox', { name: /我已了解权限范围/ }).check()
-  await button(page, '开始授权').click()
+  await button(page, '连接飞牛').click()
 }
 
 async function fits(page: Page) {
@@ -100,11 +100,14 @@ test('首次设置前即可授权，只连接飞牛，不读取网盘容量或�
   expect(counts.reads).toBe(1)
 })
 
-test('未部署 CLI 时显示 Compose 指引，仍可直接选片', async ({ page }) => {
-  await setup(page, { configured: true, available: false })
-  await page.getByText('如何安装配套服务？').click()
-  await expect(page.getByText(/deploy\/compose.fnos-easy.yaml/)).toBeVisible()
-  await expect(button(page, '开始授权')).toHaveCount(0)
+test('未准备好授权时可以重新检测，仍可直接选片', async ({ page }) => {
+  const { local } = await setup(page, { configured: true, available: false })
+  await expect(page.getByText(/请更新原安装后重新检测/)).toBeVisible()
+  await expect(page.getByText(/docker compose/i)).toHaveCount(0)
+  await expect(button(page, '连接飞牛')).toHaveCount(0)
+  local.available = true
+  await button(page, '重新检测飞牛授权').click()
+  await expect(button(page, '连接飞牛')).toBeVisible()
   await expect(page.getByRole('link', { name: '打开影视墙' })).toHaveAttribute('href', '/cinema')
   await fits(page)
 })
@@ -130,10 +133,10 @@ test('直接进入授权页，拒绝跨域和降级链接，取消和失败后�
   await start(page)
   await expect(page.getByRole('alert')).toContainText('授权地址与飞牛入口不符')
   await expect(page.getByRole('link', { name: '打开飞牛授权页' })).toHaveCount(0)
-  await button(page, '开始授权').click()
+  await button(page, '连接飞牛').click()
   await expect(page.getByRole('alert')).toContainText('授权地址与飞牛入口不符')
   await expect(code(page)).toHaveCount(0)
-  await button(page, '开始授权').click()
+  await button(page, '连接飞牛').click()
   await code(page).fill('cancelled')
   await button(page, '取消授权').click()
   await expect(page.getByText(/已取消本次授权/)).toBeVisible()
@@ -143,7 +146,7 @@ test('直接进入授权页，拒绝跨域和降级链接，取消和失败后�
   await button(page, '确认授权').click()
   await expect(page.getByRole('alert')).toContainText('授权码过期')
   await expect(code(page)).toHaveCount(0)
-  await expect(button(page, '开始授权')).toBeDisabled()
+  await expect(button(page, '连接飞牛')).toBeDisabled()
   expect(exchanges).toBe(1)
 })
 
@@ -164,7 +167,7 @@ test('误粘网址不提交，超时立即移除授权链接与输入框', async
   await expect(page.getByRole('alert')).toContainText('本次授权已过期')
   await expect(page.getByRole('link', { name: '打开飞牛授权页' })).toHaveCount(0)
   await expect(code(page)).toHaveCount(0)
-  await expect(button(page, '开始授权')).toBeDisabled()
+  await expect(button(page, '连接飞牛')).toBeDisabled()
 })
 
 test('旧授权链接在已连接时显示飞牛状态，无网盘管理入口', async ({ page }) => {

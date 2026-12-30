@@ -1,31 +1,40 @@
-"""Household online playback from explicit, administrator-tested JSON feeds.
+"""Household online playback from explicit, administrator-tested subscriptions.
 
-A TVBox subscription is data. Only compatible CMS endpoints are imported. No
+A TVBox subscription is data. Only compatible public endpoints are imported. No
 Spider, JS, jar, player-parse endpoint or media URL ever runs on the server.
 """
 import asyncio
 import json
+import secrets
 from itertools import zip_longest
-from typing import Literal
-from urllib.parse import urljoin
+from time import monotonic
+from typing import Annotated, Literal
 
-import httpx2
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import fnos_sites, providers, settings
 from .fnos_requests import Revision, _current, guard_action
+from . import fnos_tvbox as tvbox
 
 admin = APIRouter(prefix="/fnos/online")
 family = APIRouter(prefix="/api/cinema")
 _KEY = "FNOS_ONLINE_CMS"
 _MAX = providers.MAX_CMS
 _SOURCE_SECONDS = 5
+_PREVIEW_TTL = 300
 
 
-class Edit(Revision):
+class Preview(Revision):
+    urls: list[Annotated[str, Field(max_length=4096)]] = Field(max_length=64, repr=False)
+    upgrade: bool = False
+
+
+class Edit(Preview):
     enabled: bool
-    urls: list[str] = Field(max_length=_MAX, repr=False)
+    ticket: str = Field(default="", max_length=64, repr=False)
+    selected: list[int] = Field(default_factory=list, max_length=_MAX)
+    keep: list[int] | None = Field(default=None, max_length=_MAX)
 
 
 class Title(BaseModel):
@@ -34,78 +43,6 @@ class Title(BaseModel):
     original: str = Field(default="", max_length=300, pattern=r"^[^\x00-\x1f\x7f]*$")
     year: str = Field(default="", pattern=r"^([0-9]{4})?$")
     kind: Literal["movie", "tv"] | None = None
-
-
-def _url(raw):
-    if not isinstance(raw, str) or not providers._link(raw) or "#" in raw:
-        raise ValueError
-    base, query, value = raw.partition("?")
-    return fnos_sites.public_url(base) + query + value
-
-
-async def _json(url):
-    response = await fnos_sites.fetch(url)
-    data = json.loads(response.decode("utf-8-sig"))
-    if not isinstance(data, dict):
-        raise ValueError
-    return data
-
-
-def _rows(data):
-    if data.get("code", 1) not in (1, "1") or not isinstance(data.get("list"), list):
-        raise ValueError
-    rows = [item for item in data["list"][:50] if isinstance(item, dict)
-            and ("vod_id" in item or "vod_name" in item)]
-    if data["list"] and not rows:
-        raise ValueError
-    return rows
-
-
-async def _read(_client, endpoint, **params):
-    return _rows(await _json(str(endpoint.copy_merge_params(params))))
-
-
-async def _probe(url):
-    try:
-        await _read(None, httpx2.URL(url), ac="list")
-        return url
-    except providers._FAILURES:
-        return None
-
-
-async def _import(address):
-    try:
-        url = _url(address.strip())
-    except ValueError:
-        return []
-    try:
-        data = await _json(url)
-    except providers._FAILURES:
-        data = {}
-    if "sites" not in data:
-        try:
-            _rows(data)
-            return [url]
-        except ValueError:
-            return [url] if await _probe(url) else []
-    if not isinstance(data["sites"], list):
-        return []
-    candidates = []
-    for site in data["sites"][:100]:
-        if not isinstance(site, dict) or str(site.get("type", 1)) != "1":
-            continue
-        api = site.get("api")
-        if not isinstance(api, str) or not api.startswith(("https://", "./", "/")) or api.startswith("//"):
-            continue
-        try:
-            value = _url(urljoin(url, api))
-        except ValueError:
-            continue
-        if value not in candidates:
-            candidates.append(value)
-        if len(candidates) == _MAX:
-            break
-    return [s for s in await asyncio.gather(*(_probe(c) for c in candidates)) if s]
 
 
 def _saved(store):
@@ -119,28 +56,77 @@ async def status(request: Request):
     return dict(revision=store.revision, enabled=bool(urls), count=len(urls))
 
 
+async def _inspect(request, edit):
+    store = request.app.state.setup
+    if not 1 <= sum(bool(line.strip()) for line in edit.urls) <= tvbox.MAX_INPUT:
+        raise HTTPException(422, f"请填写 1 至 {tvbox.MAX_INPUT} 行片源地址。")
+    with settings.using(store.values):
+        reports = await tvbox.inspect(edit.urls, edit.upgrade)
+    _current(request, edit)
+    sources, options = tvbox.options(reports, _saved(store))
+    return reports, sources, options
+
+
+@admin.post("/preview")
+async def preview(request: Request, edit: Preview):
+    _current(request, edit)
+    reports, sources, options = await _inspect(request, edit)
+    store = request.app.state.setup
+    # Keep addresses server-side. Only a short-lived opaque handle and slot
+    # numbers cross the boundary, never a URL learned from a subscription.
+    ticket = ""
+    if sources:
+        now = monotonic()
+        cache = getattr(store, "online_previews", {})
+        cache = {k: value for k, value in cache.items() if value[0] > now and value[1] == store.revision}
+        if len(cache) >= 8:
+            del cache[next(iter(cache))]
+        ticket = secrets.token_urlsafe(24)
+        cache[ticket] = (now + _PREVIEW_TTL, store.revision, sources)
+        store.online_previews = cache
+    return {"reports": [item.public() for item in reports], "options": options, "ticket": ticket}
+
+
+def _choose(sources, indexes):
+    if len(set(indexes)) != len(indexes) or any(i < 0 or i >= len(sources) for i in indexes):
+        raise HTTPException(422, "请重新选择片源。")
+    return [sources[i] for i in sorted(indexes)]
+
+
 @admin.post("")
 async def configure(request: Request, edit: Edit):
     store = request.app.state.setup
     _current(request, edit)
-    if edit.enabled != bool(edit.urls):
-        raise HTTPException(422, "请填写 1 至 4 个 HTTPS 片源地址，停用时请清空地址。")
+    old = _saved(store)
     urls = []
-    if edit.enabled:
-        try:
-            with settings.using(store.values):
-                async with asyncio.timeout(14):
-                    groups = await asyncio.gather(*(_import(s) for s in dict.fromkeys(edit.urls)))
-        except TimeoutError:
-            raise HTTPException(422, "片源检查超时，请检查网络或代理。已保存的片源未更改。") from None
-        for i, group in enumerate(groups, 1):
-            if not group:
-                raise HTTPException(422, f"第 {i} 个地址无法读取兼容片源。请用公网 HTTPS 的 MacCMS JSON 接口"
-                                         "或含 type 1 接口的 TVBox 订阅，检查网络和授权。原设置已保留。")
-        # Give each submitted source a slot before taking extra sites from a large subscription.
-        urls = list(dict.fromkeys(group[i] for i in range(_MAX) for group in groups if i < len(group)))[:_MAX]
+    if not edit.enabled:
+        if edit.urls or edit.ticket or edit.keep or edit.selected:
+            raise HTTPException(422, "停用时请清空地址。")
+    elif edit.ticket:
+        entry = getattr(store, "online_previews", {}).get(edit.ticket)
+        if not entry or entry[0] <= monotonic() or entry[1] != store.revision:
+            raise HTTPException(422, "片源检查已过期，请重新检查。原设置已保留。")
+        if edit.urls or not edit.selected:
+            raise HTTPException(422, "请勾选要添加的站点。")
+        urls = old if edit.keep is None else _choose(old, edit.keep)
+        urls = urls + _choose(entry[2], edit.selected)
+    elif edit.keep is not None and not edit.urls and not edit.selected:
+        urls = _choose(old, edit.keep)
+    elif edit.urls and edit.keep is None and not edit.selected:
+        # Compatibility for older settings pages. Never evict an old source
+        # when only part of a paste works.
+        reports, additions, _ = await _inspect(request, edit)
+        if not additions:
+            notes = [note for report in reports for note in report.notes]
+            raise HTTPException(422, (notes or ["未找到兼容站点"])[0] + "。原设置已保留。")
+        urls = old + additions[:_MAX - len(old)]
+        if urls == old:
+            raise HTTPException(422, "已有四个片源，请先选择要替换的站点。")
+    if edit.enabled and not 1 <= len(urls) <= _MAX:
+        raise HTTPException(422, "请选择 1 至 4 个站点，原设置已保留。")
     async with store.lock:
         _current(request, edit)
+        store.online_previews = {}
         store.save({_KEY: json.dumps(urls) if urls else ""})
         message = (f"已验证并保存 {len(urls)} 个在线片源，可到影视墙选「在线观影」。"
                    if urls else "已停用在线片源。")
@@ -180,19 +166,24 @@ async def online(request: Request, query: Title):
     with settings.using(store.values):
         # Wait for all sources within the same budget. A fast low-quality
         # result must not cancel a slower high-quality one.
-        groups = await asyncio.gather(*(
-            providers._cms(url, query, i, read_rows=_read, timeout=_SOURCE_SECONDS)
-            for i, url in enumerate(urls, 1)
+        sources = [tvbox.Source.decode(entry) for entry in urls]
+        results = await asyncio.gather(*(
+            tvbox.search(source, query, i, _SOURCE_SECONDS) for i, source in enumerate(sources, 1)
         ))
+        groups = [rows for rows, _ in results]
     if urls != _saved(store):
         raise HTTPException(409, "在线片源已更新，请重新搜索。")
     if all(group is None for group in groups):
         return {"status": "error", "items": []}
     # The family listener only exposes playback choices. Drop credentials echoed
     # by a CMS even when a different endpoint supplied that credential.
-    secrets = [v for url in urls for _, v in httpx2.URL(url).params.multi_items() if len(v) >= 8]
+    private = [value for source in sources for value in source.private()]
     matches = [pair for group in groups if group for pair in group if pair[1].url.startswith("https://")]
-    matches = providers._without_credentials(matches, secrets)
+    matches = providers._without_credentials(matches, private)
+    if not matches and any(matched for _, matched in results):
+        return {"status": "incompatible", "items": []}
+    if not matches and any(group is None for group in groups):
+        return {"status": "partial", "items": []}
     items = []
     for row in _choices(matches, 20 if query.kind == "movie" else 200):
         item = {"provider": row.provider, "label": row.label, "url": row.url}

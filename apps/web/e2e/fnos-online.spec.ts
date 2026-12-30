@@ -107,6 +107,12 @@ test('不依赖 TMDB，直接搜索任意片名，家庭端不展示设置链接
   state.status = 'empty'
   await button(page, '重新查找').click()
   await expect(page.getByText(/暂未找到这部影片/)).toBeVisible()
+  state.status = 'incompatible'
+  await button(page, '重新查找').click()
+  await expect(page.getByText(/找到了影片，但当前片源/)).toBeVisible()
+  state.status = 'partial'
+  await button(page, '重新查找').click()
+  await expect(page.getByText(/部分片源暂时无法连接/)).toBeVisible()
   state.status = 'found'
   await search.fill('回声航线')
   await button(page, '搜索在线片源').click()
@@ -149,7 +155,8 @@ test('在线观影设置按需读取，校验地址，保存后不回显，清�
   await page.setViewportSize({ width: 320, height: 820 })
   let count = 0
   let revision = 1
-  const urls = ['https://example.org/a.json?token=sample', 'https://example.org/api.php/provide/vod']
+  const urls = ['https://example.org/a.json?token=sample # 测试源', 'http://example.org/api.php/provide/vod']
+  await serveClip(page)
   await page.route('**/setup', async req => {
     const response = await req.fetch()
     await req.fulfill({ response, body: (await response.text()).replace('<html ', '<html data-fnos ') })
@@ -166,11 +173,23 @@ test('在线观影设置按需读取，校验地址，保存后不回显，清�
       revision, mode: 'manual', wall_only: true, items: [], drives: [], live: { enabled: false }, url: '',
       discovery: { sources: [], ai: { url: '', model: '', has_key: false } },
     } })
+    if (path === '/api/admin/fnos/online/preview') {
+      expect(r.postDataJSON()).toEqual({ revision, urls, upgrade: false })
+      return req.fulfill({ json: {
+        ticket: 'test', reports: [{ line: 1, count: 3, notes: [] }, { line: 2, count: 0, notes: ['仅提供 HTTP'] }],
+        options: [1, 2, 3].map(i => ({ line: 1, label: '站点 ' + i + ' · 点播' })),
+      } })
+    }
+    if (path === route) {
+      expect(r.postDataJSON()).toEqual({ title: '回声航线' })
+      return req.fulfill({ json: { status: 'found', items: [{ ...choices[0], url: 'https://video.example.org/clip.webm' }] } })
+    }
     expect(path).toBe('/api/admin/fnos/online')
     count++
     if (r.method() === 'POST') {
       expect(r.headers()['x-smart-home']).toBe('1')
-      expect(r.postDataJSON()).toEqual({ revision, enabled: revision === 1, urls: revision === 1 ? urls : [] })
+      expect(r.postDataJSON()).toEqual({ revision, enabled: revision === 1, urls: [],
+        ...(revision === 1 && { ticket: 'test', selected: [0, 2], keep: [] }) })
       revision++
     }
     return req.fulfill({ json: { revision, enabled: revision === 2, count: revision === 2 ? 2 : 0,
@@ -182,15 +201,24 @@ test('在线观影设置按需读取，校验地址，保存后不回显，清�
   expect(count).toBe(0)
   await summary.click()
   const field = page.getByLabel('在线片源地址', { exact: true })
-  await field.fill('https://example.org/test.json\nhttp://example.org/')
-  await button(page, '验证并保存片源').click()
-  await expect(page.getByRole('alert')).toContainText('HTTPS')
-  expect(count).toBe(1)
   await field.fill(urls.join('\n'))
-  await button(page, '验证并保存片源').click()
+  await button(page, '检查片源').click()
+  await expect(page.getByText(/第 2 行 · 未通过/)).toContainText('HTTP')
+  await expect(field).toHaveValue(urls.join('\n'))
+  expect(count).toBe(1)
+  await page.getByLabel('第 1 行 · 站点 2 · 点播').uncheck()
+  await button(page, '保存所选片源').click()
   await expect(page.getByText('地址已更新')).toBeVisible()
   await expect(field).toHaveValue('')
+  await page.getByLabel('试播片名或频道名').fill('回声航线')
+  await button(page, '在本机试播').click()
+  await expect(button(page, '播放 回声航线 · 第1集')).toBeVisible()
+  await expect(page.getByText('本机已播放出画面')).toHaveCount(0)
+  await button(page, '播放 回声航线 · 第1集').click()
+  await expect(page.getByText('本机已播放出画面')).toBeVisible()
   await fit(page)
+  await button(page, '结束试播').click()
+  await expect(page.locator('video')).toHaveCount(0)
   await page.getByLabel(/停用并清除全部在线片源/).check()
   await button(page, '确认清除片源').click()
   await expect(page.getByText('已停用在线片源')).toBeVisible()

@@ -220,3 +220,10 @@
   .fn-wall .fn-focus-actions button:not(.fn-save) { padding-inline: 12px }
   .fn-wall .bar .film-search { width: 42vw }
 }
+
+@media (max-width: 560px) {
+  .fn-wall.cinema { --bar: 139px }
+  .fn-wall .bar nav { grid-column: 1 / -1; width: 100%; max-width: none; justify-content: space-between }
+  .fn-wall .bar .fo-mode { grid-row: 3; grid-column: 1 / -1; justify-self: stretch; width: auto; margin: 0 0 5px }
+  .fn-wall .bar .fo-mode button { flex: 1 }
+}
