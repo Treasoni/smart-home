@@ -40,6 +40,27 @@ T-DIST-13 · development P5 本地开发交接完成。阶段 1～6 代码由独
 
 ## 已完成
 
+T-GIT-02 · Codex 将 T-32 和 T-DIST-16 的改动直接提交到 `main`。开发时已在主分支上，本地和远端的共同基点为 `83847cb`。功能提交 `b983295` 的验证输入与 T-DIST-16 全套验证一致，根目录 `compose.yaml` 与 v1.2.0 交付包逐字节相同。
+
+- 从 `git archive b983295` 导出干净副本，复用已安装的依赖。`apps/api/.venv/bin/python -m pytest -q apps/api/tests` 通过 1,840 项，`npm --prefix apps/web run build` 成功，`npm --prefix apps/web run test:e2e -- spatial level-snap.spec.ts home-entry.spec.ts --reporter=dot --max-failures=2` 通过 109 项。
+- `python3.12 deploy/box.py --repository docker.io/zhqnboutlook/smart-home --tag v1.2.0 --check-root`、`docker compose config --images`、`docker compose -f compose.dev.yaml config --quiet`、`python3.12 .ai/agent.py check` 和 `git diff --check origin/main..HEAD` 均通过。
+- 仅向 `origin/main` 推送本次提交，保留其他本地修改。未重发镜像或改动在用设备。原卷升级和回退演练见 T-DIST-16，目标设备上的真实户型及灯具仍待现场复核。
+
+T-DIST-16 · Codex 完成 release P3。在 [Docker Hub](https://hub.docker.com/r/zhqnboutlook/smart-home/tags) 发布中枢 `v1.2.0` 和影视墙 `cinema-v1.2.0`，对应索引为 `sha256:665c5fcfdfebe4e74a6449b264e0bb52fb355a8e80495db56927f2f79507bd03` 和 `sha256:5472c2bb62256cf2dd62cfbbc574cac26d0fc6b42fd119e3c2d85e7a1190ed24`。中枢基于 83847cb 加本地 T-32 改动，影视墙沿用上版镜像。旧版两标签摘要不变，未动 latest。未提交、推送 Git 或升级用户设备。
+
+- `python3.12 .ai/agent.py verify --run release T-DIST-16` 同轮四项通过，含 1,840 项后端及部署测试、前端构建、263 项 Playwright 测试和独立 Compose 回归。另通过 `git diff --check`、`python3.12 .ai/agent.py check`、`docker compose config --images` 和 `python3.12 deploy/box.py --repository docker.io/zhqnboutlook/smart-home --tag v1.2.0 --check-root`。
+- `docker buildx build --platform linux/amd64,linux/arm64 --provenance=false --sbom=false --load --file deploy/product/Dockerfile --target smart-home --tag docker.io/zhqnboutlook/smart-home:v1.2.0 .` 构建中枢。检查清单、镜像层、应用文件和许可。两次 `docker manifest inspect` 确认候选标签空闲后分别 `docker image push`。空白配置运行 `docker-buildx imagetools inspect --raw` 与 `docker pull --platform`，两个索引和四份平台摘要均一致，本地已有部分镜像层。已清理临时登录。
+- 在推送前及匿名拉取后，分别用 `python3.12 -B tests/auto_lan_smoke.py --compose workspace/T-DIST-16/candidate/compose.yaml --platform linux/arm64` 和 `python3.12 -B workspace/T-DIST-16/upgrade.py --old docker.io/zhqnboutlook/smart-home:v1.1.0 --new docker.io/zhqnboutlook/smart-home:v1.2.0 --platform linux/arm64`，另以 linux/amd64 运行。原生 ARM64 和模拟 AMD64 合装、换址、原卷升级、门与家具、管理员和成员权限、模拟 HA 绑定与密钥、重启、转换和恢复均通过。
+- `python3.12 -B workspace/T-DIST-16/test_backup.py` 验证在 ARM64 原卷仅更换中枢后核对数据，再用备份恢复到另一组空卷启动 v1.1.0，原账号、证书、绑定、完整户型及影视访问正常。本地交付 `workspace/T-DIST-16/smart-home-v1.2.0.zip`，含更新指南、备份和比对脚本、默认安装配置、清单及校验值。已检查解压及配置。无发布阻塞。部署者下一步按[原卷更新说明](../../README.md#停机备份与升级)在目标机备份、升级并复核真机和实灯。异常时停止服务，保留现场副本，以原配置和升级前整套卷备份回退。
+
+T-32 · 整层户型设计与旧图自动转换。Codex 完成 development P5 本地交接。先画楼层外框，再用隔墙或虚线划分。点共墙可设置房门、开放门洞或无墙分区。旧图按原坐标打开，保存时一次创建新房间、备份原图和更新布局。详见[操作说明](../home.md#整层设计和旧图恢复)。
+
+- 样例为 7 × 6 米。三室面积 24、9、9 平方米。竖墙左移 30 厘米后，两侧宽 3.70、3.30 米，门随墙移动。墙碰到沙发时标红并复位，家具位置、灯具绑定和撤销记录不变。跨过门位会改变邻房的移墙操作被拒绝。切换虚线保留独立区域和授权。
+- `python3.12 .ai/agent.py verify --run development T-32` 最终同轮通过 1,840 项后端及部署测试、前端构建、263 项 Playwright 测试、Compose 中枢与独立影视墙回归。包含旧图转换、保留卷重建、恢复原图、HTTPS 和双会话模拟灯控。此前测试清理被共墙删除保护阻止，改为先移出图纸。并发断言已统一用 v3 比较升级和备份状态。Colima 证书测试使用 `SMART_HOME_TLS_TEST_ROOT` 指向独立的可挂载临时子目录，已清理。
+- `git diff --check`、`python3.12 .ai/agent.py check`、在 apps/web 下执行 `./node_modules/.bin/tsc --noEmit` 及 `docker buildx build --file deploy/product/Dockerfile --target smart-home --output=type=cacheonly --progress plain .` 通过。常规构建仍提示部分资源超过 500 kB。
+- 本地补测 `apps/web/node_modules/.bin/playwright test --config workspace/T-32/playwright.config.cjs --reporter=line` 使用两次独立临时库，覆盖触控拖门、撤销、换端恢复，以及移墙与关联灯具两种提交顺序。均为先提交成功、后提交返回 409，重载后可继续。编辑发出零条控灯请求，主动开关一次发出一条。`PYTHONPATH=apps/api:apps/api/tests apps/api/.venv/bin/python -B workspace/T-32/rollback.py` 验证备份、布局及贴图引用写入中断时完整回滚，缺失模型或贴图时拒绝恢复。18 条验收记录和截图只存本地 `workspace/T-32/`。
+- 本地无阻塞。未发布或部署，未接触家庭在线数据。下一步用隔离副本在目标设备上复核旧图升级、真实手机和平板手势与渲染、家庭网络及真实灯具双端回报。使用限制见[遗留问题](issues.md)。
+
 T-DIST-15 · release P3。主分支根配置与 v1.1.0 安装包逐字节一致。[首页](../../README.md#全新安装)三条命令供新装使用。GitHub 已公开，匿名 API 和 Git 均确认默认分支为 `main`。审查基点 `0c4bec7` 可达的 78 个提交、2,114 个文件对象及本次差异，未发现明确的真实凭据或家庭数据。检查过远端分支、标签、协作及构建产物元数据，没有逐条审计历史运行日志。仅更新主分支，未重新发布镜像或创建 Git 标签。
 
 - `python3.12 .ai/agent.py verify --run release T-DIST-15` 最终同轮四项通过，含 1,825 项后端和部署测试、网页构建、237 项浏览器测试和独立 Compose 回归。`python3.12 deploy/box.py --repository docker.io/zhqnboutlook/smart-home --tag v1.1.0 --check-root`、`docker compose config --quiet`、`git diff --check` 通过。另检查 135 个本地链接、20 段 Shell 示例、工作流 YAML 及演练镜像映射。

@@ -88,6 +88,9 @@
 | T-DIST-13 | 全新合装与局域网自动换址 | Codex | 阻塞 | 阶段 1～6 代码从 feat/dockerhub-deploy 合入 main。本地回归、独立虚拟机导入、DHCP 换址及重启通过。阶段 6 的家庭路由器、手机和跨平台实机验收待补。镜像发布见 T-DIST-14，未迁移旧数据 |
 | T-DIST-14 | Docker Hub 单仓库双架构镜像 | Codex | 已完成 | release P3 · zhqnboutlook/smart-home 的 v1.1.0 与 cinema-v1.1.0 已公开推送。两平台匿名拉取、摘要和合装通过，未修改 GitHub 权限或既有部署 |
 | T-DIST-15 | 公开仓库与三条命令全新安装 | Codex | 已完成 | release P3 · 公开 main 使用 v1.1.0 两个固定标签。根配置、说明、配套检查和演练映射已统一。全量验证和隔离合装通过，保留原服务 |
+| T-32 | 整层户型设计与旧图自动转换 | Codex | 已完成 | development P5 · 外框、隔墙、三类连接、家具保护、3D 与权限、转换和恢复。本地四项验证通过，发布见 T-DIST-16，待真机复核 |
+| T-DIST-16 | 整层户型版中枢发布 Docker Hub | Codex | 已完成 | release P3 · v1.2.0 和 cinema-v1.2.0 已发布。双架构匿名拉取、合装和原卷升级通过，备份回退已演练。未更新在用设备，主分支见 T-GIT-02 |
+| T-GIT-02 | 整层户型 v1.2.0 合入并推送 main | Codex | 已完成 | main 收录 T-32 和 T-DIST-16。干净副本通过 1,840 项后端和部署测试、前端构建、109 项浏览器回归及 Compose 配置检查。仅更新主分支 |
 
 ## 交接约定
 
