@@ -2,6 +2,8 @@
 
 在一台电脑或 NAS 上同时运行中枢和影视墙。家人从中枢登录，按各自权限管理房间、控制设备或观看影片。
 
+**已经部署过？** 请在原项目里[备份并升级到 v1.3.0](#停机备份与升级)。新版内置自动找片、飞牛授权和视频转换，支持站内播放与 NAS 片库。
+
 ## 全新安装
 
 准备一台能运行 Linux 容器的电脑或 NAS，安装 Git 和 Docker Compose v2，并启动 Docker。支持 `linux/amd64` 和 `linux/arm64`。首次启动需要联网，TCP 8443、18621、18622 必须空闲。已有部署请先看[停机备份与升级](#停机备份与升级)，新项目不会自动导入旧数据。
@@ -20,8 +22,8 @@ docker compose up -d
 
 | 服务 | 镜像 |
 | --- | --- |
-| 智能家居中枢 | `docker.io/zhqnboutlook/smart-home:v1.2.0` |
-| 家庭影视墙 | `docker.io/zhqnboutlook/smart-home:cinema-v1.2.0` |
+| 智能家居中枢 | `docker.io/zhqnboutlook/smart-home:v1.3.0` |
+| 家庭影视墙 | `docker.io/zhqnboutlook/smart-home:cinema-v1.3.0` |
 
 首次拉取和生成证书需要一点时间。需要查看进度时，在同一目录执行 `docker compose ps`。等 `hub` 和 `cinema` 都显示 `healthy` 后打开中枢。以后 Docker 启动时会自动恢复服务，手动停止的服务除外。
 
@@ -65,7 +67,7 @@ docker compose exec -T hub cat /tls/tls.sha256
 
 ### 家庭影视墙
 
-开发版新增[内置找片、站内播放与 NAS 片库](deploy/media.md)。首页合装命令仍安装已发布的 v1.2.0，暂未包含这些改动。
+从中枢头像进入「影视墙设置」。可直接点「连接飞牛」或「启用自动找片」，两项都按需启用。点「扫描已有影片」选择 SMB 或 WebDAV 共享，也可以单独设置「整理新下载」。支持的在线片源与本地影片都能在影视墙内播放。详见[片源检查与片库设置](deploy/media.md#影视墙设置)。
 
 1. 合装后从中枢点「影视」进入。单装版家人打开观看网址，用户名填 `cinema`，密码用管理员给的**观看密码**。单装盒子首次打开直接设置管理员密码。使用独立源码部署或 `manage.py` 维护包时，管理员先[完成配对](deploy/fnos.md#首次配对)，再点「打开影视墙」。
 2. 选「网盘观影」→「电影」，搜索「千与千寻」。点海报看简介，点「收藏」。关闭详情，点顶部的「想看」，在「本机收藏」里找到它。
@@ -225,25 +227,47 @@ docker compose -p smart-home-fnos -f deploy/compose.fnos-tv.yaml ps -a
 
 ## 停机备份与升级
 
-**根目录合装**默认使用独立项目 `smart-home-lan`。在项目目录用 `docker compose ps` 确认服务为 `hub` 和 `cinema`，再用 `docker compose stop` 停机。用 Docker 或 NAS 的备份功能备份完整的 `hub_data`、`hub_tls`、`cinema_data` 和 `cinema_setup` 卷，连同当前 `compose.yaml` 一起加密保管。卷名通常带项目名前缀。证书私钥和应用密钥需要随数据保留。`hub_bridge` 只传递容器间通信的套接字。
+以下适用于以前按首页安装的 **v1.1.0 或 v1.2.0 合装版**。新版保留两个服务、五个卷、端口和原有账号。升级期间播放会短暂中断。**在原目录使用原项目，不要重新克隆、新建项目或执行 `docker compose down -v`。**
 
-保留原项目名和卷。继续运行原版本用 `docker compose start`。不要用 `down -v` 排障。
+### 1. 核对原项目，提前拉取
 
-### 从 v1.1.0 更新整层户型
+先用 `docker compose ps -a` 确认原来的 `hub` 和 `cinema` 都在。默认项目名为 `smart-home-lan`。原来用过 `-p`、`-f`、`--env-file` 或自定义 Docker 上下文的，请始终沿用。记下旧镜像和实际卷名，保存原 `compose.yaml`、覆盖文件及环境配置。
 
-只适用于上述 Docker Hub 合装。沿用原目录、项目名、环境和覆盖文件。请在停机前用 `docker compose ps -a` 确认找到原来的两个容器，记下中枢挂载到 `/data` 和 `/tls` 的实际卷名。若找不到原服务，请先核对项目，避免启动空白系统。
-
-完成上面的停机备份后，只需把原配置里 `hub` 的镜像改为 `docker.io/zhqnboutlook/smart-home:v1.2.0`。影视墙可保留 `cinema-v1.1.0`。在原目录执行以下命令。原来指定了 `-p`、`-f` 或 `--env-file` 的部署请沿用原参数。
+**按首页克隆且未改配置**的用户在原仓库执行以下命令。若 Git 提示本地改动或冲突，先保留改动，按下方自定义项目方式处理。
 
 ```sh
+git pull --ff-only
 docker compose config --images
-docker compose pull hub
-docker compose up -d --no-deps --pull never --wait hub
-docker compose start cinema
+docker compose pull
+```
+
+**NAS 网页管理或自定义项目**可直接编辑原项目。仅将 `hub` 和 `cinema` 的镜像改为[上表的两个地址](#全新安装)，保留挂载、端口、环境和项目名，选择拉取新镜像。用过本地测试包的，请同时检查覆盖文件，去掉测试镜像及对应的 `pull_policy: never`，保留其他自定义项。不要勾选删除数据卷。
+
+核对生效的标签为 `v1.3.0` 和 `cinema-v1.3.0`。拉取失败可让旧服务继续运行。原中枢已是 v1.2.0 时也可只改影视墙镜像并[单独更新影视墙](deploy/media.md#只更新影视墙)。
+
+### 2. 停机并备份
+
+拉取成功后用 `docker compose stop` 或 NAS 管理页面停止两项服务。在 Docker 或 NAS 中完整备份下列四个卷，连同上一步的原配置加密保管。实际卷名通常带项目名前缀。保留隐藏文件、原权限和符号链接。
+
+| 卷 | 需要保留的内容 |
+| --- | --- |
+| `hub_data` | 账号、房间、设备绑定及密钥 |
+| `hub_tls` | HTTPS 证书与私钥 |
+| `cinema_data` | 影视数据库和记录 |
+| `cinema_setup` | 影视设置、密钥与授权相关文件 |
+
+第五个卷 `hub_bridge` 只传递通信套接字，沿用原卷即可。自行挂载的影片目录和 NAS 共享另外备份。备份未完成时，可用 `docker compose start` 重新启动原容器。
+
+### 3. 使用原卷启动并核对
+
+```sh
+docker compose up -d --pull never --wait
 docker compose ps
 ```
 
-核对原卷挂载和证书指纹，用原账号登录，确认户型、设备绑定、成员及影视权限。首次进入户型设计时，先核对共墙和门，再点「保存转换」。[恢复原图](docs/home.md#整层设计和旧图恢复)只恢复布局。若出现首次注册页、房间为空或绑定异常，立即停机，先查项目和挂载，不要重新注册或保存。需要降级时先保留现场副本，恢复成套的升级前备份与原配置，再用原项目启动旧版，避免让旧程序直接写入新版数据。
+NAS 网页用户在原项目应用更新，保留原卷。两个服务显示 `healthy` 后，核对证书指纹，用原账号检查房间、设备、家人权限及影视设置。原为 v1.1.0 的用户首次进入户型设计时，先核对共墙和门，再保存转换。[恢复原图](docs/home.md#整层设计和旧图恢复)只恢复布局。
+
+**如果出现首次注册、房间或影视设置为空，立即停机。** 先检查项目名、卷和挂载，避免重新注册或写入空库。需要回退时，先保存故障现场，再恢复升级前成套的配置和卷，用原镜像及原项目启动。不要让旧程序直接写入新版数据库。
 
 ### 旧版及源码项目
 

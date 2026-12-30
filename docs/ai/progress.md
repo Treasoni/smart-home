@@ -40,6 +40,12 @@ T-DIST-13 · development P5 本地开发交接完成。阶段 1～6 代码由独
 
 ## 已完成
 
+T-DIST-17 · Codex 完成 release P3。在 [Docker Hub](https://hub.docker.com/r/zhqnboutlook/smart-home/tags) 发布中枢 `v1.3.0` 和影视墙 `cinema-v1.3.0`，索引分别为 `sha256:665c5fcfdfebe4e74a6449b264e0bb52fb355a8e80495db56927f2f79507bd03` 和 `sha256:b6a005c0e1e02d3945b60364d004a704ebf9e5796828a60fca77454844288c8d`。主线基点 `9c242d4`。保留 v1.1.0、v1.2.0 标签及现有部署，未修改 latest。更新根 Compose、首页及升级说明，未改用户机器。
+
+- `python3.12 -B .ai/agent.py verify --run release T-DIST-17` 同轮四项通过，含后端及部署 1,916 项、Web 构建、Chrome 272 项和隔离 Compose 持久化、HTTPS 与独立影视墙权限验证。构建仍有大分块提示。另跑 `apps/api/tests/test_dockerhub.py` 与两组部署测试，53 项通过。使用 `deploy/box.py --check-root`、`docker compose config --images`、`git diff --check`，核对两版旧配置除标签外完全一致。
+- 从干净源码及本次许可说明执行 `docker buildx build --platform linux/amd64,linux/arm64 --target smart-cinema`，核对两个平台全部镜像层、配置与程序，复用 v1.2.0 中枢的双架构索引。构建时 shell 对本地标签的解析有误，已按摘要更正并删除临时别名。用 `docker image push` 仅发布两个正式标签。空白凭据运行 `docker-buildx imagetools inspect --raw` 与 `docker pull --platform` 检查两份索引、四个架构摘要。拉取复用了本地缓存的层。发布登录已注销。
+- `tests/auto_lan_smoke.py` 测试原生 ARM64 及模拟 AMD64。临时验证工具在 `workspace/T-DIST-17/`，使用独立项目与临时卷。v1.2.0 升级合装与仅替换影视服务、v1.1.0 升级合装均保留原卷、证书、账号、影视设置、户型和模拟设备绑定。将四个持久卷的备份恢复到新建空卷后，旧版登录、权限及密钥复核通过。另用公开影视镜像运行 `deploy/media_smoke.py`，默认关闭、启停、重启恢复与撤权复验通过。下一步在实际 NAS 上核对目录和授权。
+
 T-GIT-03 · Codex 将 `research/media-fnos` 的 `ee3e400` 合入 `main`，以 `64bc664` 为主线基点。范围为影视分支的 TVBox、站内播放、NAS 片库与合装内置配套服务。仅推送主分支，不改版本标签和线上部署。暂停的导入草稿与原有本地分支清理记录均未纳入。
 
 - `python3.12 -B .ai/agent.py verify --run development T-GIT-03` 最终同一轮通过。API 及部署 1,916 项、网页构建、Chrome 272 项、隔离 Compose 的持久化、HTTPS、权限与投屏检查。前端构建仍提示部分分块大于 500 kB。首轮 7 项主线测试仍调用旧读取函数，改用实际的 TVBox 搜索入口并保留断言，`test_providers.py`、`test_fnos_tvbox.py`、`test_fnos_online.py` 联测 38 项通过。第二轮 Compose 的证书测试目录不在 Colima 共享范围。使用现有共享范围内的独立临时目录设置 `SMART_HOME_TLS_TEST_ROOT`，单独运行 `tests/lan_smoke.py`、`tests/fnos_smoke.py` 通过后再完整复验。

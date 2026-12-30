@@ -4,24 +4,21 @@
 
 ## 升级仓库首页的合装项目
 
-本节适用于已取得本地测试镜像的用户。仓库首页的 v1.2.0 镜像尚未包含这些改动。只更新旧版本标签不会取得本次修改。请选择与部署机匹配的一个文件。Intel 和 AMD 处理器选 `amd64`，64 位 ARM 选 `arm64`。两个镜像导入后的名字相同。
+v1.3.0 已提供 Linux AMD64 和 ARM64 的[公开镜像](https://hub.docker.com/r/zhqnboutlook/smart-home/tags)。请按[首页升级步骤](../README.md#停机备份与升级)更新原项目。无需下载离线包或另外安装播放器。
 
-1. 按原安装说明备份中枢和影视墙的数据卷、证书及设置密钥，记下旧影视镜像名。切换时影视播放会短暂中断。
-2. 在 NAS 网页的容器管理中导入所选的 `.tar` 镜像文件。找到原来的合装项目，保留原项目名、网络、端口和卷。把 `cinema` 的镜像改为 `smart-home-cinema:media-21`，使用本地镜像并重建影视服务。中枢保持原样。无需创建新项目。
-3. 也可以把随附的 `compose.override.yaml` 放到原 `compose.yaml` 旁边，再在原目录更新影视服务。如果原来已有覆盖文件，请保留它，在原有配置中只改影视镜像。只支持从镜像仓库拉取的管理器，可由管理员用 Docker 导入下方测试镜像，或等候正式镜像。
-4. 用原账号进入中枢，打开「影视墙设置」。若意外看到首次注册，先停止操作，检查是否用了原项目和原卷。回退时恢复之前的影视镜像或撤掉本次新增的覆盖文件，再用原项目重建影视服务。请勿删除原卷。
+### 只更新影视墙
 
-<details>
-<summary>可选的 Compose 命令行方式</summary>
+如果中枢已运行 v1.2.0，可以保留该版本。v1.3.0 的中枢镜像内容与它相同。先保存原配置，仅将原 `cinema` 镜像改成 `docker.io/zhqnboutlook/smart-home:cinema-v1.3.0`。检查覆盖文件，确保未使用本地测试标签或禁止拉取。执行 `docker compose pull cinema`，成功后按首页说明停机并备份。
 
-在原合装目录中放好覆盖文件和适用的镜像。以下以 Intel 或 AMD 的 NAS 为例，ARM 设备将文件名中的 `amd64` 改为 `arm64`。
+备份完成后，在原项目启动中枢，再重建影视服务。中枢已健康运行时可跳过第一条。
 
 ```sh
-docker load -i cinema-amd64.tar
-docker compose up -d --no-deps cinema
+docker compose start --wait hub
+docker compose up -d --no-deps --pull never --wait cinema
+docker compose ps
 ```
 
-</details>
+等待中枢健康后再重建影视服务。使用 NAS 网页管理时，启动原中枢并仅更新影视服务，保留所有原挂载。用原账号进入中枢，核对「影视墙设置」与家人入口。意外出现首次注册时请先停止并检查是否复用了原卷。
 
 ## 影视墙设置
 
@@ -45,6 +42,6 @@ TVBox 支持部分单仓、多仓、带注释的配置、MacCMS JSON/XML、部�
 docker buildx build --platform linux/amd64 --target smart-cinema -f deploy/product/Dockerfile -t smart-home-cinema:media-21 --output type=docker,dest=cinema-amd64.tar .
 ```
 
-ARM 构建将架构和输出名一起换成 `arm64`。将 `deploy/compose.media.yaml` 作为 `compose.override.yaml` 分发。预载原合装的两个镜像并导入新镜像后，运行 `python3.12 -B deploy/media_smoke.py smart-home-cinema:media-21`。脚本使用随机项目、临时卷和回环端口，不接触现有安装。
+ARM 构建将架构和输出名一起换成 `arm64`。`deploy/compose.media.yaml` 仅在测试本地构建时作为覆盖文件使用，正式版不需要。预载原合装的两个镜像并导入新镜像后，运行 `python3.12 -B deploy/media_smoke.py smart-home-cinema:media-21`。脚本使用随机项目、临时卷和回环端口，不接触现有安装。
 
 [PanSou](https://github.com/fish2018/pansou/tree/221665fb2c9279f22af4684ea2d8c0c331eac1cc) 固定源码版本，绑定地址限定为容器内的回环地址。搜索工作进程使用独立的低权限身份和受限文件系统，网络与影视容器共享。容器需要能使用默认内存盘及默认的 chroot 和降权能力。不要使用特权容器或挂载 Docker 管理套接字。
