@@ -1,6 +1,6 @@
 import { slabDepth } from './building'
 import { surroundsBox } from './geometry'
-import { collide, edges, worldPoints, type Item, type Level, type PlanRoom, type Structure } from './plan'
+import { collide, edges, peerItems, worldPoints, type Item, type Level, type PlanRoom, type Structure } from './plan'
 import { blocksSweep, sweeps } from './swing'
 
 type Box = Pick<Structure, 'x' | 'y' | 'width' | 'depth'>
@@ -36,11 +36,13 @@ function obstacle(b: Box, room: PlanRoom): Item {
 }
 
 export function reservedAreas(levels: Level[], room: PlanRoom): Item[] {
-  return levels.flatMap(level => (level.structures ?? []).flatMap(s => {
-    if (s.upper_room_id === room.room_id) return [obstacle(footprintFor(s, true), room)]
-    if (s.lower_room_id === room.room_id && s.kind === 'stairs') return [obstacle(footprintFor(s, false), room)]
-    return []
-  }))
+  const level = levels.find(l => l.rooms.some(r => r.room_id === room.room_id))
+  if (!level) return []
+  return onLevel(levels, level).flatMap(({ s, upper, box }) => {
+    if (!upper && s.kind !== 'stairs') return []
+    const owner = upper ? s.upper_room_id : s.lower_room_id
+    return room.open_sides?.length || owner === room.room_id ? [obstacle(box, room)] : []
+  })
 }
 
 function onLevel(levels: Level[], level: Level) {
@@ -55,10 +57,11 @@ function onLevel(levels: Level[], level: Level) {
 function side(levels: Level[], level: Level, room: PlanRoom, upper: boolean) {
   const outline = room.vertices && worldPoints(room)
   const structures = onLevel(levels, level)
+  const items = [...room.items, ...peerItems(room, level.rooms)]
   const doors = level.rooms.flatMap(peer => {
     const walls = edges(peer)
     return peer.openings.flatMap(o => {
-      if (peer !== room && o.direction !== 'out') return []
+      if (peer !== room && !peer.open_sides?.length && o.direction !== 'out') return []
       const wall = walls.find(e => e.wall === o.wall)
       return wall ? sweeps(wall, o).map(leaf => ({
         ...leaf, origin: { x: leaf.origin.x + peer.x - room.x, y: leaf.origin.y + peer.y - room.y },
@@ -85,7 +88,7 @@ function side(levels: Level[], level: Level, room: PlanRoom, upper: boolean) {
     if (upper || s.kind === 'stairs') {
       const item = obstacle(box, room)
       const label = s.kind === 'stairs' ? '楼梯或落脚区' : '洞口'
-      if (room.items.some(other => collide(item, other))) return label + '与家具重叠，请移开家具或移动结构'
+      if (items.some(other => collide(item, other))) return label + '与家具重叠，请移开家具或移动结构'
       if (doors.some(door => blocksSweep(door, item))) return label + '挡住了门扇，请调整位置或开门方向'
     }
     return ''

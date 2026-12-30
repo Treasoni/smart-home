@@ -1,10 +1,10 @@
 import { expect, test, type Page } from '@playwright/test'
 import { example, polygonRoom, roomAt, worldPoints, type HousePlan, type Level, type PlanRoom } from '../src/plan'
 
-const api = '/api/floor-plan?version=2'
+const api = '/api/floor-plan?version=3'
 const write = { headers: { 'X-Smart-Home': '1' }, failOnStatusCode: true }
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
-const read = async (page: Page): Promise<HousePlan> => (await page.request.get(api, { failOnStatusCode: true })).json()
+const read = async (page: Page): Promise<HousePlan> => (await page.request.get('/api/floor-plan?version=2', { failOnStatusCode: true })).json()
 
 async function withFloors(page: Page, occupied: boolean, run: (source: Level, bedroom: string) => Promise<PlanRoom>) {
   const { setup_required } = await (await page.request.get('/api/auth/session')).json()

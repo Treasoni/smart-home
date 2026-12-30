@@ -115,6 +115,10 @@ def delete_room(room_id: str, request: Request) -> None:
             (room_id, room_id),
         ).fetchone():
             raise HTTPException(409, "此房间仍关联跨层结构，请先在户型设计中移除相关结构并保存")
+        if db.execute(
+            "SELECT 1 FROM floor_neighbors WHERE owner_id = ? OR neighbor_id = ?", (room_id, room_id)
+        ).fetchone():
+            raise HTTPException(409, "此房间仍有共墙开口或开放分区，请先在户型设计中解除连接并保存")
         result = db.execute("DELETE FROM rooms WHERE id = ?", (room_id,))
     if result.rowcount == 0:
         raise HTTPException(404, "房间不存在或已被删除")

@@ -1,11 +1,11 @@
 import { expect, test, type Page } from '@playwright/test'
 import { example, findSpace, type HousePlan } from '../src/plan'
 
-const api = '/api/floor-plan?version=2'
+const api = '/api/floor-plan?version=3'
 const headers = { 'X-Smart-Home': '1' }
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
 const level = (page: Page, name: string) => button(page, '切换到 ' + name)
-const read = async (page: Page): Promise<HousePlan> => (await page.request.get(api, { failOnStatusCode: true })).json()
+const read = async (page: Page): Promise<HousePlan> => (await page.request.get('/api/floor-plan?version=2', { failOnStatusCode: true })).json()
 
 test.beforeEach(async ({ page }) => {
   const session = await (await page.request.get('/api/auth/session')).json()
@@ -51,8 +51,11 @@ test('旧户型归入 1F，跨层编辑、撤销和保存互不覆盖，切换�
     const [living, bedroom] = ids
     const { rooms } = before.levels.find(l => l.id === 'ground')!
     const original = findSpace(rooms, example(living))!
-    await page.request.put('/api/floor-plan', {
-      headers, failOnStatusCode: true, data: { revision: before.revision, rooms: [...rooms, original] },
+    const converted = (await (await page.request.get(api)).json()).converted
+    await page.request.put(converted ? api : '/api/floor-plan', {
+      headers, failOnStatusCode: true, data: converted
+        ? { revision: before.revision, levels: [{ ...before.levels[0], rooms: [...rooms, original] }] }
+        : { revision: before.revision, rooms: [...rooms, original] },
     })
     await page.goto('/')
     await click('户型设计')

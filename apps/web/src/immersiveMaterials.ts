@@ -11,25 +11,35 @@ export function roomLights(room: PlanRoom, lit: string[]): Light[] {
       height: itemSize(item).height * 147 / 165 }] : [])
 }
 
-function contactShadows(ctx: CanvasRenderingContext2D, room: PlanRoom, scale: number) {
+function contactShadows(ctx: CanvasRenderingContext2D, room: PlanRoom, scale: number, walls?: Edge[]) {
   const { width, depth } = room
+  const shift = 2 * (width + depth)
   ctx.save()
   ctx.scale(ctx.canvas.width / width, ctx.canvas.height / depth)
-  // The inverted silhouette casts a continuous inward shadow along all edges,
-  // including concave corners. Canvas shadow radii are in pixels, not cm.
+  // Project disconnected walls from outside the canvas so that only their
+  // shadows appear, even around a narrow recess or an opening on a slope.
   ctx.beginPath()
-  for (const { x, y } of outline(room)) ctx.lineTo(x, y)
-  ctx.closePath()
-  ctx.rect(-120, -120, width + 240, depth + 240)
-  ctx.fillStyle = '#070c1a'
+  if (walls) {
+    ctx.shadowOffsetX = shift * ctx.canvas.width / width
+    ctx.lineWidth = 30
+    for (const { a, b, nx, ny } of walls) {
+      ctx.moveTo(a.x - shift + nx * 15, a.y + ny * 15)
+      ctx.lineTo(b.x - shift + nx * 15, b.y + ny * 15)
+    }
+  } else {
+    for (const { x, y } of outline(room)) ctx.lineTo(x, y)
+    ctx.closePath()
+    ctx.rect(-120, -120, width + 240, depth + 240)
+    ctx.fillStyle = '#070c1a'
+  }
   ctx.shadowColor = '#070c1adc'
-  ctx.shadowBlur = 53 * scale
-  ctx.fill('evenodd')
-  ctx.shadowBlur = 9 * scale
-  ctx.fill('evenodd')
+  for (const blur of [53, 9]) {
+    ctx.shadowBlur = blur * scale
+    if (walls) ctx.stroke()
+    else ctx.fill('evenodd')
+  }
   // Project only the blurred shadow back onto the floor. An opaque rectangle
   // under a table would fill the open space between the legs.
-  const shift = 2 * (width + depth)
   ctx.shadowOffsetX = shift * ctx.canvas.width / width
   for (const item of room.items) {
     const { width: w, depth: d, height: h } = itemSize(item)
@@ -60,7 +70,7 @@ function contactShadows(ctx: CanvasRenderingContext2D, room: PlanRoom, scale: nu
 // Keep the slow blurred silhouette and furniture shadows on a transparent
 // layer only in rooms whose illumination can change. The triangulated floor
 // clips the composited map at the original contour and any slab openings.
-function floorMap(room: PlanRoom, lights: Light[]) {
+function floorMap(room: PlanRoom, lights: Light[], walls?: Edge[]) {
   const { width, depth } = room
   const canvas = document.createElement('canvas')
   const scale = Math.min(1.25, 320 / Math.max(width, depth))
@@ -72,7 +82,7 @@ function floorMap(room: PlanRoom, lights: Light[]) {
   if (shadows) {
     shadows.canvas.width = canvas.width
     shadows.canvas.height = canvas.height
-    contactShadows(shadows, room, scale)
+    contactShadows(shadows, room, scale, walls)
   }
   const base = ctx.createLinearGradient(0, 0, width * .65, depth)
   base.addColorStop(0, '#6d7482')
@@ -108,7 +118,7 @@ function floorMap(room: PlanRoom, lights: Light[]) {
     }
     ctx.restore()
     if (shadows) ctx.drawImage(shadows.canvas, 0, 0)
-    else contactShadows(ctx, room, scale)
+    else contactShadows(ctx, room, scale, walls)
     map.needsUpdate = true
   }
   return { map, draw }
@@ -232,15 +242,15 @@ export function createImmersiveMaterials(webgl: boolean) {
 
   return {
     rim, active, trim, prune,
-    floor(room: PlanRoom, lights: Light[], surface: THREE.ShapeGeometry) {
+    floor(room: PlanRoom, lights: Light[], surface: THREE.ShapeGeometry, contacts?: Edge[]) {
       if (!webgl) return
       const { width, depth, room_id: id } = room
-      const key = JSON.stringify([width, depth, room.vertices, room.items])
+      const key = JSON.stringify([width, depth, room.vertices, room.items, contacts])
       let entry = floors.get(id)
       if (!entry || entry.key !== key) {
         entry?.material.map?.dispose()
         entry?.material.dispose()
-        const texture = floorMap(room, lights)
+        const texture = floorMap(room, lights, contacts)
         const material = new THREE.MeshLambertMaterial({ map: texture?.map ?? null, color: texture ? 0xffffff : 0x545d6a })
         entry = { key, material, texture }
         floors.set(id, entry)

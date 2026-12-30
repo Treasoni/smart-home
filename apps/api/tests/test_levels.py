@@ -210,7 +210,7 @@ def test_upgrade_preserves_plan_permissions_bindings_and_assets(browser, owner, 
 def test_level_metadata_and_versions_are_strict(client):
     empty = {"revision": 0, "levels": [GROUND]}
     assert client.get(PLAN).json() == empty
-    assert client.get(LEGACY + "?version=3").status_code == 422
+    assert client.get(LEGACY + "?version=4").status_code == 422
     assert client.put(LEGACY, json=empty).status_code == 422
     assert client.put(PLAN, json={"revision": 0, "rooms": []}).status_code == 422
     for change in (

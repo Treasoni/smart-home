@@ -1,9 +1,10 @@
-import { request } from './http'
+import { ApiError, request } from './http'
 import { surfaceError, type Surfaces } from './surfaces'
 import { blocksSweep, cutsSweep, openingWidth, openingHeight, sillHeight, sweeps, sweepsOverlap, type Sector } from './swing'
 import { twiceArea, contourError, polygonsOverlap } from './geometry'
-import { furniture, preset, collide, fits, footprint, itemError, type Material } from './furniture'
-export { furniture, itemSize, collide, fits, footprint } from './furniture'
+import { openPair, physicalEdges, sharedSpans } from './wallSpans'
+import { furniture, preset, collide, fits as fitsWalls, footprint, itemError, type Material } from './furniture'
+export { furniture, itemSize, collide, footprint } from './furniture'
 export { openingWidth } from './swing'
 
 export const walls = { north: '北墙', east: '东墙', south: '南墙', west: '西墙' }
@@ -16,7 +17,7 @@ export type Item = Point & {
   material?: Material; color?: string
 }
 export type Opening = {
-  wall: Wall; kind: 'door' | 'window'; offset?: number; width?: number; height?: number; sill?: number
+  wall: Wall; kind: 'door' | 'window' | 'passage'; offset?: number; width?: number; height?: number; sill?: number
   door_type?: 'single' | 'double' | 'sliding'; direction?: 'in' | 'out'; hinge?: 'start' | 'end'; slide?: 'start' | 'end'
 }
 export type Edge = { wall: Wall; a: Point; b: Point; length: number; nx: number; ny: number }
@@ -25,6 +26,9 @@ export type PlanRoom = Point & {
   room_id: string; width: number; depth: number; height: number; openings: Opening[]; items: Item[]
   vertices?: Point[]
   surfaces?: Surfaces
+  open_sides?: string[]
+  // Only present in editor history until the first successful save.
+  draft_name?: string
 }
 export type Plan = { revision: number; rooms: PlanRoom[] }
 // One connection belongs to the lower level. Coordinates refer to the
@@ -38,31 +42,45 @@ export type Structure = {
 }
 export type Level = { id: string; name: string; elevation: number; rooms: PlanRoom[]; structures?: Structure[] }
 export type HousePlan = { revision: number; levels: Level[] }
-export type LoadedPlan = HousePlan & { legacy?: boolean }
+export type LoadedPlan = HousePlan & { legacy?: boolean; converted?: boolean; has_backup?: boolean }
 
 const housePath = 'floor-plan?version=2'
+const floorPath = 'floor-plan?version=3'
 export const ground: Level = { id: 'ground', name: '1F', elevation: 0, rooms: [] }
 export const allRooms = (levels: Level[]) => levels.flatMap(level => level.rooms)
 
 export const planApi = {
   async load(): Promise<LoadedPlan> {
-    const data = await request<HousePlan | Plan>(housePath)
+    const data = await request<LoadedPlan | Plan>(floorPath).catch(error => {
+      if (!(error instanceof ApiError) || error.status !== 422) throw error
+      return request<HousePlan | Plan>(housePath)
+    })
     // A server from before the upgrade ignores the version parameter.
     if ('levels' in data) return data
     return { revision: data.revision, levels: [{ ...ground, rooms: data.rooms }], legacy: true }
   },
-  async save(saved: LoadedPlan, levels: Level[]) {
+  restore: (revision: number) => request<LoadedPlan>('floor-plan/restore', 'POST', { revision }),
+  async save(saved: LoadedPlan, levels: Level[], fromEditor = false): Promise<LoadedPlan> {
     const { revision } = saved
+    // A light association must never opt an old plan into the new format.
+    const upgrade = saved.converted || (fromEditor && saved.converted === false)
+    const drafts = allRooms(levels).filter(r => r.draft_name !== undefined)
+    if (!upgrade && allRooms(levels).some(r => r.draft_name !== undefined || r.open_sides?.length ||
+      r.openings.some(o => o.kind === 'passage'))) throw new ApiError(422, '请升级本地服务后保存整层户型')
     if (saved.legacy) {
       if (levels.length !== 1 || levels[0].id !== ground.id) throw new Error('请升级本地服务')
-      return request<Plan>('floor-plan', 'PUT', { revision, rooms: levels[0].rooms })
+      const result = await request<Plan>('floor-plan', 'PUT', { revision, rooms: levels[0].rooms })
+      return { ...saved, revision: result.revision, levels }
     }
     // Moving a room between levels retains its ID and isn't a removal.
     const placed = new Set(allRooms(levels).map(r => r.room_id))
     const connections = new Set(levels.flatMap(l => l.structures?.map(s => s.id) ?? []))
     const removed = saved.levels.flatMap(l => l.structures?.filter(s => !connections.has(s.id)).map(s => s.id) ?? [])
-    return request<HousePlan>(housePath, 'PUT', {
-      revision, levels,
+    return request<LoadedPlan>(upgrade ? floorPath : housePath, 'PUT', {
+      revision, levels: drafts.length ? levels.map(l => ({
+        ...l, rooms: l.rooms.map(({ draft_name, ...room }) => room),
+      })) : levels,
+      ...(drafts.length ? { new_rooms: drafts.map(r => ({ id: r.room_id, name: r.draft_name!.trim() })) } : {}),
       ...(removed.length ? { removed_structure_ids: removed } : {}),
       removed_level_ids: saved.levels.filter(l => !levels.some(next => next.id === l.id)).map(l => l.id),
       removed_room_ids: allRooms(saved.levels).filter(r => !placed.has(r.room_id)).map(r => r.room_id),
@@ -119,6 +137,10 @@ export function openingError(room: PlanRoom, edge: Edge, o: Opening) {
   const valid = (n: number, min: number, max: number) => Number.isInteger(n) && n >= min && n <= max
   if (Object.values(o).some(value => value === null)) return '门窗参数不能留空'
   const door = o.kind === 'door'
+  const passage = o.kind === 'passage'
+  if (passage && [o.sill, o.door_type, o.slide, o.direction, o.hinge].some(v => v !== undefined)) {
+    return '开放门洞不能设置窗台或门扇参数'
+  }
   const type = o.door_type ?? 'single'
   if (door && (o.sill !== undefined || !['single', 'double', 'sliding'].includes(type))) return '门型或窗台设置无效'
   if (!door && o.door_type !== undefined) return '窗户不能设置门型'
@@ -126,10 +148,10 @@ export function openingError(room: PlanRoom, edge: Edge, o: Opening) {
   if (o.direction !== undefined && (!door || type === 'sliding' || !['in', 'out'].includes(o.direction))) return '只有平开门可设置内外开'
   if (o.slide !== undefined && (!door || type !== 'sliding' || !['start', 'end'].includes(o.slide))) return '只有推拉门可设置收拢方向'
   const width = openingWidth(o), height = openingHeight(o), sill = sillHeight(o)
-  if (!valid(width, door ? 50 : 20, 600)) return door ? '门宽须在 0.5 至 6 米之间' : '窗宽须在 0.2 至 6 米之间'
-  if (!valid(height, door ? 100 : 20, 450)) return door ? '门高须在 1 至 4.5 米之间' : '窗高须在 0.2 至 4.5 米之间'
+  if (!valid(width, door || passage ? 50 : 20, 600)) return door || passage ? '门宽须在 0.5 至 6 米之间' : '窗宽须在 0.2 至 6 米之间'
+  if (!valid(height, door || passage ? 100 : 20, 450)) return door || passage ? '门高须在 1 至 4.5 米之间' : '窗高须在 0.2 至 4.5 米之间'
   if (!valid(sill, 0, 450)) return '窗台高度须在 0 至 4.5 米之间'
-  if (sill + height > room.height) return door ? '门高不能超过墙高' : '窗台高度与窗高之和不能超过墙高'
+  if (sill + height > room.height) return door || passage ? '门高不能超过墙高' : '窗台高度与窗高之和不能超过墙高'
   if (width + 2 * clearance > edge.length) return wallName(edge.wall) + '过短，门窗两侧需各留 10 厘米'
   const { min, max } = offsetRange(edge, o)
   if (o.offset !== undefined && !valid(o.offset, min, max)) return wallName(edge.wall) + '的门窗超出范围，请先调整位置'
@@ -140,6 +162,63 @@ export function moveOpening(room: PlanRoom, index: number, offset?: number) {
   return { ...room, openings: room.openings.map((o, i) => i === index ? { ...o, offset } : o) }
 }
 
+const perimeters = (rooms: PlanRoom[]) => rooms.map(room => ({ room, edges: edges(room) }))
+
+export function solidEdges(room: PlanRoom, rooms: PlanRoom[], parts = edges(room)) {
+  return room.open_sides?.length ? physicalEdges(room, parts, perimeters(rooms)) : parts
+}
+
+// A straight shared wall may contain redundant vertices on the opposite face.
+// Count the total length covered by that one neighbour, not just the first piece.
+function sharedOpeningError(room: PlanRoom, edge: Edge, o: Opening, spans: ReturnType<typeof sharedSpans>) {
+  const center = o.offset ?? edge.length / 2, radius = openingWidth(o) / 2
+  const left = center - radius, right = center + radius
+  let covered = 0, neighbor: PlanRoom | undefined
+  for (const { from, to, peer } of spans) {
+    const length = Math.min(right, to) - Math.max(left, from)
+    if (length <= 1e-7) continue
+    if (room.open_sides?.includes(peer.room.room_id)) return '虚线分区没有实体墙，不能放置门窗或门洞'
+    if (!neighbor) neighbor = peer.room
+    if (neighbor === peer.room) covered += length
+  }
+  if (!neighbor) return ''
+  if (covered < 2 * radius - 1e-7) return '开口须完整落在同一段共墙上，请调整位置或宽度'
+  for (const { peer, other, start, sign } of spans) {
+    if (peer.room !== neighbor) continue
+    for (const opposite of neighbor.openings) {
+      if (opposite.wall !== other.wall) continue
+      const offset = start + sign * (opposite.offset ?? other.length / 2)
+      if (Math.abs(offset - center) < radius + openingWidth(opposite) / 2 + clearance - 1e-7) {
+        return '共墙开口只需设置一次，不同开口之间至少留 10 厘米'
+      }
+    }
+  }
+  return ''
+}
+
+export function validateSharedOpenings(rooms: PlanRoom[]): string {
+  const plan = perimeters(rooms)
+  for (const { room, edges } of plan) {
+    const links = room.open_sides ?? []
+    if (new Set(links).size !== links.length) return '同一开放分区不能重复连接'
+    const missing = new Set(links)
+    for (const edge of edges) {
+      const openings = room.openings.filter(o => o.wall === edge.wall)
+      if (!openings.length && !missing.size) continue
+      const spans = sharedSpans(room, edge, plan)
+      for (const { peer } of spans) {
+        if (openPair(room, peer.room)) missing.delete(peer.room.room_id)
+      }
+      for (const o of openings) {
+        const issue = sharedOpeningError(room, edge, o, spans)
+        if (issue) return issue
+      }
+    }
+    if (missing.size) return '虚线只能连接同一楼层共用一段边界的房间，且须双向连接'
+  }
+  return ''
+}
+
 type OpeningConflict = { opening: number; other?: number; item?: number; message: string }
 
 function doors(room: PlanRoom, parts: Edge[]) {
@@ -147,12 +226,14 @@ function doors(room: PlanRoom, parts: Edge[]) {
     sweeps(parts.find(e => e.wall === o.wall)!, o).map(sector => ({ i, sector, outward: o.direction === 'out' })))
 }
 
-function roomGeometry(room: PlanRoom) {
-  const parts = edges(room)
-  return { room, parts, leaves: doors(room, parts) }
+function roomGeometry(rooms: PlanRoom[]) {
+  const plan = perimeters(rooms)
+  return plan.map(({ room, edges }) => ({
+    room, edges, parts: physicalEdges(room, edges, plan), leaves: doors(room, edges),
+  }))
 }
 
-type RoomGeometry = ReturnType<typeof roomGeometry>
+type RoomGeometry = ReturnType<typeof roomGeometry>[number]
 
 function translated(sector: Sector, from: Point, to: Point) {
   const { x, y } = sector.origin
@@ -169,14 +250,16 @@ function peerConflict(room: PlanRoom, sector: Sector, outward: boolean, peers: R
   for (const peer of peers) {
     if (peer.room.room_id === room.room_id) continue
     const leaf = translated(sector, room, peer.room)
-    if (outward && near(leaf, peer.room)) {
-      if (peer.parts.some(e => cutsSweep(leaf, e.a, e.b))) return '外开门会碰到相邻房间的墙体'
+    const reaches = outward || room.open_sides?.length
+    if (reaches && (peer.room.open_sides?.length || near(leaf, peer.room))) {
+      const label = outward ? '外开门' : '门扇'
+      if (peer.parts.some(e => cutsSweep(leaf, e.a, e.b))) return label + '会碰到相邻房间的墙体'
       for (const it of peer.room.items) {
-        if (blocksSweep(leaf, it)) return '外开门会碰到相邻房间的' + preset(it).label
+        if (blocksSweep(leaf, it)) return label + '会碰到相邻房间的' + preset(it).label
       }
     }
     // Two exterior leaves can meet between rooms, outside both footprints.
-    if (peer.leaves.some(other => (outward || other.outward) && sweepsOverlap(leaf, other.sector))) {
+    if (peer.leaves.some(other => (reaches || other.outward || peer.room.open_sides?.length) && sweepsOverlap(leaf, other.sector))) {
       return '不同房间的门扇开启范围重叠，请调整门的位置或方向'
     }
   }
@@ -217,13 +300,14 @@ function* checkOpening(room: PlanRoom, parts: Edge[], existing: ReturnType<typeo
   }
 }
 
-export function openingConflicts(room: PlanRoom, parts = edges(room)) {
+export function openingConflicts(room: PlanRoom, parts = edges(room), rooms: PlanRoom[] = []) {
   const existing = doors(room, parts)
+  const walls = solidEdges(room, rooms, parts)
   // A single object can obstruct both leaves of a double door.
   const issues = new Map<string, OpeningConflict>()
   room.openings.forEach((o, i) => {
     const edge = parts.find(e => e.wall === o.wall)!
-    for (const issue of checkOpening(room, parts, existing, edge, o, i)) {
+    for (const issue of checkOpening(room, walls, existing, edge, o, i)) {
       issues.set([i, issue.other, issue.item, issue.message].join(':'), issue)
     }
   })
@@ -234,12 +318,14 @@ export function placeOpening(room: PlanRoom, edge: Edge, input: Opening['kind'] 
   const base: Opening = typeof input === 'string' ? { wall: edge.wall, kind: input } : { ...input, wall: edge.wall }
   if (openingError(room, edge, base) || room.openings.length >= 32) return
   const { min, max } = offsetRange(edge, base)
-  const parts = edges(room), existing = doors(room, parts)
-  const peers = rooms.filter(p => p.room_id !== room.room_id).map(roomGeometry)
+  const parts = solidEdges(room, rooms), existing = doors(room, edges(room))
+  const peers = roomGeometry(rooms)
+  const spans = sharedSpans(room, edge, peers)
   const middle = edge.length / 2
   function tryAt(offset?: number) {
     const o = { ...base }
     if (offset !== undefined) o.offset = offset
+    if (sharedOpeningError(room, edge, o, spans)) return
     const free = () => checkOpening(room, parts, existing, edge, o, room.openings.length, peers).next().done
     if (free()) return o
     if (o.kind === 'door' && (o.door_type ?? 'single') === 'single' && o.hinge === undefined) {
@@ -299,6 +385,7 @@ export function findSpace(rooms: PlanRoom[], room: PlanRoom) {
 }
 
 export function contain(room: PlanRoom, item: Item): Item {
+  if (room.open_sides?.length) return { ...item, x: clamp(item.x, 0, room.width), y: clamp(item.y, 0, room.depth) }
   const { width, depth } = footprint(item)
   const dx = Math.ceil(width / 2 - 1e-7)
   const dy = Math.ceil(depth / 2 - 1e-7)
@@ -315,18 +402,43 @@ export function collisionPairs(room: PlanRoom) {
   return pairs
 }
 
+// Translate the whole layer into the owner's coordinate system. Furniture can
+// span several open boundaries and still meet a solid wall in a third room.
+function floorWalls(room: PlanRoom, rooms: PlanRoom[]) {
+  if (!room.open_sides?.length) return
+  const plan = perimeters([room, ...rooms.filter(p => p.room_id !== room.room_id)])
+  return plan.flatMap(({ room: peer, edges }) => {
+    const local = (p: Point) => ({ x: p.x + peer.x - room.x, y: p.y + peer.y - room.y })
+    return physicalEdges(peer, edges, plan).map(({ a, b }) => ({ a: local(a), b: local(b) }))
+  })
+}
+
+export function fits(room: PlanRoom, item: Item, rooms?: PlanRoom[]) {
+  return fitsWalls(room, item, rooms && floorWalls(room, rooms))
+}
+
+export function peerItems(room: PlanRoom, rooms: PlanRoom[]) {
+  return rooms.flatMap(peer => {
+    if (peer.room_id === room.room_id || !(room.open_sides?.length || peer.open_sides?.length)) return []
+    return peer.items.map(it => ({ ...it, x: it.x + peer.x - room.x, y: it.y + peer.y - room.y }))
+  })
+}
+
 // Precompute the leaves that can reach this room once per search or drag step.
 export function itemPlacement(room: PlanRoom, index: number, rooms: PlanRoom[]) {
+  const walls = floorWalls(room, rooms)
+  const neighbors = peerItems(room, rooms)
   const sectors = doors(room, edges(room)).map(d => d.sector)
   for (const peer of rooms) {
-    if (peer.room_id === room.room_id || !peer.openings.some(o => o.direction === 'out')) continue
+    if (peer.room_id === room.room_id) continue
     for (const leaf of doors(peer, edges(peer))) {
-      if (!leaf.outward) continue
+      if (!leaf.outward && !peer.open_sides?.length) continue
       const sector = translated(leaf.sector, peer, room)
-      if (near(sector, room)) sectors.push(sector)
+      if (walls || near(sector, room)) sectors.push(sector)
     }
   }
-  return (it: Item) => fits(room, it) && !room.items.some((o, i) => i !== index && collide(o, it)) &&
+  return (it: Item) => fitsWalls(room, it, walls) && !room.items.some((o, i) => i !== index && collide(o, it)) &&
+    !neighbors.some(other => collide(other, it)) &&
     !sectors.some(sector => blocksSweep(sector, it))
 }
 
@@ -339,9 +451,9 @@ export function placeItem(room: PlanRoom, item: Item, rooms: PlanRoom[] = [], re
     const target = contain(room, { ...item, rotation })
     if (free(target)) return target
     const { width, depth } = footprint(target)
-    if (width > room.width || depth > room.depth) continue
+    if (!room.open_sides?.length && (width > room.width || depth > room.depth)) continue
     function positions(axis: 'x' | 'y', size: 'width' | 'depth', span: number) {
-      const min = Math.ceil(span / 2), max = room[size] - min
+      const min = room.open_sides?.length ? 0 : Math.ceil(span / 2), max = room[size] - min
       const values = new Set([min, max, target[axis]])
       for (let v = Math.ceil(min / 10) * 10; v <= max; v += 10) values.add(v)
       for (const other of occupied.items) {
@@ -367,6 +479,11 @@ export function placeItem(room: PlanRoom, item: Item, rooms: PlanRoom[] = [], re
 
 export function validate(rooms: PlanRoom[], previous: PlanRoom[] = []) {
   if (rooms.length > 40) return '户型最多包含 40 个房间'
+  const open = rooms.some(r => r.open_sides?.length)
+  if (open || rooms.some(r => r.openings.some(o => o.kind === 'passage'))) {
+    const issue = validateSharedOpenings(rooms)
+    if (issue) return issue
+  }
   for (const [index, room] of rooms.entries()) {
     if (room.vertices) {
       const issue = contourError(room.vertices)
@@ -389,14 +506,17 @@ export function validate(rooms: PlanRoom[], previous: PlanRoom[] = []) {
       if (issue) return issue
     }
     if (room.items.length > 32) return '每个房间最多放置 32 件家具'
+    const physical = room.items.length ? floorWalls(room, rooms) : undefined
+    const neighbors = open && room.items.length ? peerItems(room, rooms.slice(0, index)) : []
     for (const it of room.items) {
-      const issue = itemError(room, it)
+      const issue = itemError(room, it, physical)
       if (issue) return issue
+      if (neighbors.some(other => collide(other, it))) return '不同分区的家具不能重叠'
     }
     // Pre-upgrade rooms may already contain overlaps. Only untouched pairs
     // can remain while they are being repaired. A save always checks all pairs.
     const prior = previous.find(p => p.room_id === room.room_id)
-    for (const issue of openingConflicts(room, outlineEdges)) {
+    for (const issue of openingConflicts(room, outlineEdges, rooms)) {
       if (!prior || prior.width !== room.width || prior.depth !== room.depth || prior.vertices !== room.vertices ||
           !prior.openings.includes(room.openings[issue.opening]) ||
           (issue.other != null && !prior.openings.includes(room.openings[issue.other])) ||
@@ -409,12 +529,12 @@ export function validate(rooms: PlanRoom[], previous: PlanRoom[] = []) {
       }
     }
   }
-  if (rooms.length > 1 && rooms.some(r => r.openings.some(o => o.direction === 'out'))) {
-    const scene = rooms.map(roomGeometry)
+  if (rooms.length > 1 && (open || rooms.some(r => r.openings.some(o => o.direction === 'out')))) {
+    const scene = roomGeometry(rooms)
     for (const { room, leaves } of scene) {
       for (const leaf of leaves) {
-        if (!leaf.outward) continue
-        const message = peerConflict(room, leaf.sector, true, scene)
+        if (!leaf.outward && !room.open_sides?.length) continue
+        const message = peerConflict(room, leaf.sector, leaf.outward, scene)
         if (message) return message
       }
     }
@@ -422,17 +542,25 @@ export function validate(rooms: PlanRoom[], previous: PlanRoom[] = []) {
   return ''
 }
 
-export function resize(room: PlanRoom, change: Partial<Pick<PlanRoom, 'x' | 'y' | 'width' | 'depth' | 'height'>>) {
+type RoomSize = Partial<Pick<PlanRoom, 'x' | 'y' | 'width' | 'depth' | 'height'>>
+
+export function resizeFixed(room: PlanRoom, change: RoomSize) {
   const next = { ...room, ...change }
   if (room.vertices) {
     next.vertices = room.vertices.map(p => ({
       x: Math.round(p.x * next.width / room.width), y: Math.round(p.y * next.depth / room.depth),
     }))
   }
-  // Moving the west/north wall should leave furniture in place until the wall reaches it.
-  next.items = room.items.map(item => contain(next, {
+  // Preserve world coordinates. Validation rejects a wall that would hit an item.
+  next.items = room.items.map(item => ({
     ...item, x: item.x + room.x - next.x, y: item.y + room.y - next.y,
   }))
+  return next
+}
+
+export function resize(room: PlanRoom, change: RoomSize) {
+  const next = resizeFixed(room, change)
+  next.items = next.items.map(item => contain(next, item))
   return next
 }
 

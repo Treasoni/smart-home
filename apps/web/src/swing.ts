@@ -6,9 +6,9 @@ const limit = epsilon - 1e-10 // allow roundoff when projecting an inset edge
 
 export function openingWidth(o: Opening | Opening['kind']) {
   if (typeof o !== 'string' && o.width !== undefined) return o.width
-  return (typeof o === 'string' ? o : o.kind) === 'door' ? 90 : 120
+  return (typeof o === 'string' ? o : o.kind) === 'window' ? 120 : 90
 }
-export const openingHeight = (o: Opening) => o.height ?? (o.kind === 'door' ? 210 : 120)
+export const openingHeight = (o: Opening) => o.height ?? (o.kind === 'window' ? 120 : 210)
 export const sillHeight = (o: Opening) => o.kind === 'window' ? o.sill ?? 90 : 0
 
 export type Sector = { origin: Point; u: Point; v: Point; radius: number }

@@ -103,21 +103,29 @@ export function polygonsOverlap(p: Point[], q: Point[]) {
 export function surroundsBox(points: Point[], centre: Point, width: number, depth: number) {
   const xs = spans(points, centre.y)
   if (xs.filter(x => x < centre.x).length % 2 === 0) return false
-  for (let i = 0; i < points.length; i++) {
-    const a = points[i], b = points[(i + 1) % points.length]
-    let lo = 0, hi = 1
-    for (const axis of ['x', 'y'] as const) {
-      const half = (axis === 'x' ? width : depth) / 2
-      const delta = b[axis] - a[axis], middle = centre[axis] - a[axis]
-      if (!delta) {
-        if (Math.abs(middle) >= half) { hi = 0; break }
-      } else {
-        const t0 = (middle - half) / delta, t1 = (middle + half) / delta
-        lo = Math.max(lo, Math.min(t0, t1))
-        hi = Math.min(hi, Math.max(t0, t1))
-      }
+  return !points.some((a, i) => cutsBox(a, points[(i + 1) % points.length], centre, width, depth))
+}
+
+// A centre on the boundary still belongs to its original partition.
+export function coversPoint(points: Point[], p: Point) {
+  return points.some((a, i) => {
+    const b = points[(i + 1) % points.length]
+    return cross(a, b, p) === 0 && (p.x - a.x) * (p.x - b.x) <= 0 && (p.y - a.y) * (p.y - b.y) <= 0
+  }) || spans(points, p.y).filter(x => x < p.x).length % 2 === 1
+}
+
+export function cutsBox(a: Point, b: Point, centre: Point, width: number, depth: number) {
+  let lo = 0, hi = 1
+  for (const axis of ['x', 'y'] as const) {
+    const half = (axis === 'x' ? width : depth) / 2
+    const delta = b[axis] - a[axis], middle = centre[axis] - a[axis]
+    if (!delta) {
+      if (Math.abs(middle) >= half) return false
+    } else {
+      const t0 = (middle - half) / delta, t1 = (middle + half) / delta
+      lo = Math.max(lo, Math.min(t0, t1))
+      hi = Math.min(hi, Math.max(t0, t1))
     }
-    if (hi - lo > 1e-10) return false
   }
-  return true
+  return hi - lo > 1e-10
 }

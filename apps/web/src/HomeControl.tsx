@@ -160,8 +160,7 @@ export default function HomeControl(props: Props) {
       <div>
         <Box size={32} />
         <h1>{admin ? '还没有设计户型' : rooms.length ? '暂无可查看的户型' : '暂无可访问的房间'}</h1>
-        <p>{admin ? rooms.length ? '选择已有房间，画出布局。首次保存后，就能在这里查看你的家。' :
-          '从第一个房间开始，画出家的布局。首次保存后，就能在这里查看你的家。' :
+        <p>{admin ? '先画楼层外轮廓，再用隔墙划分房间、设置门的位置。保存后就能在这里查看你的家。' :
           rooms.length ? '你可以从顶部的「房间」查看已授权的设备。' : '请联系管理员为你分配房间权限。'}</p>
         {admin && <button className="primary" onClick={() => props.design()}><PanelsTopLeft />去户型设计</button>}
       </div>

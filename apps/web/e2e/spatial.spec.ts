@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import {
   area, collide, contain, edges, example, findSpace, fits, moveOpening, offsetRange, placeItem, placeOpening, polygonRoom,
-  resize, roomAt, validate, type Plan, type Opening,
+  ground, resize, resizeFixed, roomAt, validate, type Plan, type Opening,
 } from '../src/plan'
 import { contourError } from '../src/geometry'
 
@@ -76,7 +76,9 @@ test('厘米坐标、家具旋转、共墙与收窄房间', () => {
   expect(validate([a, b])).toBe('')
   expect(validate([a, { ...b, x: 399 }])).toContain('重叠')
   expect(validate([resize(a, { width: 180 })])).toContain('家具')
-  expect(resize(a, { width: 300 }).items[2].x).toBe(280)
+  const narrowed = resizeFixed(a, { width: 300 })
+  expect(narrowed.items[2].x).toBe(350)
+  expect(validate([narrowed])).toContain('家具')
   expect(resize(a, { width: 450, x: -50 }).items[1].x).toBe(260)
   expect(contain(a, { ...a.items[0], rotation: 90, x: 0, y: 0 })).toMatchObject({ x: 43, y: 100 })
 })
@@ -160,7 +162,9 @@ test('绘制户型、实时拖墙、保存灯具位置并重新读取，旧版�
     await page.screenshot({ path: 'test-results/plan-light.png', fullPage: true })
     await click(page, '日间')
     const changed = { ...stored, rooms: [{ ...stored.rooms[0], height: 310 }] }
-    expect((await page.request.put('/api/floor-plan', { headers, data: changed })).ok()).toBe(true)
+    expect((await page.request.put('/api/floor-plan?version=3', { headers, data: {
+      revision: changed.revision, levels: [{ ...ground, rooms: changed.rooms }],
+    } })).ok()).toBe(true)
     await width.fill('5.25')
     await width.press('Enter')
     await click(page, '保存户型')

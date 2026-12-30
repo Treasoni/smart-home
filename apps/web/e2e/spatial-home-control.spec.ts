@@ -6,9 +6,9 @@ import { homeBaseline } from './homeBaseline'
 import { loginAdmin } from './homeSession'
 
 const fixture = 'http://127.0.0.1:18733'
-const api = '/api/floor-plan?version=2'
+const api = '/api/floor-plan?version=3'
 const write = { headers: { 'X-Smart-Home': '1' }, failOnStatusCode: true }
-const read = async (page: Page): Promise<HousePlan> => (await page.request.get(api, { failOnStatusCode: true })).json()
+const read = async (page: Page): Promise<HousePlan> => (await page.request.get('/api/floor-plan?version=2', { failOnStatusCode: true })).json()
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
 const view = (page: Page) => page.getByRole('img', { name: '3D 户型预览' })
 const marker = (page: Page) => button(page, '选择客厅的落地灯1')
@@ -60,8 +60,20 @@ async function withHome(page: Page, linked: boolean, run: (home: Home) => Promis
     await run({ living, hidden, binding, calls, create, version: configVersion })
   } finally {
     if (version !== undefined) await request.delete('/api/ha?config_version=' + version, write)
+    // A shared door or a virtual boundary protects both endpoint rooms from deletion.
+    // Remove all the test placements together before deleting their directory entries.
+    const current = await read(page)
+    const removed = current.levels.flatMap(l => l.rooms.map(r => r.room_id)).filter(id => ids.includes(id))
+    if (removed.length) await request.put(api, { ...write, data: {
+      revision: current.revision,
+      levels: current.levels.map(l => ({ ...l, rooms: l.rooms.filter(r => !ids.includes(r.room_id)),
+        structures: l.structures?.filter(s => !ids.includes(s.lower_room_id) && !ids.includes(s.upper_room_id)) })),
+      removed_room_ids: removed,
+      removed_structure_ids: current.levels.flatMap(l => l.structures?.filter(s =>
+        ids.includes(s.lower_room_id) || ids.includes(s.upper_room_id)).map(s => s.id) ?? []),
+    } })
     for (const id of ids) await request.delete('/api/rooms/' + id, write)
-    // Deleting the test rooms also clears their placements. Only empty floors can be removed.
+    // Only empty floors can be removed.
     const { revision, levels } = await read(page)
     const extra = levels.filter(l => !before.levels.some(old => old.id === l.id))
     if (extra.length) await request.put(api, {
@@ -494,7 +506,9 @@ test('无 WebGL 时也可选灯，并发保存冲突不会覆盖别人的户型�
     await expect(page.getByText('户型已在其他位置修改，请重新加载后再试')).toBeVisible()
     await button(page, '重新加载').click()
     await expect(marker(page)).toHaveAttribute('data-state', 'unlinked')
-    expect(await read(page)).toEqual(saved)
+    // Compare the complete v3 response, including upgrade and backup state.
+    const latest = await page.request.get(api, { failOnStatusCode: true })
+    expect(await latest.json()).toEqual(saved)
     expect(await calls()).toEqual([])
   })
 })

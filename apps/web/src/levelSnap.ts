@@ -1,5 +1,5 @@
 import {
-  clamp, polygonRoom, replaceRoom, resize, snap, validate, worldPoints, type PlanRoom, type Point,
+  clamp, polygonRoom, replaceRoom, resizeFixed, snap, validate, worldPoints, type PlanRoom, type Point,
 } from './plan'
 import { surroundsBox } from './geometry'
 
@@ -132,10 +132,10 @@ export function snapLevelRoom(room: PlanRoom, part: Part, delta: Point, refs: Pl
       copy[part.vertex] = { x: p.x + x, y: p.y + y }
       return polygonRoom(room, copy)
     }
-    if (part === 'east') return resize(room, { width: room.width + x })
-    if (part === 'south') return resize(room, { depth: room.depth + y })
-    if (part === 'west') return resize(room, { x: room.x + x, width: room.width - x })
-    if (part === 'north') return resize(room, { y: room.y + y, depth: room.depth - y })
+    if (part === 'east') return resizeFixed(room, { width: room.width + x })
+    if (part === 'south') return resizeFixed(room, { depth: room.depth + y })
+    if (part === 'west') return resizeFixed(room, { x: room.x + x, width: room.width - x })
+    if (part === 'north') return resizeFixed(room, { y: room.y + y, depth: room.depth - y })
     return { ...room, x: room.x + x, y: room.y + y }
   }
   const raw = { x: part === 'north' || part === 'south' ? 0 : delta.x,

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { example, findSpace, type Plan } from '../src/plan'
+import { example, findSpace, ground, type Plan } from '../src/plan'
 import { restoreWebGL } from './restoreWebGL'
 
 const headers = { 'X-Smart-Home': '1' }
@@ -18,8 +18,8 @@ async function withExample(page: Page, inspect: () => Promise<void>) {
     const { rooms, revision } = await saved(page)
     const layout = findSpace(rooms, example(room.id))
     expect(layout).toBeDefined()
-    const response = await page.request.put('/api/floor-plan', {
-      headers, data: { rooms: [...rooms, layout], revision },
+    const response = await page.request.put('/api/floor-plan?version=3', {
+      headers, data: { levels: [{ ...ground, rooms: [...rooms, layout] }], revision },
     })
     expect(response.ok()).toBe(true)
     const before = await saved(page)

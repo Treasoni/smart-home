@@ -604,6 +604,30 @@ def main():
         check(request("GET", MODELS) == [], "移除全部引用后应可删除模型")
         check(request("GET", HA) == initial_ha, "断开 HA 后仍保留连接或设备")
         request("POST", f"{HA}/sync", status=409)
+
+        # Exercise the upgraded protocol behind the packaged reverse proxy.
+        design = PLAN + "?version=3"
+        baseline = request("GET", design)
+        check(not baseline["converted"] and baseline["revision"] == cleared["revision"], "读取旧图不能触发升级")
+        dining, bedroom = str(uuid4()), str(uuid4())
+        living = {**hall, "room_id": room_id, "y": 0, "width": 400, "depth": 600,
+                  "open_sides": [dining], "openings": [{"wall": "east", "kind": "passage", "offset": 450}]}
+        east = {**hall, "x": 400, "width": 300, "depth": 300}
+        floor = {**ground, "rooms": [living, {**east, "y": 0, "room_id": dining, "open_sides": [room_id]},
+                                     {**east, "y": 300, "room_id": bedroom}]}
+        upgraded = request("PUT", design, {
+            "revision": baseline["revision"], "levels": [floor],
+            "new_rooms": [{"id": dining, "name": "餐厅"}, {"id": bedroom, "name": "卧室"}],
+        })
+        check(upgraded["converted"] and upgraded["has_backup"] and upgraded["levels"] == [floor],
+              "整层首次保存需要同时保留原图、虚线和门洞")
+        request("PUT", LEVELS, {"revision": upgraded["revision"], "levels": [floor]}, 409)
+        request, as_member = start("--force-recreate")
+        request("POST", "/api/auth/login", owner)
+        check(request("GET", design) == upgraded, "重建后整层图或备份信息丢失")
+        reverted = request("POST", PLAN + "/restore", {"revision": upgraded["revision"]})
+        check(reverted["levels"] == baseline["levels"] and reverted["revision"] == upgraded["revision"] + 1,
+              "恢复原图应保留原坐标并生成新版本")
     finally:
         compose("down", "--volumes")
     print("Web、API、登录、房间授权与撤销、多层户型、HA 绑定与灯控、断线恢复、家居与影视入口隔离、容器重建后的持久化验证通过。")

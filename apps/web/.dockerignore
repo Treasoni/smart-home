@@ -26,6 +26,10 @@ public/spaces/**
 src/**
 !src/main.tsx
 !src/plan.ts
+!src/FloorTools.tsx
+!src/floorEditing.ts
+!src/floorTopology.ts
+!src/wallSpans.ts
 !src/geometry.ts
 !src/swing.ts
 !src/furniture.ts

@@ -2,7 +2,7 @@
 
 [用户安装入口](../README.md#全新安装) · [源码开发](../docs/development.md) · [旧版安装包](README.md)
 
-新安装只需按[首页三条命令](../README.md#全新安装)操作。根配置使用 [zhqnboutlook/smart-home](https://hub.docker.com/r/zhqnboutlook/smart-home/tags) 的两个公开标签。中枢为 `v1.1.0`，影视墙为 `cinema-v1.1.0`。两者均支持 Linux AMD64 和 ARM64。以下步骤供维护者复验或准备后续版本。
+新安装只需按[首页三条命令](../README.md#全新安装)操作。根配置使用 [zhqnboutlook/smart-home](https://hub.docker.com/r/zhqnboutlook/smart-home/tags) 的两个公开标签。中枢为 `v1.2.0`，影视墙为 `cinema-v1.2.0`。两者均支持 Linux AMD64 和 ARM64。影视墙复用上版镜像，已有部署可以[只更新中枢](../README.md#停机备份与升级)。以下步骤供维护者复验或准备后续版本。
 
 ## 本地构建与验证
 
@@ -61,7 +61,7 @@ docker compose exec -T hub cat /tls/tls.sha256
 单仓库模式使用 `docker.io/命名空间/smart-home` 完整路径。下例仅检查当前配置，不登录、不推送。
 
 ```sh
-python3 deploy/box.py --repository docker.io/zhqnboutlook/smart-home --tag v1.1.0 --check-root
+python3 deploy/box.py --repository docker.io/zhqnboutlook/smart-home --tag v1.2.0 --check-root
 ```
 
 准备下个版本时，可改用 `--output` 指定新目录并生成候选文件。检查镜像版本后再替换根文件，同时更新首页的版本信息。只传命名空间会使用旧的双仓库布局。

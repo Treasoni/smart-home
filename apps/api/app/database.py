@@ -90,6 +90,12 @@ def initialize(path: Path) -> None:
                 revision INTEGER NOT NULL DEFAULT 0
             );
             INSERT OR IGNORE INTO floor_plan (id) VALUES (1);
+            -- Row existence is the write-version barrier, even for a new,
+            -- previously empty home. The immutable copy contains layout only.
+            CREATE TABLE IF NOT EXISTS floor_conversion (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                original TEXT
+            );
             CREATE TABLE IF NOT EXISTS floor_levels (
                 id TEXT PRIMARY KEY NOT NULL,
                 name TEXT NOT NULL COLLATE NOCASE UNIQUE,
@@ -103,6 +109,15 @@ def initialize(path: Path) -> None:
                 position INTEGER NOT NULL,
                 layout TEXT NOT NULL,
                 level_id TEXT NOT NULL REFERENCES floor_levels(id) ON DELETE RESTRICT
+            );
+            -- Derived together with floor_rooms. Only the owner stores the
+            -- aperture itself. Position -1 denotes an open boundary.
+            CREATE TABLE IF NOT EXISTS floor_neighbors (
+                owner_id TEXT NOT NULL REFERENCES floor_rooms(room_id) ON DELETE RESTRICT,
+                position INTEGER NOT NULL CHECK (position >= -1),
+                neighbor_id TEXT NOT NULL REFERENCES floor_rooms(room_id) ON DELETE RESTRICT,
+                CHECK (owner_id != neighbor_id),
+                PRIMARY KEY (owner_id, position, neighbor_id)
             );
             -- Each placement belongs to exactly one level. Derive level IDs
             -- from the endpoints rather than persisting conflicting copies.

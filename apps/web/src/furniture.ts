@@ -1,4 +1,4 @@
-import { surroundsBox } from './geometry'
+import { coversPoint, cutsBox, surroundsBox } from './geometry'
 import type { Item, PlanRoom, Point } from './plan'
 
 export const materials = {
@@ -98,7 +98,18 @@ export function footprint(item: Item) {
   return { width: Math.abs(u.x) * width + Math.abs(u.y) * depth, depth: Math.abs(u.y) * width + Math.abs(u.x) * depth }
 }
 
-export function fits(room: PlanRoom, item: Item) {
+type WallPiece = { a: Point; b: Point }
+
+// Solid wall segments are supplied in the room's coordinates for open plans.
+// The centre determines ownership. Only the physical perimeter limits the footprint.
+export function fits(room: PlanRoom, item: Item, walls?: WallPiece[]) {
+  if (walls) {
+    if (item.x < 0 || item.y < 0 || item.x > room.width || item.y > room.depth ||
+        (room.vertices && !coversPoint(room.vertices, item))) return false
+    const { width, depth } = itemSize(item)
+    return !walls.some(({ a, b }) => cutsBox(localPoint(item, a), localPoint(item, b), { x: 0, y: 0 },
+      width - 2 * epsilon, depth - 2 * epsilon))
+  }
   const box = footprint(item)
   if (Math.min(item.x, room.width - item.x) < box.width / 2 - epsilon ||
       Math.min(item.y, room.depth - item.y) < box.depth / 2 - epsilon) return false
@@ -118,7 +129,7 @@ export function collide(a: Item, b: Item) {
   return true
 }
 
-export function itemError(room: PlanRoom, it: Item) {
+export function itemError(room: PlanRoom, it: Item, walls?: WallPiece[]) {
   if (it.kind === 'custom') {
     if (!it.model_id || it.width == null || it.depth == null || it.height == null) return '请选择完整的自定义家具'
   } else if (!Object.hasOwn(furniture, it.kind) || it.model_id != null) return '请选择模型库内的家具'
@@ -133,5 +144,8 @@ export function itemError(room: PlanRoom, it: Item) {
   if (it.height !== undefined && (!Number.isInteger(it.height) || it.height < 10 || it.height > room.height)) {
     return '家具高度至少 0.1 米，且不能超过墙高'
   }
-  return fits(room, it) ? '' : '家具超出房间，请调整位置或尺寸'
+  if (fits(room, it, walls)) return ''
+  const label = preset(it).label
+  return walls ? '家具或灯具的中心须留在所属分区内，占地不能穿过实体墙或楼层外框，请调整' + label :
+    '家具超出房间，请调整' + label + '的位置或尺寸'
 }

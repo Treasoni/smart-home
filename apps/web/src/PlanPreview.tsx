@@ -10,6 +10,7 @@ import { createFurnitureModels, svgTriangleLimit } from './FurnitureModels'
 import type { ExternalModel } from './externalModels'
 import { edges, itemSize, outline, type Edge, type Item, type Level, type Opening, type PlanRoom, type Wall } from './plan'
 import { openingHeight, openingWidth, sillHeight, sweepPoints, sweeps, type Sector } from './swing'
+import { wallContacts, wallSections, type Perimeter } from './wallSpans'
 import { labelPoint } from './geometry'
 import { slabDepth, type Layer } from './building'
 import { roomShape, structureCuts, structureGeometry } from './structureModels'
@@ -73,66 +74,6 @@ function floorTexture() {
   map.colorSpace = THREE.SRGBColorSpace
   map.anisotropy = 4
   return map
-}
-
-type Perimeter = { room: PlanRoom; edges: Edge[]; active?: Opening; rank: number; inspectingWall?: Wall }
-type Span = { from: number; to: number }
-
-// Split at the exact endpoints of shared boundaries. The adjoining room may
-// traverse the same line in either direction and start partway along it.
-function wallSections(boundary: Perimeter, edge: Edge, plan: Perimeter[]) {
-  const { room } = boundary
-  const { a, b, length, nx, ny } = edge
-  const dx = b.x - a.x, dy = b.y - a.y
-  const inspect = boundary.inspectingWall === edge.wall
-  const shared: (Span & { inspected: boolean })[] = []
-  const gaps: (Span & { opening: Opening; active: boolean })[] = []
-  function addGap(opening: Opening, center: number, active: boolean, start = 0, end = length) {
-    const radius = openingWidth(opening) / 2
-    const from = Math.max(start, center - radius), to = Math.min(end, center + radius)
-    if (from < to) gaps.push({ from, to, opening, active })
-  }
-  const local = room.openings.filter(o => o.wall === edge.wall)
-  for (const gap of local) addGap(gap, gap.offset ?? length / 2, gap === boundary.active)
-  const doors = local.filter(o => o.kind === 'door')
-  for (const { room: next, edges, active, rank, inspectingWall } of plan) {
-    if (room === next || room.x > next.x + next.width || next.x > room.x + room.width ||
-      room.y > next.y + next.depth || next.y > room.y + room.depth) continue
-    for (const other of edges) {
-      if (nx * other.nx + ny * other.ny >= 0) continue
-      const x = next.x + other.a.x - room.x - a.x, y = next.y + other.a.y - room.y - a.y
-      const ex = other.b.x - other.a.x, ey = other.b.y - other.a.y
-      if (x * dy !== y * dx || ex * dy !== ey * dx) continue
-      const start = (x * dx + y * dy) / length
-      const sign = Math.sign(ex * dx + ey * dy)
-      const end = start + sign * other.length
-      const from = Math.max(0, Math.min(start, end)), to = Math.min(length, Math.max(start, end))
-      if (to - from < 1e-6) continue
-      shared.push({ from, to, inspected: inspectingWall === other.wall })
-      for (const opposite of next.openings) {
-        if (opposite.wall !== other.wall) continue
-        // A high transom in a taller neighbor may sit entirely above this wall.
-        if (inspect && sillHeight(opposite) >= room.height - 8) continue
-        const center = start + sign * (opposite.offset ?? other.length / 2)
-        addGap(opposite, center, opposite === active, from, to)
-        // Draw a shared door once, preferring the selected room's hardware.
-        if (opposite.kind === 'door' && rank < boundary.rank) {
-          const duplicate = doors.findIndex(o => Math.abs((o.offset ?? length / 2) - center) < 1e-6)
-          if (duplicate !== -1) doors.splice(duplicate, 1)
-        }
-      }
-    }
-  }
-  // Inspect the entire selected face, including any shared spans. A door
-  // crossing a neighbor's corner should still receive a single frame.
-  const breaks = inspect ? gaps : [...shared, ...gaps]
-  const cuts = [0, length, ...breaks.flatMap(s => [s.from, s.to])].sort((a, b) => a - b)
-  const sections = cuts.slice(1).flatMap((to, index) => {
-    const from = cuts[index], center = (from + to) / 2
-    const contains = (span: Span) => span.from < center && center < span.to
-    return to - from < 1e-6 ? [] : [{ from, to, shared: !inspect && shared.some(contains), gap: gaps.find(contains) }]
-  })
-  return { sections, doors, shared, inspect }
 }
 
 // Share geometry and materials over the entire lifetime of the editor, including drags.
@@ -284,13 +225,19 @@ function createModel(webgl: boolean, reportLimit: (limited: boolean) => void, im
       rim.renderOrder = -1
       parent.add(rim)
     }
-    const timber = active ? accent : 0xaa7149
+    const timber = style?.rim ?? (active ? accent : 0xaa7149)
     const leaf = layer()
     // An outward leaf is hidden behind its wall from inside. Keep it full
     // when inspected from outside, even if the wall itself is cut away.
     const inspectOutside = active && door.direction === 'out'
     const cut = display === 'low' ? leaf : display === 'full' || inspectOutside ? undefined : layer()
-    if (cut) part(cut, timber, width / 2, 11, 0, width, 18, 4)
+    if (cut) {
+      const panel = part(cut, timber, width / 2, 11, 0, width, 18, 4)
+      if (style) {
+        panel.castShadow = false
+        panel.raycast = () => {}
+      }
+    }
     if (display === 'low') return
     sides.push({ wall: leaf, cut, dx: edge.nx, dz: edge.ny })
     const border = Math.min(10, width * .14)
@@ -321,7 +268,7 @@ function createModel(webgl: boolean, reportLimit: (limited: boolean) => void, im
     if (fullHeight) part(parent, 0x594032, x - side * (panel / 2 - 6), Math.min(100, height / 2), inner * 4.5, 3, 32, 4)
   }
 
-  function addWall(parent: THREE.Group, boundary: Perimeter, index: number, plan: Perimeter[],
+  function addWall(parent: THREE.Group, boundary: Perimeter, index: number, walls: ReturnType<typeof wallSections>[],
     textures: Props['textures'], lights: ReturnType<typeof roomLights>) {
     const { room, edges: loop } = boundary
     const edge = loop[index]
@@ -344,8 +291,10 @@ function createModel(webgl: boolean, reportLimit: (limited: boolean) => void, im
       return THREE.MathUtils.clamp(-8 * tangent / (1 + dot), -16, 16)
     }
     function panel(from: number, to: number) {
-      const start = from === 0 ? miter(loop[(index + loop.length - 1) % loop.length]) : 0
-      const end = to === edge.length ? miter(loop[(index + 1) % loop.length]) : 0
+      // An adjacent open boundary has no panel to meet at the corner.
+      const prev = (index + loop.length - 1) % loop.length, next = (index + 1) % loop.length
+      const start = from === 0 && walls[prev].solid.at(-1)?.to === loop[prev].length ? miter(loop[prev]) : 0
+      const end = to === edge.length && walls[next].solid[0]?.from === 0 ? miter(loop[next]) : 0
       if (!start && !end) return cube
       const geometry = cube.clone()
       const p = geometry.attributes.position
@@ -361,14 +310,23 @@ function createModel(webgl: boolean, reportLimit: (limited: boolean) => void, im
       return geometry
     }
 
-    const { sections, doors, shared: dividers, inspect } = wallSections(boundary, edge, plan)
+    const { sections, doors, shared: dividers, inspect, solid } = walls[index]
+    if (!solid.length) return
     if (style) {
       // Leave the wall tops at their measured height and preserve openings.
       // Transparent walls are visual guides and never intercept a tap.
       const shell = layer()
       shell.position.set(a.x, 0, a.y)
-      const cap = part(shell, style.rim, edge.length / 2, height - 1, 0, edge.length, 1.5, 3)
-      caps.push({ room: boundary.room.room_id, mesh: cap })
+      for (const { from, to } of solid) {
+        const cap = part(shell, style.rim, (from + to) / 2, height - 1, 0, to - from, 1.5, 3)
+        caps.push({ room: room.room_id, mesh: cap })
+      }
+      // Reuse the cutaway leaves so the household view and the editor show
+      // the same hinge and sliding direction, including in the SVG fallback.
+      for (const door of doors) {
+        if (door.door_type === 'sliding') addSlider(shell, door, door.offset ?? edge.length / 2, inner, false)
+        else for (const sector of sweeps(edge, door)) addLeaf(parent, edge, door, sector, false, 'low')
+      }
       for (const { from, to, gap, shared } of sections) {
         const bottom = gap ? Math.min(height, sillHeight(gap.opening)) : height
         const top = gap ? Math.min(height, bottom + openingHeight(gap.opening)) : height
@@ -379,7 +337,7 @@ function createModel(webgl: boolean, reportLimit: (limited: boolean) => void, im
         }
         if (bottom) pane(0, bottom)
         if (top < height) pane(top, height)
-        if (gap && top > bottom && webgl) {
+        if (gap && gap.opening.kind !== 'passage' && top > bottom && webgl) {
           for (const end of [from, to]) {
             part(shell, style.trim, end, (top + bottom) / 2, 0, 2.5, top - bottom, 3)
           }
@@ -440,6 +398,11 @@ function createModel(webgl: boolean, reportLimit: (limited: boolean) => void, im
           section(wall, height / 2, height, geometry)
           part(wall, trim, x, 5, inner, w, 10, 9, geometry)
         }
+        continue
+      }
+      if (gap.opening.kind === 'passage') {
+        const top = openingHeight(gap.opening)
+        if (!shared && top < height) section(wall, (height + top) / 2, height - top)
         continue
       }
       const door = gap.opening.kind === 'door'
@@ -537,7 +500,9 @@ function createModel(webgl: boolean, reportLimit: (limited: boolean) => void, im
         for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / 240, uv.getY(i) / 240)
       }
       const lights = style ? roomLights(room, lit) : []
-      const boards = new THREE.Mesh(surface, style?.floor(room, lights, surface) ?? flooring?.material ?? floor)
+      const walls = boundary.edges.map(edge => wallSections(boundary, edge, plan))
+      const boards = new THREE.Mesh(surface, style?.floor(room, lights, surface, wallContacts(boundary, walls)) ??
+        flooring?.material ?? floor)
       boards.rotation.x = -Math.PI / 2
       boards.receiveShadow = true
       group.add(boards)
@@ -575,7 +540,7 @@ function createModel(webgl: boolean, reportLimit: (limited: boolean) => void, im
           storey.height = Math.max(storey.height, geometry.boundingBox!.max.y + mesh.position.y)
         }
       }
-      boundary.edges.forEach((_, index) => addWall(group, boundary, index, plan, textures, lights))
+      walls.forEach((_, index) => addWall(group, boundary, index, walls, textures, lights))
       room.items.forEach((item, index) => {
         let source = item.kind === 'custom' && item.model_id ? customModels?.get(item.model_id) : undefined
         if (source) {

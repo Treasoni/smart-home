@@ -57,6 +57,7 @@ app/**
 !app/database.py
 !app/rooms.py
 !app/floor_plan.py
+!app/partitions.py
 !app/structures.py
 !app/models.py
 !app/textures.py

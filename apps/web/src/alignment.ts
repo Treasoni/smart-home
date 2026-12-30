@@ -1,4 +1,4 @@
-import { clamp, contain, edges, itemPlacement, metres, snap, type Edge, type Item, type PlanRoom, type Point } from './plan'
+import { clamp, contain, solidEdges, itemPlacement, metres, snap, type Edge, type Item, type PlanRoom, type Point } from './plan'
 import { axes, corners, degrees, difference, dot, footprint, itemSize, reach } from './furniture'
 
 export type Grip = { index: number } & ({ action: 'rotate' } | { action: 'resize'; sx: number; sy: number })
@@ -59,7 +59,7 @@ export function alignItem(room: PlanRoom, index: number, raw: Item, unit: number
       if (distance <= tolerance) candidates.push({ center, targets: [{ label, guide: segment, segment }], rank: distance })
     }
   }
-  for (const wall of edges(room)) contact(wall, '贴墙')
+  for (const wall of solidEdges(room, rooms)) contact(wall, '贴墙')
   offer('x', room.width / 2, '房间居中')
   offer('y', room.depth / 2, '房间居中')
   room.items.forEach((other, i) => {
@@ -122,7 +122,7 @@ function alignAngle(room: PlanRoom, index: number, raw: Item, rooms: PlanRoom[])
   function parallel(angle: number, label: string) {
     options.push({ angle: degrees(angle + Math.round((raw.rotation - angle) / 90) * 90), label })
   }
-  for (const { a, b } of edges(room)) parallel(Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI, '沿墙对齐')
+  for (const { a, b } of solidEdges(room, rooms)) parallel(Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI, '沿墙对齐')
   room.items.forEach((it, i) => { if (i !== index) parallel(it.rotation, '家具对齐') })
   const distance = (angle: number) => Math.abs(degrees(angle - raw.rotation + 180) - 180)
   const free = itemPlacement(room, index, rooms)

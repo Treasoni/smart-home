@@ -1,9 +1,9 @@
 import { expect, test as base, type Page } from '@playwright/test'
 import { roomAt, type HousePlan, type Level, type Structure } from '../src/plan'
 
-const api = '/api/floor-plan?version=2'
+const api = '/api/floor-plan?version=3'
 const write = { headers: { 'X-Smart-Home': '1' }, failOnStatusCode: true }
-const read = async (page: Page): Promise<HousePlan> => (await page.request.get(api, { failOnStatusCode: true })).json()
+const read = async (page: Page): Promise<HousePlan> => (await page.request.get('/api/floor-plan?version=2', { failOnStatusCode: true })).json()
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
 const symbol = (page: Page, kind: Structure['kind']) =>
   page.getByLabel('2D 户型画布').locator('g[data-structure=' + kind + ']')

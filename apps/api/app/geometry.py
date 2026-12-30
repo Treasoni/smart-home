@@ -87,6 +87,26 @@ def _dot(a: Point, b: Point) -> float:
     return a[0] * b[0] + a[1] * b[1]
 
 
+def shared_span(edge: Edge, other: Edge) -> tuple[float, float] | None:
+    """Positive collinear overlap measured from the first directed edge's origin."""
+    a, b = edge
+    if any(_side(a, b, p) for p in other):
+        return None
+    direction = b[0] - a[0], b[1] - a[1]
+    length = dist(a, b)
+    start, end = sorted(_dot((x - a[0], y - a[1]), direction) / length for x, y in other)
+    start, end = max(0, start), min(length, end)
+    return (start, end) if end - start > _INSET else None
+
+
+def covers_point(walls: list[Edge], point: Point) -> bool:
+    """A point inside the room or exactly on its boundary."""
+    x, y = point
+    return any(_side(a, b, point) == 0 and min(a, b) <= point <= max(a, b) for a, b in walls) or any(
+        left < x < right for left, right in _spans(walls, y)
+    )
+
+
 @dataclass(frozen=True)
 class Footprint:
     center: Point
@@ -120,7 +140,10 @@ class Footprint:
         # Corners alone miss a narrow notch in a concave floor plan.
         x, y = self.center
         return (any(left < x < right for left, right in _spans(walls, y))
-                and not any(self._cuts_interior(a, b) for a, b in walls))
+                and not self.crosses(walls))
+
+    def crosses(self, walls: list[Edge]) -> bool:
+        return any(self._cuts_interior(a, b) for a, b in walls)
 
     def _radius(self, axis: Point) -> float:
         return (self.half[0] * abs(_dot(self.axes[0], axis))

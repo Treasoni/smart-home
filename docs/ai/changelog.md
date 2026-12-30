@@ -1,5 +1,11 @@
 # 重要变更
 
+## v1.2.0 · 整层户型设计 · 2026-12-30
+
+T-DIST-16 · [Docker Hub](https://hub.docker.com/r/zhqnboutlook/smart-home/tags) 已发布中枢 `v1.2.0` 和配套影视墙 `cinema-v1.2.0`，支持 Linux AMD64 和 ARM64。影视墙沿用 v1.1.0 的内容。已有 Docker Hub 合装用户可以[停机备份后只更新中枢](../../README.md#停机备份与升级)，保留原目录、项目名和数据卷。旧标签仍可用。
+
+T-32 · [户型设计](../home.md#整层设计和旧图恢复)可从整层外框开始，画隔墙、设置房门、开放门洞或无墙分区。移动共墙时两侧同步变化，碰到家具会标红并保留原位。已有户型会直接打开整层预览，保存转换时保留原图备份。新区域可以命名或关联已有房间，保存前不会单独建档。
+
 ## v1.1.0 · 公开仓库安装与 Docker Hub 镜像 · 2026-12-30
 
 T-DIST-15 · 克隆 [smart-home](https://github.com/Treasoni/smart-home) 后进入仓库目录，执行 `docker compose up -d` 同时启动中枢和影视墙。无需本地构建、登录镜像仓库或配置 IP 和 API。[安装说明](../../README.md#全新安装)列出访问端口、首次注册和 HTTPS 证书核对方法。

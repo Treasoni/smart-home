@@ -34,7 +34,7 @@ export function ReferenceDrawing({ level, opacity, unit, rooms, names }: {
           const half = openingWidth(opening) / 2
           const dx = (b.x - a.x) / length, dy = (b.y - a.y) / length
           return <line key={index} vectorEffect="non-scaling-stroke" strokeWidth="5"
-            strokeDasharray={opening.kind === 'door' ? '3 3' : undefined}
+            strokeDasharray={opening.kind === 'door' ? '3 3' : opening.kind === 'passage' ? '1 5' : undefined}
             x1={room.x + a.x + dx * (centre - half)} y1={room.y + a.y + dy * (centre - half)}
             x2={room.x + a.x + dx * (centre + half)} y2={room.y + a.y + dy * (centre + half)} />
         })}

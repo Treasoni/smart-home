@@ -98,7 +98,8 @@ def validate_structures(levels: list[Level], plans: dict[str, Storey]) -> None:
                 if not padded.fits(layout.walls):
                     raise HTTPException(422, "结构及楼梯落脚区须在上下对应房间内，距墙至少 10 厘米")
                 if top or link.kind == "stairs":
-                    if any(area.collides(item) for item in layout.furniture):
+                    if any(area.collides(item) for candidate in plans[target.id].layouts.values()
+                           if candidate is layout or candidate.room.open_sides for item in candidate.furniture):
                         raise HTTPException(422, "家具与楼板洞口、楼梯或落脚区冲突")
                     if any(door.hits_furniture(area) for door in plans[target.id].doors):
                         raise HTTPException(422, "门扇开启范围与楼板洞口、楼梯或落脚区冲突")

@@ -204,3 +204,46 @@
   .fp-actions .primary { padding-inline: 7px }
   .fp-actions .icon-button { width: 27px }
 }
+
+/* Whole-floor drafting */
+.fp-start > div, .fp-form, .fp-tools, .fp-links > div, .fp-upgrade {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+}
+.fp-tools, .fp-upgrade { margin-bottom: 12px }
+.fp-tools { gap: 10px }
+.fp-tools button, .fp-start button { min-height: 38px; padding-inline: 14px; border-radius: 10px }
+.fp-tools > span, .fp-links span, .fp-upgrade { font-size: 13px; color: var(--muted) }
+.fp-tools > b, .fp-tools > label { margin-left: 5px }
+.fp-tools label, .fp-form label { color: var(--muted); display: inline-flex; align-items: center; gap: 6px }
+.fp-tools input, .fp-form input {
+  background: var(--surface); color: var(--text); border: 1px solid var(--stroke); font: inherit;
+  width: 132px; min-height: 36px; padding: 6px 10px; border-radius: 9px;
+}
+.fp-form input { width: 60px; padding-inline: 6px; text-align: center; font-variant-numeric: tabular-nums }
+.fp-links { padding: 10px 16px; border-top: 1px solid var(--stroke); font-size: 13px }
+.fp-links > div + div { padding-top: 8px }
+.fp-links button, .fp-form button, .fp-upgrade button {
+  padding: 7px 10px; font-weight: 550; min-height: 34px; background: var(--bg); border-radius: 9px;
+}
+.fp-links button[aria-pressed=true], .fp-form button, .fp-upgrade button { background: var(--tint); color: var(--accent) }
+.fp-links .fp-form { width: 100% }
+.fp-upgrade.review { background: var(--sand-3); border-radius: 10px; padding: 8px 12px }
+.fp-start { gap: 12px }
+.fp-start > div, .fp-start .fp-form { justify-content: center }
+.fp-start .fp-form { font-size: 13px; margin-top: 4px }
+.fp-extra { margin: 12px 0 0; font-size: 13px; gap: 8px }
+.fp-extra .secondary { padding-inline: 10px; font-size: 13px; min-height: 32px }
+.fp-extra .fp-create { margin-left: 0 }
+.fp-trace { position: absolute; top: 12px; left: 12px; display: flex; gap: 8px }
+.fp-trace button { padding: 8px 10px; color: var(--accent); border: 1px solid var(--stroke); border-radius: 9px; background: var(--surface) }
+.fp-views:has(.fp-links) { align-items: start }
+@media (max-width: 760px) {
+  .fp-tools, .fp-links > div { gap: 6px }
+  .fp-tools > span { width: 100% }
+  .fp-tools > label { margin-left: 0 }
+  .fp-tools label, .fp-form label { font-size: 13px }
+  .fp-tools input, .fp-form input { font-size: 16px }
+  .fp-start { padding: 12px; text-wrap: balance }
+  .fp-start button, .fp-tools button { padding-inline: 10px }
+  .fp-links { padding: 10px }
+}

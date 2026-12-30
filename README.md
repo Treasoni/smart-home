@@ -20,8 +20,8 @@ docker compose up -d
 
 | 服务 | 镜像 |
 | --- | --- |
-| 智能家居中枢 | `docker.io/zhqnboutlook/smart-home:v1.1.0` |
-| 家庭影视墙 | `docker.io/zhqnboutlook/smart-home:cinema-v1.1.0` |
+| 智能家居中枢 | `docker.io/zhqnboutlook/smart-home:v1.2.0` |
+| 家庭影视墙 | `docker.io/zhqnboutlook/smart-home:cinema-v1.2.0` |
 
 首次拉取和生成证书需要一点时间。需要查看进度时，在同一目录执行 `docker compose ps`。等 `hub` 和 `cinema` 都显示 `healthy` 后打开中枢。以后 Docker 启动时会自动恢复服务，手动停止的服务除外。
 
@@ -56,8 +56,8 @@ docker compose exec -T hub cat /tls/tls.sha256
 ### 智能家居中控
 
 1. 打开中控网址。看到「欢迎回家」就用自己的账号登录。根目录合装和旧版盒子可在手机上完成首次注册。使用 `manage.py` 维护包时，请安装者先在主机上[创建管理员](deploy/release/README.md#第一次打开中控)。
-2. 管理员点「房间」，在「快速添加」里点「客厅」→「确认添加」。看到「1 个房间」就成功了。
-3. 点「户型设计」，选「客厅」→「使用示例布局」→「保存户型」。回到「3D 家庭」就能看到沙发和落地灯。**不用先买智能灯。**
+2. 管理员点「去户型设计」。在「2D 平面图」里画楼层外轮廓，或输入面宽和进深，点「按尺寸生成」。点「画隔墙」，在图上划分房间。点选区域，命名为「客厅」等，或关联已有房间。
+3. 点共墙设置房门、开放门洞或无墙分区。选中客厅后可以添加沙发和落地灯。点「保存户型」回到「3D 家庭」。**不用先买智能灯。** 已有户型会自动按整层打开，详见[整层设计和旧图恢复](docs/home.md#整层设计和旧图恢复)。
 
 家庭成员看不到客厅时，请管理员[分配房间权限](docs/home.md#分配房间权限)。
 
@@ -225,7 +225,23 @@ docker compose -p smart-home-fnos -f deploy/compose.fnos-tv.yaml ps -a
 
 **根目录合装**默认使用独立项目 `smart-home-lan`。在项目目录用 `docker compose ps` 确认服务为 `hub` 和 `cinema`，再用 `docker compose stop` 停机。用 Docker 或 NAS 的备份功能备份完整的 `hub_data`、`hub_tls`、`cinema_data` 和 `cinema_setup` 卷，连同当前 `compose.yaml` 一起加密保管。卷名通常带项目名前缀。证书私钥和应用密钥需要随数据保留。`hub_bridge` 只传递容器间通信的套接字。
 
-保留原项目名和卷。继续运行原版本用 `docker compose start`。正式版升级时，核对新版本文件和镜像标签后在原目录执行 `docker compose up -d`。确认原账号、房间和影视授权正常。意外看到注册页时先检查挂载与备份，避免再次注册。不要用 `down -v` 排障。
+保留原项目名和卷。继续运行原版本用 `docker compose start`。不要用 `down -v` 排障。
+
+### 从 v1.1.0 更新整层户型
+
+只适用于上述 Docker Hub 合装。沿用原目录、项目名、环境和覆盖文件。请在停机前用 `docker compose ps -a` 确认找到原来的两个容器，记下中枢挂载到 `/data` 和 `/tls` 的实际卷名。若找不到原服务，请先核对项目，避免启动空白系统。
+
+完成上面的停机备份后，只需把原配置里 `hub` 的镜像改为 `docker.io/zhqnboutlook/smart-home:v1.2.0`。影视墙可保留 `cinema-v1.1.0`。在原目录执行以下命令。原来指定了 `-p`、`-f` 或 `--env-file` 的部署请沿用原参数。
+
+```sh
+docker compose config --images
+docker compose pull hub
+docker compose up -d --no-deps --pull never --wait hub
+docker compose start cinema
+docker compose ps
+```
+
+核对原卷挂载和证书指纹，用原账号登录，确认户型、设备绑定、成员及影视权限。首次进入户型设计时，先核对共墙和门，再点「保存转换」。[恢复原图](docs/home.md#整层设计和旧图恢复)只恢复布局。若出现首次注册页、房间为空或绑定异常，立即停机，先查项目和挂载，不要重新注册或保存。需要降级时先保留现场副本，恢复成套的升级前备份与原配置，再用原项目启动旧版，避免让旧程序直接写入新版数据。
 
 ### 旧版及源码项目
 
