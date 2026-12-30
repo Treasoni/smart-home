@@ -9,7 +9,10 @@ import stat
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import fnos_live
+import httpx2
+
+from . import fnos_live, providers
+from .lan_authority import PRIVATE_IPV4
 
 ROOT = Path("/dev/shm/fnos-cli" if os.getenv("FNOS_CONTROL_FD") else "/run/fnos-cli")
 PROFILE = "wall"
@@ -19,6 +22,56 @@ _MAX = 512 * 1024
 
 class CliError(Exception):
     """Never include command arguments, stderr, returned identifiers or secrets."""
+
+
+class ConnectionIssue(CliError):
+    """Only fixed, local messages may cross the administrator API."""
+
+
+_PROTOCOL = "协议与端口不匹配。请核对飞牛桌面地址。若该端口提供 HTTP，请在可信局域网填写 http:// 加内网 IP 和端口。"
+_CERTIFICATE = "影视墙无法验证飞牛的 HTTPS 证书。请使用证书匹配的地址，或在可信局域网填写飞牛的 HTTP 地址。"
+_TIMEOUT = "影视墙连接飞牛超时。请检查部署机能否访问 NAS 和所填端口。"
+_NETWORK = "影视墙无法连接到飞牛。请核对 NAS 地址、端口和部署机的网络。"
+_DNS = "影视墙无法解析飞牛域名。请检查部署机的 DNS 或使用局域网地址。"
+_RESPONSE = "该地址没有返回预期的飞牛授权响应。请填写飞牛系统的入口，检查端口和反向代理。"
+
+
+def _diagnosis(message: bytes, fallback: str):
+    # CLI diagnostics can contain private addresses or the entire server reply.
+    text = message.lower()
+    if b"certificate" in text or b"unknownissuer" in text:
+        return _CERTIFICATE
+    if any(x in text for x in (b"wrong_version_number", b"invalidcontenttype", b"wrong version number")):
+        return _PROTOCOL
+    if any(x in text for x in (b"dns error", b"lookup address", b"name or service not known",
+                               b"nodename nor servname", b"failure in name resolution")):
+        return _DNS
+    if b"timeout" in text or b"timed out" in text:
+        return _TIMEOUT
+    if b"connection refused" in text or b"network is unreachable" in text:
+        return _NETWORK
+    if b"non-json response" in text or b"returned http 404" in text:
+        return _RESPONSE
+    if b"invalid_grant" in text or b"returned http 400" in text or b"returned http 401" in text:
+        return "飞牛拒绝了本次授权请求。请重新获取一次性授权码，在原页面确认，勿重复使用旧码。"
+    return fallback
+
+
+async def preflight(target):
+    """The CLI constructs its login URL offline. Check the container's route before asking for a code."""
+    try:
+        async with asyncio.timeout(6), httpx2.AsyncClient(trust_env=False, follow_redirects=False) as client:
+            async with client.stream("GET", target + "/signin") as response:
+                if response.is_redirect:
+                    location = response.headers.get("location", "")
+                    if not location or response.url.join(location).copy_with(path="/", query=None, fragment=None) != httpx2.URL(target + "/"):
+                        raise ConnectionIssue("该地址会跳转到其他入口。请核对飞牛桌面最终使用的协议、地址和端口。")
+                elif response.status_code == 404 or response.status_code >= 500:
+                    raise ConnectionIssue(_RESPONSE)
+    except (TimeoutError, httpx2.TimeoutException):
+        raise ConnectionIssue(_TIMEOUT) from None
+    except (httpx2.HTTPError, httpx2.InvalidURL, OSError, ValueError) as exc:
+        raise ConnectionIssue(_diagnosis(str(exc).encode("utf-8", "replace"), _NETWORK)) from None
 
 
 def available():
@@ -39,7 +92,17 @@ def available():
 
 
 def origin(value):
-    root = fnos_live._origin(value.strip())
+    raw = value.strip()
+    address = providers._link(raw)
+    if address and address.scheme == "http":
+        # Plaintext is restricted to a literal home address, never a DNS name that could rebind.
+        ip = ipaddress.IPv4Address(address.hostname)
+        if (not any(ip in network for network in PRIVATE_IPV4)
+                or address.path not in ("", "/", "/v", "/v/") or "?" in raw or "#" in raw
+                or address.netloc != str(ip) + (f":{address.port}" if address.port else "")):
+            raise ValueError
+        return f"http://{ip}" + (f":{address.port}" if address.port not in (None, 80) else "")
+    root = fnos_live._origin(raw)
     link = urlsplit(root)
     if link.hostname.rstrip(".") in ("localhost", "localhost.localdomain"):
         raise ValueError
@@ -121,9 +184,12 @@ def folder_path(path):
 
 
 def _args(target, action, *, code="", path="/", page=1):
-    link = urlsplit(target)
+    link = urlsplit(origin(target))
+    plain = link.scheme == "http"
     args = [os.environ["FNOS_CLI_BIN"], "--profile", PROFILE, "--host", link.hostname,
-            "--port", str(link.port or 443), "--scheme", "https"]
+            "--port", str(link.port or (80 if plain else 443)), "--scheme", link.scheme]
+    if plain:
+        args.append("--allow-insecure-http")
     if action == "start":
         return [*args, "login", "--authorize-only", "--device-name", "smart-home-cinema"]
     if action == "finish":
@@ -167,6 +233,14 @@ def payload(raw):
     return data
 
 
+async def _output(stream, limit):
+    data = bytearray()
+    while chunk := await stream.read(32768):
+        if len(data) <= limit:
+            data.extend(chunk[:limit + 1 - len(data)])
+    return data
+
+
 async def run(directory, origin, action, **kwargs):
     if not available():
         raise CliError
@@ -176,16 +250,17 @@ async def run(directory, origin, action, **kwargs):
     try:
         proc = await asyncio.create_subprocess_exec(
             *_args(origin, action, **kwargs), cwd=directory, env=env,
-            stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+            stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
         )
         try:
             async with asyncio.timeout(18):
-                raw = bytearray()
-                while chunk := await proc.stdout.read(32768):
-                    raw.extend(chunk)
-                    if len(raw) > 2 * 1024 * 1024:
-                        raise CliError
+                limit = 2 * 1024 * 1024
+                raw, diagnostic = await asyncio.gather(_output(proc.stdout, limit), _output(proc.stderr, 8192))
                 if await proc.wait() != 0:
+                    if action == "finish":
+                        raise ConnectionIssue(_diagnosis(diagnostic, "飞牛未完成授权码兑换。请检查授权有效期和飞牛系统的授权服务，再重新连接。"))
+                    raise CliError
+                if len(raw) > limit:
                     raise CliError
                 return payload(raw)
         finally:
@@ -195,5 +270,7 @@ async def run(directory, origin, action, **kwargs):
                 except ProcessLookupError:
                     pass
                 await proc.communicate()
+    except TimeoutError:
+        raise ConnectionIssue(_TIMEOUT) from None
     except (OSError, ValueError, RecursionError):
         raise CliError from None

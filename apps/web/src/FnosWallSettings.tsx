@@ -18,11 +18,11 @@ import type { FnosConfig, WizardProps } from './FnosWizard'
 type Props = WizardProps & { advanced: () => void; search: () => void }
 type Panel = 'player' | 'proxy' | 'tmdb' | 'family' | 'mode'
 
-function Setting({ title, icon: Icon, children, summary }: {
-  title: string; icon: LucideIcon; children: ReactNode; summary?: string
+function Setting({ title, icon: Icon, children, summary, id }: {
+  title: string; icon: LucideIcon; children: ReactNode; summary?: string; id?: string
 }) {
   const label = <><Icon size={21} />{title}</>
-  return summary === undefined ? <section className="fw-setting">
+  return summary === undefined ? <section className="fw-setting" id={id}>
     <h2>{label}</h2>{children}
   </section> : <details className="fw-setting">
     <summary>{label}<small>{summary}</small><ChevronDown size={17} /></summary>
@@ -131,23 +131,38 @@ export function FnosWallSettings({ config, saved, reload, advanced, search }: Pr
     </div>
     <OnlineSettings revision={config.revision} locked={!!pending || finding || cloudBusy || skillBusy}
       reload={reload} onBusy={setOnlineBusy} saved={revision => saved({ ...config, revision })} />
-    <Setting title="本机与 NAS 片库" icon={FolderSync}>
+    <section className="fm-organize" aria-label="智能整理">
+      <div>
+        <h2>智能整理</h2>
+        <p>选好文件夹，先预览已有影片。片名或集数有误可以纠正，开启自动扫描后还会跟进新下载。</p>
+      </div>
+      <div className="fl-row">
+        <Button radius="full" variant="soft" onClick={() =>
+          document.getElementById('folder-library')?.scrollIntoView({ block: 'start' })}>本机或 NAS</Button>
+        <Button radius="full" variant="soft" onClick={() => {
+          const section = document.getElementById('drive-library')
+          if (section instanceof HTMLDetailsElement) section.open = true
+          section?.scrollIntoView({ block: 'start' })
+        }}>整理网盘影片</Button>
+      </div>
+    </section>
+    <Setting id="folder-library" title="本机与 NAS 片库" icon={FolderSync}>
       <FnosFolders revision={config.revision} reload={reload} locked={!!pending || searchBusy}
         saved={revision => saved({ ...config, revision })}>
         {config.organizer_enabled && <details className="fw-help"><summary>旧版 NAS 本地整理<ChevronDown size={16} /></summary>
           <OrganizerHistory key={String(config.wall_only)} reload={reload} /></details>}
       </FnosFolders>
     </Setting>
+    <FnosSkills revision={config.revision} drives={config.player_drives ?? []} legacy={config.wall_only === false}
+      receiving={config.receiving_drives ?? []}
+      locked={!!pending || finding || cloudBusy || onlineBusy} onBusy={setSkillBusy} reload={reload}
+      saved={(revision, receiving_drives) => saved({ ...config, revision, receiving_drives })} />
     <Setting title="飞牛官方授权" icon={Server}>
       {player === 'fnos' || showOfficial ? <FnosOfficial reload={reload} /> :
         <div className="fw-block"><Button radius="full" variant="soft" onClick={() => setShowOfficial(true)}>连接飞牛</Button></div>}
     </Setting>
     <FnosSearch key={String(config.wall_only)} revision={config.revision} reload={reload}
       locked={!!pending || cloudBusy || skillBusy || onlineBusy} onBusy={setFinding} saved={revision => saved({ ...config, revision })} />
-    <FnosSkills revision={config.revision} drives={config.player_drives ?? []} legacy={config.wall_only === false}
-      receiving={config.receiving_drives ?? []}
-      locked={!!pending || finding || cloudBusy || onlineBusy} onBusy={setSkillBusy} reload={reload}
-      saved={(revision, receiving_drives) => saved({ ...config, revision, receiving_drives })} />
     <Setting title="网盘偏好" icon={MonitorPlay}>
       <div className="fw-block">
         <PlayerPicker player={player} preferences={config} receiving={config.receiving_drives ?? []} legacy={config.wall_only === false}
@@ -164,7 +179,7 @@ export function FnosWallSettings({ config, saved, reload, advanced, search }: Pr
       <form className="fs-fields" onChange={() => setResult(undefined)}
         onSubmit={event => save(event, 'proxy', { proxy: proxy.trim() })}>
         <Input field={{ key: 'wall-proxy', label: 'HTTP 代理地址', example: '192.168.1.20:7890', optional: true,
-          hint: '输入服务器能访问的代理 IPv4，默认端口 7890。用于 TMDB、在线片源检索、补充网站和 AI 模型。视频由设备直连。留空保存恢复直连。', max: 128 }}
+          hint: '输入服务器能访问的代理 IPv4，默认端口 7890。用于 TMDB、在线片源检索、补充网站和 AI 模型。视频优先直连，必要时由影视墙中转。留空保存恢复直连。', max: 128 }}
           value={proxy} change={setProxy} />
         {actions('proxy', '保存代理')}
       </form>

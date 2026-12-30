@@ -65,6 +65,7 @@ def test_search_bounded_and_deduplicated_by_provider_and_share_id(index):
     request, = requests
     assert request.method == "POST" and str(request.url) == SERVICE + "api/search"
     assert request.headers["authorization"] == "Bearer " + TOKEN
+    assert request.extensions["timeout"]["read"] == 5
     assert json.loads(request.content) == {"kw": MOVIE.title, "res": "merge",
                                            "cloud_types": ["baidu", "quark", "aliyun", "115"]}
 

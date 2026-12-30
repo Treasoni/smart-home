@@ -31,4 +31,6 @@
   line-height: 1.55;
 }
 .fn-quality-result > strong { width: 100%; font-weight: 600 }
-.fn-quality-result .rt-Button { min-height: 38px }
+.fn-quality-result > small { width: 100%; font-size: 13px; color: var(--quiet) }
+.fn-quality-result .rt-Button { min-height: 40px }
+.fn-want .fn-quality-result .rt-Button { width: auto }

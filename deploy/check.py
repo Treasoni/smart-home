@@ -143,11 +143,33 @@ class Deploy(unittest.TestCase):
         for key in ("/organize/inbox", "/organize/media"):
             self.assertFalse(mounts[key]["bind"].get("create_host_path"))
 
+    def test_fnos_wall_build_inputs(self):
+        # Development images use explicit allowlists, unlike the product image.
+        for app, files in {
+            "api": ("app/fnos_drive_library.py", "app/fnos_relay.py"),
+            "web": ("src/FnosDriveLibrary.tsx", "src/DriveShelf.tsx", "src/FnosMatch.tsx", "src/fnos-match.css"),
+        }.items():
+            folder = ROOT.parent / "apps" / app
+            rules = (folder / ".dockerignore").read_text().splitlines()
+            for path in files:
+                self.assertTrue((folder / path).is_file(), path)
+                self.assertIn("!" + path, rules)
+
     def test_fnos_wall_gateway(self):
         nginx = (ROOT / "nginx.fnos.conf").read_text()
         shared, admin, family = nginx.split("server {")
         self.assertIn("ssl_certificate_key /tls/server.key;", shared)
+        self.assertIn("proxy_buffering off;", shared)
+        self.assertNotIn("proxy_buffering on;", nginx)
         for listener in (admin, family):
+            relay = 'location ~ "^/api/cinema/(?:local/cloud|relay/[a-f0-9]{32}[.]'
+            self.assertEqual(listener.count(relay), 1)
+            media = listener.split(relay, 1)[1].split("\n    }", 1)[0]
+            self.assertIn("if ($request_method != GET) { return 405; }", media)
+            self.assertIn("proxy_pass http://$backend$uri$is_args$args;", media)
+            self.assertNotIn("auth_request off;", media)
+            if listener == admin:
+                self.assertIn("auth_request /internal/setup-access;", media)
             self.assertIn("location ~ ^/api/cinema/(?:trending|search|online|trailer|local(?:/(?:play|stop|(?:status|video)/[a-f0-9]+))?|art/(?:w500|w1280)/[A-Za-z0-9_-]+[.](?:jpg|jpeg|png|webp)|fnos/availability|requests(?:/[a-f0-9]+(?:/(?:cancel|quality))?|/episodes|/follows(?:/[a-f0-9]+/(?:refresh|cancel))?)?)$", listener)
             self.assertIn("location / { return 404; }", listener)
             route = "location ~ ^/api/cinema/cast/(?:devices|connect|command|state|close)$"

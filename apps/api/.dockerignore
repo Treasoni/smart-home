@@ -31,12 +31,14 @@ app/**
 !app/fnos_companion.py
 !app/fnos_library.py
 !app/fnos_library_scan.py
+!app/fnos_drive_library.py
 !app/fnos_playback.py
 !app/fnos_storage.py
 !app/fnos_storage_dav.py
 !app/fnos_storage_smb.py
 !app/fnos_tvbox.py
 !app/fnos_online.py
+!app/fnos_relay.py
 !app/fnos_official.py
 !app/fnos_cli.py
 !app/fnos_catalog.py

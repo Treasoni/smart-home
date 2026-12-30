@@ -15,6 +15,7 @@ const labels = {
 export type Subscription = {
   id: string; target: Target; status: keyof typeof labels; message: string
   attempts: number; next_run: number | null; updated_at: number; managed?: boolean
+  quality_editable?: boolean
   qualities?: Quality[]
   other_providers?: string[]
   quality_scope?: 'preferred' | 'alternative'
@@ -33,6 +34,7 @@ function valid(item: Subscription) {
   return item && typeof item.id === 'string' && typeof item.target?.title === 'string'
     && typeof item.target.id === 'string' && Number.isInteger(item.attempts)
     && (item.target.quality == null || isQuality(item.target.quality))
+    && (item.quality_editable === undefined || typeof item.quality_editable === 'boolean')
     && (item.qualities === undefined || (Array.isArray(item.qualities) && item.qualities.every(isQuality)))
     && (item.other_providers === undefined || (Array.isArray(item.other_providers)
       && item.other_providers.every(name => ['115 网盘', '夸克网盘', '百度网盘', '阿里云盘'].includes(name))))
@@ -149,14 +151,17 @@ export function useRequests(showList: boolean) {
       writing.current = false
     }
   }
-  async function lower(item: Subscription, quality: Quality) {
+  async function updateQuality(item: Subscription, edit: { quality: Quality } | {
+    quality: Quality | null; expected: Quality | null
+  }) {
     if (writing.current) return
     writing.current = true
     version.current++
     setBusy(true)
     try {
-      const result: Subscription = await call('/' + encodeURIComponent(item.id) + '/quality', { quality })
-      if (!valid(result) || result.id !== item.id || result.target.quality !== quality) throw new Error()
+      const result: Subscription = await call('/' + encodeURIComponent(item.id) + '/quality', edit)
+      if (!valid(result) || result.id !== item.id || !same(result.target, item.target)
+        || (result.target.quality ?? null) !== edit.quality) throw new Error()
       accept((previous.current ?? []).map(row => row.id === result.id ? result : row))
     } catch (cause) {
       setError(cause instanceof RequestProblem ? cause.message : '画质选择待核实，请刷新订阅。')
@@ -192,7 +197,7 @@ export function useRequests(showList: boolean) {
       setBusy(false)
     }
   }
-  return { items, error, busy, refresh, change, lower, revision, live, wallOnly, follows, episodes, follow }
+  return { items, error, busy, refresh, change, updateQuality, revision, live, wallOnly, follows, episodes, follow }
 }
 
 // Store opaque IDs only. Acknowledging a notice on one device does not hide it from another.

@@ -47,8 +47,8 @@ async function setup(page: Page, bundled = true, items: object[] = [], organizer
   })
   await page.goto('/setup')
   await expect(page.getByText('已有 PanSou 吗？')).toBeVisible()
-  if (player && player !== 'fnos') await expect(field(page, '飞牛 HTTPS 地址')).toHaveCount(0)
-  else await expect(field(page, '飞牛 HTTPS 地址')).toBeVisible()
+  if (player && player !== 'fnos') await expect(field(page, '飞牛桌面地址')).toHaveCount(0)
+  else await expect(field(page, '飞牛桌面地址')).toBeVisible()
   return { config, search, snapshot }
 }
 
@@ -389,10 +389,10 @@ test('未选网盘时按自动转存目的地推荐，可保留旧观看方式�
   await otherPlayers(page)
   await expect(field(page, '百度网盘')).toBeChecked()
   await expect(field(page, '115 网盘')).toBeChecked()
-  await expect(field(page, '飞牛 HTTPS 地址')).toBeVisible()
+  await expect(field(page, '飞牛桌面地址')).toBeVisible()
   await button(page, 'Infuse').click()
   await expect(button(page, 'Infuse')).toHaveAttribute('aria-pressed', 'true')
-  await expect(field(page, '飞牛 HTTPS 地址')).toHaveCount(0)
+  await expect(field(page, '飞牛桌面地址')).toHaveCount(0)
   await field(page, '百度网盘').uncheck()
   await field(page, '115 网盘').uncheck()
   await button(page, '清除网盘偏好').click()

@@ -167,6 +167,7 @@ export function useCastTarget() {
 }
 
 type Props = {
+  disableAirPlay?: boolean
   cast: ReturnType<typeof useCastTarget>
   video: RefObject<HTMLVideoElement | null>
   stream: Track
@@ -188,7 +189,7 @@ function load(token: string, stream: Track, position: number) {
   return post('command', { token, action: 'load', title, label, url: stream.url, position })
 }
 
-export function CastControls({ cast: { target, setTarget }, video, stream, start, position, progress, failed }: Props) {
+export function CastControls({ disableAirPlay, cast: { target, setTarget }, video, stream, start, position, progress, failed }: Props) {
   const [open, setOpen] = useState(false)
   const [wireless, setWireless] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -197,7 +198,7 @@ export function CastControls({ cast: { target, setTarget }, video, stream, start
   const [loaded, setLoaded] = useState(false)
   const mounted = useRef(false)
   const reported = useRef(false)
-  const airplay = typeof (HTMLVideoElement.prototype as AirPlayVideo).webkitShowPlaybackTargetPicker === 'function'
+  const airplay = !disableAirPlay && typeof (HTMLVideoElement.prototype as AirPlayVideo).webkitShowPlaybackTargetPicker === 'function'
 
   useEffect(() => {
     mounted.current = true

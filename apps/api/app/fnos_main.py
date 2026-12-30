@@ -16,7 +16,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from . import cinema, fnos_catalog, fnos_jobs, fnos_requests, lan, setup, setup_checks, setup_fnos
-from . import fnos_companion, fnos_library, fnos_playback
+from . import fnos_companion, fnos_drive_library, fnos_library, fnos_playback
 from .database import connect
 from .fnos_jobs import selection as _selection
 from .lan_authority import auto_lan_enabled
@@ -445,6 +445,14 @@ async def artwork(request: Request, size: str, file: str):
             return await asyncio.to_thread(_read_art, path)
     except (OSError, http.client.HTTPException, ValueError):
         raise HTTPException(502, "无法加载海报") from None
+
+
+@wall.get("/api/cinema/local/cloud")
+async def shared_drive_titles(request: Request, response: Response):
+    response.headers["Cache-Control"] = "private, no-store"
+    rows = await asyncio.to_thread(fnos_drive_library.titles, request.app.state.skills)
+    fields = ("id", "drive", "title", "year", "season", "episode", "quality", "size", "tmdb")
+    return {"items": [{key: row[key] for key in fields if key in row} for row in rows]}
 
 
 @wall.post("/api/cinema/fnos/availability")

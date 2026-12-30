@@ -43,6 +43,10 @@ T-DIST-08 · `verify` 验证应用和部署工具。分支及手动演练时，`
 
 ### 家庭影视墙与投屏
 
+T-FNOS-25 · 网盘、本机和 NAS 共用 `fnos_library_scan.Film`、识别规则和 `FnosMatch`。管理员对本地目录预览、复核、确认时绑定会话、设置版本和文件版本。下载整理把已复制版本保存在 `fn_local_imported`。网盘由 `fnos_drive_library` 调用已授权的适配器，复用 `fnos_skill_worker.Publisher` 完成同盘复制。索引按授权和目录隔离并加密，复制前写入回执。家庭 GET `/api/cinema/local/cloud` 仅返回开启共享的已识别片目信息。文件路径和授权留在管理端。
+
+`fnos_online` 完成来源级过滤后，由 `fnos_relay` 为请求人签发短期路径。两个入口的 `/api/cinema/relay/` 均只允许 GET。服务端按跳限制域名、解析、端口、响应类型、字节范围、时限与并发，改写 HLS 清单、媒体分片和音轨。HTTPS 单文件先直连，失败后按原进度中转一次，再按同集选源。可中转的 HLS 从检测阶段就使用站内路径。DLNA 仅使用获准的 HTTPS 原始地址。
+
 T-GIT-03 · `fnos_tvbox` 读取订阅并适配多种数据接口，`fnos_online` 管理检查结果、选站和检索。合装影视镜像将飞牛 CLI 的临时目录放在内存盘。管理员通过 `fnos_companion` 控制找片进程。影视 API 与 `deploy/companion/controller.py` 使用私有套接字传递启停和状态请求。进程以独立低权限用户运行，只监听容器回环。重启后按设置恢复。
 
 `FnosFolders` 与 `fnos_library` 处理目录预览、确认与管理。`fnos_storage` 及 SMB、WebDAV 适配器负责限定目录和无覆盖复制。`fnos_library_scan` 识别文件名及 NFO，用 SQLite 记录文件稳定性和索引。家庭端 `FnosLibrary` 和 `fnos_playback` 通过受观影权限保护的接口提供分段读取和临时 FFmpeg 转换。

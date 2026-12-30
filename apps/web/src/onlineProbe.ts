@@ -3,6 +3,11 @@ import type Hls from 'hls.js'
 type Probe = { status: 'ready' | 'failed' | 'unknown'; height?: number; heights?: number[] }
 const timeout = 2200
 
+// Accept only opaque same-origin routes issued for this search, never a URL parameter.
+export function isRelay(raw: unknown): raw is string {
+  return typeof raw === 'string' && /^\/api\/cinema\/relay\/[a-f0-9]{32}\.(mp4|webm|m3u8|m4v|mov|mkv|ts)$/.test(raw)
+}
+
 // Match the server's direct media contract. Check the browser's canonical host
 // too, since it expands abbreviated, integer and hexadecimal IP addresses.
 export function isPublicMedia(raw: string): boolean {
@@ -11,7 +16,7 @@ export function isPublicMedia(raw: string): boolean {
     const url = new URL(raw)
     const host = url.hostname.replace(/\.$/, '')
     if (url.username || url.password || url.port === '0' || host === location.hostname.replace(/\.$/, '')
-        || !/\.(mp4|webm|m3u8)$/i.test(url.pathname)) return false
+        || !/\.(mp4|webm|m3u8|m4v|mov|mkv|ts)$/i.test(url.pathname)) return false
     if (host.startsWith('[')) return /^\[[23][0-9a-f]{3}:/.test(host) && !/^\[(2001:db8|2002):/.test(host)
     if (/^\d+\.\d+\.\d+\.\d+$/.test(host)) {
       const [a, b, c] = host.split('.').map(Number)
@@ -29,7 +34,7 @@ export function isPublicMedia(raw: string): boolean {
 // a MediaSource or keep signed URLs after the caller cancels a selection.
 export function probeMedia(url: string, signal: AbortSignal): Promise<Probe> {
   if (signal.aborted) return Promise.resolve({ status: 'unknown' })
-  if (!isPublicMedia(url)) return Promise.resolve({ status: 'failed' })
+  if (!isRelay(url) && !isPublicMedia(url)) return Promise.resolve({ status: 'failed' })
   return new Promise(resolve => {
     const video = document.createElement('video')
     let hls: Hls | undefined
@@ -63,7 +68,7 @@ export function probeMedia(url: string, signal: AbortSignal): Promise<Probe> {
       video.src = url
     }
     async function inspect() {
-      if (!/\.m3u8$/i.test(new URL(url).pathname)) return native()
+      if (!/\.m3u8$/i.test(new URL(url, location.origin).pathname)) return native()
       // A native player may pick the first rendition without exposing the rest.
       const { default: Hls } = await import('hls.js')
       if (finished) return

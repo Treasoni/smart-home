@@ -4,6 +4,7 @@ import ipaddress
 import json
 import re
 import socket
+from time import monotonic
 from html.parser import HTMLParser
 from urllib.parse import urlencode, urljoin, urlsplit
 
@@ -20,20 +21,22 @@ _URL = re.compile(r"https://[a-zA-Z0-9./_?&=%-]{1,2048}")
 _ROW_CLASSES = {"item", "result", "result-item", "search-item", "resource-item", "search-result"}
 
 
-def public_url(url: str) -> str:
+def public_url(url: str, *, allow_http: bool = False) -> str:
     """Validate saved endpoints separately from the generated search query."""
     link = providers._link(url) if isinstance(url, str) else None
-    if not link or link.scheme != "https" or "?" in url or "#" in url or len(url) > 1024 or not url.isprintable():
+    if not link or (link.scheme != "https" and not allow_http) or "?" in url or "#" in url or len(url) > 1024 or not url.isprintable():
         raise ValueError("请使用不含凭据和参数的 HTTPS 网址")
     host = link.hostname
     labels = host.split(".")
-    if (link.netloc.lower() not in (host, host + ":443") or len(host) > 253 or len(labels) < 2
+    allowed = (host, host + ":443") if link.scheme == "https" else (host, host + ":80", host + ":81")
+    if (link.netloc.lower() not in allowed or len(host) > 253 or len(labels) < 2
             or not all(_LABEL.fullmatch(label) for label in labels)
             or not re.fullmatch(r"[a-z]{2,63}|xn--[a-z0-9-]+", labels[-1])
             or labels[-1] in ("localhost", "local", "internal", "lan", "arpa", "onion", "localdomain")
             or link.path.startswith("//")):
         raise ValueError("仅支持使用默认端口的公开域名")
-    return "https://" + host + link.path
+    port = ":81" if link.port == 81 else ""
+    return f"{link.scheme}://{host}{port}{link.path}"
 
 
 def _public(address):
@@ -53,9 +56,67 @@ class NonPublicHost(ValueError):
     """Identifies a blocked origin without leaking addresses or credentials."""
 
 
-async def _resolve(host: str) -> str:
-    answers = await asyncio.get_running_loop().getaddrinfo(host, 443, type=socket.SOCK_STREAM)
+class MissingPage(ValueError):
+    """Distinguish an unavailable public endpoint from an unreadable body."""
+
+
+class VirtualHost(NonPublicHost):
+    """A virtual DNS pool is not a destination. Require a separate opt-in lookup."""
+
+
+_VIRTUAL = ipaddress.ip_network("198.18.0.0/15")
+_dns_cache = {}
+
+
+async def _public_lookup(host):
+    # Only the already validated, ASCII public name goes to this fixed TLS endpoint.
+    # The local resolver is still checked before every hop, including cache hits.
+    now = monotonic()
+    cached = _dns_cache.get(host)
+    if cached and cached[0] > now:
+        return cached[1]
+    try:
+        async with asyncio.timeout(3), providers._client() as client:
+            reply = await providers._json(client, "GET", httpx.URL("https://1.1.1.1/dns-query"),
+                                          params={"name": host, "type": "A"}, headers={"Accept": "application/dns-json"})
+        question, = reply["Question"]
+        records = reply["Answer"]
+        if (reply.get("Status") != 0 or reply.get("TC") or question["type"] != 1
+                or question["name"].rstrip(".").lower() != host or not isinstance(records, list) or len(records) > 64):
+            raise ValueError
+        # Follow only a bounded CNAME chain for this exact question.
+        name = host
+        ttl = 60
+        for _ in range(9):
+            matches = [r for r in records if r["name"].lower().rstrip(".") == name]
+            if not matches:
+                raise ValueError
+            ttl = min(ttl, *(int(r.get("TTL", 0)) for r in matches))
+            if len(matches) == 1 and matches[0]["type"] == 5:
+                name = matches[0]["data"].lower().rstrip(".")
+                continue
+            if not all(r["type"] == 1 and isinstance(r["data"], str) for r in matches):
+                raise ValueError
+            answers = [ipaddress.IPv4Address(r["data"]) for r in matches]
+            if not all(map(_public, answers)):
+                raise ValueError
+            if ttl > 0:
+                if len(_dns_cache) >= 256:
+                    _dns_cache.pop(next(iter(_dns_cache)))
+                _dns_cache[host] = now + ttl, answers
+            return answers
+    except (*providers._FAILURES, KeyError, TypeError, AttributeError, OverflowError):
+        pass
+    raise NonPublicHost("备用解析未得到公网地址")
+
+
+async def _resolve(host: str, port: int = 443, *, public_dns: bool = False) -> str:
+    answers = await asyncio.get_running_loop().getaddrinfo(host, port, type=socket.SOCK_STREAM)
     addresses = [ipaddress.ip_address(answer[4][0]) for answer in answers]
+    if addresses and all(ip in _VIRTUAL for ip in addresses):
+        if not public_dns:
+            raise VirtualHost("域名解析到代理虚拟地址")
+        addresses = await _public_lookup(host)
     if not addresses or not all(map(_public, addresses)):
         raise NonPublicHost("域名解析到非公网地址")
     return str(min(addresses, key=lambda ip: ip.version))
@@ -72,21 +133,27 @@ class _MissingParameter(ValueError):
     """Some GET APIs reject an unknown search parameter before returning a list."""
 
 
-async def fetch(url: str, *, payload: dict | None = None, token: str = "", batch: bool = False) -> bytes:
+async def fetch(url: str, *, payload: dict | None = None, token: str = "", batch: bool = False,
+                tvbox_http: bool = False, public_dns: bool = False) -> bytes:
     """Pin the checked IP for TCP while retaining the DNS name for TLS and HTTP."""
     try:
         base, separator, query = url.partition("?")
-        endpoint = public_url(base)
-        host = urlsplit(endpoint).hostname
+        # Only TVBox data reads opt into cleartext. In particular a model
+        # request must never be able to send POST data or tokens over HTTP.
+        if (tvbox_http or public_dns) and (payload is not None or token or batch):
+            raise ValueError
+        endpoint = public_url(base, allow_http=tvbox_http)
+        origin = urlsplit(endpoint)
+        host = origin.hostname
         if (separator and (payload is not None or "#" in query or not providers._link(url))) or (
             token and (payload is None or not token.isascii() or not token.isprintable() or len(token) > 4096)
         ):
             raise ValueError
-        headers = {"Host": host, "Accept": "application/json" if payload is not None else "application/json, text/html"}
+        headers = {"Host": origin.netloc, "Accept": "application/json" if payload is not None else "application/json, text/html"}
         if token:
             headers["Authorization"] = "Bearer " + token
         async with asyncio.timeout(45 if batch else 6):
-            address = await _resolve(host)
+            address = await _resolve(host, origin.port or (80 if origin.scheme == "http" else 443), public_dns=public_dns)
             target = httpx.URL(endpoint + separator + query).copy_with(host=address)
             proxy = fnos_proxy.proxy()
             transport = httpx.AsyncClient(proxy=proxy, trust_env=False, follow_redirects=False,
@@ -99,6 +166,8 @@ async def fetch(url: str, *, payload: dict | None = None, token: str = "", batch
             ) as response:
                 if payload is None and response.status_code in (301, 302, 303, 307, 308):
                     raise Moved(response.headers.get("location", ""))
+                if payload is None and response.status_code == 404:
+                    raise MissingPage("找不到公开地址")
                 if separator and response.status_code in (400, 422):
                     raise _MissingParameter("请核对搜索参数")
                 if response.status_code != 200 or response.headers.get("content-encoding", "identity") != "identity":
@@ -111,7 +180,7 @@ async def fetch(url: str, *, payload: dict | None = None, token: str = "", batch
                 return bytes(body)
     except (TimeoutError, httpx.TimeoutException):
         raise TimeoutError("公开服务请求超时") from None
-    except (_MissingParameter, Moved, NonPublicHost):
+    except (_MissingParameter, Moved, NonPublicHost, MissingPage):
         raise
     except providers._FAILURES:
         raise ValueError("公开服务连接失败，请检查网址和返回格式") from None

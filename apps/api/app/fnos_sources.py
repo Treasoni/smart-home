@@ -2,6 +2,7 @@
 import asyncio
 import ipaddress
 import json
+import os
 import re
 import time
 from datetime import datetime
@@ -13,6 +14,16 @@ from pydantic import Field
 
 from . import catalog, fnos, fnos_quality as quality, providers
 from .fnos_catalog import Card
+
+
+# Embedded searches aggregate a number of remote sources. Their first response
+# often takes longer than a plain website, even on a healthy local connection.
+BUNDLED_URL = "http://127.0.0.1:8888" if os.getenv("FNOS_CONTROL_FD") else "http://pansou:8888"
+BUNDLED_SECONDS = 12
+
+
+class SearchUnavailable(ValueError):
+    """Transport failure, distinct from a response we cannot parse."""
 
 
 class Candidate(fnos.Record):
@@ -270,7 +281,11 @@ async def search(card: Card, url: str, token: str, *, batch: SeriesBatch | None 
         if batch and (cached := batch.lookup(card, drives)) is not None:
             return _collect(card, cached, token)
         endpoint = providers._endpoint(base.geturl() + "/api/search")
-        async with asyncio.timeout(7), providers._client() as client:
+        bundled = url == BUNDLED_URL == os.getenv("FNOS_BUNDLED_PANSOU_URL") and not token
+        async with asyncio.timeout(BUNDLED_SECONDS if bundled else 7), providers._client() as client:
+            if bundled:
+                # Only this short-lived client changes, keeping the 2 s connect deadline.
+                client.timeout = providers.httpx.Timeout(BUNDLED_SECONDS, connect=2)
             payload = await providers._json(client, "POST", endpoint, headers=headers, json=query)
         data = payload.get("data", payload)
         if payload.get("code", 0) not in (0, 200) or not isinstance(data, dict):
@@ -285,5 +300,7 @@ async def search(card: Card, url: str, token: str, *, batch: SeriesBatch | None 
         return results
     except (TimeoutError, providers.httpx.TimeoutException):
         raise TimeoutError("PanSou 搜索超时") from None
+    except (OSError, providers.httpx.TransportError):
+        raise SearchUnavailable("暂时无法连接 PanSou") from None
     except providers._FAILURES:
         raise ValueError("PanSou 搜索失败，请检查服务与授权") from None

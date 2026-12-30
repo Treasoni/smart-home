@@ -45,6 +45,13 @@ class LowerQuality(Body):
     quality: fnos_quality.Quality
 
 
+class ChangeQuality(Body):
+    # Explicit null means unrestricted. Omitting expected retains the original
+    # "accept a currently available lower offer" contract.
+    expected: fnos_quality.Quality | None
+    quality: fnos_quality.Quality | None
+
+
 class Probe(Revision):
     title: str = Field(min_length=1, max_length=80)
     name: str = Field(default="", max_length=40)
@@ -572,5 +579,8 @@ async def cancel(job: str, body: Body, request: Request):
 
 
 @family.post("/{job}/quality", dependencies=[Depends(_write)])
-async def accept_quality(job: str, body: LowerQuality, request: Request):
-    return request.app.state.jobs.accept_quality(job, body.quality)
+async def accept_quality(job: str, body: LowerQuality | ChangeQuality, request: Request):
+    jobs = request.app.state.jobs
+    if isinstance(body, ChangeQuality):
+        return jobs.change_quality(job, body.expected, body.quality)
+    return jobs.accept_quality(job, body.quality)

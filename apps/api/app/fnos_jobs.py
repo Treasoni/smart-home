@@ -193,6 +193,7 @@ class Jobs:
 
     def _summary(self, db, row):
         item = public(row)
+        item["quality_editable"] = self._quality_editable(db, row)
         if row["status"] == "review":
             preferred = discovery.preferred_drives(self.store)
             if preferred and self.mode in ("sites", "pansou"):
@@ -245,6 +246,36 @@ class Jobs:
         elif minimum and not any(quality.accepts(minimum, q) for q in grades):
             item["message"] = "已选网盘暂无所需画质，后台会继续寻找"
         return item
+
+    def _quality_editable(self, db, row):
+        # A search lease can be superseded. A review lease belongs to the
+        # receiver and may already be preparing folders on the user's drive.
+        editable = db.execute("""SELECT 1 FROM fn_jobs WHERE id=? AND """ + _PENDING_SEARCH + """
+            AND (status!='review' OR lease_until<=?)
+            AND NOT EXISTS (SELECT 1 FROM fn_receive WHERE job=fn_jobs.id AND receipt IS NOT NULL)
+            AND NOT EXISTS (SELECT 1 FROM fn_managed WHERE job=fn_jobs.id)""",
+            (row["id"], row["library"], time.time())).fetchone()
+        return bool(editable) and not (row["season"] > 0 and self.follows.covered(db, row))
+
+    def change_quality(self, job, expected, grade):
+        """Change an independent subscription in place even after an empty search."""
+        with self.transaction() as db:
+            row = self._get(db, job)
+            card = catalog.Card.model_validate_json(row["target"])
+            if card.quality != expected or not self._quality_editable(db, row):
+                raise HTTPException(409, "订阅进度或画质已变化，请刷新后重新选择")
+            if grade != expected:
+                updated = card.model_copy(update={"quality": grade})
+                db.execute("UPDATE fn_jobs SET target=?, attempts=0 WHERE id=?", (updated.model_dump_json(), job))
+                # Keep existing grants, manual offers and expired-share exclusions.
+                # _update invalidates any older search still awaiting a response.
+                db.execute("DELETE FROM fn_search_log WHERE job=?", (job,))
+                db.execute("UPDATE fn_receive SET due=0 WHERE job=? AND receipt IS NULL", (job,))
+                if discovery.paused(self.store):
+                    _update(db, row, "waiting", "画质已更新，恢复自动找片后将重新寻找", None)
+                else:
+                    _update(db, row, "queued", "画质已更新，正在重新寻找", int(time.time()))
+            return {**self._summary(db, self._get(db, job)), "managed": False}
 
     def accept_quality(self, job, grade):
         with self.transaction() as db:
@@ -307,7 +338,7 @@ class Jobs:
             self.mark_ready(db, row)
         else:
             _update(db, row, "queued", "已保存想看，正在找片" if self.wall_only else "已保存想看，等待后台查库", now)
-        return public(self._get(db, job)), True
+        return self._summary(db, self._get(db, job)), True
 
     def add_episode(self, db, card):
         self._start(db, card, managed=True)

@@ -291,6 +291,90 @@ def test_without_library_only_trusted_real_titles_can_be_requested(wall):
     assert run()["target"]["quality"] == "1080p"
 
 
+def test_edit_minimum_after_empty_search_retries_same_job_and_allows_unrestricted(wall, monkeypatch):
+    calls = []
+
+    async def primary(card, url, token):
+        if card.title == "连接测试":
+            return []
+        calls.append(card.quality)
+        return [] if card.quality == "4k" else [offer(card, "1080p")]
+
+    configure(wall, monkeypatch, primary)
+    created = wall.post(BASE, json=TARGET).json()
+    job = created["id"]
+    path = f"{BASE}/{job}/quality"
+    assert created["quality_editable"] and run()["status"] == "waiting"
+    assert wall.get(BASE).json()["items"][0]["quality_editable"]
+    assert app.state.jobs.claim() is None
+    assert wall.post(path, json={"quality": "1080p"}).status_code == 409
+    body = {"expected": "4k", "quality": "1080p"}
+    assert wall.post(path, json=body, headers={"origin": "https://other.test"}).status_code == 403
+    for invalid in ({"expected": "4k"}, dict(body, expected="8k"), dict(body, quality="1k"), dict(body, id=job)):
+        assert wall.post(path, json=invalid).status_code == 422
+    changed = wall.post(path, json=body).json()
+    assert changed["id"] == job and changed["target"] == dict(TARGET, quality="1080p")
+    assert changed["status"] == "queued" and changed["next_run"] <= time.time() and changed["quality_editable"]
+    assert wall.post(path, json=body).status_code == 409  # another device still sees 4K
+    assert run()["qualities"] == ["1080p"] and calls == ["4k", "1080p"]
+    assert wall.post(path, json={"expected": "1080p", "quality": None}).json()["target"] == MOVIE_CARD
+    assert fnos_jobs.Jobs(app.state.setup).get(job)["target"] == MOVIE_CARD
+    assert run()["status"] == "review" and calls[-1] is None
+    raised = wall.post(path, json={"expected": None, "quality": "4k"}).json()
+    assert raised["target"] == TARGET and len(wall.get(BASE).json()["items"]) == 1
+    assert run()["status"] == "waiting" and calls[-1] == "4k"
+
+
+def test_new_minimum_supersedes_inflight_search(wall, monkeypatch):
+    async def primary(card, url, token):
+        if card.title == "连接测试":
+            return []
+        if card.quality == "4k":
+            assert wall.get(f"{BASE}/{job}").json()["quality_editable"]
+            wall.post(f"{BASE}/{job}/quality", json={"expected": "4k", "quality": "720p"}).raise_for_status()
+            return [offer(card, "4k", "outdated")]
+        return [offer(card, "720p")]
+
+    configure(wall, monkeypatch, primary)
+    job = subscribe(wall, TARGET)
+    assert run()["status"] == "queued"
+    assert wall.get(SEARCH).json()["items"][0]["candidates"] == []
+    assert run()["qualities"] == ["720p"]
+
+
+def test_changing_minimum_does_not_resume_paused_search(wall):
+    job = subscribe(wall, TARGET)
+    store = app.state.setup
+    store.save({"FNOS_SEARCH_MODE": "pansou", "FNOS_PANSOU_BUNDLED": "1", "FNOS_PANSOU_PAUSED": "1"})
+    app.state.jobs.pause_companion()
+    body = {"expected": "4k", "quality": "1080p"}
+    changed = wall.post(f"{BASE}/{job}/quality", json=body).json()
+    assert changed["status"] == "waiting" and fnos_discovery.paused(store)
+    assert app.state.jobs.claim() is None
+    store.save({"FNOS_PANSOU_PAUSED": ""})
+    app.state.jobs.preferences_changed()
+    assert app.state.jobs.claim()["id"] == job
+
+
+@pytest.mark.parametrize("statement", [
+    "UPDATE fn_jobs SET status='ready' WHERE id=?",
+    "UPDATE fn_jobs SET status='cancelled' WHERE id=?",
+    "UPDATE fn_jobs SET status='cloud_saved' WHERE id=?",
+    "UPDATE fn_jobs SET status='review', lease_until=9999999999 WHERE id=?",
+    "INSERT INTO fn_operations VALUES(?, 'receipt', 1, 2, NULL)",
+    "INSERT INTO fn_saves VALUES(?, 'offer', 'ticket', 'queued', x'01', 0)",
+    "INSERT INTO fn_receive(job, grants, receipt) VALUES(?, '{}', x'01')",
+    "INSERT INTO fn_watches(job, offer) VALUES(?, 'offer')",
+])
+def test_edit_minimum_cannot_interrupt_transfer_or_reopen_ended_job(wall, statement):
+    job = subscribe(wall, TARGET)
+    with connect(app.state.setup.database) as db:
+        db.execute(statement, (job,))
+    assert not wall.get(f"{BASE}/{job}").json()["quality_editable"]
+    assert wall.post(f"{BASE}/{job}/quality", json={"expected": "4k", "quality": None}).status_code == 409
+    assert app.state.jobs.get(job)["target"] == TARGET
+
+
 def test_first_suitable_result_stops_search_and_protects_share(wall, monkeypatch):
     calls = []
 
@@ -417,3 +501,6 @@ def test_each_rule_keeps_its_own_minimum_when_new_episodes_air(wall, monkeypatch
     assert len(items) == 4
     for item in items:
         assert item["target"]["quality"] == ("4k" if item["target"]["season"] == 1 else "720p")
+        assert item["managed"] and not item["quality_editable"]
+        edit = {"expected": item["target"]["quality"], "quality": None}
+        assert wall.post(f"{BASE}/{item['id']}/quality", json=edit).status_code == 409

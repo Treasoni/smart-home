@@ -18,7 +18,7 @@ MAX_SOURCES = 6
 PRIMARY_SECONDS = 5
 SITE_SECONDS = 3
 ADVISOR_SECONDS = 2
-BUNDLED_URL = "http://127.0.0.1:8888" if os.getenv("FNOS_CONTROL_FD") else "http://pansou:8888"
+BUNDLED_URL = sources.BUNDLED_URL
 SITES = "FNOS_SOURCES"
 AI = "FNOS_ADVISOR"
 SCHEMA = """
@@ -201,6 +201,9 @@ async def find(store, card, batch, expired, unmatched, *, active):
     preferred = preferred_drives(store)
     others = tuple(d for d in providers.DRIVES if d not in preferred)
     retry_sources = []
+    # Use the same budget for the built-in index as its read-only probe. A
+    # preferred drive miss may need a second, uncached request to this index.
+    primary_seconds = sources.BUNDLED_SECONDS if url == BUNDLED_URL else PRIMARY_SECONDS
 
     def owned(item):
         return not preferred or item.key.partition(":")[0] in preferred
@@ -218,7 +221,7 @@ async def find(store, card, batch, expired, unmatched, *, active):
         pan = not row or row["kind"] == "plugin"
         phase = ("其他网盘 · " if fallback else "已选网盘 · ") if preferred and pan else ""
         try:
-            async with asyncio.timeout(SITE_SECONDS if row else PRIMARY_SECONDS):
+            async with asyncio.timeout(SITE_SECONDS if row else primary_seconds):
                 if pan:
                     options = {"plugin": row["plugin"]} if row else ({"batch": batch} if batch else {})
                     if preferred:
@@ -272,7 +275,9 @@ async def find(store, card, batch, expired, unmatched, *, active):
     items = merged()
     if preferred and not any(map(meets, items)) and retry_sources and store.revision == revision and active():
         # A second request to an already timed-out endpoint would stall the queue.
-        # Limit the entire alternative phase, including plugins, to one site deadline.
+        # Only an actual bundled retry needs the longer window. Plugins and
+        # external providers retain their shorter deadlines.
+        retry_seconds = primary_seconds if None in retry_sources and url == BUNDLED_URL else SITE_SECONDS
         async def alternatives(row):
             async with slots:
                 return await one(row, fallback=True)
@@ -280,7 +285,7 @@ async def find(store, card, batch, expired, unmatched, *, active):
         slots = asyncio.Semaphore(3)
         tasks = [asyncio.create_task(alternatives(row)) for row in retry_sources]
         try:
-            await asyncio.wait(tasks, timeout=SITE_SECONDS)
+            await asyncio.wait(tasks, timeout=retry_seconds)
         finally:
             for task in tasks:
                 if not task.done():

@@ -7,6 +7,7 @@ import {
   candidate, detect, equivalents, identity, playable, preference, qualityLabel, relative, storePreference,
   type Candidate, type Preference, type Stream, type Track,
 } from './onlineSources'
+import { isRelay } from './onlineProbe'
 import { CastControls, useCastTarget } from './Cast'
 import './fnos-online.css'
 
@@ -14,11 +15,11 @@ type Props = {
   revision: number; saved: (revision: number) => void
   locked: boolean; onBusy: (busy: boolean) => void; reload: () => void
 }
-type Config = { revision: number; enabled: boolean; count: number }
+type Config = { revision: number; enabled: boolean; count: number; modes?: { http: boolean; dns: boolean }[] }
 type Preview = {
   ticket: string
   reports: { line: number; count: number; notes: string[] }[]
-  options: { line: number; label: string }[]
+  options: { line: number; label: string; replace?: number }[]
 }
 const endpoint = 'fnos/online'
 const family = document.documentElement.hasAttribute('data-cinema-lan')
@@ -53,6 +54,11 @@ const slots = (n: number) => Array.from({ length: n }, (_, i) => i)
 const toggleSlot = (indexes: number[], index: number) =>
   indexes.includes(index) ? indexes.filter(i => i !== index) : [...indexes, index]
 
+function isSourceLine(line: string) {
+  const text = line.trim()
+  return !!text && !text.startsWith('#') && !/^[“”"']?(?:单仓|多仓)\s*[:：]?[“”"']?$/.test(text)
+}
+
 export function OnlineSettings({ revision, saved, locked, onBusy, reload }: Props) {
   const panel = useRef<HTMLDetailsElement>(null)
   const [open, setOpen] = useState(false)
@@ -67,11 +73,16 @@ export function OnlineSettings({ revision, saved, locked, onBusy, reload }: Prop
   const [preview, setPreview] = useState<Preview>()
   const [selected, setSelected] = useState<number[]>([])
   const [keep, setKeep] = useState<number[]>([])
-  const [upgrade, setUpgrade] = useState(false)
+  const [publicDns, setPublicDns] = useState(false)
+  const [httpMode, setHttpMode] = useState<'skip' | 'upgrade' | 'original'>('skip')
+  const checkVersion = useRef(0)
   const ready = config?.revision === revision
-  const total = selected.length + keep.length
+  const replacing = selected.map(i => preview?.options[i]?.replace)
+  const total = selected.length + keep.filter(i => !replacing.includes(i)).length
+  const dnsHint = preview?.reports.some(r => r.notes.some(note => note.includes('代理虚拟地址')))
 
   function resetCheck() {
+    checkVersion.current++
     setError(''); setNotice(''); setPreview(undefined); setSelected([])
   }
 
@@ -91,7 +102,7 @@ export function OnlineSettings({ revision, saved, locked, onBusy, reload }: Prop
   useEffect(() => {
     if (!open || ready) return
     let live = true
-    resetCheck(); setConflict(false); setClear(false); setDraft('')
+    resetCheck(); setConflict(false); setClear(false); setDraft(''); setHttpMode('skip'); setPublicDns(false)
     admin<Config>(endpoint).then(data => {
       if (!live) return
       if (data.revision !== revision) throw new RequestError(409, '设置已更新，请重新加载。')
@@ -101,21 +112,31 @@ export function OnlineSettings({ revision, saved, locked, onBusy, reload }: Prop
   }, [open, ready, revision, retry])
 
   const urls = draft.split(/\r?\n/)
-  const lines = urls.filter(line => line.trim()).length
+  const lines = urls.filter(isSourceLine).length
 
   async function check() {
     if (!ready || locked || busy || conflict || !lines) return
     resetCheck()
-    if (lines > 32 || urls.length > 64 || urls.some(line => line.length > 4096)) {
-      setError('一次最多检查 32 条，请分批粘贴，去掉多余的空行。')
+    if (lines > 32 || urls.length > 64) {
+      setError('一次最多检查 32 条地址，含标题、注释和空行不超过 64 行。请分批粘贴。')
       return
     }
+    if (urls.some(line => line.length > 4096)) {
+      setError('每行最多 4096 个字符，请检查是否将多个地址粘贴到了同一行。')
+      return
+    }
+    const version = checkVersion.current
     setBusy(true); onBusy(true)
     try {
-      const result = await admin<Preview>(endpoint + '/preview', { revision, urls, upgrade })
+      const result = await admin<Preview>(endpoint + '/preview', {
+        revision, urls, upgrade: httpMode === 'upgrade', ...(httpMode === 'original' && { allow_http: true }),
+        ...(publicDns && { public_dns: true }),
+      })
+      // Closing the panel discards its consent and any outstanding preview.
+      if (version !== checkVersion.current) return
       setPreview(result)
-      setSelected(slots(Math.min(4 - keep.length, result.options.length)))
-    } catch (cause) { fail(cause) }
+      setSelected(slots(result.options.length).filter(i => result.options[i].replace === undefined).slice(0, 4 - keep.length))
+    } catch (cause) { if (version === checkVersion.current) fail(cause) }
     finally { setBusy(false); onBusy(false) }
   }
 
@@ -130,7 +151,7 @@ export function OnlineSettings({ revision, saved, locked, onBusy, reload }: Prop
       const result = await admin<Config & { message: string }>(endpoint,
         { revision, enabled: !clear, urls: [], ...(!clear && { ticket: preview?.ticket, selected, keep }) })
       setConfig(result); setKeep(slots(result.count))
-      resetCheck(); setDraft(''); setClear(false); setUpgrade(false)
+      resetCheck(); setDraft(''); setClear(false); setHttpMode('skip'); setPublicDns(false)
       setNotice(result.message || (result.enabled ? '已保存在线片源。' : '已停用在线片源。'))
       saved(result.revision)
     } catch (cause) {
@@ -143,7 +164,7 @@ export function OnlineSettings({ revision, saved, locked, onBusy, reload }: Prop
   return <details className="fw-setting" ref={panel} id="online" onToggle={e => {
     setOpen(e.currentTarget.open)
     if (!e.currentTarget.open) {
-      setDraft(''); setClear(false); resetCheck(); setConfig(undefined); setUpgrade(false)
+      setDraft(''); setClear(false); resetCheck(); setConfig(undefined); setHttpMode('skip'); setPublicDns(false)
     }
   }}>
     <summary><MonitorPlay size={21} />在线观影<small>{config?.enabled ? '已启用 ' + config.count + ' 个片源' : 'TVBox · 无需网盘'}</small>
@@ -159,16 +180,28 @@ export function OnlineSettings({ revision, saved, locked, onBusy, reload }: Prop
                 spellCheck={false} placeholder="https://example.com/tvbox.json"
                 onChange={e => { setDraft(e.target.value); resetCheck() }} />
             </label>
-            <p>粘贴有权使用的 TVBox 单仓、多仓、采集接口或直播清单。每行一个，最多 32 行，地址后的空格和 # 说明可以保留。</p>
-            <label className="fs-check"><input type="checkbox" checked={upgrade}
-              onChange={e => { setUpgrade(e.target.checked); resetCheck() }} />
+            <p>粘贴有权使用的 TVBox 单仓、多仓、采集接口或直播清单。每行一个地址，最多检查 32 条，可保留「单仓」「多仓」标题和 # 说明。最多保存 4 个站点。</p>
+            <label className="fs-check"><input type="checkbox" checked={httpMode === 'upgrade'}
+              onChange={e => { setHttpMode(e.target.checked ? 'upgrade' : 'skip'); resetCheck() }} />
               遇到 HTTP 地址，尝试检查同一站点的 HTTPS 版本</label>
+            <label className="fs-check"><input type="checkbox" checked={httpMode === 'original'}
+              onChange={e => { setHttpMode(e.target.checked ? 'original' : 'skip'); resetCheck() }} />
+              按原址读取 HTTP</label>
+            {httpMode === 'original' && <p role="status">本次保存的站点可通过 HTTP 读取订阅、搜片和播放。影视墙会中转 HTTP 视频。HTTP 明文传输，搜索词、结果和视频可能被他人看到或篡改。请勿使用带账号、密码或令牌的地址。</p>}
+            <details className="fw-help" open={publicDns || dnsHint}>
+              <summary>代理与备用 DNS<ChevronDown size={16} /></summary>
+              <label className="fs-check"><input type="checkbox" checked={publicDns}
+                onChange={e => { setPublicDns(e.target.checked); resetCheck() }} />
+                启用备用 DNS，遇到代理虚拟地址时让 Cloudflare 解析域名。适用于本次检查及保存后站点的搜索和中转。</label>
+              <p>修改已有站点的授权时，重新粘贴订阅并检查，勾选要更新的在线源再保存。</p>
+            </details>
             {config.enabled && <div className="fo-options">
               <strong>保留已有片源</strong>
               {slots(config.count).map(i => <label className="fs-check" key={i}>
-                <input type="checkbox" checked={keep.includes(i)} disabled={total >= 4 && !keep.includes(i)}
+                <input type="checkbox" checked={replacing.includes(i) || keep.includes(i)} disabled={replacing.includes(i) || total >= 4 && !keep.includes(i)}
                   onChange={() => setKeep(toggleSlot(keep, i))} />
-                在线源 {i + 1}
+                在线源 {i + 1}{replacing.includes(i) ? ' · 将更新授权' : <>
+                  {config.modes?.[i]?.http && ' · HTTP'}{config.modes?.[i]?.dns && ' · 备用 DNS'}</>}
               </label>)}
             </div>}
             {preview && <>
@@ -181,21 +214,21 @@ export function OnlineSettings({ revision, saved, locked, onBusy, reload }: Prop
               {preview.options.length > 0 && <div className="fo-options">
                 <strong>选择要添加的站点 · 共选 {total}/4</strong>
                 {preview.options.map((option, i) => <label className="fs-check" key={i}>
-                  <input type="checkbox" checked={selected.includes(i)} disabled={total >= 4 && !selected.includes(i)}
+                  <input type="checkbox" checked={selected.includes(i)} disabled={total >= 4 && !selected.includes(i) && (option.replace === undefined || !keep.includes(option.replace))}
                     onChange={() => setSelected(toggleSlot(selected, i))} />
-                  第 {option.line} 行 · {option.label}
+                  第 {option.line} 行 · {option.label}{option.replace !== undefined && ' · 更新在线源 ' + (option.replace + 1) + ' 授权'}
                 </label>)}
                 {total >= 4 && <p>已选满。如需换站点，先取消勾选不再使用的片源。</p>}
               </div>}
             </>}
             <details className="fw-help">
               <summary>什么片源可以播放？<ChevronDown size={16} /></summary>
-              <p>只读取公网 HTTPS 数据。支持苹果 CMS 的 JSON 和 XML、兼容的 T4 接口、M3U 和文本频道清单。部分插件可提取标准采集接口，其他插件会跳过。不会运行订阅里的脚本。</p>
-              <p>通过检查说明接口可读。保存后搜片名并选择影片或集数试播。设备需能直接播放允许跨域的 MP4、WebM 或 HLS 视频。</p>
+              <p>默认只读取公网 HTTPS 地址。遇到 HTTP 地址，可选上方两种方式之一。支持苹果 CMS 的 JSON 和 XML、兼容的 T4 接口、M3U 和文本频道清单。部分插件可提取标准采集接口，其他插件会跳过。不会运行订阅里的脚本。</p>
+              <p>通过检查说明接口可读。保存后搜片名并选择影片或集数试播。HTTPS 单文件优先直连，跨域失败会尝试由影视墙中转。兼容的 HLS 清单与分片由影视墙中转。支持常见 MP4、WebM 和 HLS，其他格式取决于设备解码能力。</p>
             </details>
           </>}
           {config.enabled && <label className="fs-check"><input type="checkbox" checked={clear} onChange={e => {
-            setClear(e.target.checked); setDraft(''); resetCheck(); setKeep(slots(config.count))
+            setClear(e.target.checked); setDraft(''); setHttpMode('skip'); setPublicDns(false); resetCheck(); setKeep(slots(config.count))
           }} />停用并清除全部在线片源，保留网盘设置</label>}
           <div className="fo-actions">
             {!clear && !!lines && <Button radius="full" type="button" className={preview?.ticket ? '' : 'commit'} onClick={check}>
@@ -272,14 +305,17 @@ function clock(seconds: number) {
 
 type Selection = { stream: Track; start: number }
 type VideoProps = Selection & {
+  viaRelay?: boolean
   cast: ReturnType<typeof useCastTarget>
   close: () => void; save: (id: string, seconds: number, done: boolean) => void
   position: React.RefObject<number>; previous?: () => void; next?: () => void
   height: number; failed: () => void; retry: () => void; tryAnother: boolean
 }
 
-function Video({ stream, start, close, save, position, previous, next, height, failed, retry, tryAnother, cast }: VideoProps) {
-  const onTV = !!cast.target
+function Video({ stream, viaRelay, start, close, save, position, previous, next, height, failed, retry, tryAnother, cast }: VideoProps) {
+  const url = viaRelay && isRelay(stream.relay) ? stream.relay : stream.url
+  const relayed = isRelay(url)
+  const onTV = !isRelay(stream.url) && !!cast.target
   const handedOff = useRef(false)
   const ref = useRef<HTMLVideoElement>(null)
   const reportFailure = useEffectEvent(failed)
@@ -395,7 +431,7 @@ function Video({ stream, start, close, save, position, previous, next, height, f
     video.addEventListener('ended', end)
     window.addEventListener('pagehide', checkpoint)
     void import('./Playback').then(({ playMedia }) => {
-      if (active && !stopped) release = playMedia(video, stream.url, fail, blockedPlay, height, !handedOff.current)
+      if (active && !stopped) release = playMedia(video, url, fail, blockedPlay, height, !handedOff.current)
     }).catch(fail)
     return () => {
       active = false
@@ -413,20 +449,21 @@ function Video({ stream, start, close, save, position, previous, next, height, f
       window.removeEventListener('pagehide', checkpoint)
       release?.()
     }
-  }, [stream, start, height, position, save, tryAnother, onTV])
+  }, [stream, start, height, position, save, tryAnother, onTV, url])
   return <div className="fo-playing">
     <div><strong>{stream.label}</strong>
       <IconButton variant="soft" color="gray" radius="full" aria-label="关闭播放器" onClick={close}><X size={16} /></IconButton>
     </div>
-    <video aria-label={stream.label} hidden={onTV} ref={ref} playsInline controls crossOrigin="anonymous" />
-    <CastControls cast={cast} video={ref} stream={stream} start={start} position={position} failed={failed}
+    <video aria-label={stream.label} hidden={onTV} ref={ref} playsInline controls disableRemotePlayback={relayed} crossOrigin="anonymous" />
+    {relayed && !onTV && <p role="status">正在通过影视墙中转播放</p>}
+    {!isRelay(stream.url) && <CastControls disableAirPlay={relayed} cast={cast} video={ref} stream={stream} start={start} position={position} failed={failed}
       progress={(seconds, done) => {
         position.current = seconds
         setFinished(done)
         save(stream.id, seconds, done)
-      }} />
+      }} />}
     {missed && !error && <p role="status">这条线路未能跳到上次的位置，已保留原进度。</p>}
-    {error ? <div role="alert">此线路暂时无法播放。请切换线路，或检查片源是否允许跨域播放。
+    {error ? <div role="alert">此线路暂时无法播放。片源可能已失效，或设备不支持此格式。请切换线路或重新查找。
       <Button radius="full" size="1" variant="soft" onClick={retry}>
         重试播放
       </Button></div> : blocked && <p role="status">请点击视频中的播放按钮。</p>}
@@ -536,15 +573,21 @@ function Choices({ items, group }: { items: Track[]; group: string }) {
     }
     const remaining = options.filter(row => row.status !== 'failed')
     if (remaining.length) setSource(remaining[0].stream.provider)
-    else cast.setTarget(null)
+    if (!remaining.length || isRelay(remaining[0].stream.url)) cast.setTarget(null)
     setQueue({ remaining, start: resume, minimum: manualLine ? 0 : quality, switched: false, generation: run })
   }
 
   function fail() {
     if (!queue || !current || request.current?.signal.aborted) return
+    // Keep the same identity and seek position. A relay is tried once per line.
+    if (first && !first.viaRelay && isRelay(current.relay) && !cast.target) {
+      setQueue({ ...queue, start: position.current, remaining: [{ ...first, viaRelay: true }, ...queue.remaining.slice(1)] })
+      return
+    }
     setTested(old => [...old.filter(row => row.stream !== current), { ...candidate(current), status: 'failed' }])
     const remaining = queue.remaining.slice(1)
     if (!remaining.length) return // Keep the failed player and its retry controls.
+    if (isRelay(remaining[0].stream.url)) cast.setTarget(null)
     setSource(remaining[0].stream.provider)
     setQueue({ ...queue, remaining, start: position.current, switched: true })
   }
@@ -614,7 +657,8 @@ function Choices({ items, group }: { items: Track[]; group: string }) {
         {first.height > 0 && ' · ' + qualityLabel(first.height)}
         {queue.switched && queue.start > 0 && ' · 从 ' + clock(queue.start) + ' 继续'}
       </span>}
-      <Video cast={cast} key={queue.generation + ':' + queue.remaining.length} stream={first.stream} start={queue.start}
+      <Video cast={cast} key={[queue.generation, queue.remaining.length, first.viaRelay].join(':')}
+        stream={first.stream} viaRelay={first.viaRelay} start={queue.start}
         height={first.height} close={stop} tryAnother={queue.switched && queue.remaining.length > 1}
         save={save} failed={fail} retry={() => play(first.stream, position.current)}
         position={position} previous={previous && (() => play(previous))} next={next && (() => play(next))} />
@@ -670,7 +714,8 @@ export function OnlineResults({ film, fallback }: { film: Title; fallback?: () =
       for (const row of rows) counts.set(key(row), (counts.get(key(row)) ?? 0) + 1)
       const items = await Promise.all(rows.map(async row => {
         const uniqueLabel = counts.get(key(row)) === 1
-        const stream = { label: row.label, provider: row.provider, url: row.url, quality: row.quality }
+        const stream = { label: row.label, provider: row.provider, url: row.url, quality: row.quality,
+          relay: !isRelay(row.url) && isRelay(row.relay) ? row.relay : undefined }
         return { ...stream, ...identity(row.label, kind), id: uniqueLabel ? await identifier([row.provider, row.label]) : '' }
       }))
       if (active) setData({ status: result.status, items, group })
@@ -689,7 +734,7 @@ export function OnlineResults({ film, fallback }: { film: Title; fallback?: () =
             : data.status === 'error' ? '暂时无法连接在线片源，请稍后重试。'
             : data.status === 'partial' ? '部分片源暂时无法连接，其余片源没有匹配的影片。'
             : data.status === 'incompatible' ? '找到了影片，但当前片源没有可在影视墙播放的线路。请换个片源再试。'
-              : data.status === 'empty' ? '暂未找到这部影片，试试其他片名。' : '没有浏览器可以直接播放的 HTTPS 片源。'}</p>
+              : data.status === 'empty' ? '暂未找到这部影片，试试其他片名。' : '没有可在影视墙中播放的片源。'}</p>
           <div className="fo-actions">
             {!family && ['unconfigured', 'incompatible', 'partial', 'error'].includes(data.status) && location.pathname !== '/setup' && <Button asChild radius="full">
               <a href="/setup#online">设置在线片源</a>

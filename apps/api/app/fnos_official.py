@@ -16,7 +16,7 @@ from .database import connect
 
 router = APIRouter(prefix="/fnos/official")
 _TTL = 300
-_ERROR = "官方连接失败，请检查飞牛地址、HTTPS 证书和授权有效期，再重新授权"
+_ERROR = "飞牛授权工具未能完成操作。请检查影视墙的配套服务与临时存储。"
 _INVALID = "授权请求已失效或已在其他页面更改，请重新开始"
 
 
@@ -27,6 +27,7 @@ class Edit(BaseModel):
 
 class Start(Edit):
     origin: str = Field(min_length=1, max_length=1024)
+    allow_http: bool = False
 
 
 class Ticket(Edit):
@@ -122,6 +123,8 @@ def _workspace(files=None):
             if files:
                 cli.restore(directory, files)
             yield directory
+    except cli.ConnectionIssue as issue:
+        raise HTTPException(422, str(issue)) from None
     except (cli.CliError, OSError, ValueError):
         raise HTTPException(422, _ERROR) from None
 
@@ -139,8 +142,12 @@ async def start(request: Request, edit: Start):
         try:
             origin = cli.origin(edit.origin)
         except ValueError:
-            raise HTTPException(422, "请使用飞牛的 HTTPS 根地址，不要附带账号、查询参数或路径") from None
+            raise HTTPException(422, "请填写飞牛系统的根地址。HTTP 仅支持局域网 IPv4 地址，例如 http://192.168.1.20:5666。请勿附带账号、参数或其他路径。") from None
+        if origin.startswith("http://") and not edit.allow_http:
+            raise HTTPException(422, "请确认这是可信局域网并同意使用明文 HTTP。")
         with _workspace() as directory:
+            await cli.preflight(origin)
+            _session(request)
             reply = await cli.run(directory, origin, "start")
             url = cli.authorization(reply, origin)
             ticket = service.issue(request, origin, cli.capture(directory))
@@ -219,12 +226,12 @@ async def _inspect(request, edit):
             if pairing:
                 reply = await cli.run(directory, origin, "finish", code=edit.code.strip())
                 if reply.get("token_persisted") is not True:
-                    raise cli.CliError
+                    raise cli.ConnectionIssue("飞牛授权工具未能保存登录会话，请重新连接。")
                 _session(request)
                 # Commit a successful exchange before probing optional Baidu capabilities.
                 files = cli.capture(directory, pending=False)
                 if not any(name.startswith("profiles/") for name in files):
-                    raise cli.CliError
+                    raise cli.ConnectionIssue("授权后未找到飞牛会话，请检查影视墙的临时存储。")
                 service.save(edit.revision, {"origin": origin, "files": files}, changed=True)
             try:
                 if isinstance(edit, Folders):

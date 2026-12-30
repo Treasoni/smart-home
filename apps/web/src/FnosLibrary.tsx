@@ -1,9 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button, Spinner } from '@radix-ui/themes'
 import { Clapperboard, Film, FolderOpen, Play, RefreshCw, X } from 'lucide-react'
+import { DriveShelf } from './DriveShelf'
 import './fnos-library.css'
 
-type Video = { id: string; title: string; year: string; season: number; episode: number }
+type Video = {
+  id: string; title: string; year: string; season: number; episode: number; size: number
+  quality?: string; tmdb?: number; group?: number; ambiguous?: boolean
+}
 type Session = { converted?: boolean; token: string; status: string; message: string }
 const base = '/api/cinema/local'
 
@@ -21,6 +25,25 @@ async function call<T>(path: string, body?: object, signal?: AbortSignal): Promi
 
 function resume(id: string) {
   try { return Number(localStorage.getItem('cinema.local.' + id)) || 0 } catch { return 0 }
+}
+
+function groupKey(v: Video) {
+  const id = v.tmdb || v.group
+  return JSON.stringify([id || v.title, id ? '' : v.year, !!v.episode])
+}
+
+function uniqueEpisodes(films: Video[]) {
+  const byNumber = new Map<string, Video>()
+  for (const film of films) {
+    const key = film.season + '-' + film.episode
+    if (!byNumber.has(key)) byNumber.set(key, film)
+  }
+  return [...byNumber.values()].sort((a, b) => a.season - b.season || a.episode - b.episode)
+}
+
+function version(v: Video, index: number) {
+  return ['版本 ' + (index + 1), v.quality?.toUpperCase(), v.size >= 1024 ** 3
+    ? (v.size / 1024 ** 3).toFixed(1) + ' GB' : Math.ceil(v.size / 1024 ** 2) + ' MB'].filter(Boolean).join(' · ')
 }
 
 function Watch({ item, close, next }: { item: Video; close: () => void; next?: () => void }) {
@@ -115,32 +138,43 @@ export function FnosLibrary({ query }: { query: string }) {
 
   const groups = new Map<string, Video[]>()
   for (const v of videos || []) {
-    if (!v.title.toLowerCase().includes(query)) continue
-    const key = JSON.stringify([v.title, v.year, !!v.episode])
+    const key = groupKey(v)
     if (!groups.has(key)) groups.set(key, [])
     groups.get(key)!.push(v)
   }
   const current = videos?.find(i => i.id === selected)
-  const episodes = current?.episode ? videos!.filter(i => i.episode && i.title === current.title && i.year === current.year) : []
-  const next = current && episodes[episodes.indexOf(current) + 1]
+  const collection = current ? groups.get(groupKey(current))! : []
+  const versions = collection.filter(v => v.season === current?.season && v.episode === current.episode)
+  const episodes = current?.episode ? uniqueEpisodes(collection) : []
+  const next = current && episodes[episodes.findIndex(v => v.season === current.season && v.episode === current.episode) + 1]
+  const visible = [...groups].filter(([, films]) => films.some(v => v.title.toLowerCase().includes(query.toLowerCase())))
 
   return <section className="wrap fl-library" aria-label="本地片库">
     <div className="fl-row"><h2>本地片库</h2><Button radius="full" variant="soft" onClick={() => setRevision(n => n + 1)}>
       <RefreshCw size={15} />刷新片库</Button></div>
+    <DriveShelf query={query} />
     {failed ? <p role="alert">读取失败，请检查影视访问权限或重试。</p> : !videos ? <Spinner /> : <>
       {current && <div ref={focus}>
         <Watch key={current.id} item={current} close={() => setSelected('')} next={next ? () => setSelected(next.id) : undefined} />
+        {versions.length > 1 && <div className="fl-episodes" role="group" aria-label="选择版本">
+          {versions.map((v, i) => <button key={v.id} aria-pressed={v.id === selected}
+            onClick={() => setSelected(v.id)}>{version(v, i)}</button>)}
+        </div>}
         {!!episodes.length && <div className="fl-episodes">{episodes.map(v => <button key={v.id}
-          aria-pressed={v.id === selected} onClick={() => setSelected(v.id)}>第 {v.season} 季 · 第 {v.episode} 集</button>)}</div>}
+          aria-pressed={v.season === current.season && v.episode === current.episode}
+          onClick={() => setSelected(v.id)}>第 {v.season} 季 · 第 {v.episode} 集</button>)}</div>}
       </div>}
-      {!groups.size && <div className="fl-empty"><FolderOpen size={40} />
+      {!visible.length && <div className="fl-empty"><FolderOpen size={40} />
         <p>{query ? '没有匹配到本地影片。' : '还没有影片，请管理员在「本机与 NAS 片库」中添加文件夹。'}</p></div>}
-      <div className="fl-titles">{[...groups].map(([key, films]) => {
+      <div className="fl-titles">{visible.map(([key, films]) => {
         const item = [...films].reverse().find(v => resume(v.id) > 0) || films[0]
         const position = resume(item.id)
+        const count = uniqueEpisodes(films).length
         return <button key={key} onClick={() => setSelected(item.id)}>
           {item.episode ? <Clapperboard size={24} /> : <Film size={24} />}
-          <span><b>{item.title}</b><small>{[item.year, item.episode ? films.length + ' 集' : '电影',
+          <span><b>{item.title}</b><small>{[item.year, item.episode ? count + ' 集' : '电影',
+            item.ambiguous && (item.tmdb ? 'TMDB ' + item.tmdb : '待核对版本'),
+            films.length > count && (item.episode ? '多版本' : films.length + ' 个版本'),
             position ? '续播 · ' + Math.floor(position / 60) + ' 分钟' : ''].filter(Boolean).join(' · ')}</small></span>
           <Play size={19} /></button>
       })}</div>

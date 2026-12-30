@@ -100,6 +100,10 @@ src/**
 !src/fnos-wizard.css
 !src/FnosWall.tsx
 !src/FnosLibrary.tsx
+!src/DriveShelf.tsx
+!src/FnosDriveLibrary.tsx
+!src/FnosMatch.tsx
+!src/fnos-match.css
 !src/FnosFolders.tsx
 !src/fnos-library.css
 !src/FnosTrailer.tsx

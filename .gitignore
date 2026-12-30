@@ -597,3 +597,11 @@ data/
 !/deploy/media_smoke.py
 !/apps/api/tests/test_fnos_library_scan.py
 !/deploy/compose.media.yaml
+!/apps/api/app/fnos_relay.py
+!/apps/api/tests/test_fnos_relay.py
+!/apps/api/app/fnos_drive_library.py
+!/apps/api/tests/test_fnos_drive_library.py
+!/apps/web/src/FnosDriveLibrary.tsx
+!/apps/web/src/FnosMatch.tsx
+!/apps/web/src/DriveShelf.tsx
+!/apps/web/src/fnos-match.css

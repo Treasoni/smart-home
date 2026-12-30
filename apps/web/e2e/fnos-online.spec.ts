@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page, type Route } from '@playwright/test'
 
 const film = { id: 'tv-123', title: '回声航线', original: 'Echo Orbit', kind: 'tv', year: '2026',
   overview: '海岛与灯塔', rating: null, genres: [], poster: '/orbit.webp', backdrop: null }
@@ -151,19 +151,15 @@ test('影片详情允许临时切换在线观影，未设置时只有管理员�
   await expect(page.getByRole('banner').getByRole('button', { name: '网盘观影' })).toHaveAttribute('aria-pressed', 'true')
 })
 
-test('在线观影设置按需读取，校验地址，保存后不回显，清除需单独勾选', async ({ page }) => {
+async function setupOnline(page: Page, getRevision: () => number, respond: (req: Route, path: string) => Promise<void>) {
   await page.setViewportSize({ width: 320, height: 820 })
-  let count = 0
-  let revision = 1
-  const urls = ['https://example.org/a.json?token=sample # 测试源', 'http://example.org/api.php/provide/vod']
-  await serveClip(page)
   await page.route('**/setup', async req => {
     const response = await req.fetch()
     await req.fulfill({ response, body: (await response.text()).replace('<html ', '<html data-fnos ') })
   })
   await page.route('**/api/**', req => {
-    const r = req.request()
-    const path = new URL(r.url()).pathname
+    const revision = getRevision()
+    const path = new URL(req.request().url()).pathname
     if (path.endsWith('/session')) return req.fulfill({ json: { enabled: true, authenticated: true, claimed: true } })
     if (path.endsWith('/config')) return req.fulfill({ json: {
       revision, wall_only: true, player: 'none', player_drives: [], configured: false, tmdb_enabled: false,
@@ -173,6 +169,18 @@ test('在线观影设置按需读取，校验地址，保存后不回显，清�
       revision, mode: 'manual', wall_only: true, items: [], drives: [], live: { enabled: false }, url: '',
       discovery: { sources: [], ai: { url: '', model: '', has_key: false } },
     } })
+    return respond(req, path)
+  })
+  await page.goto('/setup')
+}
+
+test('在线观影设置按需读取，校验地址，保存后不回显，清除需单独勾选', async ({ page }) => {
+  let count = 0
+  let revision = 1
+  const urls = ['https://example.org/a.json?token=sample # 测试源', 'http://example.org/api.php/provide/vod']
+  await serveClip(page)
+  await setupOnline(page, () => revision, (req, path) => {
+    const r = req.request()
     if (path === '/api/admin/fnos/online/preview') {
       expect(r.postDataJSON()).toEqual({ revision, urls, upgrade: false })
       return req.fulfill({ json: {
@@ -195,7 +203,6 @@ test('在线观影设置按需读取，校验地址，保存后不回显，清�
     return req.fulfill({ json: { revision, enabled: revision === 2, count: revision === 2 ? 2 : 0,
       message: revision === 2 ? '地址已更新' : '已停用在线片源' } })
   })
-  await page.goto('/setup')
   const summary = page.locator('summary').filter({ hasText: '在线观影' }).first()
   await expect(summary).toBeVisible()
   expect(count).toBe(0)
@@ -226,6 +233,60 @@ test('在线观影设置按需读取，校验地址，保存后不回显，清�
   await expect(field).toBeVisible()
 })
 
+test('单仓和多仓标题不占 32 条额度，按原址读取 HTTP 需主动选择，切换方式后重新检查', async ({ page }) => {
+  let revision = 1
+  const urls = [' “单仓： ', ' # 说明', '', ...Array.from({ length: 31 }, (_, i) => 'https://example.org/' + i),
+    '多仓 :”', 'http://中文.test:81/目录.json # 备用']
+  const checks: object[] = []
+  await setupOnline(page, () => revision, (req, path) => {
+    if (path === '/api/admin/fnos/online/preview') {
+      checks.push(req.request().postDataJSON())
+      return req.fulfill({ json: { ticket: 'preview-' + checks.length,
+        reports: [{ line: urls.length, count: 1, notes: [] }], options: [{ line: urls.length, label: '站点 1 · 点播' }] } })
+    }
+    expect(path).toBe('/api/admin/fnos/online')
+    if (req.request().method() === 'POST') {
+      expect(req.request().postDataJSON()).toEqual({ revision, urls: [], enabled: true, ticket: 'preview-2', selected: [0], keep: [] })
+      revision++
+    }
+    return req.fulfill({ json: { revision, enabled: revision === 2, count: revision - 1, message: '已保存在线片源。' } })
+  })
+  const summary = page.locator('#online > summary')
+  const field = page.getByLabel('在线片源地址', { exact: true })
+  const original = page.getByLabel('按原址读取 HTTP')
+  const upgrade = page.getByLabel(/尝试检查同一站点的 HTTPS 版本/)
+  await summary.click()
+  await expect(original).not.toBeChecked()
+  await expect(upgrade).not.toBeChecked()
+  await original.check()
+  await summary.click()
+  await expect(field).toHaveCount(0)
+  await summary.click()
+  await expect(original).not.toBeChecked()
+  await field.fill([...urls, 'https://example.org/extra'].join('\n'))
+  await button(page, '检查片源').click()
+  await expect(page.getByText(/一次最多检查 32 条地址/)).toBeVisible()
+  expect(checks).toHaveLength(0)
+  await field.fill(urls.join('\n'))
+  await original.check()
+  await upgrade.check()
+  await expect(original).not.toBeChecked()
+  await button(page, '检查片源').click()
+  await expect(button(page, '保存所选片源')).toBeVisible()
+  await original.check()
+  await expect(upgrade).not.toBeChecked()
+  await expect(button(page, '保存所选片源')).toHaveCount(0)
+  await expect(page.getByText(/HTTP 明文传输/)).toContainText('中转 HTTP 视频')
+  await button(page, '检查片源').click()
+  await expect(page.getByLabel('第 36 行 · 站点 1 · 点播')).toBeChecked()
+  expect(checks).toEqual([{ revision, urls, upgrade: true }, { revision, urls, upgrade: false, allow_http: true }])
+  await fit(page)
+  await button(page, '保存所选片源').click()
+  await expect(page.getByText('已保存在线片源。')).toBeVisible()
+  await expect(original).not.toBeChecked()
+  await expect(field).toHaveValue('')
+})
+
 // One minute of silent 16×16 VP8 black frames. Each cluster starts one second later.
 const header = Buffer.from('GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwH/////////FUmpZqAq17GDD0JATYCETGF2ZldBhExhdmZEiYhA7UwAAAAAABZUrmvMrgEAAAAAAABD14EBc8WIAAAAAAAAAAGcgQAitZyDdW5kiIEAhoVWX1ZQOIOBASPjg4Q7msoA4JSwgRC6gRCagQJVsIhVt4ECVbiBAg==', 'base64')
 const video = Buffer.concat([header, ...Array.from({ length: 60 }, (_, second) => {
@@ -234,8 +295,8 @@ const video = Buffer.concat([header, ...Array.from({ length: 60 }, (_, second) =
   return frame
 })])
 
-async function serveClip(page: Page) {
-  await page.route('https://video.example.org/**', req => {
+async function serveClip(page: Page, pattern = 'https://video.example.org/**') {
+  await page.route(pattern, req => {
     const range = req.request().headers().range?.match(/^bytes=(\d+)-(\d*)$/)
     const from = Number(range?.[1] || 0)
     const to = range?.[2] ? Math.min(Number(range[2]), video.length - 1) : video.length - 1
@@ -551,4 +612,88 @@ test('HLS 多档清单按实际档位选择，优先加载指定的 1080p', asyn
   await quality.selectOption('1080')
   await start.click()
   await expect.poll(() => variants[0]).toBe('https://video.example.org/1080.m3u8')
+})
+
+test('同一集直连失败只切换一次站内中转，下一集直接走中转，进度不含地址', async ({ page }) => {
+  const state = await gateway(page)
+  const first = '/api/cinema/relay/' + 'a'.repeat(32) + '.webm'
+  const second = '/api/cinema/relay/' + 'b'.repeat(32) + '.webm'
+  const direct = { ...choices[0], relay: first }
+  state.items = [direct, { ...choices[1], url: second },
+    ...['/api/cinema/local/cloud', first + '?url=test', first + '/extra', '//other.test/a.mp4']
+      .map(url => ({ ...choices[3], url }))]
+  await serveClip(page, '**/api/cinema/relay/**')
+  await button(page, '在线观影').click()
+  await button(page, '查看回声航线详情').first().click()
+  await expect(button(page, '播放 外链')).toHaveCount(0)
+  await button(page, '播放 回声航线 · 第1集').click()
+  const player = page.locator('video')
+  await expect(player).toHaveAttribute('src', first)
+  await expect(page.getByText('正在通过影视墙中转播放')).toBeVisible()
+  await pauseAt(page, 15)
+  expect(state.media).toContain(direct.url)
+  await button(page, '下一集').click()
+  await expect(player).toHaveAttribute('src', second)
+  await pauseAt(page, 8)
+  await button(page, '关闭详情').click()
+  const progress = await page.evaluate(() => localStorage.getItem('cinema.fnos.progress.v1'))
+  expect(progress).toBeTruthy()
+  expect(progress).not.toMatch(/relay|http|回声航线/)
+})
+
+test('探测直连失败后仍可选择同站中转，伪造中转地址不能触发请求', async ({ page }) => {
+  const relay = '/api/cinema/relay/' + 'd'.repeat(32) + '.webm'
+  const valid = { ...smartLine(1, 1080), relay }
+  const invalid = { ...smartLine(2, 720), relay: '/api/admin/config' }
+  const { start, player } = await openLines(page, [valid, invalid])
+  await page.route('https://video.example.org/**', request => request.abort())
+  await serveClip(page, '**/api/cinema/relay/**')
+  await start.click()
+  await expect(player).toHaveAttribute('src', relay)
+  await pauseAt(page, 20)
+})
+
+test('遇到虚拟地址展开备用 DNS，明确勾选后重查', async ({ page }) => {
+  const checks: object[] = []
+  await setupOnline(page, () => 1, (req, path) => {
+    if (path.endsWith('/preview')) {
+      checks.push(req.request().postDataJSON())
+      return req.fulfill({ json: { ticket: '', options: [], reports: [{
+        line: 1, count: 0, notes: ['DNS 返回代理虚拟地址，可启用备用 DNS 后重新检查'],
+      }] } })
+    }
+    return req.fulfill({ json: { revision: 1, enabled: false, count: 0 } })
+  })
+  const urls = ['https://box.test/vod']
+  await page.locator('#online > summary').click()
+  await page.getByLabel('在线片源地址').fill(urls[0])
+  const dns = page.getByLabel(/启用备用 DNS，遇到代理虚拟地址/)
+  await expect(dns).toBeHidden()
+  await button(page, '检查片源').click()
+  await expect(dns).toBeVisible()
+  await expect(dns).not.toBeChecked()
+  await dns.check()
+  await button(page, '检查片源').click()
+  await expect.poll(() => checks.length).toBe(2)
+  expect(checks).toEqual([{ revision: 1, urls, upgrade: false }, { revision: 1, urls, upgrade: false, public_dns: true }])
+})
+
+test('有中转的 HLS 从探测到正式播放都不向清单原站发送请求', async ({ page }) => {
+  const relay = '/api/cinema/relay/' + 'c'.repeat(32) + '.m3u8'
+  const variant = '/api/cinema/relay/' + 'e'.repeat(32) + '.m3u8'
+  const first = { ...smartLine(1, 1080), url: 'https://video.example.org/master.m3u8', relay }
+  const { start, requested, quality } = await openLines(page, [first])
+  let masters = 0
+  let variants = 0
+  await page.route('**' + relay, async route => {
+    masters++
+    await route.fulfill({ contentType: 'application/vnd.apple.mpegurl',
+      body: '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2000000,RESOLUTION=1920x1080\n' + variant + '\n' })
+  })
+  await page.route('**' + variant, route => { variants++; return route.abort() })
+  await quality.selectOption('1080')
+  await start.click()
+  await expect.poll(() => variants).toBeGreaterThan(0)
+  expect(masters).toBeGreaterThanOrEqual(2)
+  expect(requested.size).toBe(0)
 })

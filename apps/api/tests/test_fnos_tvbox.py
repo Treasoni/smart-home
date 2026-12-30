@@ -2,6 +2,7 @@
 import asyncio
 import base64
 import json
+import re
 from urllib.parse import parse_qs, urlsplit
 
 import httpx2
@@ -299,3 +300,226 @@ def test_subscription_query_never_reaches_child_search_or_viewer(wall, monkeypat
     assert "secret-outer" not in str(result)
     assert save(wall, result, [0]).json()["count"] == 1
     assert search(wall).json() == {"status": "incompatible", "items": []}
+
+
+def test_http_subscription_saved_and_used_for_search(wall, network):
+    seen, _, requests, responses = network
+    rev = wall.get(EDIT).json()["revision"]
+    address = "http://中文.test:81/目录"
+    payload = dict(revision=rev, urls=["“单仓：", "", "# 说明", "多仓:", f"[地址]({address}) # 示例"])
+    assert not wall.post(PREVIEW, json=payload).json()["options"]
+    payload["allow_http"] = True
+    assert wall.post(PREVIEW, json=payload | {"upgrade": True}).status_code == 422
+    assert not seen
+    responses.extend([
+        httpx2.Response(301, headers={"location": "/store/"}),
+        {"urls": [{"url": "./child"}]},
+        {"sites": [{"api": "./api", "type": 1}]},
+        {"list": []},
+        {"list": [{"vod_name": "蓝海", "vod_id": 2}]},
+        {"list": [{"vod_id": 2, "vod_play_url": f"正片${VIDEO}#旧线$http://video.example.org/x.mp4"}]},
+    ])
+    result = wall.post(PREVIEW, json=payload).json()
+    assert result["reports"] == [{"line": 5, "count": 1, "notes": []}]
+    assert "test" not in json.dumps(result["options"])
+    assert save(wall, result, [0]).json()["count"] == 1
+    items = search(wall).json()["items"]
+    assert len(items) == 2 and items[0]["url"] == VIDEO
+    assert re.fullmatch(r"/api/cinema/relay/[a-f0-9]{32}\.mp4", items[1]["url"])
+    assert "http://" not in str(items)
+    host = "中文.test".encode("idna").decode()
+    assert seen == [(host, 81)] * 6
+    assert [r.url.path for r in requests] == ["/目录", "/store/", "/store/child"] + ["/store/api"] * 3
+    assert requests[4].url.params["wd"] == "蓝海" and requests[5].url.params["ids"] == "2"
+    for request in requests:
+        assert request.url.scheme == "http" and request.url.host == "8.8.8.8" and request.url.port == 81
+        assert request.headers["host"] == host + ":81" and request.method == "GET"
+        assert "authorization" not in request.headers and "cookie" not in request.headers
+
+
+def test_http_is_an_explicit_limited_public_read(network):
+    seen, answers, requests, responses = network
+    origin = "http://box.example.org:80/box"
+    for args in ({}, {"tvbox_http": True, "token": "test"}, {"tvbox_http": True, "payload": {}}):
+        with pytest.raises(ValueError):
+            asyncio.run(fnos_sites.fetch(origin, **args))
+    for url in ["http://box.test:8888", "http://box.test:443", "https://box.test:81",
+                "http://localhost/", "http://192.168.1.1", "http://box.lan/", "http://name@box.test/",
+                "http://box.test:081/", "http://box.test/?token=secret", "http://box.test/ext.jar"]:
+        report, = asyncio.run(fnos_tvbox.inspect([url], allow_http=True))
+        assert not report.sources and "secret" not in str(report.public())
+    assert not seen
+    answers.append("192.168.0.1")
+    report, = asyncio.run(fnos_tvbox.inspect([origin], allow_http=True))
+    assert "DNS" in str(report.public()) and not requests
+    answers.pop()
+    responses.extend([httpx2.Response(302, headers={"location": "https://box.example.org/site"}),
+                      httpx2.Response(302, headers={"location": origin})])
+    report, = asyncio.run(fnos_tvbox.inspect([origin], allow_http=True))
+    assert "阻止" in str(report.public()) and not report.sources
+    assert seen[-2:] == [("box.example.org", 80), ("box.example.org", 443)]
+    assert requests[0].headers["host"] == "box.example.org"
+    responses.extend([{"sites": [{"api": "http://child.test/vod"}]}, {"list": []}])
+    report, = asyncio.run(fnos_tvbox.inspect([BOX], allow_http=True))
+    station, = report.sources
+    assert station == fnos_tvbox.Source("http://child.test/vod", allow_http=True)
+    assert fnos_tvbox.Source.decode(station.encode()) == station
+    assert not fnos_tvbox.Source.decode(station.url).allow_http
+    with pytest.raises(ValueError):
+        asyncio.run(fnos_tvbox._read(station.url))
+    assert seen[-1] == ("child.test", 80)
+    assert len(requests) == 4
+
+
+def test_32_inputs_with_pasted_titles_preserve_line_numbers(wall, network):
+    urls = ["单仓：", "# 说明", ""] + ["http://box.test/api"] * 26 + ["多仓："] + ["http://box.test/dc"] * 6
+    result = inspect(wall, *urls)
+    assert [row["line"] for row in result["reports"]] == [*range(4, 30), *range(31, 37)]
+    rev = wall.get(EDIT).json()["revision"]
+    assert wall.post(PREVIEW, json={"revision": rev, "urls": urls + [BOX]}).status_code == 422
+    assert not network[0]
+
+
+def test_subscription_data_variants_and_opaque_content(network):
+    data = {"urls": [{"url": "./child", "name": "站点#1\n备用"}]}
+    body = json.dumps(data, ensure_ascii=False).encode()
+    assert fnos_tvbox._decode(b"\xff\xd8\xfe**picture\xff\xd9box**" + base64.b64encode(body)) == data
+    assert fnos_tvbox._decode(body + b'\r\n<div title="footer">ignore</div>') == data
+    assert fnos_tvbox._decode(body.replace(b'"urls"', b'\n  ## name\n"urls"').replace(b'\\n', b'\n')) == data
+    for bad in [b"\xff\xd8**bad", b"{}\n{}", b'{} window.location="bad"', b'\xff\xd8\xff\xd9abc**not-data']:
+        with pytest.raises(ValueError):
+            fnos_tvbox._decode(bad)
+    _, _, requests, responses = network
+    responses.extend(["<!doctype html><html></html>", httpx2.Response(404), "unknown", "unknown"])
+    reports = asyncio.run(fnos_tvbox.inspect([BOX, BOX + "x", "https:/invalid.test/", BOX + "y"]))
+    assert "网页" in str(reports[0].notes)
+    assert "404" in str(reports[1].notes)
+    assert "缺少斜杠" in str(reports[2].notes)
+    assert "无法识别配置" in str(reports[3].notes) and len(requests) == 4
+
+
+def test_https_subscription_with_http_channels_requires_saved_opt_in(wall, monkeypatch):
+    async def fetch(url):
+        assert url == BOX
+        return "#EXTM3U\n#EXTINF:-1,蓝海\nhttp://中文.test:81/高清.m3u8\n".encode()
+
+    monkeypatch.setattr(fnos_sites, "fetch", fetch)
+    preview = inspect(wall, BOX)
+    assert not preview["options"] and "频道使用 HTTP" in str(preview)
+    rev = wall.get(EDIT).json()["revision"]
+    preview = wall.post(PREVIEW, json=dict(revision=rev, urls=[BOX], allow_http=True)).json()
+    assert save(wall, preview, [0]).json()["count"] == 1
+    result = search(wall).json()
+    assert result["status"] == "found" and "http:" not in str(result)
+    assert re.fullmatch(r"/api/cinema/relay/[0-9a-f]{32}\.m3u8", result["items"][0]["url"])
+
+
+def test_standard_cms_relative_formats_and_http_results(wall, monkeypatch):
+    async def fetch(url):
+        if "ac=list" not in url:
+            return b"<html>Landing page</html>"
+        if "wd=" not in url:
+            return b'{"list":[]}'
+        links = ["./sample.mkv", "/media/movie.m4v", "https://video.test/a.mov", "http://media.test/b.ts",
+                 "javascript:bad", "//other.test/deny.mp4", "//127.0.0.1/f.mp4", "//abc.test@bad.test/x.mp4"]
+        return json.dumps({"list": [{"vod_name": "蓝海", "vod_play_url": "#".join(links)}]}).encode()
+
+    monkeypatch.setattr(fnos_sites, "fetch", fetch)
+    rev = wall.get(EDIT).json()["revision"]
+    preview = wall.post(PREVIEW, json=dict(revision=rev, urls=["https://src.test/api.php/provide/vod/"],
+                                         allow_http=True)).json()
+    assert save(wall, preview, [0]).json()["count"] == 1
+    result = search(wall).json()["items"]
+    assert [r["url"] for r in result[:3]] == [
+        "https://src.test/api.php/provide/vod/sample.mkv", "https://src.test/media/movie.m4v", "https://video.test/a.mov",
+    ]
+    assert len(result) == 4 and re.fullmatch(r"/api/cinema/relay/[0-9a-f]{32}\.ts", result[3]["url"])
+
+
+def test_invalid_controls_never_become_public_after_join(monkeypatch):
+    async def fetch(url):
+        assert url == BOX
+        return json.dumps({"sites": [{"api": "./child\n/one"}, {"api": "./bad\tvalue"}]}).encode()
+
+    monkeypatch.setattr(fnos_sites, "fetch", fetch)
+    report, = asyncio.run(fnos_tvbox.inspect([BOX]))
+    assert not report.sources and report.visited == {BOX}
+
+
+def doh(host, *ips):
+    return {"Status": 0, "Question": [{"name": host + ".", "type": 1}], "Answer": [
+        {"name": host + ".", "type": 5, "data": "alias.test.", "TTL": 1},
+        *[{"name": "alias.test.", "type": 1, "TTL": 60, "data": ip} for ip in ips],
+    ]}
+
+
+def test_virtual_dns_opt_in_follows_preview_to_saved_search_and_relay(wall, network, monkeypatch):
+    _, answers, requests, responses = network
+    monkeypatch.setattr(fnos_sites, "_dns_cache", {})
+    answers[:] = ["198.18.1.5", "198.19.1.6"]
+    url = "https://example.test/list?key=never-in-dns"
+    assert "代理虚拟地址" in str(inspect(wall, url)) and not requests
+    rev = wall.get(EDIT).json()["revision"]
+    responses.extend([
+        doh("example.test", "8.8.4.4"), {"list": []},
+        {"list": [{"vod_name": "蓝海", "vod_play_url": "https://cdn.test/a.m3u8"}]},
+        doh("cdn.test", "8.8.4.4"), "#EXTM3U\n#EXTINF:2,\n/clip.ts\n#EXT-X-ENDLIST\n",
+    ])
+    preview = wall.post(PREVIEW, json=dict(revision=rev, urls=[url], public_dns=True)).json()
+    assert save(wall, preview, [0]).json()["count"] == 1
+    line, = search(wall).json()["items"]
+    playlist = wall.get(line["relay"])
+    assert playlist.status_code == 200 and "/api/cinema/relay/" in playlist.text
+    assert [r.url.host for r in requests] == ["1.1.1.1", "8.8.4.4", "8.8.4.4", "1.1.1.1", "8.8.4.4"]
+    for request in (requests[0], requests[3]):
+        assert request.url.scheme == "https" and set(request.url.params) == {"type", "name"}
+        assert "cookie" not in request.headers and "authorization" not in request.headers
+        assert "never-in-dns" not in str(request.url)
+    # No opt-in for a different source even when the hostname is cached.
+    assert not asyncio.run(fnos_tvbox.inspect([url]))[0].sources
+    answers[:] = ["198.18.0.1", "127.0.0.1"]
+    assert not asyncio.run(fnos_tvbox.inspect([url], public_dns=True))[0].sources
+    assert len(requests) == 5
+
+
+@pytest.mark.parametrize("reply", [
+    doh("unrelated.test", "8.8.8.8"), doh("box.test", "8.8.8.8", "192.168.1.10"),
+    doh("box.test", "127.0.0.1"), doh("box.test", "198.18.0.2"), {"Status": 2}, {"Answer": None},
+    httpx2.Response(302, headers={"location": "https://ignored.test"}),
+])
+def test_backup_dns_rejects_mixed_private_or_invalid_results(network, monkeypatch, reply):
+    monkeypatch.setattr(fnos_sites, "_dns_cache", {})
+    _, answers, requests, responses = network
+    answers[:] = ["198.18.0.1"]
+    responses.append(reply)
+    report, = asyncio.run(fnos_tvbox.inspect(["https://box.test/"], public_dns=True))
+    assert not report.sources and len(requests) == 1 and requests[0].url.host == "1.1.1.1"
+
+
+def test_reinspect_can_explicitly_replace_permissions_without_losing_slots(wall, network):
+    network[3].extend([{"list": []}] * 6)
+    assert configure(wall, *[BOX + str(i) for i in range(4)]).json()["count"] == 4
+    before = wall.get(EDIT).json()
+    payload = dict(revision=before["revision"], urls=[BOX + "2"], public_dns=True, allow_http=True)
+    result = wall.post(PREVIEW, json=payload).json()
+    assert result["options"][0]["replace"] == 2
+    assert wall.get(EDIT).json() == before
+    changed = save(wall, result, [0], [0, 1, 2, 3]).json()
+    assert changed["count"] == 4
+    assert changed["modes"] == [{"http": i == 2, "dns": i == 2} for i in range(4)]
+    assert save(wall, inspect(wall, BOX + "2"), [0]).json()["modes"] == before["modes"]
+
+
+def test_legacy_chinese_plain_store_and_media_hosts(wall, monkeypatch):
+    async def fetch(url):
+        if url == BOX:
+            return "子仓,https://例子.test/sub.txt".encode("gb18030")
+        if url.endswith("/sub.txt"):
+            return b'{"urls":[{"url":"feed.json"}]}'
+        assert "/feed.json" in url
+        return json.dumps({"list": [{"vod_name": "蓝海", "vod_play_url": "首集$https://视频.test/蓝海.mp4"}]}).encode()
+
+    monkeypatch.setattr(fnos_sites, "fetch", fetch)
+    assert configure(wall, BOX).json()["count"] == 1
+    result, = search(wall).json()["items"]
+    assert result["url"] == "https://" + "视频.test".encode("idna").decode() + "/蓝海.mp4"

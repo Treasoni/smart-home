@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react'
 import { Button, Spinner } from '@radix-ui/themes'
 import { ArrowLeft, ChevronDown, ChevronRight, Folder, FolderInput, HardDrive, Library, RefreshCw, Server } from 'lucide-react'
 import { admin, Alert, Input, RequestError } from './setup-client'
+import { FnosMatch, type MatchValue } from './FnosMatch'
 import './fnos-library.css'
 
 type Place = { kind?: string; root?: string; url?: string; user?: string; password?: string; path?: string; reuse?: string }
@@ -12,12 +13,147 @@ type Info = {
 type Preview = {
   ticket: string; name: string; target: string; count: number; size: number; free?: number; review: number
   sample: { title: string; year: string; season: number; episode: number }[]; unknown: string[]
+  rows?: ReviewRow[]; page: number; more: boolean; skipped: number; ignored: number; total: number
 }
+type ReviewRow = { path: string; match: MatchValue | null; size: number; quality?: string; ignored?: boolean }
+type Search = { page: number; query: string; unresolved: boolean }
+type Review = { id: string; target: boolean }
+type Edits = Record<string, MatchValue>
+type Exclusions = Record<string, boolean>
 type Directory = { label: string; folders: string[] }
 type Step = 'start' | 'choose' | 'connect' | 'folder' | 'preview'
 
 function size(n: number) {
   return n < 1024 ** 3 ? Math.ceil(n / 1024 ** 2) + ' MB' : (n / 1024 ** 3).toFixed(1) + ' GB'
+}
+
+function describe(film: MatchValue) {
+  return [film.title, film.year, film.episode ? '第 ' + film.season + ' 季第 ' + film.episode + ' 集' : '电影']
+    .filter(Boolean).join(' · ')
+}
+
+function directoryOf(path: string) {
+  return path.slice(0, path.lastIndexOf('/') + 1)
+}
+
+function ReviewRows({ preview, edits, change, ignored, exclude, search, load, editing, edit, busy }: {
+  preview: Preview; edits: Edits; change: (values: Edits) => void; search: Search; load: (page: Search) => void
+  ignored: Exclusions; exclude: (values: Exclusions) => void
+  editing: boolean; edit: (on: boolean) => void; busy: boolean
+}) {
+  const [query, setQuery] = useState(search.query)
+  const [checked, setChecked] = useState<string[]>([])
+  const [preserve, setPreserve] = useState(false)
+  const [error, setError] = useState('')
+  const rows = preview.rows!
+  const skipped = (row: ReviewRow) => ignored[row.path] ?? !!row.ignored
+  const chosen = rows.filter(row => checked.includes(row.path))
+    .sort((a, b) => a.path.localeCompare(b.path, 'zh', { numeric: true }))
+  const valueOf = (row: ReviewRow) => edits[row.path] || row.match
+  const first = chosen[0]
+  const initial = first && valueOf(first)
+  const sameSeason = initial?.episode && rows.filter(row => {
+    const value = valueOf(row)
+    return !skipped(row) && directoryOf(row.path) === directoryOf(first.path) && value?.episode && value.title === initial.title &&
+      value.year === initial.year && value.season === initial.season && value.tmdb === initial.tmdb
+  })
+  const count = Object.keys({ ...edits, ...ignored }).length
+  function toggle(row: ReviewRow) {
+    const next = { ...ignored }
+    if (row.path in next) delete next[row.path]
+    else next[row.path] = !row.ignored
+    exclude(next)
+    setChecked(checked.filter(path => path !== row.path))
+  }
+  function begin(items: ReviewRow[]) {
+    setChecked(items.map(row => row.path))
+    setPreserve(items.length > 1 && items.every(row => !!valueOf(row)?.episode))
+    setError('')
+    edit(true)
+  }
+  function finish() {
+    edit(false)
+    setError('')
+    setChecked([])
+  }
+  function apply(value: MatchValue) {
+    const next = { ...edits }
+    for (const [i, row] of chosen.entries()) {
+      const episode = !value.episode ? 0 : preserve ? valueOf(row)!.episode : value.episode + i
+      if (episode > 9999) return setError('连续编排后的集号超出范围，请调整起始集号。')
+      next[row.path] = { ...value, episode }
+    }
+    change(next)
+    finish()
+  }
+  const blockPage = !!count || editing
+  return <div className="fl-review">
+    <div className="fl-row"><strong>核对影片 · 共 {preview.total} 个</strong>
+      <button className="fw-text" disabled={blockPage}
+        onClick={() => load({ page: 0, query, unresolved: !search.unresolved })}>
+        {search.unresolved ? '显示全部' : '只看待核对'}</button>
+    </div>
+    <div className="fl-row">
+      <input aria-label="查找片名或文件" maxLength={160} placeholder="查找片名或文件" value={query}
+        disabled={blockPage} onChange={e => setQuery(e.target.value)}
+        onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); load({ ...search, page: 0, query }) } }} />
+      <Button size="1" variant="soft" disabled={blockPage}
+        onClick={() => load({ ...search, page: 0, query })}>筛选</Button>
+    </div>
+    {preview.skipped > 0 && <small>已排除 {preview.skipped} 个可能为私人视频、片花或多集合并的文件。</small>}
+    {rows.length > 0 && <small>勾选同一目录里的文件，能一次纠正整季。待核对的文件会跳过，核对后再收录。</small>}
+    <div className="fl-files">{rows.map(row => {
+      const film = valueOf(row)
+      const changed = !!edits[row.path] || row.path in ignored
+      const selected = checked.includes(row.path)
+      return <div key={row.path} className="fl-file">
+        <label><input type="checkbox" checked={selected}
+          disabled={editing || skipped(row) || (first && directoryOf(first.path) !== directoryOf(row.path))}
+          onChange={() => setChecked(selected ? checked.filter(path => path !== row.path) : [...checked, row.path])} />
+          <span><bdi>{row.path}</bdi>
+            <small>{[row.quality?.toUpperCase(), size(row.size)].filter(Boolean).join(' · ')}</small>
+            <strong>{changed && '待保存 · '}{skipped(row) ? '已跳过' : film ? describe(film) : '待核对 · 未识别或信息冲突'}</strong>
+          </span>
+        </label>
+        {!editing && <div className="fl-row">
+          {!skipped(row) && <button className="fw-text" onClick={() => begin([row])}>{film ? '纠正' : '核对'}</button>}
+          <button className="fw-text" onClick={() => toggle(row)}>{skipped(row) ? '恢复收录' : '跳过此文件'}</button>
+          {changed && <button className="fw-text" onClick={() => {
+            const next = { ...edits }
+            delete next[row.path]
+            change(next)
+            if (row.path in ignored) toggle(row)
+          }}>撤销</button>}
+        </div>}
+      </div>
+    })}</div>
+    {!rows.length && <p>当前没有符合条件的影片。</p>}
+    {first && !editing && <div className="fl-row">
+      <Button size="1" variant="soft" onClick={() => begin(chosen)}>纠正所选 {chosen.length} 个</Button>
+      {!!sameSeason && sameSeason.length > chosen.length && <button className="fw-text"
+        onClick={() => setChecked(sameSeason.map(row => row.path))}>勾选本页同季 {sameSeason.length} 个</button>}
+      <button className="fw-text" onClick={() => setChecked([])}>清空选择</button>
+    </div>}
+    {first && editing && <>
+      {chosen.length > 1 && <>
+        <small>选中 {chosen.length} 个。剧集按文件名顺序从填写的集号连续编号，电影将合并为同一影片的多个版本。</small>
+        {chosen.every(row => !!valueOf(row)?.episode) && <label>
+          <input type="checkbox" checked={preserve} onChange={e => setPreserve(e.target.checked)} />
+          保留原集号，忽略下方集号</label>}
+      </>}
+      <FnosMatch key={first.path} initial={initial || undefined} disabled={busy} label={first.path}
+        onApply={apply} onCancel={finish} />
+      {error && <Alert message={error} />}
+    </>}
+    {(preview.more || preview.page > 0) && <div className="fl-row">
+      <Button size="1" variant="soft" disabled={blockPage || !preview.page}
+        onClick={() => load({ ...search, page: preview.page - 1 })}>上一页</Button>
+      <span>第 {preview.page + 1} 页</span>
+      <Button size="1" variant="soft" disabled={blockPage || !preview.more}
+        onClick={() => load({ ...search, page: preview.page + 1 })}>下一页</Button>
+    </div>}
+    {count > 0 && <p role="status">有 {count} 个更正待保存，请确认文件与片名后再提交。</p>}
+  </div>
 }
 
 export function FnosFolders({ revision, locked, reload, saved, children }: {
@@ -32,6 +168,11 @@ export function FnosFolders({ revision, locked, reload, saved, children }: {
   const [directory, setDirectory] = useState<Directory>()
   const [preview, setPreview] = useState<Preview>()
   const [titles, setTitles] = useState<Record<string, string>>({})
+  const [edits, setEdits] = useState<Edits>({})
+  const [ignored, setIgnored] = useState<Exclusions>({})
+  const [review, setReview] = useState<Review>()
+  const [search, setSearch] = useState<Search>({ page: 0, query: '', unresolved: false })
+  const [editing, setEditing] = useState(false)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [remove, setRemove] = useState('')
@@ -58,6 +199,10 @@ export function FnosFolders({ revision, locked, reload, saved, children }: {
     setPreview(undefined)
     setRemove('')
     setTitles({})
+    setEdits({})
+    setIgnored({})
+    setReview(undefined)
+    setEditing(false)
     setError('')
     setNotice('')
   }
@@ -89,7 +234,18 @@ export function FnosFolders({ revision, locked, reload, saved, children }: {
       setStep('choose')
       return
     }
-    void run<Preview>('/preview', { revision, folder: source ?? place, target: source ? place : null }, value => {
+    inspect()
+  }
+
+  function inspect(existing?: Review, filter?: Search) {
+    const where = existing ?? { folder: source ?? place, target: source ? place : null }
+    void run<Preview>(existing ? '/review' : '/preview', { revision, ...where, ...filter }, value => {
+      setReview(existing)
+      setSearch(filter ?? { page: 0, query: '', unresolved: false })
+      setEditing(false)
+      setEdits({})
+      setIgnored({})
+      setTitles({})
       setPreview(value)
       setStep('preview')
     })
@@ -98,11 +254,13 @@ export function FnosFolders({ revision, locked, reload, saved, children }: {
   function update(action: string, id = '') {
     const adding = action === 'add'
     void run<Info>(adding ? '/confirm' : '/action',
-      adding ? { revision, ticket: preview!.ticket, titles } : { revision, id, action }, value => {
+      adding ? { revision, ticket: preview!.ticket, titles, ...(Object.keys(edits).length ? { edits } : {}),
+        ...(Object.keys(ignored).length ? { ignored } : {}) }
+        : { revision, id, action }, value => {
         reset()
         saved(value.revision)
         setInfo(value)
-        setNotice(adding ? '已连接，可在影视墙的「本地片库」查看收录结果。' : '已更新文件夹设置')
+        setNotice(adding ? review ? '已保存更正，扫描后会更新片库。' : '已连接，可在影视墙的「本地片库」查看收录结果。' : '已更新文件夹设置')
       })
   }
 
@@ -113,7 +271,7 @@ export function FnosFolders({ revision, locked, reload, saved, children }: {
     {step === 'start' ? <>
       <div className="fl-actions">
         <button aria-label="扫描已有影片" onClick={() => load(false)}><Library size={20} /><b>扫描已有影片</b><small>只读，不移动原件</small></button>
-        <button aria-label="整理新下载" onClick={() => load(true)}><FolderInput size={20} /><b>整理新下载</b><small>自动复制到片库</small></button>
+        <button aria-label="整理新下载" onClick={() => load(true)}><FolderInput size={20} /><b>整理新下载</b><small>已有和新增影片都复制到片库</small></button>
       </div>
       <Button radius="full" variant="soft" onClick={() => load()}><RefreshCw size={15} />{info ? '刷新状态' : '管理已连接目录'}</Button>
       {info && !info.entries.length && <p>还没有连接文件夹。</p>}
@@ -121,6 +279,9 @@ export function FnosFolders({ revision, locked, reload, saved, children }: {
         <strong>{item.name}{item.target && ' → ' + item.target}</strong>
         <p>{item.paused ? item.busy ? '已暂停，等待当前文件完成' : '已暂停' : item.status}</p>
         <div className="fl-row">
+          <Button size="1" variant="soft" onClick={() => inspect({ id: item.id, target: false })}>
+            {item.target ? '核对来源' : '核对影片'}</Button>
+          {item.target && <Button size="1" variant="soft" onClick={() => inspect({ id: item.id, target: true })}>核对片库</Button>}
           {!item.paused && <Button size="1" variant="soft" onClick={() => update('scan', item.id)}>重新扫描</Button>}
           <Button size="1" variant="soft" onClick={() => update(item.paused ? 'resume' : 'pause', item.id)}>
             {item.paused ? '恢复' : '暂停'}</Button>
@@ -133,7 +294,7 @@ export function FnosFolders({ revision, locked, reload, saved, children }: {
       </div>)}
       {children}
     </> : <>
-      <div className="fl-row"><strong>{step === 'preview' ? '确认收录范围' : title}</strong>
+      <div className="fl-row"><strong>{step === 'preview' ? review ? '重新核对影片' : '确认收录范围' : title}</strong>
         <button className="fw-text" onClick={reset}>取消</button></div>
       {source && step !== 'preview' && <p>下载来源 · {from}</p>}
       {step === 'choose' && info && <>
@@ -186,26 +347,35 @@ export function FnosFolders({ revision, locked, reload, saved, children }: {
         <div className="fl-tree">{directory.folders.map(name => <button key={name} className="fl-folder"
           onClick={() => browse({ ...place, path: [place.path, name].filter(Boolean).join('/') })}>
           <Folder size={18} /><bdi>{name}</bdi><ChevronRight size={16} /></button>)}</div>
-        {organize && !source && <p>请选择下载器在下载完成后才移入文件的目录。</p>}
+        {organize && !source && <p>可选择已有影片目录，或下载器在完成后才移入文件的目录。</p>}
         <Button className="commit" radius="full" onClick={select}>
           {organize && !source ? '选好下载目录，下一步' : '预览此文件夹'}</Button>
       </>}
       {step === 'preview' && preview && <>
         <div className="fl-place"><strong>{preview.name}{preview.target && ' → ' + preview.target}</strong>
           <p>已识别 {preview.count} 个视频 · {size(preview.size)}，待核对 {preview.review} 个</p>
-          {preview.sample.map((film, i) => <div key={i}>{film.title} {film.year}
+          {preview.ignored > 0 && <p>已手动跳过 {preview.ignored} 个文件</p>}
+          {!preview.rows && preview.sample.map((film, i) => <div key={i}>{film.title} {film.year}
             {film.episode > 0 && ' · 第 ' + film.season + ' 季第 ' + film.episode + ' 集'}</div>)}
           {preview.free != null && <p>片库可用空间 {size(preview.free)}</p>}
         </div>
-        {!!preview.unknown.length && <details><summary>待核对 · 不填则跳过</summary>
+        {preview.rows && <ReviewRows key={preview.ticket} preview={preview} edits={edits} change={setEdits}
+          ignored={ignored} exclude={setIgnored} editing={editing} edit={setEditing}
+          search={search} load={filter => inspect(review, filter)} busy={busy || locked} />}
+        {!preview.rows && !!preview.unknown.length && <details><summary>待核对 · 不填则跳过</summary>
           {preview.unknown.map((path, i) => <Input key={path} field={{ key: 'fl-film-' + i,
             label: path, example: '确认是电影后填写片名', max: 160 }} value={titles[path] || ''}
             change={title => setTitles({ ...titles, [path]: title })} />)}</details>}
-        <p>{organize ? '将持续复制所有识别出的新片并共享目标片库，保留原件，遇到同名文件跳过。'
+        <p>{review ? '更正仅对本次核对的文件版本生效，已入库的文件不会被重命名。'
+          : organize ? '将持续复制已识别的影片和同名字幕，共享目标片库。保留原件，遇到同名文件跳过或另存其他版本。'
           : '只读扫描这个目录和子目录，已识别的影片会对有观影权限的家人可见。'}</p>
-        <div className="fl-row"><Button radius="full" className="commit" disabled={!!needsReload}
-          onClick={() => update('add')}>{organize ? '确认开启整理' : '确认加入片库'}</Button>
-          <button className="fw-text" onClick={() => { setStep('folder'); setTitles({}) }}>重新选择</button></div>
+        {review && preview.target && <small>跳过来源将停止复制该文件。要隐藏已复制的影片，请到「核对片库」中跳过副本。</small>}
+        <div className="fl-row"><Button radius="full" className="commit"
+          disabled={!!needsReload || editing || (!!review && !Object.keys(edits).length && !Object.keys(ignored).length)}
+          onClick={() => update('add')}>{review ? '确认保存更正' : organize ? '确认开启整理' : '确认加入片库'}</Button>
+          {review ? <button className="fw-text" onClick={() => inspect(review, search)}>重新预览</button>
+            : <button className="fw-text" onClick={() => { setStep('folder'); setTitles({}); setEdits({}) }}>重新选择</button>}
+        </div>
       </>}
     </>}
     {busy && <Spinner />}

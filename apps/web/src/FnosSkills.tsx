@@ -6,6 +6,7 @@ import {
 } from 'lucide-react'
 import { admin, Alert, type Drive, RequestError } from './setup-client'
 import { providers } from './FnosTransfer'
+import { FnosDriveLibrary, type DriveLibrary } from './FnosDriveLibrary'
 import './fnos-skills.css'
 
 type Props = {
@@ -15,29 +16,30 @@ type Props = {
 type Profile = {
   drive: Drive; connected: boolean; app_ready: boolean; installed: boolean; inbox: string; library: string
   web_session: boolean; ai_supported: boolean; destination: string; receiving: boolean
-  automatic: boolean; running: boolean
+  automatic: boolean; running: boolean; collection?: DriveLibrary
   report?: { message: string; at: number; copied: number; skipped: number }
   receipt?: { message: string; at: number }
 }
-type State = { revision: number; ai_enabled: boolean; drives: Profile[] }
+export type State = { revision: number; ai_enabled: boolean; drives: Profile[] }
 type Challenge = { ticket: string; image: string; expires_in: number; interval: number; user_code?: string }
 type Poll = { status: 'waiting' | 'scanned' | 'connected'; state?: State; interval: number }
-type Entry = { label: string; ticket: string }
+export type Entry = { label: string; ticket: string }
 type Listing = { current: Entry; parent: string | null; folders: Entry[] }
 type Slot = 'inbox' | 'library'
 type Action = 'connect' | 'install' | 'cancel' | 'folders' | 'run' | 'save' | 'receive' | 'disconnect'
+  | 'collection' | 'collection/correct' | 'collection/group'
 type Request = <T>(action: Action, fields?: object) => Promise<T | undefined>
-type Controls = { profile: Profile; ai: boolean; request: Request; update: (state: State) => void }
+export type Controls = { profile: Profile; ai: boolean; request: Request; update: (state: State) => void }
 const endpoint = 'fnos/skills'
 const options: Drive[] = ['quark', 'baidu', '115']
-const names = { inbox: '待整理', library: '影视库', destination: '保存目录' }
+const names = { inbox: '待整理', library: '影视库', destination: '保存目录', source: '影视来源', target: '副本目录' }
 
 function Consent() {
   return <p>仅为开启后新增的想看自动转存电影和指定季集，包括追剧新增的集数。系统也会核对手动提供的分享。匹配成功后按片目建文件夹，保留文件名。请确认有权保存这些内容。已有想看和目录里的文件不会批量处理。</p>
 }
 
 function FolderBrowser({ profile, slot, other, request, choose, cancel }: {
-  profile: Profile; slot: Slot | 'destination'; other?: string; request: Request
+  profile: Profile; slot: Slot | 'destination' | 'source' | 'target'; other?: string; request: Request
   choose: (entry: Entry) => void; cancel: () => void
 }) {
   const [page, setPage] = useState<Listing>()
@@ -52,7 +54,10 @@ function FolderBrowser({ profile, slot, other, request, choose, cancel }: {
     void browse()
   }, [])
   const receiving = slot === 'destination'
-  const conflicts = receiving ? [profile.inbox, profile.library] : [other, profile.destination]
+  const output = profile.collection?.target
+  const conflicts = slot === 'source' ? [] : slot === 'target'
+    ? [profile.collection?.source, profile.destination, profile.inbox, profile.library]
+    : receiving ? [profile.inbox, profile.library, output] : [other, profile.destination, output]
   const path = page?.current.label
   const repeated = path && !!page.current.ticket && conflicts.some(name =>
     name && (name === path || name.startsWith(path + '/') || path.startsWith(name + '/')))
@@ -76,7 +81,7 @@ function FolderBrowser({ profile, slot, other, request, choose, cancel }: {
           : receiving && <Consent />}
       <Button radius="full" className="commit" disabled={!page.current.ticket || !!repeated}
         onClick={() => choose(page.current)}>
-        {receiving ? '确认并开启自动转存' : '用作' + names[slot]}
+        {receiving ? '确认并开启自动转存' : slot === 'source' ? '只读扫描并预览' : '用作' + names[slot]}
       </Button>
     </>}
   </div>
@@ -104,7 +109,7 @@ function Receive({ profile, request, update, initial }: Omit<Controls, 'ai'> & {
         {!receiving && <ChevronRight size={17} />}
       </button>
     </div>
-    {receiving && <p>暂停后可以换目录。请在常用播放器里添加这个文件夹。</p>}
+    {receiving && <p>暂停后可以换目录。也可以选择此目录进行智能整理。</p>}
     {!receiving && destination && <>
       <Consent />
       <Button radius="full" className="commit" disabled={profile.running} onClick={() => void receive(true)}>重新开启自动转存</Button>
@@ -155,7 +160,7 @@ function Folders({ profile, ai, request, update }: Controls) {
       {configured && !unique && <p>更改目录时请重新选择两个文件夹。</p>}
     </div>}
     {configured && !dirty && <>
-      {running ? <p role="status" className="fw-ok"><Spinner />正在整理，离开页面后仍会继续。</p> :
+      {running ? <p role="status" className="fw-ok"><Spinner />{profile.collection?.running ? '请等待网盘扫描完成。' : '正在整理，离开页面后仍会继续。'}</p> :
         automatic ? <div className="ns-line">
           <p className="fw-ok"><CircleCheck size={16} />每 30 分钟自动整理，暂停后可换目录。</p>
           <Button radius="full" onClick={() => void act('save')}>暂停自动整理</Button>
@@ -183,7 +188,7 @@ function Connected({ profile, ai, request, update, showModel, legacy, initial, r
   showModel: () => void; legacy: boolean; initial: boolean; revision: number
 }) {
   const [disconnect, setDisconnect] = useState(false)
-  const [advanced, setAdvanced] = useState(profile.automatic || profile.running || !profile.web_session)
+  const [advanced, setAdvanced] = useState(profile.automatic || (profile.running && !profile.collection?.running) || !profile.web_session)
   if (disconnect) return <>
     <p>断开后会清除本机的{providers[profile.drive]}授权和目录设置，停止后续自动处理，保留网盘原件和副本。需要撤销登录时，请在网盘 App 内操作。</p>
     <div className="fs-row">
@@ -207,6 +212,10 @@ function Connected({ profile, ai, request, update, showModel, legacy, initial, r
       {profile.receiving && <Receive profile={profile} request={request} update={update} initial={false} />}
     </> : profile.web_session ? <Receive profile={profile} request={request} update={update} initial={initial} />
         : <p>当前开放平台授权可继续整理已有影片。如需自动转存分享，请先记录原有目录、断开此网盘，再扫码连接。</p>}
+    {profile.installed !== false && <FnosDriveLibrary profile={profile} request={request}
+      update={update} revision={revision}
+      picker={(slot, choose, cancel) => <FolderBrowser profile={profile} request={request}
+        slot={slot} choose={choose} cancel={cancel} />} />}
     {profile.installed !== false && profile.ai_supported !== false && <details className="fw-help ns-advanced" open={advanced}
       onToggle={event => setAdvanced(event.currentTarget.open)}>
       <summary><FolderSync size={17} />用 AI 整理已有影片
@@ -368,7 +377,7 @@ function Panel({ drives, receiving, legacy, revision, saved, reload, locked, onB
             {item.connected ? <button type="button" disabled={disabled || !!qr} aria-pressed={active}
               aria-label={'管理' + providers[option]} onClick={() => { select(option); setError(''); setFresh(false) }}>
               <strong>{providers[option]}</strong>
-              <small>{item.receiving ? '自动转存中' : item.running ? '整理中' : item.automatic ? '自动整理中' : '已连接'}</small>
+              <small>{item.receiving ? '自动转存中' : item.running ? '整理中' : item.automatic || item.collection?.automatic ? '自动整理中' : '已连接'}</small>
               <span>管理<ChevronRight size={16} /></span>
             </button> : <>
               <strong className="ns-name">{providers[option]}</strong>
@@ -399,7 +408,7 @@ function Panel({ drives, receiving, legacy, revision, saved, reload, locked, onB
       </fieldset>}
       {!qr && !!presets?.length && <details className="fw-help ns-advanced">
         <summary>高级选项 · 开放平台授权<ChevronDown size={16} /></summary>
-        <p>使用管理员预设的应用，只能用 AI 整理已有影片。要自动转存分享，请使用上方的「扫码连接」。</p>
+        <p>使用管理员预设的应用整理已有和新下载的影片。要自动转存分享，请使用上方的「扫码连接」。</p>
         <div className="fs-row">
           {presets.map(item => <Button key={item.drive} radius="full" disabled={disabled}
             onClick={() => void start(item.drive, true)}>授权{providers[item.drive]}整理</Button>)}
@@ -420,7 +429,7 @@ function Panel({ drives, receiving, legacy, revision, saved, reload, locked, onB
 
 export function FnosSkills(props: Props) {
   const [open, setOpen] = useState(false)
-  return <details className="fw-setting" onToggle={event => setOpen(event.currentTarget.open)}>
+  return <details id="drive-library" className="fw-setting" onToggle={event => setOpen(event.currentTarget.open)}>
     <summary><Cloud size={21} />连接网盘<small>{props.receiving.length
       ? props.receiving.length + ' 个网盘已开启自动转存' : '夸克 · 百度 · 115'}</small><ChevronDown size={17} /></summary>
     {open && <Panel {...props} />}
