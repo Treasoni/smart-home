@@ -258,9 +258,9 @@ class Deploy(unittest.TestCase):
                 self.assertEqual(owner.call_count, 2)
                 self.assertEqual(mode.call_count, 2)
 
-    def test_home_has_no_wall_services(self):
+    def test_development_home_has_no_wall_services(self):
         output = subprocess.check_output(
-            [*COMPOSE, "-f", "compose.yaml", "--profile", "*", "config", "--format", "json"],
+            [*COMPOSE, "-f", "compose.dev.yaml", "--profile", "*", "config", "--format", "json"],
             cwd=ROOT.parent, env={**ENV, "CINEMA_DLNA_LOCATIONS": "do-not-inherit",
                                  "CINEMA_LAN_PASSWORD": "do-not-inherit", "FNOS_SETUP_DIR": "do-not-inherit"})
         self.assertNotIn(b"do-not-inherit", output)

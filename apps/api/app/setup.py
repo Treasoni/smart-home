@@ -4,9 +4,11 @@ import re
 
 import httpx2
 from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from .lan_authority import health_probe, lan_address
 from .settings import using
 from .setup_store import SESSION_SECONDS, SetupStore
 
@@ -25,13 +27,43 @@ async def home_allowed(request: Request, *, manage: bool) -> bool:
     if not token or not _https(request):
         return False
     path = "/internal/manage" if manage else "/internal/watch"
+    headers = {"cookie": f"{HOME_COOKIE}={token}"}
+    if request.app.state.auto_lan:
+        # The transport is always the same Unix socket. Only the validated
+        # address used to check the hub's session varies between requests.
+        headers["host"] = request.state.home_authority
     try:
-        response = await request.app.state.home_bridge.get(
-            path, headers={"cookie": f"{HOME_COOKIE}={token}"}
-        )
+        response = await request.app.state.home_bridge.get(path, headers=headers)
     except (httpx2.HTTPError, OSError):
         return False
     return response.status_code == 204
+
+
+def check_lan_entry(request: Request) -> Response | None:
+    """Bind the cinema entry and hub session to the same private IPv4 address."""
+    if health_probe(request):
+        return None
+    path = request.scope["path"]
+    if path.startswith("/api/admin/") or path == "/internal/setup-access":
+        ports = ("18621",)
+    elif path == "/internal/cinema-access":
+        ports = ("18622",)
+    else:
+        ports = ("18621", "18622")
+    ip = lan_address(request, ports)
+    if ip is None:
+        return JSONResponse({"detail": "访问地址无效"}, status_code=400)
+    headers = request.headers
+    if request.method not in {"GET", "HEAD", "OPTIONS"}:
+        if (headers.getlist("origin") != ["https://" + headers["host"]]
+                or headers.getlist("sec-fetch-site") not in ([], ["none"], ["same-origin"])
+                or len(headers.getlist("x-cinema-action")) > 1
+                or (path.startswith("/api/admin/") and headers.getlist("x-smart-home") != ["1"])):
+            return JSONResponse({"detail": "请求来源无效"}, status_code=403)
+    request.state.home_authority = f"{ip}:8443"
+    request.state.viewer_entry = headers["host"] == f"{ip}:18622"
+    request.scope["scheme"] = "https"
+    return None
 
 
 class SettingsContext:
@@ -44,6 +76,10 @@ class SettingsContext:
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
         state = scope["app"].state
+        if state.auto_lan:
+            error = check_lan_entry(Request(scope))
+            if error is not None:
+                return await error(scope, receive, send)
         path = scope["path"]
         send_response = send
         if path.startswith("/api/admin/"):

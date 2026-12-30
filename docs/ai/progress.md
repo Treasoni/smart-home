@@ -2,7 +2,41 @@
 
 ## 进行中
 
-暂无。
+T-DIST-13 · development P5 本地开发交接完成。阶段 1～6 代码由独立工作树 `feat/dockerhub-deploy` 基于 `d84156f` 开发，本次合入 `main`。首版仅面向全新合装，根目录仍使用本地测试镜像。未部署到既有设备，未迁移数据、发布镜像或更改仓库权限。阶段 6 实机验收仍需家庭路由器、手机和独立目标机，接入测试环境后从下表对应平台继续。
+
+- 合并前复核通过。开发工作树与完整验证的源码指纹一致，`python3.12 .ai/agent.py check`、`docker compose config --quiet`、`docker compose -f compose.dev.yaml config --quiet` 均通过。原根配置与 `compose.dev.yaml` 逐字节一致。补跑 `apps/api/.venv/bin/python -m pytest -q apps/api/tests/test_auto_lan.py apps/api/tests/test_dockerhub.py apps/api/tests/test_box_home.py apps/api/tests/test_lan.py apps/api/tests/test_release_compose.py apps/api/tests/test_setup.py`，90 项全部通过。
+
+- `python3.12 .ai/agent.py verify --run development T-DIST-13` 最终同一轮四项通过。包含后端及部署测试 1,824 项、网页构建、Chrome 浏览器测试 237 项、源码 Compose 中枢及可选 HTTPS 和独立影视墙回归。新工作树通过离线 preview、sync、check 补齐未跟踪的客户端配置。早期轮次因系统休眠超时及 Colima 无法挂载默认测试目录中断。复验用临时防休眠和 `SMART_HOME_TLS_TEST_ROOT` 指向独立、可挂载的临时目录。该目录与测试容器、网络、卷已清理。
+- `git diff --check` 通过，检查 111 个新增文档本地链接目标及 33 段 Shell 示例语法。源码与最终验证记录的指纹一致。开发测试包只保存在本地忽略目录 `workspace/T-DIST-13/`，两个 ZIP 分别含对应架构的镜像归档、测试用 Compose、操作说明及校验值。已核对每个包的两个产品清单与构建摘要、架构、镜像标签、归档内容和 SHA-256。已在独立临时虚拟机中导入验证，未在其他物理机上验证。
+
+- 根目录 `docker compose config --quiet` 与 `config --images` 核对通过，开发期仅使用 `smart-home:smoke` 与 `smart-cinema:smoke`，禁止拉取。原文件与 `compose.dev.yaml` 字节相同。原项目 `smart-home` 的 8080、8443 及 `room_data` 保持不动，旧盒子 `smart-box` 的端口与新装重叠，卷名不同。主机原有 Docker 环境中的自动化测试使用随机项目、回环端口和独立卷。下述独立虚拟机则按原始端口启动。
+- `docker buildx build --load` 分架构构建两个产品。分别执行 `tests/auto_lan_smoke.py --rotate`、`--browser` 与 `tests/product_smoke.py`，覆盖首注竞争、未初始化拒绝影视认领、成员授权与撤权、旧会话隔离、重复启动、保留卷重建、房间与设备绑定、加密凭据可用性、旧卷隔离和单装重启。AMD64 使用临时文件和本地 `:tdist13-amd64` 标签，避免覆盖 ARM64 镜像。首次轮换检测暴露指纹格式化错误，修复后两架构的三个入口均已同步，原会话可用且容器 ID 和重启计数不变。
+- Chrome 159.0.8154.113 通过回环 CONNECT 隧道分别访问模拟的 `192.168.1.100` 和 `192.168.1.120`。先对照临时卷证书，再操作实际证书警告页，未关闭浏览器证书校验。首次在中枢和影视设置页注册，换址后重新登录并验证两条影视链接、管理页和观看页。每个地址一次警告，容器 ID 与重启次数不变。用时包括页面交互，不能推算实际 DHCP 收敛耗时。
+- 补充实验 `apps/api/.venv/bin/python workspace/network_change.py` 仅保留在本地。用两个隔离的 Docker 内网切换临时 TCP 转发器的真实地址，独立 Linux 容器用目标 IP 直接连接三个端口，不改写 HTTP Host。两侧均通过证书指纹、成员登录、影视页面和片单检查。换段后旧会话被拒，两个服务未重启。实验只切换测试网络，不代表路由器已实测。
+- `apps/api/.venv/bin/python deploy/check.py` 9 项检查、离线 actionlint、生成示例 Docker Hub 根文件与双标签核对通过。旧版三份模板将镜像替换成本地构建，`tests/box_smoke.py --platform linux/arm64` 的单装、合装与模拟升级通过。未触发远程 Actions。
+
+### T-DIST-13 离线包与 DHCP 补验
+
+另建 Colima 0.10.3 临时 Linux ARM64 虚拟机，禁用主机目录共享和宿主机服务端口转发，使用 Docker 29.5.2 和 Compose v5.1.4。逐一核对两份 ZIP 和包内 SHA-256，确认无对应镜像、旧容器或卷。分别执行 `docker image load --input images.tar` 与 `docker compose up -d`，未改包内配置、API 或端口。ARM64 就绪用时 12 秒，AMD64 经 QEMU 模拟就绪用时 21 秒，后者在测试环境选择 Linux AMD64 平台。两份包均使用 8443、18621、18622。
+
+- 在虚拟机内用独立网络命名空间运行 dnsmasq，通过一对虚拟网卡向部署机实际发放 DHCP 租约。先分配测试地址 `192.168.1.100`，再分配 `192.168.1.120`。服务无须改配置。ARM64 下客户端从隔离网直连三个端口，证书一致，首注互斥、房间、原账号、管理员与成员权限及旧 Cookie 拒绝均通过。换租约与登录检查共 5.23 秒。两个容器 ID、启动时间及重启数不变。保留卷强制重建后复测通过。重启整个虚拟机并确认启动 ID 已变，无须重新执行 Compose 就可用原账号登录，房间和权限保留。
+- AMD64 模拟环境下，Chrome 159 通过仅限回环的临时转发通道访问虚拟机实际租约地址。首次补验完成网页断言后，测试通道关闭超时。临时脚本补充连接清理后从空卷重跑，指纹核对、两次证书警告、网页注册、两处影视页面及新地址登录通过，换租约及网页流程共 7.08 秒。两容器 ID、启动时间和重启数不变，脚本正常退出。
+- 本地日志为 `workspace/portable-{arm64,amd64}.log`、`workspace/dhcp-arm64.log`、`workspace/clean-restart.log` 和 `workspace/dhcp-browser.log`。测试机、磁盘、临时密钥与网络均已清理，原 Colima 实例和两项既有服务仍健康。这次租约由隔离测试网络发放，仍需验证家庭路由器和真实手机。
+
+### T-DIST-13 本地构建与回环测试
+
+本机为 macOS 15.5 ARM64，Colima 中运行 Ubuntu 24.04.4 LTS、Docker Engine 29.5.2 和 Compose 5.8.1。下表为本地镜像索引摘要，顺序为中枢、影视墙。
+
+| 环境 | 新装与复验 | 本地 SHA-256 |
+| --- | --- | --- |
+| Linux ARM64 虚拟机 | 原生 ARM64 指令。首次就绪 11.7 秒，模拟换址后网页流程 2.29 秒，触发轮换后 54.1 秒同步 | `5c71ad675cde14de0de929e9b5791910fdf3f6583ac5854ef24dba3fd61a726f`、`834a872b8325eec6e6fe3b497e4bb8cfdba4e6033c1164f91f8b30cea6874976` |
+| Linux AMD64 模拟 | 首次就绪 20.9 秒，模拟换址后网页流程 2.93 秒，触发轮换后 45.3 秒同步 | `27d4ef57db7178b5d2906c88069eb482e7d3555d7a8ae4a4da74a67897cb19c6`、`5134d4a2a4db1647c8970778b1b561125c23c4cffa39f4eed0a618356e4af153` |
+| Linux AMD64 真机及 ARM64 盒子 | 待验证原生安装、真实换址、重启和存储 | 无目标硬件 |
+| 群晖、飞牛及其他 NAS | 待按机型验证 Compose、存储权限和端口占用 | 无目标硬件 |
+| Windows Docker Desktop | 待验证 Linux 容器端口转发、防火墙和手机访问 | 无目标环境 |
+| macOS Docker Desktop | 待验证端口转发、换网和手机访问 | 本机使用 Colima |
+
+下一步按[家庭网络实测](../../deploy/dockerhub.md#家庭网络实测)在各目标机记录系统与版本、CPU、Compose、镜像摘要、访问终端、换址耗时、容器 ID、重启数及结果。实际手机及路由器 DHCP 未验。Docker Hub 用户名或组织名留到发布前确定。第 7 阶段另行授权，匿名克隆和匿名拉取尚未执行。
 
 ## 已完成
 

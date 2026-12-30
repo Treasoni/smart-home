@@ -33,7 +33,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends nginx tini \
     && rm -rf /var/lib/apt/lists/* \
     && install -d -o 10001 -g 10001 -m 0700 /data
 COPY deploy/product/nginx.conf deploy/product/start.py THIRD_PARTY_NOTICES.md /opt/product/
-COPY apps/api/app/__init__.py apps/api/app/database.py app/
+COPY apps/api/app/__init__.py apps/api/app/database.py apps/api/app/lan_authority.py app/
 ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["python", "/opt/product/start.py"]
 HEALTHCHECK --interval=5s --timeout=4s --start-period=15s --retries=8 \
@@ -49,7 +49,7 @@ COPY apps/api/app/auth.py apps/api/app/device_events.py apps/api/app/devices.py 
 COPY apps/web/nginx.conf /opt/product/site.conf
 COPY apps/web/smart-home.inc /etc/nginx/smart-home.inc
 COPY apps/web/lan.conf.template /etc/nginx/lan/lan.conf.template
-COPY deploy/init.py deploy/product/bridge.conf /opt/product/
+COPY deploy/init.py deploy/product/bridge.conf deploy/product/auto-lan.conf /opt/product/
 RUN echo home > /opt/product/product \
     && install -d -m 0700 /tls /certs \
     && sed -i 's/api:8000/127.0.0.1:8000/g' /etc/nginx/smart-home.inc

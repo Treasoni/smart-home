@@ -3,18 +3,23 @@ import ipaddress
 import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from tempfile import NamedTemporaryFile
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 
 from cryptography import x509
+from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes, serialization as pem
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 
 def write(path: Path, data: bytes):
-    with NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
-        tmp.write(data)
-    os.replace(tmp.name, path)
+    tmp = NamedTemporaryFile(dir=path.parent, delete=False)
+    try:
+        with tmp:
+            tmp.write(data)
+        os.replace(tmp.name, path)
+    finally:
+        Path(tmp.name).unlink(missing_ok=True)
 
 
 def issue(host: str, now: datetime):
@@ -42,13 +47,13 @@ def issue(host: str, now: datetime):
     )
 
 
-def prepare_tls(tls: Path, custom: Path, setup: Path, host: str):
+def _certificate(tls: Path, custom: Path, host: str, *, require_custom=False):
     now = datetime.now(timezone.utc)
     crt, key = custom / "server.crt", custom / "server.key"
     active, private, marker = tls / "server.crt", tls / "server.key", tls / "source"
     if crt.is_symlink() or key.is_symlink():
         raise ValueError("Link in certificate directory")
-    if crt.exists() or key.exists():
+    if require_custom or crt.exists() or key.exists():
         chain, secret = crt.read_bytes(), key.read_bytes()
         source = b"custom"
     else:
@@ -67,8 +72,63 @@ def prepare_tls(tls: Path, custom: Path, setup: Path, host: str):
     public_key = pem.load_pem_private_key(secret, password=None).public_key()
     if public_key != cert.public_key() or not cert.not_valid_before_utc <= now < cert.not_valid_after_utc:
         raise ValueError("Invalid certificate")
-    write(private, secret)
-    write(active, chain)
-    write(marker, source)
     fingerprint = cert.fingerprint(hashes.SHA256()).hex(":").upper()
-    write(setup / "tls.sha256", (fingerprint + "\n").encode("ascii"))
+    return {"server.key": secret, "server.crt": chain, "source": source,
+            "tls.sha256": (fingerprint + "\n").encode("ascii")}
+
+
+def prepare_tls(tls: Path, custom: Path, setup: Path, host: str):
+    for name, data in _certificate(tls, custom, host).items():
+        write((setup if name == "tls.sha256" else tls) / name, data)
+
+
+def _active(tls: Path) -> Path:
+    """Read the managed pointer once so the wall never mixes generations."""
+    link = tls / ".active"
+    if not link.is_symlink():
+        return tls  # First boot or an existing flat directory.
+    slot = os.readlink(link)
+    if slot not in (".cert-a", ".cert-b") or (tls / slot).is_symlink() or not (tls / slot).is_dir():
+        raise ValueError("Invalid TLS directory")
+    return tls / slot
+
+
+def prepare_auto_tls(product: str, tls: Path, custom: Path, setup: Path) -> str:
+    """One hub issuer, one read-only consumer. Keep at most two complete generations."""
+    current = _active(tls)
+    wall = product == "wall"
+    if wall:
+        custom = _active(custom)
+    try:
+        files = _certificate(current, custom, "smart-home.local", require_custom=wall)
+    except (TypeError, UnsupportedAlgorithm) as exc:
+        raise ValueError("Unsupported certificate or key") from exc
+    if current == tls or any((current / name).read_bytes() != data for name, data in files.items()):
+        # Only an inactive directory is ever written. Publish one relative
+        # pointer, which works from both /tls and the wall's /certs mount.
+        inactive = tls / (".cert-b" if current.name == ".cert-a" else ".cert-a")
+        if inactive.is_symlink():
+            raise ValueError("Invalid TLS directory")
+        inactive.mkdir(mode=0o700, exist_ok=True)
+        for name, data in files.items():
+            write(inactive / name, data)
+        with TemporaryDirectory(dir=tls) as staging:
+            pointer = Path(staging) / ".active"
+            pointer.symlink_to(inactive.name)
+            os.replace(pointer, tls / ".active")
+    # Keep the original nginx paths and the public fingerprint diagnostic.
+    for name in files:
+        alias = tls / name
+        if alias.is_symlink() and os.readlink(alias) == ".active/" + name:
+            continue
+        with TemporaryDirectory(dir=tls) as staging:
+            link = Path(staging) / name
+            link.symlink_to(".active/" + name)
+            os.replace(link, alias)
+    if wall:
+        shown = setup / "tls.sha256"
+        if shown.is_symlink() or not shown.exists() or shown.read_bytes() != files["tls.sha256"]:
+            write(shown, files["tls.sha256"])
+            if os.geteuid() == 0:
+                os.chown(shown, 10001, 10001, follow_symlinks=False)
+    return files["tls.sha256"].decode("ascii").strip()

@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from . import cinema, fnos_catalog, fnos_jobs, fnos_requests, lan, setup, setup_checks, setup_fnos
 from .database import connect
 from .fnos_jobs import selection as _selection
+from .lan_authority import auto_lan_enabled
 from .fnos_discovery import BUNDLED_URL, bundled_available, receiving_drives
 from . import fnos_cli, fnos_cloud, fnos_official, fnos_organize, fnos_picks, fnos_proxy, fnos_skills
 from . import fnos_online, fnos_receive, fnos_trailers, native
@@ -36,6 +37,7 @@ def _refresh(state):
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    app.state.auto_lan = auto_lan_enabled()
     database = Path(os.getenv("SMART_HOME_DB", "data/fnos.sqlite3"))
     database.parent.mkdir(parents=True, exist_ok=True)
     store = SetupStore(database)
@@ -336,7 +338,13 @@ async def family_access(request: Request):
 
 
 async def _audience(request: Request):
-    if setup._signed_in(request):
+    if request.app.state.auto_lan:
+        # The management port must never fall back to member permissions.
+        if not request.state.viewer_entry:
+            if not setup._signed_in(request) or not await setup.home_allowed(request, manage=True):
+                raise HTTPException(403, "请先登录影视墙管理页")
+            return
+    elif setup._signed_in(request):
         if request.app.state.setup.combined and not await setup.home_allowed(request, manage=True):
             raise HTTPException(403, "请重新登录智能家居中枢")
         return

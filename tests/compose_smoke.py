@@ -17,7 +17,7 @@ from uuid import uuid4
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SMOKE_FILES = ["-f", "compose.yaml", "-f", "tests/compose.smoke.yaml"]
+SMOKE_FILES = ["-f", "compose.dev.yaml", "-f", "tests/compose.smoke.yaml"]
 ROOMS = "/api/rooms"
 SESSION = "/api/auth/session"
 BINDINGS = "/api/bindings"

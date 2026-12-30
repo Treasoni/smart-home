@@ -121,3 +121,95 @@ def test_switching_modes_does_not_duplicate_or_inherit_cookies(box, monkeypatch,
         assert home.get("/api/auth/session").json()["user"] is None
         assert home.post("/api/auth/login", json=owner).status_code == 200
         assert [c.path for c in home.cookies.jar if c.name == COOKIE] == ["/api"]
+
+
+@pytest.fixture
+def automatic(monkeypatch):
+    monkeypatch.setenv("SMART_HOME_BOX", "1")
+    monkeypatch.setenv("SMART_HOME_COMBINED", "1")
+    monkeypatch.setenv("SMART_HOME_AUTO_LAN", "1")
+    monkeypatch.delenv("SMART_HOME_LAN_IP", raising=False)
+
+
+def test_auto_lan_first_admin_is_unique_across_addresses(automatic, browser, owner):
+    origins = (ORIGIN, "https://192.168.1.35:8443")
+    users = (owner, {"username": "另一位", "password": secrets.token_urlsafe(16)})
+    with browser(origins[0]) as first, browser(origins[1]) as second:
+        clients = (first, second)
+        for client, origin in zip(clients, origins):
+            client.headers.update({"origin": origin, "x-forwarded-proto": "https"})
+            assert client.get("/api/auth/session").json()["setup_required"]
+
+        def register(i):
+            return clients[i].post("/api/auth/setup", json=users[i]).status_code
+
+        with ThreadPoolExecutor(2) as pool:
+            statuses = list(pool.map(register, (0, 1)))
+        assert sorted(statuses) == [201, 409]
+        winner, loser = statuses.index(201), statuses.index(409)
+        admin, moved = clients[winner], clients[loser]
+        assert COOKIE not in moved.cookies
+        assert len(admin.get("/api/users").json()) == 1
+        assert admin.get("/internal/manage").status_code == 204
+        room = admin.post("/api/rooms", json={"name": "客厅"}).json()
+        assert moved.get("/api/auth/session").json() == {"setup_required": False, "box": True, "user": None}
+        stale = {"cookie": f"{COOKIE}={admin.cookies[COOKIE]}"}
+        assert moved.get("/api/rooms", headers=stale).status_code == 401
+        assert moved.get("/internal/watch", headers=stale).status_code == 401
+        assert moved.post("/api/auth/login", json=users[winner]).status_code == 200
+        assert moved.get("/api/rooms").json() == [room]
+        assert moved.get("/internal/manage").status_code == 204
+        assert admin.get("/internal/manage").status_code == 204
+        assert admin.get("/internal/manage", headers={"cookie": f"{COOKIE}={moved.cookies[COOKIE]}"}).status_code == 401
+    with browser(origins[loser]) as restarted:
+        restarted.headers.update({"origin": origins[loser], "x-forwarded-proto": "https"})
+        assert restarted.post("/api/auth/setup", json=users[loser]).status_code == 409
+        assert restarted.post("/api/auth/login", json=users[winner]).status_code == 200
+        assert restarted.get("/api/rooms").json() == [room]
+
+
+def test_auto_lan_validates_each_request_without_pinning_first_host(automatic, browser, owner):
+    with browser("http://127.0.0.1:8000") as client:
+        assert client.get("/api/health").status_code == 200
+        assert client.get("/api/auth/session").status_code == 400
+        assert client.post("/api/auth/setup", json=owner).status_code == 400
+        host = HOST + ":8443"
+        proto = {"x-forwarded-proto": "https"}
+        for bad in ("example.org:8443", "192.168.01.20:8443", "10.0.0.256:8443", "127.0.0.1:8443",
+                    "0.0.0.0:8443", "172.32.0.1:8443", "169.254.2.1:8443", "100.64.0.1:8443",
+                    "[::1]:8443", HOST, HOST + ":08443", HOST + ":18621", host + ":8443"):
+            assert client.get("/api/auth/session", headers={**proto, "host": bad}).status_code == 400
+        for extra in ({}, {"x-forwarded-proto": "http"}, {**proto, "forwarded": "host=10.0.0.1"},
+                      {**proto, "x-forwarded-host": host}, {**proto, "x-forwarded-port": "8443"}):
+            assert client.get("/api/auth/session", headers={"host": host, **extra}).status_code == 400
+        headers = [("host", host), ("x-forwarded-proto", "https")]
+        for duplicate in headers:
+            assert client.get("/api/auth/session", headers=[*headers, duplicate]).status_code == 400
+        for origins in ([], [ORIGIN, ORIGIN], ["http://" + host], ["https://10.0.0.1:8443"]):
+            response = client.post("/api/auth/setup", json=owner,
+                                   headers=headers + [("origin", origin) for origin in origins])
+            assert response.status_code == 403
+        for ip in ("10.0.0.1", "172.16.0.2", "172.31.0.3", HOST):
+            assert client.get("/api/auth/session", headers={**proto, "host": ip + ":8443"}).json() == {
+                "setup_required": True, "box": True, "user": None}
+        response = client.post("/api/auth/setup", json=owner, headers={**proto, "host": host, "origin": ORIGIN})
+        assert response.status_code == 201
+        assert all(item in response.headers["set-cookie"].lower()
+                   for item in ("httponly", "secure", "samesite=strict", "path=/;"))
+
+
+def test_auto_lan_rejects_fixed_address_sessions(box, monkeypatch, owner):
+    with box() as fixed:
+        assert fixed.post("/api/auth/setup", json=owner).status_code == 201
+        fixed_cookie = fixed.cookies[COOKIE]
+    monkeypatch.setenv("SMART_HOME_AUTO_LAN", "1")
+    with pytest.raises(ValueError, match="固定 IP"), box():
+        pass
+    monkeypatch.delenv("SMART_HOME_LAN_IP")
+    with box() as auto:
+        auto.cookies.set(COOKIE, fixed_cookie)
+        assert auto.get("/internal/manage").status_code == 401
+        assert auto.post("/api/auth/login", json=owner).status_code == 200
+    monkeypatch.setenv("SMART_HOME_COMBINED", "0")
+    with pytest.raises(ValueError, match="合装模式"), box():
+        pass

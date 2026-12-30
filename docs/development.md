@@ -1,6 +1,6 @@
 # 开发与验证
 
-[返回主分支部署指南](../README.md)。除非明确要求进入子目录，命令从仓库根目录执行。默认开发服务只运行智能家居。验证新版影视墙请使用[影视墙部署方式](../README.md#部署家庭影视墙)。
+全新安装中枢和影视墙请看[仓库首页](../README.md)。根目录的 `compose.yaml` 使用两个成品镜像。本文介绍源码开发和本地验证，命令默认在仓库根目录执行。
 
 ## 前端设计
 
@@ -13,6 +13,15 @@ Web 接入 [Radix UI](https://www.radix-ui.com/primitives/docs/overview/introduc
 - [社区集成指南](../apps/web/src/MarketplaceGuide.tsx) 与官方集成分开展示。维护[本地搜索示例](../apps/web/src/marketplace.ts)时，复查 [Marketplace 默认集成目录源](https://github.com/hacs/default/blob/master/integration) 和上游仓库，运行 `npm --prefix apps/web run test:e2e -- -g Marketplace`。
 
 ## 本机开发
+
+只开发中枢时，用 [compose.dev.yaml](../compose.dev.yaml) 构建 API 和网页，默认只在部署机的 [127.0.0.1:8080](http://127.0.0.1:8080/) 提供入口。已有源码安装请先按[停机备份与升级](../README.md#停机备份与升级)核对原项目名、数据卷和家庭 HTTPS 配置。
+
+```sh
+docker compose -f compose.dev.yaml up -d --build --wait
+docker compose -f compose.dev.yaml ps
+```
+
+查看日志、停止或重建时也要带上 `-f compose.dev.yaml`。开发模式的[家庭 HTTPS](../deploy/lan.md)使用单独的证书目录。独立开发影视墙可按[影视墙源码部署步骤](../README.md#部署家庭影视墙)操作。
 
 可以独立运行前端和后端。以下命令适用于 macOS 和 Linux，建议使用 Python 3.12（SQLite 3.35 或以上）、Node.js 24 和 npm。
 
@@ -42,10 +51,13 @@ apps/api/.venv/bin/python -m pytest -q apps/api/tests
 npm --prefix apps/web run build
 npm --prefix apps/web run test:e2e
 docker compose config --quiet
+docker compose -f compose.dev.yaml config --quiet
 python3.12 tests/compose_smoke.py
 ```
 
-[容器测试](../tests/compose_smoke.py) 用随机项目名、回环端口和独立卷启动服务，检查家居入口隔离、空库、健康状态、管理员设置、登录退出、默认隐藏、即时授权与撤权、成员越权拒绝、房间增删改查、设备同步、绑定、按房间控灯、断开清理，以及容器重建后账号、房间、权限、绑定、离线清单与连接恢复，再清理该测试项目。默认构建独立的 `smart-home-api:smoke` 和 `smart-home-web:smoke` 镜像，已有这两个测试镜像时可传 `--no-build`。
+两条 `config` 命令分别检查根目录合装配置和源码开发配置。成品镜像的本地构建与验证见[不发布的本机验收](../deploy/README.md#不发布的本机验收)。
+
+[源码容器测试](../tests/compose_smoke.py) 使用 `compose.dev.yaml`、随机项目名、回环端口和独立卷启动服务，检查家居入口隔离、空库、健康状态、管理员设置、登录退出、默认隐藏、即时授权与撤权、成员越权拒绝、房间增删改查、设备同步、绑定、按房间控灯、断开清理，以及容器重建后账号、房间、权限、绑定、离线清单与连接恢复，再清理该测试项目。默认构建独立的 `smart-home-api:smoke` 和 `smart-home-web:smoke` 镜像，已有这两个测试镜像时可传 `--no-build`。
 
 户型验收覆盖拖墙时的 3D 同步、移动端触控模拟、无 WebGL 的预览、保存冲突和灯具关联。容器测试还会验证重建后的户型与灯具位置、成员隔离和断开 HA 时的关联清理。
 

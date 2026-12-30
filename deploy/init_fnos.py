@@ -40,8 +40,11 @@ if __name__ == "__main__":
                 os.fchown(saved.fileno(), 10001, 10001)
                 os.fchmod(saved.fileno(), 0o600)
         os.chmod(tls, 0o700)
-        prepare_tls(tls, Path("/certs"), setup, os.getenv("FNOS_TLS_HOST", "").strip())
-        os.chown(setup / "tls.sha256", 10001, 10001)
+        # The automatic product supervisor performs initial synchronization
+        # and subsequent renewals through the same guarded path.
+        if not all(os.getenv(flag) == "1" for flag in ("SMART_HOME_AUTO_LAN", "SMART_HOME_BOX", "SMART_HOME_COMBINED")):
+            prepare_tls(tls, Path("/certs"), setup, os.getenv("FNOS_TLS_HOST", "").strip())
+            os.chown(setup / "tls.sha256", 10001, 10001)
     except OSError:
         raise SystemExit("检查 fnos-setup 和证书卷的写入权限，以及 fnos-certs 中的证书与私钥是否齐全。") from None
     except Exception:

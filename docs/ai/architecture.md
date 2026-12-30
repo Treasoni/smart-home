@@ -8,6 +8,12 @@ smart-home 使用 Monorepo、模块化单体后端和 Docker Compose。Web 使�
 
 ### 盒子模式
 
+T-DIST-13 · 根目录的 `compose.yaml` 创建独立项目 `smart-home-lan`。中枢 `hub` 发布 8443，健康后 `cinema` 发布管理端 18621 和观看端 18622。数据库与密钥分属 `hub_data`、`cinema_data`、`cinema_setup`。影视墙只读挂载中枢的 `hub_tls` 和 Unix 套接字卷 `hub_bridge`。新版与 `smart-box`、旧源码项目分卷，端口冲突须另选机器或先由维护者处理。
+
+合装启用 `SMART_HOME_AUTO_LAN=1`。网关按入口核对私网 IPv4 和固定外部端口，清除外部转发信息。API 复核 Host、协议和写请求来源，按当前地址区分会话。前端沿用同源 API 和当前地址，影视权限通过固定的 Unix 套接字回查中枢。请求只决定本次访问的地址，不能修改证书、网络或其他设备的登录地址。
+
+自动模式下中枢签发安装专属证书，影视墙只读取已校验的证书对。两端用相对链接切换证书目录，按需重载 Nginx 并核对实际指纹。数字 IP 不在证书中，必须通过可信渠道核对指纹。详见[合装验收](../../deploy/dockerhub.md)。
+
 T-DIST-10 · `deploy/box.py` 将三个模板绑定到同一测试标签。模板使用指定内网 IP、固定的 Compose 项目名及各产品自己的数据卷。产品启动器为中枢准备 HTTPS 证书。合装时影视墙只读挂载该证书，两个容器通过独立的 Unix 套接字卷通信，互不挂载对方的数据库。
 
 `SMART_HOME_BOX=1` 启用无配对首次设置。叠加 `SMART_HOME_COMBINED=1` 时，中枢对本机同 IP 的 HTTPS 入口使用组合模式会话。影视墙每次向中枢私有网关查询观看或管理权限，网关只转发会话标识。未登录、被撤权或中枢不可用时不允许观看。影视管理还要求独立的管理密码。
@@ -32,7 +38,7 @@ T-DIST-08 · `verify` 验证应用和部署工具。分支及手动演练时，`
 - `PlanLights.tsx` 复用 `RoomDevices.tsx` 的房间设备订阅、控制与确认逻辑。编辑只保存绑定 ID，画布事件和保存不会调用设备控制接口。推送故障期间，选中灯具所在房间约每 2 秒查询一次，当前层其他有关联灯具的房间约每 10 秒查询一次，隐藏时暂停。
 - `ha.py` 管理管理员接口和后台同步，`ha_client.py` 负责本地 WebSocket 通信与字段筛选，`ha_store.py` 负责凭据和快照。`DeviceCenter.tsx` 与 `Inventory.tsx` 展示连接和清单。
 - `devices.py` 管理设备绑定、按房间读取及单灯控制，`ha_events.py` 处理状态订阅。`BindingEditor.tsx` 负责绑定操作，`RoomDevices.tsx` 在房间详情中展示实体状态与可用开关。
-- `compose.yaml` 编排 Web 和 API。`SMART_HOME_PORT` 选择宿主机端口。`SMART_HOME_DB` 指定数据库文件，容器挂载整个 `/data` 目录，以保留 SQLite 的事务文件和连接密钥。
+- `compose.dev.yaml` 编排源码开发版 Web 和 API。`SMART_HOME_PORT` 选择宿主机端口。`SMART_HOME_DB` 指定数据库文件，容器挂载整个 `/data` 目录，以保留 SQLite 的事务文件和连接密钥。
 - `deploy` 包含家居 HTTPS 和影视墙部署工具。两个应用共用前后端构建产物，分别启动独立的 API、网关并挂载各自的数据卷。
 
 ### 家庭影视墙与投屏
@@ -264,7 +270,9 @@ T-FNOS-16 · `fnos_online.py` 用 `fnos_sites` 校验站点和读取 JSON，复�
 
 ### 家庭局域网 HTTPS
 
-- `compose.yaml` 仅向宿主回环地址发布 Web HTTP 端口。可选的 `compose.lan.yaml` 保留该端口，在指定家庭 IPv4 上发布一个 HTTPS 端口。API 从不向宿主发布端口。配置、启用、检查和关闭流程见[部署指南](../../deploy/lan.md)。
+以下为源码开发与旧版固定 IP 的流程。新版合装见[盒子模式](#盒子模式)。
+
+- `compose.dev.yaml` 仅向宿主回环地址发布 Web HTTP 端口。可选的 `compose.lan.yaml` 保留该端口，在指定家庭 IPv4 上发布一个 HTTPS 端口。API 从不向宿主发布端口。配置、启用、检查和关闭流程见[部署指南](../../deploy/lan.md)。
 - `deploy/lan.py` 在一次性离线容器里运行 `deploy/lan_cert.py`。根证书和私钥只留在本机部署目录，移动端仅导入根证书。运行时只将服务器证书与对应私钥以只读方式挂入 Web。服务器证书含精确的 IP SAN，默认 365 天到期，续签后重建容器读取新文件。
 - Nginx 仅在启用时解析 `lan.conf.template`，本机和家庭入口共用 `smart-home.inc` 的静态文件与代理策略。两个入口分别检查 Host，代理清除用户提交的转发信息并写入实际协议。Docker 内的 Uvicorn 禁止自动信任代理头。API 启动时校验私网 IP 和端口，局域网请求须同时匹配配置的 Host 与 HTTPS 协议头，写入还须携带完全匹配的 HTTPS Origin。443 省略端口。
 - 首个管理员只能在本机入口创建。局域网 Cookie 额外设置 Secure，签发与清理属性一致。服务端在计算局域网会话摘要时加入入口地址和端口，保留原本机摘要及原会话表。停用入口保留数据卷，不等同于撤销会话。

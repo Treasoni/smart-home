@@ -1,47 +1,52 @@
 # Smart Home · 智能家居与家庭影视墙
 
-用智能家居中枢管理房间、户型和设备，用家庭影视墙选片、播放和投屏。两款可以单独安装，也可以装在同一台盒子上。合装后，已获授权的家人登录中枢，点「影视」就能直接看片单。
+在一台电脑或 NAS 上同时运行中枢和影视墙。家人从中枢登录，按各自权限管理房间、控制设备或观看影片。
 
-## 用手机安装无屏盒子
+## 全新安装
 
-**正式版 v1.0.0**　安装人员可登录有仓库权限的 GitHub 账号，[下载盒子安装包](https://github.com/Treasoni/smart-home/actions/runs/52528067328/artifacts/18149227802)。解开下载的外层归档后，按[版本说明](docs/ai/changelog.md)核对内层 ZIP，再交给用户。
+**当前开发版仅供本地验证。** 根目录 [compose.yaml](compose.yaml) 使用两个本地 `:smoke` 镜像，尚未发布到 Docker Hub。请先按[本地构建与验证](deploy/dockerhub.md#本地构建与验证)准备镜像。已有部署请先看[停机备份与升级](#停机备份与升级)，全新合装不会导入旧数据。
 
-请安装人员先让盒子的 Docker 登录 `ghcr.io`，确认有权下载所选镜像。盒子不用接显示器，无需配对码。
+**正式版公开后**，在安装了 Git 和 Docker Compose v2 的部署机上运行以下三条命令。目标平台为 `linux/amd64` 和 `linux/arm64`，包括能运行对应 Linux 容器的 Windows、macOS、Linux 主机和 NAS。首次安装需要联网拉取镜像，无需修改 API 地址、IP、端口或 YAML 文件。
 
-如果拿到 `smart-box-v1.0.0.zip`，先解压，打开 `先读我.txt` 或 `手机图解.html`，再按下表**只选一份**文件。已经拿到单个 YAML 文件的家庭可直接使用。文件里已写好镜像版本，保留原样即可。以后发布新版本或更新 `latest` 时，盒子不会自动升级。
+**启动前先限制访问。** 三个端口会监听所有 IPv4 网卡。请用防火墙只允许可信家庭网络连接 TCP 8443、18621、18622，首次设置期间只允许自己的设备访问。不要转发到公网。第一个成功注册的人将成为管理员。
 
-| 我想安装 | 在 Docker 里导入 | 连上家庭 Wi-Fi 后打开 |
+```sh
+git clone https://github.com/Treasoni/smart-home.git
+cd smart-home
+docker compose up -d
+```
+
+<a id="选择测试入口"></a>
+
+## 我该打开哪个网址
+
+在路由器的设备列表里找到**部署机**的内网 IPv4。手机或电脑接入同一家庭网络，把下表的 `192.168.1.20` 换成这个地址。先打开第一个网址。即使在部署机上，也使用该地址。
+
+| 页面 | 网址示例 | 如何进入 |
 | --- | --- | --- |
-| 智能家居和影视墙 | `compose.both.yaml` | `https://192.168.1.20:8443/` |
-| 只装智能家居 | `compose.home.yaml` | `https://192.168.1.20:8443/` |
-| 只装影视墙 | `compose.cinema.yaml` | `https://192.168.1.20:18621/setup` |
+| 智能家居中枢 | `https://192.168.1.20:8443/` | 核对证书后立即在网页创建管理员。以后用自己的中枢账号登录 |
+| 影视墙管理 | `https://192.168.1.20:18621/setup` | 中枢管理员点头像 →「影视墙设置」，首次设置独立的影视墙管理密码 |
+| 家人观影 | `https://192.168.1.20:18622/cinema` | 管理员或已获影视权限的家人，在同一浏览器登录中枢后点「影视」 |
 
-1. 在路由器上找到盒子的内网 IP。把 YAML 顶部和上表网址里的 `192.168.1.20` 换成这个 IP。
-2. 在盒子的 Docker 管理页新建项目 `smart-box`，导入选好的文件并启动。按[盒子安装指南](deploy/box/README.md)核对证书指纹。
-3. **只在可信内网启动，立即创建管理员。** 第一个完成设置的人会获得管理权。合装时再点头像 →「影视墙设置」，设置影视管理密码，然后[给家人开通影视](docs/home.md#给家人开通影视)。
+**先核对证书，再输入密码。** 中枢会自动生成自签 HTTPS 证书，三个入口共用。证书含 `smart-home.local` 标识，不含路由器分配的数字 IP。浏览器可能提示证书不受信任、地址不匹配，部分浏览器会阻止访问。请在部署机的项目目录执行下方命令，将输出与浏览器证书详情中的 SHA-256 指纹逐位核对。无法核对、指纹不符或浏览器禁止继续时，请停止操作。
 
-[盒子安装与排错](deploy/box/README.md) · [两页图解 PDF](docs/quick-start.pdf) · [手机离线图解 HTML](docs/quick-start.html) · [安装人员生成文件](deploy/ghcr-actions.md#交付盒子安装文件)
+```sh
+docker compose exec -T hub cat /tls/tls.sha256
+```
 
-手机图解请下载后用浏览器打开。仓库内 `deploy/box/` 的同名 YAML 是模板，含 `SMART_BOX_TAG` 的文件需先生成对应版本。
+换 IP 不会更换证书。证书临近到期时会自动续签，影视墙通常在一分钟内同步。续签后请重新核对指纹。如果三个入口指纹持续不一致，请停止登录并检查两个容器的日志。浏览器会在同一 IP 的 HTTPS 端口间共享 Cookie，请勿与不可信服务共用该 IP。
 
-## 第一次来，从哪里开始
+**首次访问**时填用户名和密码，无需配对码。管理员创建成功后，注册入口关闭。若新装后还没注册就看到登录页，先停止服务，核实项目、数据卷及是否被别人抢先注册。管理员在「成员管理」中为家人创建账号并[开通影视访问](docs/home.md#给家人开通影视)。普通成员默认不能看影视，房间权限另行设置。
 
-| 你手上有什么 | 下一步 |
-| --- | --- |
-| 家人或安装人员发来的网址 | 连上家里的 Wi-Fi，打开网址。直接看[第一次操作](#第一次操作)，不用安装软件。 |
-| `smart-box` 开头的 ZIP 或一份盒子 YAML | 按[无屏盒子步骤](#用手机安装无屏盒子)导入 Docker。两款一起装只需 `compose.both.yaml`。 |
-| `smart-home` 开头的 `.tar.gz` 和校验文件 | 这是带 `manage.py` 的维护包。按[随包安装说明](deploy/release/README.md#首次安装)选择中控或影视墙。 |
-| 只有私有镜像的测试权限 | 在装有 Docker 的电脑上[临时试玩](deploy/ghcr-actions.md#在电脑上临时试玩)。只用测试数据。 |
-| 项目源码，想自己搭建 | 从[准备新机器](#准备新机器)开始，选[中控](#部署智能家居)或[影视墙](#部署家庭影视墙)。 |
-| 以前装过，想更新 | [盒子更新](deploy/box/README.md#更新已有盒子) · [单装改合装](deploy/box/README.md#从单装改成合装) · [安装包升级](deploy/release/README.md#指定客户升级) · [源码升级](#停机备份与升级) |
+**路由器换了 IP** 时，用新地址加相同端口打开，核对证书后重新登录并更新书签。无需改配置或重启容器。支持 `10.0.0.0/8`、`172.16.0.0/12` 和 `192.168.0.0/16` 内的 IPv4，不能改用 `localhost`、域名或 IPv6。
 
-如果只有网址和密码，跳过所有安装命令。安装人员可查看[两种安装包的区别](deploy/README.md#选择交付文件)。
+[第一次操作](#第一次操作) · [常见问题](#常见问题) · [备份与升级](#停机备份与升级) · [本机开发](docs/development.md) · [Docker Hub 发布准备](deploy/dockerhub.md)
 
 ## 第一次操作
 
 ### 智能家居中控
 
-1. 打开中控网址。看到「欢迎回家」就用自己的账号登录。新盒子版直接在手机上注册，首位注册成功的人是管理员。使用 `manage.py` 维护包时，请安装者先在主机上[创建管理员](deploy/release/README.md#第一次打开中控)。
+1. 打开中控网址。看到「欢迎回家」就用自己的账号登录。根目录合装和旧版盒子可在手机上完成首次注册。使用 `manage.py` 维护包时，请安装者先在主机上[创建管理员](deploy/release/README.md#第一次打开中控)。
 2. 管理员点「房间」，在「快速添加」里点「客厅」→「确认添加」。看到「1 个房间」就成功了。
 3. 点「户型设计」，选「客厅」→「使用示例布局」→「保存户型」。回到「3D 家庭」就能看到沙发和落地灯。**不用先买智能灯。**
 
@@ -51,58 +56,55 @@
 
 ### 家庭影视墙
 
-1. 盒子合装版从中枢点「影视」进入。单装版家人打开观看网址，用户名填 `cinema`，密码用管理员给的**观看密码**。单装盒子首次打开直接设置管理员密码。使用源码或 `manage.py` 维护包时，管理员先[完成配对](deploy/fnos.md#首次配对)，再点「打开影视墙」。
+1. 合装后从中枢点「影视」进入。单装版家人打开观看网址，用户名填 `cinema`，密码用管理员给的**观看密码**。单装盒子首次打开直接设置管理员密码。使用独立源码部署或 `manage.py` 维护包时，管理员先[完成配对](deploy/fnos.md#首次配对)，再点「打开影视墙」。
 2. 选「网盘观影」→「电影」，搜索「千与千寻」。点海报看简介，点「收藏」。关闭详情，点顶部的「想看」，在「本机收藏」里找到它。
 3. 想看正片时再接入有权使用的片源或自己的影片。**浏览精选片单不用连接网盘，也不用购买飞牛 NAS。**
 
-[影视墙第一次使用](deploy/fnos.md#第一次使用影视墙) · [给家人开通观看](deploy/fnos.md#让家人用手机打开影视墙) · [在线观影](deploy/fnos.md#在线观影) · [手机投到电视](deploy/fnos.md#把在线影片投到电视)
-
-<a id="选择测试入口"></a>
-
-## 我该打开哪个网址
-
-优先用安装人员发来的完整网址。下表的 `192.168.1.20` 代表安装服务的电脑或 NAS，实际地址可在路由器的设备列表中查看。**手机上的 `127.0.0.1` 指的是手机自己。**
-
-| 用途 | 默认地址示例 | 使用条件 |
-| --- | --- | --- |
-| 盒子中枢首次设置 | `https://192.168.1.20:8443/` | 只在可信网络启动，立即注册。首次设置完成后关闭注册入口。 |
-| `manage.py` 维护包或源码中控首次设置 | [http://127.0.0.1:8080/](http://127.0.0.1:8080/) | 在安装中控的电脑上打开，无桌面可用 [SSH 转发](#启动并创建第一个账号) |
-| 手机、平板用中控 | `https://192.168.1.20:8443/` | 盒子版直接用自己的中枢账号。源码和带 `manage.py` 的安装包需要先开通家庭访问 |
-| 影视墙管理员设置 | `https://192.168.1.20:18621/setup` | 盒子单装直接设置管理员密码。合装从中枢头像进入。源码和 `manage.py` 维护包需要配对 |
-| 影视墙管理员选片 | `https://192.168.1.20:18621/cinema` | 已在同一个浏览器登录管理页 |
-| 家人选片 | `https://192.168.1.20:18622/cinema` | 合装从中枢点「影视」，单装需管理员开放入口，使用 `cinema` 和观看密码 |
-
-打不开时先核对 `http` 或 `https`、冒号后的数字以及最后的路径。再看[常见问题](#常见问题)。已有旧版影院的用户先读[旧数据说明](docs/legacy-cinema.md)。
+[影视墙第一次使用](deploy/fnos.md#第一次使用影视墙) · [合装成员授权](docs/home.md#给家人开通影视) · [单装家人入口](deploy/fnos.md#让家人用手机打开影视墙) · [在线观影](deploy/fnos.md#在线观影) · [手机投到电视](deploy/fnos.md#把在线影片投到电视)
 
 ---
 
-**下面是源码自建步骤。** 盒子用户到这里就可以停止，日常操作看[中枢手册](docs/home.md)或[影视墙手册](deploy/fnos.md)。带 `manage.py` 的安装包看[随包说明](deploy/release/README.md)。维护者可查看[镜像发布和交付流程](deploy/README.md#发布客户部署包)。
+## 第一次来，从哪里开始
+
+已有安装的家庭请沿用原来的项目与配置。根目录合装用户可以跳过本节和后面的源码部署步骤。
+
+| 你手上有什么 | 下一步 |
+| --- | --- |
+| 家人或安装人员发来的网址 | 连上家里的 Wi-Fi，打开网址，按[第一次操作](#第一次操作)使用 |
+| 旧版 `smart-box` 安装包或其中一份 YAML | 按[无屏盒子步骤](#用手机安装无屏盒子)导入 Docker |
+| 带 `manage.py` 的 `.tar.gz` 和校验文件 | 按[随包说明](deploy/release/README.md#首次安装)选择中控或影视墙 |
+| 只有私有镜像的测试权限 | 在装有 Docker 的电脑上[临时试玩](deploy/ghcr-actions.md#在电脑上临时试玩)，只用测试数据 |
+| 想从源码构建单个应用 | 从[准备新机器](#准备新机器)开始，选[中控](#部署智能家居)或[影视墙](#部署家庭影视墙) |
+| 以前装过，想更新 | [盒子更新](deploy/box/README.md#更新已有盒子) · [单装改合装](deploy/box/README.md#从单装改成合装) · [安装包升级](deploy/release/README.md#指定客户升级) · [源码升级](#停机备份与升级) |
+
+## 用手机安装无屏盒子
+
+**本节仅适用于旧版 GHCR 私有盒子安装包。** 由安装人员先让盒子的 Docker 登录 `ghcr.io`。按[盒子安装指南](deploy/box/README.md)解压并只导入一份文件，合装选 `compose.both.yaml`，单装选 `compose.home.yaml` 或 `compose.cinema.yaml`。旧版需要在安装文件中填写盒子的内网 IP。仓库的 `deploy/box/` 目录存放生成用模板。
+
+[旧版图解 PDF](docs/quick-start.pdf) · [手机离线图解 HTML](docs/quick-start.html) · [安装人员生成文件](deploy/ghcr-actions.md#交付盒子安装文件)
 
 ## 准备新机器
 
-1. 确认你已有私有仓库的源码读取权限。安装 Git、Docker Engine 和带 BuildKit 的 Docker Compose v2。完整影视墙使用支持 `include` 的 Compose 和 Linux AMD64 或 ARM64 容器。启用家居的家庭 HTTPS 还需要 Python 3.10 或更高版本。
-2. 在**运行 Docker 的机器**上执行下方命令。首次构建需要联网。也可以下载 `main` 的完整源码并解压，保留目录结构。只有 YAML 文件无法构建镜像。
-3. 仅在可信家庭网络里使用，按需放行对应端口。不要向公网转发管理端口或容器内的 API 端口。
+**以下是源码开发和原有源码部署的说明。** 中控默认仅本机可访问，影视墙使用单独的项目。二者都包含 `api` 和 `web` 服务，请分开启动。维护包用户请看[随包说明](deploy/release/README.md)。
+
+在运行 Docker 的机器上准备完整源码、Docker Engine、BuildKit 和 Compose v2。完整影视墙需支持 `include` 和 Linux AMD64 或 ARM64 容器。启用源码中控的家庭 HTTPS 还需 Python 3.10 或更高版本。首次构建需要联网。下文的示例适用于 Linux 或 macOS 终端，均从含有 `compose.dev.yaml` 的仓库根目录执行。
 
 ```sh
-git clone --branch main --single-branch https://github.com/Treasoni/smart-home.git
-cd smart-home
-git log -1 --oneline
 docker version
 docker compose version
 ```
 
-下载源码压缩包的用户请先解压，进入能看到 `compose.yaml` 的文件夹，只运行上面最后两条 Docker 检查命令。`docker version` 需要能显示服务端（Server）信息。
-
-后续命令都在这个文件夹执行，示例使用 Linux 或 macOS 终端。已有安装先看[升级与备份](#停机备份与升级)，保留原项目名、配置和卷。两套应用都包含名为 `api` 和 `web` 的服务，请分两次启动，不要把两套 YAML 叠到同一个 Compose 项目里。
+确认第一条命令能显示服务端信息，第二条只检查 Compose 版本。已有安装先看[备份与升级](#停机备份与升级)，保留原项目名、目录、端口、配置和卷。只在可信家庭网络使用，禁止向公网转发管理端口或容器内的 API 端口。
 
 ## 部署智能家居
+
+仅适用于 [compose.dev.yaml](compose.dev.yaml) 源码中控。根目录合装请按[全新安装](#全新安装)操作。
 
 ### 启动并创建第一个账号
 
 ```sh
-docker compose up -d --build --wait
-docker compose ps
+docker compose -f compose.dev.yaml up -d --build --wait
+docker compose -f compose.dev.yaml ps
 ```
 
 看到 `api` 和 `web` 健康后，使用服务器上的浏览器打开 [http://127.0.0.1:8080/](http://127.0.0.1:8080/)，创建管理员。没有默认密码。若端口已占用，可在仓库根目录的 `.env` 中单独设置 `SMART_HOME_PORT=18080`，重新启动并改用相应端口。
@@ -140,7 +142,7 @@ python3 deploy/lan.py check
 
 ### 启动影视墙和配套搜索
 
-选一种配置启动即可。两种配置均支持飞牛官方授权和配套 PanSou。
+本节只用于单独从源码运行影视墙。根目录合装已经包含影视墙，无需执行本节命令或进行配对。选一种配置启动即可。两种配置均支持飞牛官方授权和配套 PanSou。
 
 | 你想怎样使用 | 启动配置 |
 | --- | --- |
@@ -212,7 +214,15 @@ docker compose -p smart-home-fnos -f deploy/compose.fnos-tv.yaml ps -a
 
 ## 停机备份与升级
 
-使用 `manage.py` 的用户请看[安装包升级](deploy/release/README.md#指定客户升级)。以下命令适用于本文的源码自建项目。电视版须使用 `compose.fnos-tv.yaml` 及原发现网卡变量。已有部署沿用原项目名、目录、端口、环境变量及全部 Compose 文件。先用 `docker compose ls` 核对项目，记录当前 `git rev-parse HEAD`。保留原部署和备份，直到新版本验证完毕。
+**根目录合装**默认使用独立项目 `smart-home-lan`。在项目目录用 `docker compose ps` 确认服务为 `hub` 和 `cinema`，再用 `docker compose stop` 停机。用 Docker 或 NAS 的备份功能备份完整的 `hub_data`、`hub_tls`、`cinema_data` 和 `cinema_setup` 卷，连同当前 `compose.yaml` 一起加密保管。卷名通常带项目名前缀。证书私钥和应用密钥需要随数据保留。`hub_bridge` 只传递容器间通信的套接字。
+
+保留原项目名和卷。继续运行原版本用 `docker compose start`。正式版升级时，核对新版本文件和镜像标签后在原目录执行 `docker compose up -d`。确认原账号、房间和影视授权正常。意外看到注册页时先检查挂载与备份，避免再次注册。不要用 `down -v` 排障。
+
+### 旧版及源码项目
+
+旧版盒子看[盒子更新](deploy/box/README.md#更新已有盒子)，使用 `manage.py` 的用户看[安装包升级](deploy/release/README.md#指定客户升级)。有旧版影院数据时，先读[旧数据说明](docs/legacy-cinema.md)。
+
+**以下命令只适用于源码自建项目。** 电视版须使用 `compose.fnos-tv.yaml` 及原发现网卡变量。先用 `docker compose ls` 核对项目，记录当前 `git rev-parse HEAD`。已有部署要保留原项目名、目录、端口和环境变量。更新前仍使用旧文件布局的中控，先用原版本配置停机，更新后再改用 `-f compose.dev.yaml`。原来用 `-p` 指定项目名的，后续命令请继续指定原名，使用 `deploy/lan.py` 时按[家庭 HTTPS 说明](deploy/lan.md#第一次启用)设置 `COMPOSE_PROJECT_NAME`。
 
 | 应用 | 停机后需要一起备份的内容 |
 | --- | --- |
@@ -224,7 +234,7 @@ docker compose -p smart-home-fnos -f deploy/compose.fnos-tv.yaml ps -a
 **只停止要维护的那一款。** 中控用下面这条命令。
 
 ```sh
-docker compose stop
+docker compose -f compose.dev.yaml stop
 ```
 
 标准版影视墙用下面这条命令。
@@ -240,10 +250,10 @@ git status -sb
 git pull --ff-only origin main
 ```
 
-**中控只选一种恢复方式。** 仅本机使用时重跑 `docker compose up -d --build --wait`。已开启家庭 HTTPS 的主机请改用以下命令，单独重建基础配置会关闭家庭网络入口。
+**中控只选一种恢复方式。** 仅本机使用时重跑 `docker compose -f compose.dev.yaml up -d --build --wait`。已开启家庭 HTTPS 的主机请改用以下命令，单独重建基础配置会关闭家庭网络入口。
 
 ```sh
-docker compose build
+docker compose -f compose.dev.yaml build
 python3 deploy/lan.py enable
 python3 deploy/lan.py check
 ```
@@ -254,14 +264,16 @@ python3 deploy/lan.py check
 
 | 现象 | 先检查什么 |
 | --- | --- |
+| 新装提示找不到 `:smoke` 镜像 | 当前为开发配置，先[在本机构建两款镜像](deploy/dockerhub.md#本地构建与验证)。不要拉取同名的第三方镜像 |
+| 合装端口已占用 | 检查 8443、18621、18622 是否被原服务占用。核对归属，保留原数据，选择空闲的部署机 |
 | 账号能登录，房间却是空的 | 新成员请管理员打开「成员管理 → 房间权限」。管理员已加房间但没有 3D 画面时，进入「户型设计」保存布局 |
-| 影视墙要输入配对码 | 盒子版请确认版本和文件。源码和 `manage.py` 维护包的首次安装者参考[配对步骤](deploy/fnos.md#首次配对)，家人使用 `18622/cinema` |
-| 只看到中控，找不到影视墙 | 盒子合装版请在「成员管理」开启影视访问。只装中枢时可[改成合装](deploy/box/README.md#从单装改成合装)。源码和 `manage.py` 维护包需分别启动两套服务 |
-| 手机打不开中控 | 盒子用户检查是否用 `https://盒子IP:8443/`、是否连到同一家庭网络，再看[盒子排错](deploy/box/README.md#遇到问题)。旧安装方式检查[家庭 HTTPS](deploy/lan.md#诊断与关闭) |
+| 影视墙要输入配对码 | 合装请确认使用原项目的中枢管理员登录，并检查版本和文件。源码和 `manage.py` 维护包的首次安装者参考[配对步骤](deploy/fnos.md#首次配对)，家人使用 `18622/cinema` |
+| 只看到中控，找不到影视墙 | 合装请在「成员管理」开启影视访问。只装中枢时可[改成合装](deploy/box/README.md#从单装改成合装)。源码和 `manage.py` 维护包需分别启动两套服务 |
+| 手机打不开中控 | 根目录合装先用 `docker compose ps` 看两个服务是否健康，核对[地址和端口](#我该打开哪个网址)、防火墙和访客网络隔离。旧版盒子用户检查是否用 `https://盒子IP:8443/`、是否连到同一家庭网络，再看[盒子排错](deploy/box/README.md#遇到问题)。旧安装方式检查[家庭 HTTPS](deploy/lan.md#诊断与关闭) |
 | 家人入口拒绝访问 | 合装先在同一浏览器登录中枢，请管理员核对该成员的「影视访问」。单装请核对家人入口是否已开放、网址和观看密码是否正确 |
 | 搜得到片名却不能播放 | 确认选择在线或网盘模式。TMDB 提供资料，PanSou 查找分享，正片需要可访问的片源或已保存的影片 |
 | 手机能看但电视不能播 | [检查投屏方式](deploy/fnos.md#投屏排查)、电视能否直连片源以及编码兼容性。DLNA 地址过期后请重新搜片 |
 
-盒子用户看[盒子排查表](deploy/box/README.md#遇到问题)，使用 `manage.py` 的用户看[随包排查表](deploy/release/README.md#遇到问题怎么办)。源码自建遇到启动问题，可分别执行 `docker compose logs --tail=60 web api` 和 `docker compose -p smart-home-fnos -f deploy/compose.fnos-easy.yaml logs --tail=60 init web api`。分享日志前移除账号、地址、配对码和令牌。
+根目录合装可用 `docker compose logs --tail=60 hub cinema` 查看日志。旧版盒子用户看[盒子排查表](deploy/box/README.md#遇到问题)，使用 `manage.py` 的用户看[随包排查表](deploy/release/README.md#遇到问题怎么办)。源码自建遇到启动问题，可分别执行 `docker compose -f compose.dev.yaml logs --tail=60 web api` 和 `docker compose -p smart-home-fnos -f deploy/compose.fnos-easy.yaml logs --tail=60 init web api`。分享日志前移除账号、地址、配对码和令牌。
 
 [智能家居详细操作](docs/home.md) · [家庭影视墙配置](deploy/fnos.md) · [本机开发与验收](docs/development.md) · [项目架构](docs/ai/architecture.md) · [第三方许可](THIRD_PARTY_NOTICES.md)

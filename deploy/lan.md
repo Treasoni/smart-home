@@ -1,14 +1,14 @@
 # 家庭 Wi-Fi 上使用 Smart Home
 
-**用 `compose.home.yaml` 或 `compose.both.yaml` 安装的盒子已启用内网访问。** 请从同一家庭网络打开 `https://盒子IP:8443/`，按[盒子安装指南](box/README.md)核对日志中的证书指纹。盒子不用执行下面的命令或安装 `ca.crt`。
+**使用根目录 `compose.yaml` 全新合装**时，手机连接家庭 Wi-Fi 后直接打开 `https://部署机IP:8443/`，按[手机登录说明](../docs/home.md#在手机和平板上使用)核对指纹。地址变化后请使用路由器显示的新 IP。无需执行本页的 `lan.py` 命令或安装 `ca.crt`。
 
-在家用手机访问中控，先请安装者开通家庭访问。启用后，中控会在指定家庭地址提供 HTTPS 入口。本机入口继续可用，两端使用同一个账号库、户型和设备授权，登录会话各自独立。
+**用 `compose.home.yaml` 或 `compose.both.yaml` 安装的旧版盒子**也已启用内网访问。请按[盒子安装指南](box/README.md)核对地址和证书指纹。
 
-**用安装包装的中控**，请按[随包说明](release/README.md#安装智能家居中控)配置家庭地址。下面的手机连接步骤通用，从「第一次启用」开始的命令仅供源码自建使用。
+**使用 `compose.dev.yaml` 的源码中控**默认只提供本机入口。若需从手机访问，安装者可按[第一次启用](#第一次启用)为指定的家庭地址开通 HTTPS。本机入口继续可用，两端使用同一个账号库、户型和设备授权，登录会话各自独立。带 `manage.py` 的安装包用户请按[随包说明](release/README.md#安装智能家居中控)配置家庭地址。
 
 ## 手机和平板首次连接
 
-本节适用于源码和带 `manage.py` 的安装包。无屏盒子请直接看[盒子手机登录](../docs/home.md#在手机和平板上使用)。
+本节只适用于 `compose.dev.yaml` 源码中控和带 `manage.py` 的安装包。
 
 首次使用只需在电脑上建一次账号。每部手机、每台平板都要单独安装一次家庭证书，以后直接打开收藏的网址即可。
 
@@ -24,13 +24,15 @@
 
 ## 第一次启用
 
+以下命令只用于 `compose.dev.yaml` 源码中控。不要在新版合装项目上运行。
+
 1. 在提供服务的电脑或 NAS 上操作。使用本机 Docker Engine、Compose v2 和 Python 3.10 或以上版本。Docker 需要能挂载本项目的 `workspace/lan/`。Docker Engine 建议使用 28 或以上版本，旧版本发布到本机的端口有[同一二层网络可达的已知限制](https://docs.docker.com/engine/network/port-publishing/)。
 2. 进入仓库根目录。在已有部署上沿用原来的目录、`.env` 与 Compose 项目名。若平时通过 `-p` 指定了项目名，请先将同一名称设为环境变量 `COMPOSE_PROJECT_NAME` 并在后续操作中保持一致。开始前备份原有数据。启用和关闭会重建容器，期间短暂断开连接。
-3. 运行以下命令构建当前版本。首次部署或从旧版升级都要执行。打开 [本机入口](http://127.0.0.1:8080)，按提示创建管理员。若已设置 `SMART_HOME_PORT`，请换成对应端口。使用无桌面主机时，可通过可信的 SSH 本地端口转发访问主机的回环入口。
+3. 首次启用时，运行以下命令构建当前版本。已经启用家庭 HTTPS 的项目请按[证书与更新](#证书与更新)操作。打开 [本机入口](http://127.0.0.1:8080)，按提示创建管理员。若已设置 `SMART_HOME_PORT`，请换成对应端口。使用无桌面主机时，可通过可信的 SSH 本地端口转发访问主机的回环入口。
 
 ```sh
-docker compose up -d --build --wait
-docker compose ps
+docker compose -f compose.dev.yaml up -d --build --wait
+docker compose -f compose.dev.yaml ps
 ```
 
 4. 在主机的网络设置或路由器设备列表中找到主机的内网 IPv4，推荐为它保留固定租约。允许的网段是 `10.0.0.0/8`、`172.16.0.0/12` 和 `192.168.0.0/16`。选择家庭网卡的地址，避开 Docker 网桥、VPN 和访客网络。在下面的命令中替换示例 IP。
@@ -67,7 +69,7 @@ Colima 需要能挂载证书目录，并支持把端口转发到指定的 Mac �
 
 续签后执行 `python3 deploy/lan.py enable`，再执行 `python3 deploy/lan.py check`。同一根下正常续签无需重新安装根证书。更换地址后请使用新地址重新登录。若根私钥丢失、泄露或根证书到期，应先停用入口，在所有设备上移除该根信任，再将原目录安全移出项目，重新初始化并核对新指纹。
 
-更新应用时先用 `docker compose build` 构建镜像，再运行 `python3 deploy/lan.py enable`。单独用基础 `compose.yaml` 重建会恢复本机模式。
+更新源码中控时，先用 `docker compose -f compose.dev.yaml build` 构建镜像，再运行 `python3 deploy/lan.py enable`。单独用 `compose.dev.yaml` 重建会恢复本机模式。
 
 ## 诊断与关闭
 
@@ -76,7 +78,7 @@ Colima 需要能挂载证书目录，并支持把端口转发到指定的 Mac �
 | 现象 | 处理 |
 | --- | --- |
 | 提示镜像不存在或无法挂载 | 在当前仓库执行构建。确保 Docker 可以共享证书目录。使用虚拟机或远程 Docker 时，宿主路径和 IP 可能与引擎所在机器不同。建议在实际服务主机直接运行。 |
-| 地址不可用或端口冲突 | 核对主机 IP 和端口占用，必要时按上文更换。启用重建或自检失败会尝试恢复本机入口，仍需检查 `docker compose ps`。 |
+| 地址不可用或端口冲突 | 核对主机 IP 和端口占用，必要时按上文更换。启用重建或自检失败会尝试恢复本机入口，仍需检查 `docker compose -f compose.dev.yaml ps`。 |
 | 本机检查正常，手机打不开 | 核对使用的是家庭 Wi-Fi、服务主机 IP 和 HTTPS 端口。检查访客隔离、AP 客户端隔离、VPN、端口发布及防火墙。 |
 | 浏览器报告证书不受信任、地址错误或过期 | 核对系统时间、指纹、完全信任开关和证书上的 IP。禁止绕过警告。不要改用别名或明文地址。 |
 | 出现 400、401 或 403 | 使用原始地址直接访问，避免额外代理改写 Host 或 Origin。重新登录并确认对应房间有操作权。首次创建管理员必须从本机完成。 |
@@ -86,7 +88,7 @@ Colima 需要能挂载证书目录，并支持把端口转发到指定的 Mac �
 
 ```sh
 python3 deploy/lan.py disable
-docker compose ps
+docker compose -f compose.dev.yaml ps
 ```
 
 ## 真机验收与优化前记录

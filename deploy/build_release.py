@@ -28,6 +28,7 @@ PLATFORMS = ("linux/amd64", "linux/arm64")
 NUMBER = r"(?:0|[1-9][0-9]*)"
 HOST_LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
 PATH_PART = r"[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*"
+HUB_HOSTS = {"docker.io", "index.docker.io", "registry-1.docker.io", "registry.hub.docker.com"}
 
 
 def validate_target(version: str, repository: str) -> str:
@@ -42,9 +43,11 @@ def validate_target(version: str, repository: str) -> str:
         raise ValueError("仓库格式为 registry.example.com[:端口]/命名空间，不要包含协议、凭据或标签")
     host, port = target.group("host", "port")
     if "." not in host and host != "localhost" and not port:
-        raise ValueError("请明确指定私有镜像仓库主机")
+        raise ValueError("请明确指定镜像仓库主机")
     if port and not 1 <= int(port) <= 65535:
         raise ValueError("无效的仓库端口")
+    if host in HUB_HOSTS and not re.fullmatch(r"docker\.io/[a-z0-9]+(?:[_-][a-z0-9]+)*", repository):
+        raise ValueError("Docker Hub 只接受 docker.io/用户名或组织名")
     return repository.split("/", 1)[0]
 
 
@@ -59,6 +62,22 @@ def workflow_target(tag: str, sha: str, source: str, configured: str) -> tuple[s
     if registry.partition(":")[0] == "ghcr.io" and configured != ghcr:
         raise ValueError("GHCR 只允许发布到当前项目的私有镜像路径")
     return registry, configured
+
+
+def check_hub_tags(version: str, repository: str):
+    """Fail closed on ambiguous registry errors before pushing either image."""
+    if validate_target(version, repository) != "docker.io":
+        raise ValueError("只检查 Docker Hub 发布版本")
+    for name in IMAGE_NAMES:
+        target = f"{repository}/{name}:{version}"
+        result = subprocess.run(
+            ["docker", "buildx", "imagetools", "inspect", "--raw", target],
+            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, timeout=90,
+        )
+        if result.returncode == 0:
+            raise ValueError(f"{target} 已存在，请使用新版本号")
+        if not re.search(r": not found$|manifest unknown", result.stderr.strip(), re.I):
+            raise ValueError(f"无法确认 {target} 是否可用，请检查仓库和访问权限")
 
 
 def read_inputs(root: Path) -> dict[str, bytes]:

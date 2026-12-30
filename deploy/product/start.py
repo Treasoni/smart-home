@@ -1,6 +1,7 @@
 """Run a single product behind its own gateway. Tini forwards signals and reaps orphans."""
 
 from contextlib import closing
+import hashlib
 from http.client import HTTPConnection, HTTPSConnection
 from ipaddress import IPv4Address, IPv4Network
 import os
@@ -17,6 +18,32 @@ import time
 ROOT = Path(__file__).resolve().parent
 NGINX = ["/usr/sbin/nginx", "-c", str(ROOT / "nginx.conf")]
 APPS = {"home": "app.main:app", "wall": "app.fnos_main:app"}
+TLS_CHECK_SECONDS = 60
+
+# Nginx checks the *external* port as well as the address, even on static assets.
+# Use [.] instead of an escaped dot so the same expression survives nginx parsing.
+OCTET = r"(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])"
+PRIVATE_IPV4 = rf"(?:10[.]{OCTET}|172[.](?:1[6-9]|2[0-9]|3[01])|192[.]168)[.]{OCTET}[.]{OCTET}"
+
+
+def auto_lan():
+    if os.getenv("SMART_HOME_AUTO_LAN") != "1":
+        return False
+    if os.getenv("SMART_HOME_COMBINED") != "1" or os.getenv("SMART_HOME_BOX") != "1":
+        raise ValueError("自动地址仅支持中枢和影视墙合装")
+    if (os.getenv("SMART_HOME_LAN_IP") or os.getenv("FNOS_TLS_HOST")
+            or os.getenv("SMART_HOME_HTTPS_PORT", "8443") != "8443"
+            or os.getenv("CINEMA_LAN_PORT", "18622") != "18622"):
+        raise ValueError("自动地址模式不能指定 IP 或自定义端口")
+    return True
+
+
+def cinema_listeners(directory):
+    directory.mkdir(mode=0o700, exist_ok=True)
+    for port in (18621, 18622):
+        (directory / f"lan-{port}.conf").write_text(
+            f'if ($http_host !~ "^{PRIVATE_IPV4}:{port}$") {{ return 400; }}\n'
+        )
 
 
 def recover_bridge(path: Path):
@@ -52,6 +79,9 @@ def lan_config():
     if not box and address is None and "SMART_HOME_HTTPS_PORT" not in os.environ:
         return ""
     # Only validated values may be inserted into a root-owned nginx configuration.
+    if auto_lan():
+        recover_bridge(Path("/run/bridge/home.sock"))
+        return (ROOT / "auto-lan.conf").read_text().replace("${PRIVATE_IPV4}", PRIVATE_IPV4)
     ip = private_ip(address)
     if not (port.isascii() and port.isdigit() and len(port) <= 5 and not port.startswith("0") and int(port) <= 65535):
         raise ValueError("SMART_HOME_HTTPS_PORT 必须是 1 至 65535 的端口号")
@@ -69,9 +99,51 @@ def lan_config():
     return template.replace("${SMART_HOME_LAN_IP}", ip).replace("${SMART_HOME_HTTPS_PORT}", port)
 
 
-def probe(connection, path):
+def sync_certificate(product):
+    from init import prepare_auto_tls
+    tls = Path("/tls")
+    tls.chmod(0o700)
+    return prepare_auto_tls(product, tls, Path("/certs"), tls if product == "home" else Path("/setup-data"))
+
+
+def wait_for_certificate(product, fingerprint):
+    """A successful signal alone does not mean the new workers served the certificate."""
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.check_hostname = False
+    context.load_verify_locations(cafile="/tls/server.crt")
+    context.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN
+    for port in ((8443,) if product == "home" else (8443, 8444)):
+        for _ in range(10):
+            time.sleep(0.1)
+            try:
+                with socket.create_connection(("127.0.0.1", port), timeout=0.4) as raw:
+                    with context.wrap_socket(raw) as stream:
+                        served = hashlib.sha256(stream.getpeercert(binary_form=True)).digest().hex(":").upper()
+                if served == fingerprint:
+                    break
+            except OSError:
+                continue
+        else:
+            raise RuntimeError("证书尚未生效")
+
+
+def refresh_certificate(product, nginx, loaded):
+    try:
+        fingerprint = sync_certificate(product)
+        if fingerprint != loaded:
+            subprocess.run([*NGINX, "-t", "-q"], check=True, timeout=5, stderr=subprocess.DEVNULL)
+            nginx.send_signal(signal.SIGHUP)
+            wait_for_certificate(product, fingerprint)
+            print("HTTPS 证书 SHA-256 指纹", fingerprint, flush=True)
+        return fingerprint
+    except (ValueError, OSError, RuntimeError, subprocess.SubprocessError):
+        print("HTTPS 证书同步未完成，请检查证书卷和系统时间，将自动重试。", file=sys.stderr, flush=True)
+        return loaded
+
+
+def probe(connection, path, *, headers=None):
     with closing(connection):
-        connection.request("GET", path)
+        connection.request("GET", path, headers=headers or {})
         if connection.getresponse().status != 200:
             raise SystemExit("服务尚未就绪")
 
@@ -87,7 +159,8 @@ def health(product):
         tls.check_hostname = False  # Customer certificates need not list loopback.
         tls.load_verify_locations(cafile="/tls/server.crt")
         tls.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN
-        probe(HTTPSConnection("127.0.0.1", 8443, timeout=2, context=tls), "/setup")
+        probe(HTTPSConnection("127.0.0.1", 8443, timeout=2, context=tls), "/setup",
+              headers={"Host": "10.0.0.1:18621"} if auto_lan() else None)
 
 
 def serve(product):
@@ -102,12 +175,31 @@ def serve(product):
 
     if os.getenv("SMART_HOME_COMBINED") == "1" and os.getenv("SMART_HOME_BOX") != "1":
         raise SystemExit("组合安装需要启用盒子模式")
+    automatic = auto_lan()
     if product == "wall":
         if os.getenv("SMART_HOME_BOX") == "1":
-            private_ip(os.getenv("FNOS_TLS_HOST"))
-            if os.getenv("SMART_HOME_COMBINED") == "1" and not Path("/certs/server.crt").is_file():
+            if automatic:
+                cinema_listeners(Path("/run/smart-home"))
+            else:
+                private_ip(os.getenv("FNOS_TLS_HOST"))
+            if not automatic and os.getenv("SMART_HOME_COMBINED") == "1" and not Path("/certs/server.crt").is_file():
                 raise SystemExit("请先启动中枢并挂载中枢证书卷")
         subprocess.run([sys.executable, ROOT / "init_fnos.py"], check=True)
+    if automatic:
+        # If the issuer is still starting or the volume is temporarily unreadable,
+        # keep the gateway closed. Never generate an independent wall identity.
+        while not stopping:
+            try:
+                loaded = sync_certificate(product)
+                break
+            except (ValueError, OSError):
+                print("等待有效的 HTTPS 证书，请检查证书卷和系统时间。", file=sys.stderr, flush=True)
+                for _ in range(25):
+                    if stopping:
+                        return 0
+                    time.sleep(0.2)
+        if stopping:
+            return 0
     Path("/run/product-lan.conf").write_text(lan_config() if product == "home" else "")
     if os.getenv("SMART_HOME_BOX") == "1":
         print("HTTPS 证书 SHA-256 指纹", Path("/tls/tls.sha256" if product == "home"
@@ -123,11 +215,15 @@ def serve(product):
             cwd="/srv", user=10001, group=10001, extra_groups=[], umask=0o077,
         )
         children["nginx"] = subprocess.Popen(NGINX)
+        next_check = time.monotonic() + TLS_CHECK_SECONDS
         while not stopping:
             for name, child in children.items():
                 if child.poll() is not None:
                     print(f"{name} 意外退出，状态码 {child.returncode}", file=sys.stderr)
                     return 1
+            if automatic and time.monotonic() >= next_check:
+                loaded = refresh_certificate(product, children["nginx"], loaded)
+                next_check = time.monotonic() + TLS_CHECK_SECONDS
             time.sleep(0.2)
         return 0
     finally:

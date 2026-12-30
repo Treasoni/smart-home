@@ -550,3 +550,13 @@ data/
 !/tests/box_smoke.py
 !/apps/api/tests/test_box.py
 !/apps/api/tests/test_box_home.py
+
+# 全新局域网合装、独立源码入口和双架构发行验证。
+!/compose.dev.yaml
+!/apps/api/app/lan_authority.py
+!/apps/api/tests/test_dockerhub.py
+!/apps/api/tests/test_auto_lan.py
+!/tests/auto_lan_smoke.py
+!/tests/auto_lan_browser.mjs
+!/deploy/dockerhub.md
+!/deploy/product/auto-lan.conf

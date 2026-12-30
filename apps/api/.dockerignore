@@ -78,6 +78,7 @@ app/**
 !app/native.py
 !app/discovery.py
 !app/lan.py
+!app/lan_authority.py
 !app/media_types.py
 !app/providers.py
 !app/transfer_types.py

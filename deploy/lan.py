@@ -14,7 +14,7 @@ from http.client import HTTPSConnection, HTTPException
 ROOT = Path(__file__).resolve().parents[1]
 HOME = ROOT / "workspace" / "lan"
 CONFIG = HOME / "access.json"
-BASE = ["docker", "compose", "-f", "compose.yaml"]
+BASE = ["docker", "compose", "-f", "compose.dev.yaml"]
 LAN = [*BASE, "-f", "compose.lan.yaml"]
 
 

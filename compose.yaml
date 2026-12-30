@@ -1,34 +1,49 @@
+# 全新合装。只在可信局域网启动，立即通过 https://部署机IP:8443/ 设置管理员。
+name: smart-home-lan
 services:
-  api:
-    build: ./apps/api
-    image: smart-home-api:local
+  hub:
+    image: smart-home:smoke
     pull_policy: never
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
     environment:
-      SMART_HOME_DB: /data/smart-home.sqlite3
-    volumes:
-      - room_data:/data
-    healthcheck:
-      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/api/health', timeout=3)"]
-      interval: 5s
-      timeout: 4s
-      retries: 8
-      start_period: 5s
-
-  web:
-    build: ./apps/web
-    image: smart-home-web:local
-    pull_policy: never
+      EXPECTED_PRODUCT: home
+      SMART_HOME_BOX: "1"
+      SMART_HOME_COMBINED: "1"
+      SMART_HOME_AUTO_LAN: "1"
     ports:
-      - "127.0.0.1:${SMART_HOME_PORT:-8080}:8080"
+      - "0.0.0.0:8443:8443"
+    volumes:
+      - hub_data:/data
+      - hub_tls:/tls
+      - hub_bridge:/run/bridge
+
+  cinema:
+    image: smart-cinema:smoke
+    pull_policy: never
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
     depends_on:
-      api:
+      hub:
         condition: service_healthy
-    healthcheck:
-      test: ["CMD", "wget", "-Y", "off", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/api/health"]
-      interval: 5s
-      timeout: 4s
-      retries: 8
-      start_period: 5s
+    environment:
+      EXPECTED_PRODUCT: wall
+      SMART_HOME_BOX: "1"
+      SMART_HOME_COMBINED: "1"
+      SMART_HOME_AUTO_LAN: "1"
+      CINEMA_LAN_PORT: "18622"
+    ports:
+      - "0.0.0.0:18621:8443"
+      - "0.0.0.0:18622:8444"
+    volumes:
+      - cinema_data:/data
+      - cinema_setup:/setup-data
+      - hub_tls:/certs:ro
+      - hub_bridge:/run/bridge:ro
 
 volumes:
-  room_data:
+  hub_data:
+  hub_tls:
+  hub_bridge:
+  cinema_data:
+  cinema_setup:

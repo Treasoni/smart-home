@@ -7,6 +7,7 @@ on:
     branches:
       - feat/docker-release
       - feat/box-compose
+      - feat/dockerhub-deploy
       - 'release/ghcr-v*'
     tags:
       - 'v[0-9]+.[0-9]+.[0-9]+'
@@ -76,6 +77,18 @@ jobs:
           print(f"registry={registry}")
           print(f"repository={repo}")
           PY
+      - name: Verify the root Compose file targets this exact Docker Hub release
+        if: steps.target.outputs.registry == 'docker.io'
+        env:
+          REPOSITORY: ${{ steps.target.outputs.repository }}
+        run: |
+          python deploy/box.py --check-root --repository "$REPOSITORY" --tag "$GITHUB_REF_NAME"
+          docker compose -f compose.yaml config --format json | jq -e \
+            --arg home "$REPOSITORY/smart-home:$GITHUB_REF_NAME" \
+            --arg wall "$REPOSITORY/smart-cinema:$GITHUB_REF_NAME" '
+              .services | keys == ["cinema", "hub"] and
+              .hub.image == $home and .cinema.image == $wall and
+              all(.[]; .pull_policy == "missing" and (has("build") | not))'
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '24'
@@ -122,10 +135,26 @@ jobs:
           # Only the disposable hosted runner needs access to the loopback registry.
           driver-opts: network=host
       - name: Build and check the disposable release
+        id: build
         uses: ./.github/actions/build-release
         with:
           repository: 127.0.0.1:5000/smart-home
           version: v0.0.0
+      - name: Test the combined installer with only the local rehearsal images
+        env:
+          IMAGES: ${{ steps.build.outputs.images }}
+        run: |
+          for platform in linux/amd64 linux/arm64; do
+            for name in smart-home smart-cinema; do
+              ref=$(jq -er --arg name "$name" '.[$name]' <<< "$IMAGES")
+              [[ "$ref" == "127.0.0.1:5000/smart-home/$name@sha256:"* ]]
+              docker pull --platform "$platform" "$ref"
+              docker tag "$ref" "$name:smoke"
+            done
+            sed -E 's@^    image: .*(smart-home|smart-cinema):[^ ]+$@    image: \1:smoke@' \
+              compose.yaml > "$RUNNER_TEMP/combined.yaml"
+            python3 tests/auto_lan_smoke.py --compose "$RUNNER_TEMP/combined.yaml" --platform "$platform" --rotate
+          done
       - name: Record rehearsal result
         run: echo 'Both product images verified for linux/amd64 and linux/arm64. Test bundle checked locally. No external publication.' >> "$GITHUB_STEP_SUMMARY"
 
@@ -204,6 +233,16 @@ jobs:
           registry: ${{ needs.verify.outputs.registry }}
           username: ${{ secrets.RELEASE_USERNAME }}
           password: ${{ secrets.RELEASE_PASSWORD }}
+      - name: Refuse to replace either existing Docker Hub version
+        if: needs.verify.outputs.registry == 'docker.io'
+        env:
+          REPOSITORY: ${{ needs.verify.outputs.repository }}
+        run: |
+          python - <<'PY'
+          import os
+          from deploy.build_release import check_hub_tags
+          check_hub_tags(os.environ["GITHUB_REF_NAME"], os.environ["REPOSITORY"])
+          PY
       - name: Build and check the published release
         id: build
         uses: ./.github/actions/build-release
@@ -218,6 +257,47 @@ jobs:
             dist/smart-home-${{ github.ref_name }}.tar.gz.sha256
           if-no-files-found: error
           compression-level: 0
+
+  dockerhub-pull:
+    needs: [verify, publish]
+    if: needs.verify.outputs.registry == 'docker.io' && needs.publish.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [linux/amd64, linux/arm64]
+    env:
+      PLATFORM: ${{ matrix.platform }}
+      REPOSITORY: ${{ needs.verify.outputs.repository }}
+      IMAGES: ${{ needs.publish.outputs.images }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
+        if: matrix.platform == 'linux/arm64'
+        with:
+          platforms: arm64
+      - name: Pull both public tags without credentials and match the published digests
+        shell: bash
+        run: |
+          config=$(mktemp -d)
+          for name in smart-home smart-cinema; do
+            ref=$(jq -er --arg name "$name" '.[$name]' <<< "$IMAGES")
+            digest=${ref##*:}
+            [[ "$digest" =~ ^[0-9a-f]{64}$ && "$ref" == "$REPOSITORY/$name@sha256:$digest" ]]
+            target="$REPOSITORY/$name:$GITHUB_REF_NAME"
+            docker --config "$config" pull --platform "$PLATFORM" "$target"
+            # Docker may omit the default registry in RepoDigests.
+            docker image inspect "$target" | jq -e --arg ref "$ref" --arg platform "$PLATFORM" '
+              .[0] | (.Os + "/" + .Architecture == $platform) and
+              any(.RepoDigests[]; . == $ref or . == ($ref | ltrimstr("docker.io/")))'
+          done
+      - name: Verify the two pulled images together with the release Compose file
+        run: |
+          python3 tests/auto_lan_smoke.py --compose compose.yaml --platform "$PLATFORM"
+          echo "Anonymous Docker Hub pull and combined startup passed for $PLATFORM" >> "$GITHUB_STEP_SUMMARY"
 
   release-pull:
     needs: [verify, publish]

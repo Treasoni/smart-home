@@ -256,3 +256,92 @@ def test_old_wall_upgrade_keeps_settings_and_requires_home_access_when_combined(
         assert client.post(ADMIN + "login", json={"password": PWD}).status_code == 403
         assert client.get(WATCH, auth=family).status_code == 403
         assert (home / "setup/settings.key").read_bytes() == key
+
+
+def test_auto_lan_cinema_checks_its_own_entry_before_writes(home, bridge, monkeypatch):
+    monkeypatch.setenv("SMART_HOME_AUTO_LAN", "1")
+    with TestClient(app, base_url="http://127.0.0.1:8000") as client:
+        assert client.get("/api/health").status_code == 200
+        assert client.get(ADMIN + "session").status_code == 400
+        admin = "192.168.1.20:18621"
+        view = "192.168.1.20:18622"
+        origin = "https://" + admin
+        proto = {"x-forwarded-proto": "https"}
+        client.cookies.set("smart_home_session", ADMIN_TOKEN)
+        for invalid in (view, "192.168.1.20:8443", "192.168.1.20", "192.168.1.20:018621",
+                        "192.168.1.020:18621", "example.org:18621", "192.0.2.1:18621"):
+            assert client.get(ADMIN + "session", headers={**proto, "host": invalid}).status_code == 400
+        assert client.get(WATCH, headers={**proto, "host": admin}).status_code == 400
+        assert client.get("/internal/setup-access", headers={**proto, "host": view}).status_code == 400
+        assert client.get(ADMIN + "session", headers={"host": admin}).status_code == 400
+        for key in ("forwarded", "x-forwarded-host", "x-forwarded-port"):
+            assert client.get(CONFIG, headers={**proto, "host": admin, key: view}).status_code == 400
+        entry = [("host", admin), ("x-forwarded-proto", "https"), ("x-smart-home", "1")]
+        for origins in ([], [origin, origin], ["https://" + view], ["https://192.168.1.35:18621"]):
+            headers = entry + [("origin", value) for value in origins]
+            assert client.post(ADMIN + "claim", json={"password": PWD}, headers=headers).status_code == 403
+        assert not app.state.setup.claimed
+        for bad_origin in ("https://192.168.1.35:18622", origin):
+            headers = {**proto, "host": view, "origin": bad_origin}
+            assert client.post("/api/cinema/search", json={}, headers=headers).status_code == 403
+
+
+def test_auto_lan_bridge_checks_real_hub_sessions_after_address_change(home, monkeypatch, owner):
+    """Use the actual hub API behind a test transport in place of nginx's private socket."""
+    for key in ("SMART_HOME_BOX", "SMART_HOME_COMBINED", "SMART_HOME_AUTO_LAN"):
+        monkeypatch.setenv(key, "1")
+    ip, new_ip = "192.168.1.20", "192.168.1.35"
+    hub, admin, watch = (f"https://{ip}:{port}" for port in (8443, 18621, 18622))
+    proxy = {"x-forwarded-proto": "https"}
+    write = {**proxy, "x-smart-home": "1"}
+    monkeypatch.setenv("SMART_HOME_DB", str(home / "hub.db"))
+    with TestClient(home_app, base_url=hub, headers={**write, "origin": hub}) as central:
+        monkeypatch.setenv("SMART_HOME_DB", str(home / "cinema.db"))
+
+        def bridge_request(request):
+            assert request.url.host == "home" and request.method == "GET"
+            assert request.url.path in ("/internal/manage", "/internal/watch")
+            assert "authorization" not in request.headers and "forwarded" not in request.headers
+            assert request.headers["host"] in (ip + ":8443", new_ip + ":8443")
+            assert request.headers["cookie"].startswith("smart_home_session=")
+            assert ";" not in request.headers["cookie"]
+            response = central.get(request.url.path, headers={
+                "host": request.headers["host"], "cookie": request.headers["cookie"],
+            })
+            return httpx2.Response(response.status_code)
+
+        def transport(*, uds, trust_env):
+            assert uds == "/run/bridge/home.sock" and trust_env is False
+            return httpx2.MockTransport(bridge_request)
+
+        monkeypatch.setattr(httpx2, "AsyncHTTPTransport", transport)
+        with TestClient(app, base_url=admin, headers=write) as wall:
+            data = {"password": PWD}
+            assert wall.post(ADMIN + "claim", json=data, headers={"origin": admin}).status_code == 403
+            assert central.post("/api/auth/setup", json=owner).status_code == 201
+            wall.cookies.set("smart_home_session", central.cookies["smart_home_session"])
+            assert wall.post(ADMIN + "claim", json=data, headers={"origin": admin}).status_code == 200
+            assert wall.get(CONFIG).status_code == 200
+            assert wall.get(watch + WATCH).status_code == 204
+            assert wall.get(watch + FEED).status_code == 200
+            # Simulate forwarding old cookies after DHCP assigns another address.
+            assert wall.get(CONFIG, headers={"host": new_ip + ":18621"}).status_code == 403
+            assert wall.get(watch + WATCH, headers={"host": new_ip + ":18622"}).status_code == 403
+            assert wall.get(CONFIG).status_code == 200
+            member = {"username": "新成员", "password": PWD}
+            user = central.post("/api/users", json=member).json()
+            moved = hub.replace(ip, new_ip)
+            login = central.post(moved + "/api/auth/login", headers={"origin": moved}, json=member)
+            assert login.status_code == 200
+            wall.cookies.set("smart_home_session", login.cookies["smart_home_session"])
+            moved_watch = watch.replace(ip, new_ip)
+            assert wall.get(moved_watch + WATCH).status_code == 403
+            grant = "/api/users/" + user["id"]
+            assert central.patch(grant, json={"cinema": True}).status_code == 200
+            assert wall.get(moved_watch + WATCH).status_code == 204
+            assert wall.get(moved_watch + FEED).status_code == 200
+            assert wall.get(watch + WATCH).status_code == 403
+            assert wall.get(admin.replace(ip, new_ip) + FEED).status_code == 403
+            assert wall.get(admin.replace(ip, new_ip) + CONFIG).status_code == 403
+            assert central.patch(grant, json={"cinema": False}).status_code == 200
+            assert wall.get(moved_watch + WATCH).status_code == 403

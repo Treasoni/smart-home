@@ -69,5 +69,6 @@ def test_disable_does_not_require_lan_files(cli):
     cli("disable")
     lan.certificates.assert_not_called()
     lan.subprocess.run.assert_called_once_with(
-        [*lan.BASE, "up", "-d", "--wait", "--force-recreate"], cwd=lan.ROOT, check=True,
+        ["docker", "compose", "-f", "compose.dev.yaml", "up", "-d", "--wait", "--force-recreate"],
+        cwd=lan.ROOT, check=True,
     )

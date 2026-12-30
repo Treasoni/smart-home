@@ -7,7 +7,7 @@ import sqlite3
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
-from ipaddress import IPv4Address, IPv4Network
+from ipaddress import IPv4Address
 from typing import Annotated, Literal
 from uuid import uuid4
 
@@ -16,11 +16,11 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from .database import connect
+from .lan_authority import PRIVATE_IPV4, health_probe, lan_address
 
 COOKIE = "smart_home_session"
 SESSION_SECONDS = 12 * 60 * 60
 LOCAL_HOST = re.compile(r"(?:localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?", re.I)
-PRIVATE_IPV4 = tuple(IPv4Network(block) for block in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
 
 Role = Literal["admin", "member"]
 Password = Annotated[str, Field(min_length=10, max_length=128)]
@@ -70,8 +70,13 @@ def lan_host(address: str | None, port: str | None) -> str | None:
 async def local_requests(request: Request, call_next):
     headers = request.headers
     host = headers.get("host", "")
-    lan = host == request.app.state.lan_host
-    if len(headers.getlist("host")) != 1 or not (lan or LOCAL_HOST.fullmatch(host)):
+    if request.app.state.auto_lan:
+        lan = lan_address(request, ("8443",)) is not None
+        allowed = lan or health_probe(request)
+    else:
+        lan = host == request.app.state.lan_host
+        allowed = len(headers.getlist("host")) == 1 and (lan or LOCAL_HOST.fullmatch(host))
+    if not allowed:
         return JSONResponse({"detail": "访问地址无效"}, status_code=400)
     # Only the Web proxy can reach this internal port. It overwrites the
     # protocol header and Uvicorn does not process client-sent proxy headers.
@@ -80,6 +85,7 @@ async def local_requests(request: Request, call_next):
     if (lan or protocols) and protocols != [scheme]:
         return JSONResponse({"detail": "访问协议无效"}, status_code=400)
     request.state.lan = lan
+    request.state.lan_host = host if lan else None
     request.state.combined = lan and request.app.state.combined
     request.scope["scheme"] = scheme
     if request.method not in {"GET", "HEAD", "OPTIONS"}:
@@ -125,11 +131,13 @@ def cookie_digest(request: Request, token: str | None = None) -> bytes:
         token = request.cookies.get(COOKIE, "")
     # Preserve local digests. The leading 0xff cannot occur in a UTF-8 cookie,
     # and each HTTPS authority gets a separate session scope.
-    scope = b"\xff" + request.app.state.lan_host.encode() + b"\0" if request.state.lan else b""
+    scope = b"\xff" + request.state.lan_host.encode() + b"\0" if request.state.lan else b""
     # A legacy /api cookie cannot satisfy a cinema request. Require a fresh
     # sign-in on switching modes, even when the IP, port and data are reused.
     if request.state.combined:
         scope += b"combined\0"
+        if request.app.state.auto_lan:
+            scope += b"auto-lan\0"
     return hashlib.sha256(scope + token.encode()).digest()
 
 

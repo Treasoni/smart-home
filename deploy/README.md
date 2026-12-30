@@ -1,5 +1,9 @@
 # 部署入口
 
+**全新安装**请从[仓库首页](../README.md)开始。根目录的 [compose.yaml](../compose.yaml) 同时启动智能家居中枢和家庭影视墙，无需指定部署机 IP 或修改 API 地址。若镜像标签仍为 `:smoke`，当前版本只供[本机验收](#不发布的本机验收)，需要先在本地构建两款镜像。维护者可查看 [Docker Hub 发布说明](dockerhub.md)。
+
+**已有安装**请保留原项目名、配置、数据卷与密钥。新版合装使用独立的 `smart-home-lan` 项目，不会导入旧版数据。若旧服务占用端口，先确认服务归属，切勿删除已有容器或数据卷来腾出端口。
+
 ## 按手里的东西选步骤
 
 | 你手上有什么 | 从这里开始 |
@@ -10,7 +14,7 @@
 | 带 `manage.py` 的维护包和校验文件 | [首次安装](release/README.md#首次安装)，选择[中控](release/README.md#安装智能家居中控)或[影视墙](release/README.md#安装家庭影视墙)。一个产品下载一个镜像 |
 | `manage.py` 和已安装的服务 | [查看状态](release/README.md#日常维护) · [升级](release/README.md#指定客户升级) · [备份和回退](release/README.md#备份回退和中断恢复) |
 | GHCR 私有镜像的读取权限 | 安装人员可[选取或生成带版本的盒子文件](ghcr-actions.md#交付盒子安装文件)。有测试版权限时也可[在电脑上临时试玩](ghcr-actions.md#在电脑上临时试玩) |
-| 完整源码 | 先[准备新机器](../README.md#准备新机器)，再从下表选一套配置 |
+| 旧版源码安装，或需要从源码构建镜像 | 见[用源码自建](#用源码自建)。已有安装先看[停机备份与升级](../README.md#停机备份与升级) |
 
 ## 选择交付文件
 
@@ -25,19 +29,26 @@
 
 ## 用源码自建
 
-下面的文件和命令只用于源码部署。维护者可跳到[发布客户部署包](#发布客户部署包)。
+下面的配置用于开发和维护原有的源码部署。启动、检查、备份和恢复同一项目时，使用相同的 `-f` 参数和原项目名。维护者可跳到[发布客户部署包](#发布客户部署包)。
 
 | 用途 | 配置入口 | 操作说明 |
 | --- | --- | --- |
-| 智能家居 | 根目录 `compose.yaml` | [初次安装和账号](../README.md#部署智能家居) · [家庭 HTTPS](lan.md) |
+| 智能家居 | `docker compose -f compose.dev.yaml` | [本机开发](../docs/development.md#本机开发) · [家庭 HTTPS](lan.md) |
 | 影视墙、在线观影、AirPlay | `deploy/compose.fnos-easy.yaml` | [安装与设置](fnos.md) · [在线片源](fnos.md#在线观影) |
 | 影视墙加 Linux 电视自动发现 | `deploy/compose.fnos-tv.yaml` | [DLNA 和 AirPlay](fnos.md#把在线影片投到电视) |
 
 标准版与电视版是**同一影视墙的两种启动配置**。切换时保留相同项目名、端口、数据卷和配对目录，只选一份配置运行。只需 AirPlay 或已有固定 DLNA 设备地址时，可以沿用标准版。
 
+**旧版源码项目备份**　更新前先用 `docker compose ls` 核对原项目名和配置文件。停止要维护的服务，再用 Docker 或 NAS 的备份功能保存完整数据，连同配置和密钥一起加密保管。
+
+- **中控**　若当前目录已使用新版配置，运行 `docker compose -f compose.dev.yaml stop`，备份整个 `room_data` 卷、本机 `.env` 和已有的 `workspace/lan/`。若曾用 `-p` 指定项目名，停机和恢复时都要指定原名。已启用家庭 HTTPS 的项目按[证书与更新](lan.md#证书与更新)恢复。
+- **影视墙**　沿用原项目名和原配置文件[停机](../README.md#停机备份与升级)，备份 `fnos_data`、`fnos_tls` 和整个配对目录（默认 `deploy/fnos-setup/`，含 `settings.key`），另存自定义证书和配置。
+
 [网盘连接和转存](fnos-skills.md) · [选择播放器](players.md) · [飞牛授权](fnos-cli.md) · [PanSou](fnos-pansou.md) · [已有旧版影院的迁移说明](../docs/legacy-cinema.md)
 
 ## 发布客户部署包
+
+本节说明原有私有仓库的交付流程。公开镜像按 [Docker Hub 发布说明](dockerhub.md)准备，用户使用根目录合装文件。
 
 **先演练**　推送 `feat/box-compose` 或 `feat/docker-release` 分支，或在 `Publish versioned Docker images` 中点 **Run workflow**。两种方式都会并行运行 `verify` 和 `rehearsal`，不发布客户包。另有[私有镜像只读复验](ghcr-actions.md#单独复验已经发布的镜像)，用于核对已经发布的测试版本。
 
@@ -74,6 +85,8 @@ git -c push.followTags=false push origin refs/tags/v1.0.0
 发布成功后[选择交付文件](#选择交付文件)，保留安装包、校验文件、镜像摘要及发布记录。先给一家试用，核对登录和数据，再逐家[更新盒子](box/README.md#更新已有盒子)或[升级维护包](release/README.md#指定客户升级)。仓库账号能否拉取历史版本取决于实际授权策略。
 
 ### 不发布的本机验收
+
+以下命令供开发者运行。两条 `docker buildx build` 命令会在本机生成根目录合装所需的两个 `:smoke` 镜像。单品测试和维护包测试不能代替合装后用另一台设备核对登录与影视权限。
 
 ```sh
 apps/api/.venv/bin/python -m pytest -q apps/api/tests/test_release*.py

@@ -12,12 +12,15 @@ from . import auth, devices, floor_plan, ha, ha_events, models, permissions, roo
 from .database import connect, initialize
 from .device_events import DeviceEvents, router as events_router
 from .ha_lights import LightChannel
+from .lan_authority import auto_lan_enabled
 from .security import lan_host, local_requests
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    app.state.lan_host = lan_host(os.getenv("SMART_HOME_LAN_IP"), os.getenv("SMART_HOME_HTTPS_PORT"))
+    app.state.auto_lan = auto_lan_enabled()
+    app.state.lan_host = None if app.state.auto_lan else lan_host(
+        os.getenv("SMART_HOME_LAN_IP"), os.getenv("SMART_HOME_HTTPS_PORT"))
     app.state.box = os.getenv("SMART_HOME_BOX") == "1"
     app.state.combined = app.state.box and os.getenv("SMART_HOME_COMBINED") == "1"
     app.state.db_path = Path(os.getenv("SMART_HOME_DB", "data/smart-home.sqlite3"))

@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 
@@ -23,6 +24,60 @@ OPTIONS = {"cli": {}, "dlna": {"CINEMA_DLNA_INTERFACE": "192.168.1.5"},
            "lan": {"SMART_HOME_LAN_IP": "192.168.1.6", "SMART_HOME_TLS_DIR": str(ROOT / "home tls")}}
 
 
+def test_root_compose_starts_both_products_without_host_configuration(tmp_path):
+    # Render the unmodified file without a checkout, .env, registry or Docker daemon.
+    shutil.copyfile(ROOT / "compose.yaml", tmp_path / "compose.yaml")
+    env = {k: v for k, v in os.environ.items()
+           if not k.startswith(("COMPOSE_", "SMART_HOME_", "CINEMA_", "FNOS_", "SMART_BOX_"))}
+    output = subprocess.check_output(["docker", "compose", "config", "--format", "json"],
+                                     cwd=tmp_path, env=env, timeout=20)
+    project = json.loads(output)
+    assert project["name"] == "smart-home-lan"
+    services = project["services"]
+    assert set(services) == {"hub", "cinema"}
+    hub, cinema = services["hub"], services["cinema"]
+    assert cinema["depends_on"]["hub"]["condition"] == "service_healthy"
+    assert not hub.get("depends_on")
+
+    if hub["image"] == "smart-home:smoke":
+        assert cinema["image"] == "smart-cinema:smoke"
+        policy = "never"
+    else:
+        assert re.fullmatch(r"docker\.io/[a-z0-9]+(?:[_-][a-z0-9]+)*/smart-home:v\d+\.\d+\.\d+", hub["image"])
+        assert cinema["image"] == hub["image"].replace("/smart-home:", "/smart-cinema:")
+        policy = "missing"
+
+    for service in services.values():
+        assert service["pull_policy"] == policy
+        assert service["restart"] == "unless-stopped"
+        assert service["security_opt"] == ["no-new-privileges:true"]
+        assert not any(service.get(key) for key in (
+            "build", "profiles", "privileged", "network_mode", "devices", "container_name", "volumes_from",
+        ))
+        assert all(mount["type"] == "volume" for mount in service["volumes"])
+        assert all(port["host_ip"] == "0.0.0.0" and port["protocol"] == "tcp" for port in service["ports"])
+
+    common = {"SMART_HOME_AUTO_LAN": "1", "SMART_HOME_BOX": "1", "SMART_HOME_COMBINED": "1"}
+    assert hub["environment"] == {**common, "EXPECTED_PRODUCT": "home"}
+    assert cinema["environment"] == {**common, "EXPECTED_PRODUCT": "wall", "CINEMA_LAN_PORT": "18622"}
+    assert {(p["published"], p["target"]) for p in hub["ports"]} == {("8443", 8443)}
+    assert {(p["published"], p["target"]) for p in cinema["ports"]} == {("18621", 8443), ("18622", 8444)}
+
+    def mounts(service):
+        return {(m["target"], m["source"], m.get("read_only", False)) for m in service["volumes"]}
+
+    assert mounts(hub) == {
+        ("/data", "hub_data", False), ("/tls", "hub_tls", False), ("/run/bridge", "hub_bridge", False),
+    }
+    assert mounts(cinema) == {
+        ("/data", "cinema_data", False), ("/setup-data", "cinema_setup", False),
+        ("/certs", "hub_tls", True), ("/run/bridge", "hub_bridge", True),
+    }
+    for name, volume in project["volumes"].items():
+        assert volume["name"] == f"smart-home-lan_{name}"
+        assert not volume.get("external") and not volume.get("driver_opts")
+
+
 def render(app, *overlays, missing=None, source=False):
     env = {key: value for key, value in os.environ.items()
            if not key.startswith(("COMPOSE_", "RELEASE_", "FNOS_", "SMART_HOME_", "CINEMA_"))}
@@ -35,7 +90,7 @@ def render(app, *overlays, missing=None, source=False):
 
     args = ["docker", "compose", "-p", f"customer-a-{app}"]
     if source:
-        files = {"home": "compose.yaml", "wall": "deploy/compose.fnos.yaml", "lan": "compose.lan.yaml",
+        files = {"home": "compose.dev.yaml", "wall": "deploy/compose.fnos.yaml", "lan": "compose.lan.yaml",
                  "cli": "deploy/compose.fnos-cli.yaml", "dlna": "deploy/compose.fnos-dlna.yaml"}
     else:
         # In the tarball the release YAMLs are at the root, beside deploy/.
