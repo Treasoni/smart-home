@@ -40,6 +40,26 @@ T-DIST-13 · development P5 本地开发交接完成。阶段 1～6 代码由独
 
 ## 已完成
 
+T-GIT-05 · Codex，已用 `git push origin HEAD:refs/heads/fix/media-tvbox-pansou` 将影视墙提交 `3d91224` 从基点 `cca8e59` 推送到 GitHub。包含 T-FNOS-31 至 33 的程序、测试和使用说明。保留主工作树，未合并或发布镜像。
+
+- `git diff --cached --check`、`python3.12 -B .ai/agent.py check` 通过。业务文件指纹与 T-FNOS-33 四项验收记录一致，本次推送未重复运行全套测试。真实账号、个人模型和网盘远程抽样仍待持有人复测。
+
+T-FNOS-33 · Codex，development P5 完成。合装版家庭订阅增加管理员按文件核对。弱线索单列，AI 按次授权，视频只读抽样。手动转存重新校验来源、文件和目录并核对回执。保留 T-FNOS-31/32 修改和试用数据，未提交或发布。
+
+- `python3.12 -B .ai/agent.py verify --run development T-FNOS-33` 最终同轮四项通过。后端 2,201 项、网页构建、Chrome 302 项、隔离 Compose 通过。首次运行中更新流程备注导致验证记录保存失败，未改业务代码，完整重跑后记录成功。专项 pytest 369 项通过，另用独立测试库确认会话失效、写入前撤权、模拟百度与 115 单文件回执。
+- `docker buildx build`、`python3.12 -B workspace/T-FNOS-33/switch.py` 保留挂载与订阅更新本机试用。浏览器验证管理员设置锚点、实际核对列表和手机布局。合成视频实测读取首尾 8 MiB，得到 1280×720、12 秒和三张画面。独立浏览器联调走通本机样本、模型建议和一次模拟转存。没有调用真实模型、读取用户视频或替用户转存。
+- 试用容器健康。下一步由持有人试用个人模型与有权读取的夸克视频。远程样本及真实网盘写入未经实测，不阻塞本机试用。
+
+T-FNOS-32 · Codex，development P5 完成。百度移动授权增加一次限定回跳，区分账号、授权、移动授权和网盘主页异常。PanSou 返回清单可用已核对的原片名复筛，核对文件时按同一实际文件去重，拒绝附属内容、冲突编号和季集。沿用 T-FNOS-31 本地修改，未合并、推送或发布。
+
+- `python3.12 -B .ai/agent.py verify --run development T-FNOS-32` 四项通过，后端 2,091 项、网页构建、Chrome 295 项及 Compose。百度及网盘登录专项 110 项、搜索与转存专项 211 项通过。已调整模拟测试中对官方同域辅助字段的预期，保留跨域和存储隔离检查。`git diff --check` 和 `python3.12 -B .ai/agent.py check` 通过。
+- 主机及试用容器的匿名请求均确认移动回跳被接受，未登录状态不会被认定为已授权。`docker buildx build` 和 `python3.12 -B workspace/T-FNOS-32/switch.py` 完成试用更新，挂载、订阅数量和健康检查正常。真实百度手机确认后的完整登录仍需账号持有人验证。未发起真实文件转存或播放。
+
+T-FNOS-31 · Codex，development P5 完成。修复百度手机确认后的回调、网盘会话兼容性及换码提示。家庭订阅和详情按需核对分享，识别同一 TMDB 记录的原片名，剔除确认撤销的分享。管理员可给原有订阅逐条确认自动转存，也可从片库复用网盘转存目录做只读扫描，再决定是否共享。未合并、推送或发布。
+
+- `python3.12 -B .ai/agent.py verify --run development T-FNOS-31` 同轮四项通过。后端 2,044 项、网页构建、Chrome 295 项及 Compose，构建保留大包提示。已修正首轮发现的本地整理待核对状态误判，并同步浏览器的授权提示断言。专项回归 130 项和订阅浏览器测试 7 项通过。`git diff --check`、`python3.12 -B .ai/agent.py check` 通过。
+- `docker buildx build` 构建本机 ARM64 试用镜像。`python3.12 -B workspace/T-FNOS-31/switch_c.py` 保留原挂载及订阅数量。任务目录下 `node preview.cjs` 验证真实夸克分享清单、失效剔除、旧订阅授权入口和片库设置入口。`python3.12 -B workspace/T-FNOS-31/upgrade.py` 验证临时合装 v1.3.0 升级、旧候选保留、权限收回及重启恢复。未用真实网盘做转存或开启共享。百度匿名二维码、等待和模拟确认已验证，真实手机确认需账号持有人复测。磁力离线任务保留为可选后续方向。
+
 T-GIT-04 · Codex，已将影视墙功能提交 `c7927ec` 推送到 GitHub 分支 `fix/media-tvbox-pansou`，基点为 `bd6fcf6`。包含 T-FNOS-24、25、27、30 的产品、测试与使用说明，未带入已撤回的 Cue 二创或本机试用数据。未合入主分支、未发布标签或镜像。
 
 - `git diff --cached --check`、`python3.12 -B .ai/agent.py check` 通过。当前业务文件指纹与 T-FNOS-30 完整验证记录一致，本次推送未另跑全套。已用 `git push --set-upstream origin` 指定影视分支，并核对本地与远端跟踪引用。真实网盘和目标 NAS 的验证范围沿用 T-FNOS-30 交接记录。
