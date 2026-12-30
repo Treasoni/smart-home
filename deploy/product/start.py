@@ -205,6 +205,11 @@ def serve(product):
         print("HTTPS 证书 SHA-256 指纹", Path("/tls/tls.sha256" if product == "home"
                                               else "/setup-data/tls.sha256").read_text().strip(), flush=True)
     subprocess.run([*NGINX, "-t", "-q"], check=True)
+    search = None
+    if product == "wall" and os.getenv("FNOS_COMPANION") == "1":
+        import controller
+        controller.prepare_cli()
+        search = controller.Search()
     children = {}
     try:
         if stopping:
@@ -213,7 +218,10 @@ def serve(product):
             [sys.executable, "-m", "uvicorn", APPS[product], "--host", "127.0.0.1", "--port", "8000",
              "--no-proxy-headers", "--no-access-log", "--timeout-graceful-shutdown", "5"],
             cwd="/srv", user=10001, group=10001, extra_groups=[], umask=0o077,
+            **(search.api_options() if search else {}),
         )
+        if search:
+            search.api.close()
         children["nginx"] = subprocess.Popen(NGINX)
         next_check = time.monotonic() + TLS_CHECK_SECONDS
         while not stopping:
@@ -221,6 +229,8 @@ def serve(product):
                 if child.poll() is not None:
                     print(f"{name} 意外退出，状态码 {child.returncode}", file=sys.stderr)
                     return 1
+            if search:
+                search.tick()
             if automatic and time.monotonic() >= next_check:
                 loaded = refresh_certificate(product, children["nginx"], loaded)
                 next_check = time.monotonic() + TLS_CHECK_SECONDS
@@ -231,6 +241,8 @@ def serve(product):
         for name, child in children.items():
             child.send_signal(signal.SIGQUIT if name == "nginx" else signal.SIGTERM)
         deadline = time.monotonic() + 7
+        if search:
+            search.close()
         for child in children.values():
             try:
                 child.wait(timeout=max(0, deadline - time.monotonic()))

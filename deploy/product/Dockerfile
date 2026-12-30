@@ -18,6 +18,20 @@ COPY apps/web/public/films.webp apps/web/public/living-room.webp apps/web/public
      apps/web/public/autumn.webp apps/web/public/tide.webp apps/web/public/tmdb.svg public/
 RUN npm run build -- --mode cinema
 
+# PanSou 221665fb. Only the embedded API's bind address differs from upstream.
+FROM --platform=$BUILDPLATFORM golang:1.25-alpine AS search-build
+WORKDIR /src
+ADD --checksum=sha256:f1476c92c7dc9a5bc04836ef36d48993bdea93e37a2032823f1fc08ee533d3fa https://codeload.github.com/fish2018/pansou/tar.gz/221665fb2c9279f22af4684ea2d8c0c331eac1cc /tmp/search.tar.gz
+RUN tar -xzf /tmp/search.tar.gz --strip-components=1 && \
+    test "$(grep -c 'Addr: *":" + port,' main.go)" = "1" && \
+    sed -i 's/Addr: *":" + port,/Addr: "127.0.0.1:" + port,/' main.go && \
+    mkdir /out && sed -n 's/^ *CHANNELS=\([^ ]*\) .*$/\1/p;s/^ *ENABLED_PLUGINS=\([^ ]*\) .*$/\1/p' Dockerfile > /out/defaults && \
+    test "$(wc -l < /out/defaults)" = 2 && cp LICENSE /out/LICENSE.pansou
+RUN go mod download && go mod verify
+ARG TARGETARCH
+RUN --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH go build -mod=readonly -trimpath -ldflags="-s -w" -o /out/pansou .
+
 FROM scratch AS cli-archive
 FROM --platform=$BUILDPLATFORM python:3.12-slim AS cli-fetch
 ARG TARGETARCH
@@ -57,6 +71,17 @@ COPY --from=home-ui /web/dist/ /usr/share/nginx/html/
 EXPOSE 8080 8443
 
 FROM runtime AS smart-cinema
+# The search worker runs with a private filesystem and only this read-only program.
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg ca-certificates tzdata \
+    && rm -rf /var/lib/apt/lists/* \
+    && install -d /opt/search/etc/ssl/certs /opt/search/usr/share/zoneinfo/Asia \
+    && install -d -o 10002 -g 10002 -m 0700 /opt/search/cache \
+    && cp /etc/ssl/certs/ca-certificates.crt /opt/search/etc/ssl/certs/ \
+    && cp /usr/share/zoneinfo/Asia/Shanghai /opt/search/usr/share/zoneinfo/Asia/ \
+    && test -x /usr/sbin/chroot
+COPY --from=search-build /out/ /opt/search/
+COPY deploy/companion/controller.py /opt/product/
+ENV FNOS_CLI_BIN=/usr/local/bin/fnos-cli FNOS_COMPANION=1 FNOS_BUNDLED_PANSOU_URL=http://127.0.0.1:8888
 ENV SMART_HOME_DB=/data/fnos.sqlite3 CINEMA_SETUP=1 CINEMA_SETUP_DIR=/setup-data
 COPY apps/api/app/catalog.py apps/api/app/cinema.py apps/api/app/cloud_oauth.py \
      apps/api/app/discovery.py apps/api/app/dlna.py apps/api/app/fnos*.py \

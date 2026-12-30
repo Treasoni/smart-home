@@ -6,7 +6,6 @@ import {
 import { DrivePanel, LibraryPanel, providers, size, Transfer, type DriveConfig, type Library, type Run } from './FnosTransfer'
 import type { Follow } from './FnosFollows'
 import { Assistant, BackupSources, type Discovery } from './FnosSources'
-import { DeploymentHelp } from './FnosOfficial'
 import { qualityName, type Quality } from './FnosQuality'
 import { admin, Alert, type Drive, Input, RequestError } from './setup-client'
 
@@ -42,7 +41,13 @@ type Bundle = {
   id: string; title: string; provider: string; demo: boolean; phase: keyof typeof phases; message: string
   folder: string; name: string; count: number; bytes: number; removed: number; retryable?: boolean
 }
+type Impact = { pending: number; follows: number; receiving: boolean; external: boolean; websites: boolean }
+type Companion = {
+  enabled: boolean; paused: boolean; running: boolean | null; ready: boolean; impact: Impact
+  films: { id: string; title: string }[]
+}
 type Search = {
+  companion?: Companion | null
   revision: number; mode: Mode; url: string; has_token: boolean; items: Item[]
   player_drives?: Drive[]
   wall_only?: boolean; bundled_pansou?: boolean; using_bundled?: boolean; search_configured?: boolean
@@ -63,10 +68,11 @@ function time(seconds: number) {
 }
 
 function Sources({ current, run, busy, simple = false }: { current: Search; run: Run; busy: boolean; simple?: boolean }) {
-  const choices = current.bundled_pansou || current.using_bundled
+  const choices = !current.companion && (current.bundled_pansou || current.using_bundled)
     ? { bundled, ...modes, pansou: { ...modes.pansou, name: '外接 PanSou' } } : modes
   const firstSetup = current.search_configured === false || (current.search_configured == null && current.mode === 'demo' && !current.url)
-  const [mode, setMode] = useState<Mode | 'bundled' | 'choose'>(simple && (firstSetup || current.mode !== 'pansou')
+  const [mode, setMode] = useState<Mode | 'bundled' | 'choose'>(current.companion && simple
+    ? 'pansou' : current.companion && current.using_bundled ? 'choose' : simple && (firstSetup || current.mode !== 'pansou')
     ? 'choose' : current.using_bundled || (firstSetup && current.bundled_pansou) ? 'bundled' : current.mode)
   const [url, setUrl] = useState(current.using_bundled ? '' : current.url)
   const [token, setToken] = useState('')
@@ -89,7 +95,7 @@ function Sources({ current, run, busy, simple = false }: { current: Search; run:
     {!!current.player_drives?.length && <p>自动找片会优先搜索 {current.player_drives.map(key => providers[key]).join('、')}。
       找不到符合要求的资源时，再提示其他网盘的备选。</p>}
     <fieldset disabled={busy} aria-label="找片来源">
-      {simple ? <>
+      {simple && current.companion ? null : simple ? <>
         <strong>已有 PanSou 吗？</strong>
         <div className="fw-options">
           {(['pansou', 'bundled'] as const).map(next => <label key={next} data-selected={mode === next}>
@@ -102,7 +108,7 @@ function Sources({ current, run, busy, simple = false }: { current: Search; run:
         if ((key === 'sites' && !current.discovery) || (key === 'demo' && current.wall_only)) return null
         return <label key={key} className="fn-choice" data-selected={mode === key}>
           <Icon size={20} /><span><strong>{name}</strong><small>{key === 'bundled' && !current.bundled_pansou
-            ? '当前部署缺少配套服务。请重新部署配套 PanSou，或选择其他找片来源并保存。' : hint}</small></span>
+            ? '当前部署缺少配套服务。请更新原安装，或选择其他找片来源。' : hint}</small></span>
           <input type="radio" name="mode" aria-label={name} checked={mode === key}
             disabled={(key === 'demo' && current.live?.enabled) || (key === 'sites' && !hasSite)
               || (key === 'bundled' && !current.bundled_pansou)}
@@ -122,18 +128,74 @@ function Sources({ current, run, busy, simple = false }: { current: Search; run:
           <p className="safety">更改服务地址后，原有插件需重新试搜并启用。</p>}
       </> : mode === 'bundled' ? <>
         {simple && (unavailable ? <>
-          <p>此部署未包含 PanSou。请先安装配套服务。</p><DeploymentHelp />
+          <p>此版本没有配套找片服务。更新原安装后即可启用，也可以接入已有服务。</p>
         </> : <p>配套 PanSou 已随影视墙安装。{current.using_bundled ? '当前正在使用。' : '保存后会向资源网站发送片名。'}</p>)}
         {!simple && current.mode !== 'pansou' && <p className="safety">当前使用「{modes[current.mode].name}」。检查并保存后才会切换到配套服务。</p>}
         {current.mode === 'pansou' && !current.using_bundled &&
           <p className="safety">保存后会移除外接服务的地址和令牌，原有插件需重新试搜并启用。</p>}
       </> : current.mode === 'pansou' && <p className="safety">保存后会移除 PanSou 地址和令牌，停用原有插件。</p>}
     </fieldset>
-    {(!simple || mode !== 'choose' && !unavailable) &&
+    {mode !== 'choose' && (!simple || !unavailable) &&
       <Button radius="full" className="commit" type="submit" disabled={busy || unavailable || (mode === 'sites' && !hasSite)}>
         <Check size={17} />{simple && mode === 'bundled' && !current.using_bundled ? '启用配套 PanSou' : '检查并保存'}
       </Button>}
   </form>
+}
+
+function CompanionControls({ service, busy, toggle, probe }: {
+  service: Companion; busy: boolean
+  toggle: (action: 'enable' | 'pause', confirm?: Impact) => void
+  probe: (film: string, show: (message: string) => void) => void
+}) {
+  const [confirm, setConfirm] = useState(false)
+  const [film, setFilm] = useState('')
+  const [result, setResult] = useState('')
+  const { impact, running, enabled, ready, paused } = service
+  const check = !enabled && (impact.pending || impact.follows || impact.external || impact.websites)
+  const connected = enabled && ready
+  const stopping = !enabled && running === true
+  return <div className="fw-block">
+    {connected ? <p className="fw-ok" role="status"><CircleCheck size={16} />自动找片已启用</p>
+      : enabled ? <p>暂时连不上自动找片，已保留设置。</p>
+      : impact.external ? <p>正在使用已有的找片服务。也可以切换到内置服务。</p>
+      : impact.websites ? <p>目前只搜索已启用的网站。</p>
+      : paused ? <p>自动找片已暂停。恢复后可继续查找。</p>
+      : <p>开启后，点「想看」就能自动查找网盘分享。在线观影使用单独的片源。</p>}
+    {running === null && !enabled && <p>暂时联系不上内置组件，请稍后重试。</p>}
+    {stopping && <p>已停止新查询，正在等待找片程序退出。</p>}
+    {!enabled && <p>搜索时会向外部来源发送片名。网盘转存需单独授权。</p>}
+    {confirm && check ? <div className="fw-block">
+      {impact.external && <p>切到内置服务后，将移除原服务地址和令牌。原有插件需重新试搜。</p>}
+      {impact.websites && <p>开启后会先搜索网盘分享，未命中时再查已启用的网站。</p>}
+      {!!(impact.pending || impact.follows) && <p>将继续查找 {impact.pending} 项待办和 {impact.follows} 项追剧。
+        {impact.receiving && '有转存授权的任务匹配成功后可能自动保存到网盘。'}</p>}
+      <div className="fs-row">
+        <Button type="button" radius="full" disabled={busy} onClick={() => toggle('enable', impact)}>
+          确认启用
+        </Button>
+        <Button type="button" radius="full" variant="soft" disabled={busy} onClick={() => setConfirm(false)}>取消</Button>
+      </div>
+    </div> : <div className="fs-row">
+      {!connected && <Button type="button" radius="full" className="commit" disabled={busy}
+        onClick={() => check ? setConfirm(true) : toggle('enable')}>
+        {enabled ? '重试连接' : impact.external ? '切换到内置服务' : paused ? '恢复自动找片' : '启用自动找片'}
+      </Button>}
+      {(enabled || stopping) && <Button type="button" radius="full" variant="soft" disabled={busy}
+        onClick={() => toggle('pause')}>{stopping ? '重试停用' : '暂停自动找片'}</Button>}
+    </div>}
+    {enabled && <p>暂停后保留设置，网盘授权仍在「连接网盘」中管理。</p>}
+    {connected && <div className="fs-fields">
+      <label htmlFor="companion-film">试搜一部</label>
+      <select id="companion-film" value={film} disabled={busy} onChange={event => { setFilm(event.target.value); setResult('') }}>
+        <option value="">选择有权访问的影片</option>
+        {service.films.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
+      </select>
+      <p>只发送这部影片的片名给外部来源，不会订阅或转存。</p>
+      <Button type="button" radius="full" variant="soft" disabled={!film || busy}
+        onClick={() => { setResult(''); probe(film, setResult) }}><SearchIcon size={15} />试搜</Button>
+      {result && <p role="status">{result}</p>}
+    </div>}
+  </div>
 }
 
 function Manual({ item, run, close }: { item: Item; run: Run; close: () => void }) {
@@ -446,6 +508,24 @@ export function FnosSearch({ revision, saved, reload, back, onBusy, locked = fal
     }, setError, path !== 'search')
   }
 
+  const service = data?.companion
+  const controls = service && data && <CompanionControls key={data.revision + JSON.stringify(service.impact)}
+    service={service} busy={busy || locked || !!offline || data.revision !== revision}
+    toggle={(action, confirm) => {
+      void request<{ revision: number; stopped?: boolean }>('companion/' + action, { revision, confirm }, result => {
+        if (result.revision !== revision) {
+          current.current = result.revision
+          setData(undefined)
+          saved(result.revision, !!data.live?.enabled)
+        }
+        if (result.stopped === false) setError('已暂停查询，暂时无法确认找片程序是否已退出。')
+      }, setError, true)
+    }}
+    probe={(film, show) => {
+      void request<{ count: number }>('companion/probe', { revision, film }, result =>
+        show(result.count ? '找到 ' + result.count + ' 条可核对的分享。' : '暂无匹配，可以换一部试试。'), setError)
+    }} />
+
   const feedbackArea = <>
     {offline && <Alert message={offline} />}
     {error && <div ref={feedback}><Alert message={error} /></div>}
@@ -459,7 +539,11 @@ export function FnosSearch({ revision, saved, reload, back, onBusy, locked = fal
       <section className="fw-setting">
         <h2><SearchIcon size={21} />自动找片</h2>
         <div className="fw-block">
-          {data && <Sources key={data.revision} simple current={data} run={run} busy={disabled} />}
+          {controls}
+          {data && (service ? <details className="fw-help">
+            <summary>接入已有找片服务<ChevronDown size={16} /></summary>
+            <Sources key={data.revision} simple current={data} run={run} busy={disabled} />
+          </details> : <Sources key={data.revision} simple current={data} run={run} busy={disabled} />)}
           {!modelFeedback && feedbackArea}
           {data?.discovery && <details className="fw-help">
             <summary><Plus size={17} />添加其他网站{data.discovery.sources.length > 0 && '（' + data.discovery.sources.length + '）'}
@@ -488,6 +572,7 @@ export function FnosSearch({ revision, saved, reload, back, onBusy, locked = fal
     {feedbackArea}
     {data && <div className="fs-layout">
       <div className="fs-settings">
+        {controls && <section className="fs-box"><h2>内置自动找片</h2>{controls}</section>}
         <Sources key={data.revision} current={data} run={run} busy={busy} />
         {data.discovery && <BackupSources key={'discovery-' + data.revision} discovery={data.discovery}
           revision={data.revision} mode={data.mode} request={request} run={run} busy={busy || !!offline} />}

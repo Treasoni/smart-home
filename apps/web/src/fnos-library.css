@@ -1,0 +1,39 @@
+.fw-settings .fl-folders, .fl-place { display: grid; gap: 14px; min-width: 0 }
+.fl-actions, .fl-titles { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)) }
+.fl-actions button, .fl-place, .fl-tree { border-radius: 14px; border: 1px solid var(--line); padding: 15px; min-width: 0 }
+.fl-actions button, .fl-folder { color: var(--navy); background: white; text-align: left; cursor: pointer; font: inherit }
+.fl-actions button { display: grid; gap: 6px }
+.fl-actions button:hover, .fl-folder:hover, .fl-place { background: #f1f9fa }
+.fl-actions svg, .fl-folder svg:first-child { color: var(--gold) }
+.fl-actions small { color: var(--muted); font-size: 13px }
+.fl-row, .fl-folder { display: flex; align-items: center; flex-wrap: wrap; gap: 9px }
+.fl-row > strong:first-child, .fl-row > h2 { margin-right: auto }
+.fl-folder { border: 0; border-radius: 8px; padding: 12px; flex-wrap: nowrap; width: 100%; overflow-wrap: anywhere }
+.fl-folder svg { flex: none }
+.fl-folder svg:last-child { margin-left: auto }
+.fl-tree { max-height: 280px; overflow: auto; padding: 6px; background: white }
+.fl-tree:empty { display: none }
+.fl-place p, .fl-folders p { margin: 0 }
+.fl-library { padding-block: 40px 100px }
+.fl-library h2 { margin-block: 0 }
+.fl-titles { margin-top: 25px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr)) }
+.fn-wall .fl-titles button { display: grid; grid-template-columns: auto 1fr auto; align-items: center;
+  gap: 18px; min-height: 100px; padding: 20px; text-align: left; background: #1d242d; color: white;
+  border: 1px solid #ffffff17; border-radius: 15px; overflow-wrap: anywhere }
+.fl-titles svg, .fl-empty svg { color: var(--gold) }
+.fl-titles small { display: block; margin-top: 7px; color: #afbdc8; font-size: 13px }
+.fl-watch { padding-block: 24px; scroll-margin-top: 120px }
+.fl-watch video { display: block; margin: 16px auto; width: 100%; max-height: 68vh; background: black; border-radius: 16px }
+.fl-watch p, .fl-episodes { display: flex; align-items: center; flex-wrap: wrap; gap: 10px }
+.fn-wall .fl-episodes button { padding: 10px 15px; background: #ffffff17; border-radius: 9px }
+.fn-wall .fl-episodes button[aria-pressed=true], .fn-wall .fl-titles button:hover { color: var(--gold); background: #353330 }
+.fl-empty { padding-block: 12vh; text-align: center; color: #c4cbd1 }
+@media(max-width: 1150px) {
+  .fn-wall .bar nav { gap: clamp(9px, 1.7vw, 20px) }
+}
+@media(max-width: 520px) {
+  .fn-wall .bar nav { gap: 10px; width: 100%; justify-content: space-between }
+  .cinema.fn-wall .bar nav button { font-size: 14px }
+  .fl-actions { grid-template-columns: 1fr 1fr }
+  .fl-actions button { padding: 12px }
+}

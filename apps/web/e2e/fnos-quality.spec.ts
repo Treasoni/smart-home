@@ -58,7 +58,7 @@ test('选片墙保留 4K 订阅，只有家人明确选择才接受较低画质'
   expect(writes).toEqual(['4k', '1080p'])
   await page.keyboard.press('Escape')
   await page.getByRole('button', { name: '想看', exact: true }).click()
-  await expect(page.getByRole('region', { name: '家庭订阅' })).toContainText('请用「夸克网盘 App」打开影片')
+  await expect(page.getByRole('region', { name: '家庭订阅' })).toContainText('在本地片库播放')
   await expect(page.getByText('你有哪些网盘？')).toHaveCount(0)
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
 })

@@ -97,3 +97,23 @@
   .fn-wall .fo-mode button { padding-inline: 7px }
   .fn-detail .fo-mode button { font-size: 13px; padding-inline: 9px }
 }
+
+.fo-check, .fo-options {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px;
+  max-height: 245px; overflow: auto; background: #eef5f7; border-radius: 14px; padding: 14px;
+}
+.fo-check p { font-size: 13px }
+.fo-options .fs-check { padding: 4px 0 }
+.fo-trial {
+  display: flex; align-items: flex-end; flex-wrap: wrap; gap: 10px;
+  border-top: 1px solid var(--line); padding-top: 16px;
+}
+.fo-trial .input-group { flex: 1 1 240px; min-width: 0 }
+.fo-trial .rt-Button { margin: 0 }
+.fo-test { padding: 14px; border-radius: 14px; background: #181a1d; --gold: #ffc46b; --muted: #e0e0dc }
+.fo-test > p { display: flex; align-items: center; gap: 6px; padding-bottom: 10px }
+.fo-test .fo-episodes button {
+  border-radius: 12px; padding: 10px; min-height: 44px; display: flex; align-items: center;
+  gap: 6px; background: #ffffff15; color: inherit; text-align: left; overflow-wrap: anywhere;
+}
+.fo-test .fo-episodes button[aria-pressed=true] { box-shadow: inset 0 0 0 1px var(--gold) }

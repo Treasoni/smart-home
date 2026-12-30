@@ -2,6 +2,7 @@ FROM python:3.12-slim AS api-base
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /srv
 COPY requirements.txt .
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
 RUN pip install --no-cache-dir --disable-pip-version-check -r requirements.txt \
     && mkdir -p /data /run/dlna && chown 10001:10001 /data /run/dlna \
     && chmod 700 /run/dlna

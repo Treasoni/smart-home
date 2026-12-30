@@ -148,7 +148,7 @@ class Deploy(unittest.TestCase):
         shared, admin, family = nginx.split("server {")
         self.assertIn("ssl_certificate_key /tls/server.key;", shared)
         for listener in (admin, family):
-            self.assertIn("location ~ ^/api/cinema/(?:trending|search|online|trailer|art/(?:w500|w1280)/[A-Za-z0-9_-]+[.](?:jpg|jpeg|png|webp)|fnos/availability|requests(?:/[a-f0-9]+(?:/(?:cancel|quality))?|/episodes|/follows(?:/[a-f0-9]+/(?:refresh|cancel))?)?)$", listener)
+            self.assertIn("location ~ ^/api/cinema/(?:trending|search|online|trailer|local(?:/(?:play|stop|(?:status|video)/[a-f0-9]+))?|art/(?:w500|w1280)/[A-Za-z0-9_-]+[.](?:jpg|jpeg|png|webp)|fnos/availability|requests(?:/[a-f0-9]+(?:/(?:cancel|quality))?|/episodes|/follows(?:/[a-f0-9]+/(?:refresh|cancel))?)?)$", listener)
             self.assertIn("location / { return 404; }", listener)
             route = "location ~ ^/api/cinema/cast/(?:devices|connect|command|state|close)$"
             self.assertEqual(listener.count("/api/cinema/cast/"), 1)

@@ -40,6 +40,13 @@ T-DIST-13 · development P5 本地开发交接完成。阶段 1～6 代码由独
 
 ## 已完成
 
+T-GIT-03 · Codex 将 `research/media-fnos` 的 `ee3e400` 合入 `main`，以 `64bc664` 为主线基点。范围为影视分支的 TVBox、站内播放、NAS 片库与合装内置配套服务。仅推送主分支，不改版本标签和线上部署。暂停的导入草稿与原有本地分支清理记录均未纳入。
+
+- `python3.12 -B .ai/agent.py verify --run development T-GIT-03` 最终同一轮通过。API 及部署 1,916 项、网页构建、Chrome 272 项、隔离 Compose 的持久化、HTTPS、权限与投屏检查。前端构建仍提示部分分块大于 500 kB。首轮 7 项主线测试仍调用旧读取函数，改用实际的 TVBox 搜索入口并保留断言，`test_providers.py`、`test_fnos_tvbox.py`、`test_fnos_online.py` 联测 38 项通过。第二轮 Compose 的证书测试目录不在 Colima 共享范围。使用现有共享范围内的独立临时目录设置 `SMART_HOME_TLS_TEST_ROOT`，单独运行 `tests/lan_smoke.py`、`tests/fnos_smoke.py` 通过后再完整复验。
+- `apps/api/.venv/bin/python -B -m pytest -q deploy/test_media_setup.py deploy/test_media_guard.py --tb=short` 通过 29 项，`apps/api/.venv/bin/python -B deploy/check.py` 通过 9 项。原生投屏及首次设置单独回归 9 项通过。根与开发 Compose 配置检查通过。另在只含 Git 索引文件的临时副本上运行影视、片源及部署专项测试，128 项通过，与前述用例有重叠。
+- `git checkout-index` 导出干净副本，`docker buildx build --target smart-cinema` 构建双架构。以 `python3.12 -B deploy/media_smoke.py` 验证 v1.2.0 升级 ARM64 及 v1.1.0 升级 AMD64（模拟执行）。两项均只替换影视服务，账号、房间、证书、权限、设置与五个卷保留。找片默认关闭，启停与重启保持设置。补测用自制短片通过家人入口读取已有 MP4、下载自动整理、AVI 转换及撤权阻断。
+- 下一步见[已知问题](issues.md)。本次未发布镜像，首页 Compose 仍使用 v1.2.0。
+
 T-GIT-02 · Codex 将 T-32 和 T-DIST-16 的改动直接提交到 `main`。开发时已在主分支上，本地和远端的共同基点为 `83847cb`。功能提交 `b983295` 的验证输入与 T-DIST-16 全套验证一致，根目录 `compose.yaml` 与 v1.2.0 交付包逐字节相同。
 
 - 从 `git archive b983295` 导出干净副本，复用已安装的依赖。`apps/api/.venv/bin/python -m pytest -q apps/api/tests` 通过 1,840 项，`npm --prefix apps/web run build` 成功，`npm --prefix apps/web run test:e2e -- spatial level-snap.spec.ts home-entry.spec.ts --reporter=dot --max-failures=2` 通过 109 项。

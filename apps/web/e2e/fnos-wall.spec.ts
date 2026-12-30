@@ -139,7 +139,7 @@ test('示例片单内按季集核对，在手机窄屏区分跨季的第 13 集'
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
 })
 
-test('只在已核对的飞牛地址打开电影，单集按选中的集号更新', async ({ page }) => {
+test('已授权的本地影片及选集在墙内播放，飞牛片目不跳外部播放器', async ({ page }) => {
   await gateway(page, true)
   await page.setViewportSize({ width: 320, height: 844 })
   const series = { ...movie, id: 'tv-303', kind: 'tv', title: '远方' }
@@ -154,6 +154,7 @@ test('只在已核对的飞牛地址打开电影，单集按选中的集号更�
         status: 'present', reason: '已核对', entry: 'detail', home: 'https://unrelated.test/v/',
         detail_path: row.episode === 4 ? '//unrelated.test/v/movie/' + id : '/v/' + segment + id,
         play_path: '/v/video/' + (row.episode === 3 ? film : id),
+        local: row.episode === 3 ? undefined : row.episode === 4 ? '//unrelated.test/' : id,
         episodes: row.kind === 'tv' && !row.episode ? [1, 2, 3, 4].map(episode => ({ season: 1, episode })) : [],
       }
     })
@@ -162,24 +163,18 @@ test('只在已核对的飞牛地址打开电影，单集按选中的集号更�
   const link = (name: string) => page.getByRole('link', { name, exact: true })
   await page.goto('/cinema')
   await button(page, '查看盗梦空间详情').click()
-  await expect(link('在飞牛播放')).toHaveAttribute('href', home + 'video/' + film)
-  await expect(link('在飞牛播放')).toHaveAttribute('rel', 'noreferrer')
-  await expect(link('影片详情')).toHaveAttribute('href', home + 'movie/' + film)
-  await expect(link('飞牛首页')).toHaveAttribute('href', home)
+  const local = link('在影视墙播放')
+  await expect(local).toHaveAttribute('href', '/cinema?section=local&play=' + film)
+  await expect(local).not.toHaveAttribute('target', '_blank')
   await page.keyboard.press('Escape')
   await button(page, '查看远方详情').click()
-  await expect(link('整剧详情')).toHaveAttribute('href', home + 'tv/' + show)
-  await expect(link('在飞牛播放')).toHaveAttribute('href', home + 'video/' + '1'.repeat(32))
+  await expect(local).toHaveAttribute('href', '/cinema?section=local&play=' + '1'.repeat(32))
   await field(page, '集号').selectOption('2')
-  await expect(link('在飞牛播放')).toHaveAttribute('href', home + 'video/' + '2'.repeat(32))
-  await expect(link('本集详情')).toHaveAttribute('href', home + 'tv/episode/' + '2'.repeat(32))
+  await expect(local).toHaveAttribute('href', '/cinema?section=local&play=' + '2'.repeat(32))
   await field(page, '集号').selectOption('3')
-  await expect(link('本集详情')).toHaveAttribute('href', home + 'tv/episode/' + '3'.repeat(32))
-  await expect(link('在飞牛播放')).toHaveCount(0)
+  await expect(page.getByText(/请管理员在「本机与 NAS 片库」连接/)).toBeVisible()
   await field(page, '集号').selectOption('4')
-  await expect(link('打开飞牛影视')).toHaveAttribute('href', home)
-  await expect(link('在飞牛播放')).toHaveCount(0)
-  await expect(link('本集详情')).toHaveCount(0)
+  await expect(page.getByRole('dialog').getByRole('link')).toHaveCount(0)
 })
 
 

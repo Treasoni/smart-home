@@ -18,7 +18,7 @@ MAX_SOURCES = 6
 PRIMARY_SECONDS = 5
 SITE_SECONDS = 3
 ADVISOR_SECONDS = 2
-BUNDLED_URL = "http://pansou:8888"
+BUNDLED_URL = "http://127.0.0.1:8888" if os.getenv("FNOS_CONTROL_FD") else "http://pansou:8888"
 SITES = "FNOS_SOURCES"
 AI = "FNOS_ADVISOR"
 SCHEMA = """
@@ -96,12 +96,23 @@ def conflicts_with_bundle(url):
     if not bundled_available():
         return False
     try:
-        return (urlsplit(url).hostname or "").rstrip(".").lower() == "pansou"
+        parsed = urlsplit(url)
+        host = (parsed.hostname or "").rstrip(".").lower()
+        if os.getenv("FNOS_CONTROL_FD"):
+            # The embedded service does not take over a Docker DNS name.
+            return host in ("localhost", "127.0.0.1", "::1") and parsed.port == 8888
+        return host == "pansou"
     except ValueError:
         return True
 
 
+def paused(store):
+    return store.values.get("FNOS_PANSOU_BUNDLED") == "1" and store.values.get("FNOS_PANSOU_PAUSED") == "1"
+
+
 def _pan(store):
+    if paused(store):
+        return "", ""
     if store.values.get("FNOS_PANSOU_BUNDLED") == "1":
         return (BUNDLED_URL, "") if bundled_available() else ("", "")
     url = store.values.get("FNOS_PANSOU_URL", "")

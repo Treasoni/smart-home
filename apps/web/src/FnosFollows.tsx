@@ -198,7 +198,7 @@ function FollowDetails({ rule, requests, preview }: {
           : (selected.status !== 'present' || selected.cloud_saved) && item ? item.message : ''}</p>
         {item && <QualityResult item={item} requests={requests} />}
       </div>
-      {selected.status === 'present' && !selected.cloud_saved && <div key={key(selected)}>
+      {selected.status === 'present' && <div key={key(selected)}>
         {preview({ ...rule.target, season: selected.season, episode: selected.episode })}
       </div>}
     </div>

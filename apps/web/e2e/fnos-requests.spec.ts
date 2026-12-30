@@ -148,7 +148,7 @@ test('网盘待核实时没有提醒，飞牛确认后才可打开家庭入口�
   await button(page, '刷新订阅').click()
   await button(page, '查看订阅').click()
   await button(page, '查看影片').click()
-  await expect(page.getByRole('link', { name: '打开飞牛影视' })).toHaveAttribute('href', home)
+  await expect(page.getByText(/请管理员在「本机与 NAS 片库」连接/)).toBeVisible()
   await page.reload()
   await expect(button(page, '查看影片')).toBeVisible()
   await expect(button(page, '查看订阅')).toHaveCount(0)

@@ -65,7 +65,9 @@ SOFTWARE.
 
 ## 飞牛模式的可选外部工具
 
-[PanSou](https://github.com/fish2018/pansou) 由可选的 Compose 配置从上游镜像仓库拉取，使用前请阅读上游的学习研究和非营利使用说明。基础部署不启动该服务。
+[PanSou](https://github.com/fish2018/pansou) 由固定源码 221665fb 构建，监听地址改为容器内回环，搜索进程默认关闭。使用前请阅读上游的学习研究和非营利使用说明。许可全文在影视镜像内 /opt/search/LICENSE.pansou。
+
+构建影视镜像时还会安装 smbprotocol 和 Debian 提供的 FFmpeg。相关许可见安装后的 Python 包元数据及镜像中的 /usr/share/doc/ffmpeg/copyright。
 
 [fnOS CLI 与 Skill](https://github.com/fnnas-labs/fnos-cli-skill) 的[上游许可](https://github.com/fnnas-labs/fnos-cli-skill/blob/main/LICENSE)为 MIT。影视墙成品镜像和启用该组件的源码构建从上游下载并校验官方 v0.9.0 命令行程序和同版本 Skill 参考文件（含许可证）。智能家居成品镜像不包含 CLI。独立诊断工具只调用本机已有的程序。NAS 和应用服务需要另行授权。
 

@@ -11,7 +11,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from . import fnos_live
 
-ROOT = Path("/run/fnos-cli")
+ROOT = Path("/dev/shm/fnos-cli" if os.getenv("FNOS_CONTROL_FD") else "/run/fnos-cli")
 PROFILE = "wall"
 PAGE = 80
 _MAX = 512 * 1024
@@ -31,7 +31,9 @@ def available():
         if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
             return False
         with open("/proc/self/mountinfo") as mounts:
-            return any(line.split()[4] == str(ROOT) and " - tmpfs " in line for line in mounts)
+            mount = ROOT.parent if ROOT == Path("/dev/shm/fnos-cli") else ROOT
+            return (ROOT.resolve(strict=True) == ROOT and ROOT.stat().st_dev == mount.stat().st_dev
+                    and any(line.split()[4] == str(mount) and " - tmpfs " in line for line in mounts))
     except OSError:
         return False
 

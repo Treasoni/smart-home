@@ -4,7 +4,7 @@ import json
 import httpx2 as httpx
 import pytest
 
-from app import fnos_online, fnos_sites, providers
+from app import fnos_sites, fnos_tvbox, providers
 from app.media_types import Selection
 
 
@@ -29,8 +29,13 @@ def upstream(monkeypatch):
     return requests, replies
 
 
+def cms_matches(selection, address=CMS):
+    matches, _ = asyncio.run(fnos_tvbox.search(fnos_tvbox.Source(address), selection, 1, timeout=7))
+    return matches
+
+
 def search(selection, address=CMS):
-    matches = asyncio.run(providers._cms(address, selection, 1, read_rows=fnos_online._read))
+    matches = cms_matches(selection, address)
     assert matches is not None
     return providers._result(matches, len(matches))
 
@@ -67,7 +72,7 @@ def test_cms_multiple_sources_isolate_outage_and_preserve_episode_order(upstream
         {"list": [{"vod_name": "冰川 第一季", "vod_play_url": f"第1集${MP4}#第2集${HLS}"}]},
     ])
     show = FILM.model_copy(update={"kind": "tv"})
-    assert asyncio.run(providers._cms(CMS, show, 1, read_rows=fnos_online._read)) is None
+    assert cms_matches(show) is None
     result = search(show, "http://cms-2.test/vod")
     assert result.status == "found" and [choice.url for choice in result.items] == [MP4, HLS]
     assert [req.host for req in requests] == ["cms.test", "cms-2.test"]
@@ -121,5 +126,5 @@ def test_share_link_host_and_path_must_match_provider():
 def test_failed_search_returns_no_candidates(upstream, failure):
     requests, replies = upstream
     replies.append(failure)
-    assert asyncio.run(providers._cms(CMS, FILM, 1, read_rows=fnos_online._read)) is None
+    assert cms_matches(FILM) is None
     assert len(requests) == 1

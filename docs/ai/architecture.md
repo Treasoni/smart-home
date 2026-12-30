@@ -43,6 +43,10 @@ T-DIST-08 · `verify` 验证应用和部署工具。分支及手动演练时，`
 
 ### 家庭影视墙与投屏
 
+T-GIT-03 · `fnos_tvbox` 读取订阅并适配多种数据接口，`fnos_online` 管理检查结果、选站和检索。合装影视镜像将飞牛 CLI 的临时目录放在内存盘。管理员通过 `fnos_companion` 控制找片进程。影视 API 与 `deploy/companion/controller.py` 使用私有套接字传递启停和状态请求。进程以独立低权限用户运行，只监听容器回环。重启后按设置恢复。
+
+`FnosFolders` 与 `fnos_library` 处理目录预览、确认与管理。`fnos_storage` 及 SMB、WebDAV 适配器负责限定目录和无覆盖复制。`fnos_library_scan` 识别文件名及 NFO，用 SQLite 记录文件稳定性和索引。家庭端 `FnosLibrary` 和 `fnos_playback` 通过受观影权限保护的接口提供分段读取和临时 FFmpeg 转换。
+
 T-FNOS-23 · 根 Compose 的 `main.py` 和前端默认入口只处理家居。独立影视墙启动 `fnos_main.py`。网关给影视墙页面加上 `data-fnos`，`entry.ts` 据此加载 `FnosWall`，管理员访问 `/setup` 时加载 `Setup`。家人入口剥离管理员 Cookie，管理入口剥离家人凭据，两个入口共用已鉴权的选片和投屏接口。
 
 T-FNOS-19 · `fnos_online.py` 并行搜索已验证的站点，`providers.py` 从片源数据提取画质提示。在线接口保留旧的字段，新增可选数字 `quality`。保留相关性靠前的条目后分配备用线路名额。`onlineSources.ts` 匹配同片同集并按偏好排序，`onlineProbe.ts` 在观看设备限时读取视频元数据或 HLS 清单。`FnosOnline.tsx` 处理进度、手动选择、降级确认和故障换源，`Playback.tsx` 在支持 HLS.js 时传递优先起播档位。

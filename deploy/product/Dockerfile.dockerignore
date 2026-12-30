@@ -26,3 +26,4 @@
 !deploy/init_fnos.py
 !deploy/nginx.fnos.conf
 !THIRD_PARTY_NOTICES.md
+!deploy/companion/controller.py
