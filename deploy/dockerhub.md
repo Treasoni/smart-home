@@ -2,21 +2,28 @@
 
 [用户安装入口](../README.md#全新安装) · [源码开发](../docs/development.md) · [旧版安装包](README.md)
 
-第 1～6 阶段只使用本地镜像。Docker Hub 用户名或组织名留到发布前确定。当前不推送镜像、不打发布标签、不更改仓库可见性。
+新安装只需按[首页三条命令](../README.md#全新安装)操作。根配置使用 [zhqnboutlook/smart-home](https://hub.docker.com/r/zhqnboutlook/smart-home/tags) 的两个公开标签。中枢为 `v1.1.0`，影视墙为 `cinema-v1.1.0`。两者均支持 Linux AMD64 和 ARM64。以下步骤供维护者复验或准备后续版本。
 
 ## 本地构建与验证
 
-在仓库根目录执行，使用 Docker Compose v2、Buildx、Python 3.12 和本机架构的 Linux 容器。请先确保本地没有要保留的同名测试镜像。构建可能联网下载基础镜像、依赖和经校验的飞牛 CLI、Skill 文件。两条 `--load` 命令把镜像载入本机 Docker，不会推送。
+验证已发布版本时，在仓库根目录执行下列命令。合装测试只用本机已有镜像，所以先拉取根配置中指定的两个版本。
 
 ```sh
-docker buildx build --load -f deploy/product/Dockerfile --target smart-home -t smart-home:smoke .
-docker buildx build --load -f deploy/product/Dockerfile --target smart-cinema -t smart-cinema:smoke .
 docker compose config --quiet
 docker compose config --images
+docker compose pull
 python3 tests/auto_lan_smoke.py
 ```
 
-`config --images` 应只列出 `smart-home:smoke` 和 `smart-cinema:smoke`。根配置使用 `pull_policy: never`。本机缺少镜像时重新构建，禁止从第三方仓库拉取同名镜像。此阶段不要把根配置发给别人直接安装。
+若要验证尚未发布的源码，请按[本机构建说明](README.md#不发布的本机验收)准备本地镜像，再用下列命令生成临时测试文件。仅替换两个服务的镜像地址，保留根配置。测试脚本始终以 `--pull never` 启动。
+
+```sh
+mkdir -p workspace
+sed -E -e '/^  hub:$/ { n; s@^    image: .*@    image: smart-home:smoke@; }' \
+       -e '/^  cinema:$/ { n; s@^    image: .*@    image: smart-cinema:smoke@; }' \
+       compose.yaml > workspace/combined-local.yaml
+python3 tests/auto_lan_smoke.py --compose workspace/combined-local.yaml
+```
 
 [合装测试](../tests/auto_lan_smoke.py)使用随机项目、独立卷、本机回环端口和模拟设备。它不拉取镜像，检查三个 HTTPS 入口的证书、首位管理员、影视管理权限、成员授权和撤权、模拟换址后的会话隔离以及容器重建后的数据。结束时清理测试项目和卷。该测试无法验证路由器、主机防火墙或手机浏览器的行为。
 
@@ -49,33 +56,20 @@ docker compose exec -T hub cat /tls/tls.sha256
 
 ## 发布前准备
 
-仅供维护者使用。确认获得发布授权后，再执行公开和发布操作。
+维护者应选择尚未占用的新版本号，确认已获发布授权，复核镜像内容、[第三方许可](../THIRD_PARTY_NOTICES.md)和分发范围。不要把登录凭据、家庭数据或证书放进仓库、构建上下文或镜像。
 
-1. 检查现有仓库的完整历史、工作流、发布产物和可见的协作资料，排除真实家庭数据、凭据和私有配置。复核[第三方许可](../THIRD_PARTY_NOTICES.md)及镜像、素材的分发权限。此时仍保持 GitHub 仓库私有。
-2. 在同一个 Docker Hub 命名空间准备 **Public** 仓库 `smart-home` 和 `smart-cinema`。在 GitHub Actions 仓库变量中设置 `RELEASE_REPOSITORY`，格式为 `docker.io/用户名或组织名`，不加协议、产品名或版本。保护 `production` 环境和发布标签，将发布账号及限权令牌分别存为环境机密 `RELEASE_USERNAME`、`RELEASE_PASSWORD`，不要写进仓库或部署文件。
-3. 选取两款镜像均未用过的正式版本 `vX.Y.Z`。在本机终端设置与仓库变量相同的 `RELEASE_REPOSITORY` 和本次 `VERSION`。下方命令适用于 POSIX Shell，输出目录需为新目录。
+单仓库模式使用 `docker.io/命名空间/smart-home` 完整路径。下例仅检查当前配置，不登录、不推送。
 
 ```sh
-python3 deploy/box.py --repository "$RELEASE_REPOSITORY" --tag "$VERSION" --output "dist/dockerhub-$VERSION"
-docker compose -f "dist/dockerhub-$VERSION/compose.yaml" config --images
+python3 deploy/box.py --repository docker.io/zhqnboutlook/smart-home --tag v1.1.0 --check-root
 ```
 
-[生成工具](box.py)只生成一份 `compose.yaml`。确认两款镜像都来自预定的 `docker.io/命名空间`、固定到同一版本，拉取策略均为 `missing`。人工审阅差异后，用生成文件替换待发布版本的根 `compose.yaml`，同步更新首页的开发版提示。执行以下检查。
-
-```sh
-python3 deploy/box.py --repository "$RELEASE_REPOSITORY" --tag "$VERSION" --check-root
-docker compose config --quiet
-docker compose config --images
-```
-
-`--check-root` 仅检查本地文件。仍有 `:smoke`、两款版本不一致或目标命名空间不符都应停止发布。用户无需设置上述变量、运行生成工具或编辑 YAML。
+准备下个版本时，可改用 `--output` 指定新目录并生成候选文件。检查镜像版本后再替换根文件，同时更新首页的版本信息。只传命名空间会使用旧的双仓库布局。
 
 ## 发布与验收
 
-手动运行[发布工作流](../.github/workflows/publish-images.yml)或推送 `feat/dockerhub-deploy` 分支只做演练。CI 在运行器本地的临时仓库构建镜像，按摘要取回，在 `linux/amd64` 和 `linux/arm64` 上分别运行合装测试，不发布到 Docker Hub。
+同一仓库中的两个标签分别对应 Dockerfile 的 `smart-home` 和 `smart-cinema` 目标。按产品保留两份独立索引，每份都应包含 `linux/amd64` 和 `linux/arm64`。在两个标签均已上传并核对成功后再更新默认分支。
 
-仅在确认发布的提交上首次推送新的正式版本标签时，才触发对应的 Docker Hub 发布。标签、根配置与仓库变量须一致。工作流先校验配置，检查目标标签是否已存在，再构建并推送两款镜像的两个架构版本。
-
-发布后检查两个架构的 `dockerhub-pull` 任务。它们使用空的 Docker 凭据配置匿名拉取两款指定版本，核对平台和发布摘要，再用同一份根配置运行合装测试。任一环节失败时不要宣布可用或覆盖已上传的版本，修复后换用新版本号。
-
-**两款镜像在两个架构上都通过匿名拉取、摘要核对和合装测试后，才可公开现有 GitHub 仓库。** 先确认默认分支提供对应的根文件。公开后在未登录 Docker Hub 且无本地镜像缓存的干净部署机上，按[首页三条命令](../README.md#全新安装)和上面的[家庭网络实测](#家庭网络实测)复验。记录测试平台、版本、摘要和结果，不记录家庭 IP、密码或令牌。
+- [GitHub 工作流](../.github/workflows/publish-images.yml)的手动运行仅做演练。旧的 Docker Hub 正式标签任务使用双仓库布局，不能用于当前单仓库。不要用它发布这一版或覆盖已有镜像。
+- 用空白凭据分别拉取两个标签，核对平台及索引摘要。在干净机器上从[公开仓库](https://github.com/Treasoni/smart-home)克隆，原样执行首页安装命令，确认不依赖本地镜像、环境文件和源码构建。
+- 用同一份根配置复验首次登录、授权及换址。另按[家庭网络实测](#家庭网络实测)检查路由器和访问设备。记录平台、摘要和结果，不记录真实家庭 IP、密码或令牌。

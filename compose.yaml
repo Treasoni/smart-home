@@ -2,8 +2,8 @@
 name: smart-home-lan
 services:
   hub:
-    image: smart-home:smoke
-    pull_policy: never
+    image: docker.io/zhqnboutlook/smart-home:v1.1.0
+    pull_policy: missing
     restart: unless-stopped
     security_opt: ["no-new-privileges:true"]
     environment:
@@ -19,8 +19,8 @@ services:
       - hub_bridge:/run/bridge
 
   cinema:
-    image: smart-cinema:smoke
-    pull_policy: never
+    image: docker.io/zhqnboutlook/smart-home:cinema-v1.1.0
+    pull_policy: missing
     restart: unless-stopped
     security_opt: ["no-new-privileges:true"]
     depends_on:

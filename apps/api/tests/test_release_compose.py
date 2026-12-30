@@ -39,16 +39,17 @@ def test_root_compose_starts_both_products_without_host_configuration(tmp_path):
     assert cinema["depends_on"]["hub"]["condition"] == "service_healthy"
     assert not hub.get("depends_on")
 
-    if hub["image"] == "smart-home:smoke":
-        assert cinema["image"] == "smart-cinema:smoke"
-        policy = "never"
-    else:
-        assert re.fullmatch(r"docker\.io/[a-z0-9]+(?:[_-][a-z0-9]+)*/smart-home:v\d+\.\d+\.\d+", hub["image"])
-        assert cinema["image"] == hub["image"].replace("/smart-home:", "/smart-cinema:")
-        policy = "missing"
+    repo = "docker.io/zhqnboutlook/smart-home"
+    version = hub["image"].split(":")[-1]
+    assert re.fullmatch(r"v\d+\.\d+\.\d+", version)
+    assert hub["image"] == f"{repo}:{version}"
+    assert cinema["image"] == f"{repo}:cinema-{version}"
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert "git clone https://github.com/Treasoni/smart-home.git\ncd smart-home\ndocker compose up -d\n" in readme
 
     for service in services.values():
-        assert service["pull_policy"] == policy
+        assert service["pull_policy"] == "missing"
+        assert f"`{service['image']}`" in readme
         assert service["restart"] == "unless-stopped"
         assert service["security_opt"] == ["no-new-privileges:true"]
         assert not any(service.get(key) for key in (

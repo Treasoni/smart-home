@@ -85,7 +85,9 @@
 | T-DIST-10 | 无屏盒子首次设置、三份 Compose 和中枢影视入口 | Codex | 已完成 | feat/box-compose。两款 GHCR 私有测试镜像、三份安装文件及图解已交付，双平台六组回拉通过。ARM64 模拟合装放宽探测时限。未合并 main |
 | T-DIST-11 | 盒子功能合并与使用指南 | Codex | 已完成 | 已将 feat/box-compose 快进合入 main，保留开发分支。更新 8 份用户文档及盒子安装包说明，沿用已验收的私有测试镜像 |
 | T-DIST-12 | GHCR 私有正式版 v1.0.0 与 latest | Codex | 已完成 | 1721361 已合入 main，双平台回拉、六组安装和升级通过。两款私有镜像的 latest 均与正式版同摘要，安装包及维护包已生成。未升级客户主机 |
-| T-DIST-13 | 全新合装与局域网自动换址 | Codex | 阻塞 | 阶段 1～6 代码从 feat/dockerhub-deploy 合入 main。本地回归、独立虚拟机导入、DHCP 换址及重启通过。阶段 6 的家庭路由器、手机和跨平台实机验收待补。未发布、未迁移旧数据 |
+| T-DIST-13 | 全新合装与局域网自动换址 | Codex | 阻塞 | 阶段 1～6 代码从 feat/dockerhub-deploy 合入 main。本地回归、独立虚拟机导入、DHCP 换址及重启通过。阶段 6 的家庭路由器、手机和跨平台实机验收待补。镜像发布见 T-DIST-14，未迁移旧数据 |
+| T-DIST-14 | Docker Hub 单仓库双架构镜像 | Codex | 已完成 | release P3 · zhqnboutlook/smart-home 的 v1.1.0 与 cinema-v1.1.0 已公开推送。两平台匿名拉取、摘要和合装通过，未修改 GitHub 权限或既有部署 |
+| T-DIST-15 | 公开仓库与三条命令全新安装 | Codex | 已完成 | release P3 · 公开 main 使用 v1.1.0 两个固定标签。根配置、说明、配套检查和演练映射已统一。全量验证和隔离合装通过，保留原服务 |
 
 ## 交接约定
 

@@ -2,7 +2,7 @@
 
 ## 进行中
 
-T-DIST-13 · development P5 本地开发交接完成。阶段 1～6 代码由独立工作树 `feat/dockerhub-deploy` 基于 `d84156f` 开发，本次合入 `main`。首版仅面向全新合装，根目录仍使用本地测试镜像。未部署到既有设备，未迁移数据、发布镜像或更改仓库权限。阶段 6 实机验收仍需家庭路由器、手机和独立目标机，接入测试环境后从下表对应平台继续。
+T-DIST-13 · development P5 本地开发交接完成。阶段 1～6 代码由独立工作树 `feat/dockerhub-deploy` 基于 `d84156f` 开发，本次合入 `main`。该阶段仅面向全新合装，验收时使用本地测试镜像。未部署到既有设备或迁移旧数据。阶段 6 实机验收仍需家庭路由器、手机和独立目标机，接入测试环境后从下表对应平台继续。
 
 - 合并前复核通过。开发工作树与完整验证的源码指纹一致，`python3.12 .ai/agent.py check`、`docker compose config --quiet`、`docker compose -f compose.dev.yaml config --quiet` 均通过。原根配置与 `compose.dev.yaml` 逐字节一致。补跑 `apps/api/.venv/bin/python -m pytest -q apps/api/tests/test_auto_lan.py apps/api/tests/test_dockerhub.py apps/api/tests/test_box_home.py apps/api/tests/test_lan.py apps/api/tests/test_release_compose.py apps/api/tests/test_setup.py`，90 项全部通过。
 
@@ -36,9 +36,21 @@ T-DIST-13 · development P5 本地开发交接完成。阶段 1～6 代码由独
 | Windows Docker Desktop | 待验证 Linux 容器端口转发、防火墙和手机访问 | 无目标环境 |
 | macOS Docker Desktop | 待验证端口转发、换网和手机访问 | 本机使用 Colima |
 
-下一步按[家庭网络实测](../../deploy/dockerhub.md#家庭网络实测)在各目标机记录系统与版本、CPU、Compose、镜像摘要、访问终端、换址耗时、容器 ID、重启数及结果。实际手机及路由器 DHCP 未验。Docker Hub 用户名或组织名留到发布前确定。第 7 阶段另行授权，匿名克隆和匿名拉取尚未执行。
+下一步按[家庭网络实测](../../deploy/dockerhub.md#家庭网络实测)在各目标机记录系统与版本、CPU、Compose、镜像摘要、访问终端、换址耗时、容器 ID、重启数及结果。实际手机及路由器 DHCP 未验。Docker Hub 发布与匿名拉取见 T-DIST-14，公开仓库安装见 T-DIST-15。
 
 ## 已完成
+
+T-DIST-15 · release P3。主分支根配置与 v1.1.0 安装包逐字节一致。[首页](../../README.md#全新安装)三条命令供新装使用。GitHub 已公开，匿名 API 和 Git 均确认默认分支为 `main`。审查基点 `0c4bec7` 可达的 78 个提交、2,114 个文件对象及本次差异，未发现明确的真实凭据或家庭数据。检查过远端分支、标签、协作及构建产物元数据，没有逐条审计历史运行日志。仅更新主分支，未重新发布镜像或创建 Git 标签。
+
+- `python3.12 .ai/agent.py verify --run release T-DIST-15` 最终同轮四项通过，含 1,825 项后端和部署测试、网页构建、237 项浏览器测试和独立 Compose 回归。`python3.12 deploy/box.py --repository docker.io/zhqnboutlook/smart-home --tag v1.1.0 --check-root`、`docker compose config --quiet`、`git diff --check` 通过。另检查 135 个本地链接、20 段 Shell 示例、工作流 YAML 及演练镜像映射。
+- 在匿名克隆的副本应用候选改动，使用空白 ARM64 Linux Docker 引擎和原端口执行 `docker compose up -d`。两个公开镜像均拉取成功且健康。通过临时机 DHCP 地址直连三个入口，证书指纹、首次注册、未授权拒绝、授权后观看页和片单接口均通过。未修改安装文件或准备环境文件。公开提交复验使用同样的空白条件，验收日志保存在本机 `workspace/T-DIST-15/`。
+- 初次临时机分配系统盘时可用空间耗尽，原虚拟机发生读写错误。释放临时盘后，经授权重启原 Colima 和原容器，容器、镜像和挂载标识相同。两个服务健康，首页和 API 返回 200，SQLite 完整性与 Docker 网络检查通过。改用小型隔离测试机，Docker 引擎沿用该机网络代理。各实机覆盖范围见 T-DIST-13。若新装异常，保留已有卷和版本，由维护者核查配置与镜像摘要。
+
+T-DIST-14 · release P3。基于 `main` 的 `0c4bec7`，分别用 `docker image push` 向 [zhqnboutlook/smart-home](https://hub.docker.com/r/zhqnboutlook/smart-home/tags) 发布中枢 `v1.1.0` 和影视墙 `cinema-v1.1.0`，未设 latest。推送前用 `docker manifest inspect` 确认两个标签均未占用。两个索引摘要依次为 `sha256:f8a581e2a1ce8ac5559ea927a313965d55a037de6acf1b358b6d2957dbbf0fb8`、`sha256:5472c2bb62256cf2dd62cfbbc574cac26d0fc6b42fd119e3c2d85e7a1190ed24`。已清除本次临时登录。
+
+- `python3.12 .ai/agent.py verify --run release T-DIST-14` 四项通过，含 1,824 项后端和部署测试、网页构建、237 项 Chrome 测试、独立 Compose 回归。用 T-DIST-13 验收过的平台镜像组装 OCI 索引，校验归档、清单、镜像层、应用文件和许可。未重建或替换镜像层。
+- 用空白 Docker 配置执行 `docker-buildx imagetools inspect --raw` 和 `docker pull --platform`。两份索引、四份平台清单与匿名拉取结果一致，本地引擎已有镜像层。Docker Hub 公开列表两项均为 active，初查总数字段显示 1。推送前后分别执行 `python3.12 tests/auto_lan_smoke.py --compose workspace/T-DIST-14/compose.yaml --platform linux/arm64` 及对应的 `linux/amd64`，原生 ARM64 与模拟 AMD64 合装、证书核对、换址、首注、绑定、撤权和保留卷重建通过。临时测试资源已清理。
+- 本地 `workspace/T-DIST-14/smart-home-v1.1.0.zip` 包含安装说明、Compose、镜像清单和校验值。解压后 `docker compose config` 与文件校验通过。发布镜像时根配置仍用本地测试标签，后续更新见 T-DIST-15。该阶段未新建 Git 标签、推送 Git 或升级设备。若发现问题，停止分发此安装包，保留旧安装和卷，修复后用新版本发布。实机验收见 T-DIST-13。
 
 T-DIST-12 · [v1.0.0](https://github.com/Treasoni/smart-home/tree/v1.0.0) 对应提交 `1721361`，已快进合入 `main`。保留开发及发布分支。[只读预检](https://github.com/Treasoni/smart-home/actions/runs/52527914988)与[正式发布](https://github.com/Treasoni/smart-home/actions/runs/52528067328)均通过。发布前后两个 GHCR 包均为私有。未升级客户设备。
 

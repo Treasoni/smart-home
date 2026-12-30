@@ -26,6 +26,24 @@ box = script("box")
 release = script("build_release")
 
 
+def test_single_repo_release_matches_public_installer_and_rejects_mixed_tags(tmp_path, monkeypatch):
+    repo = "docker.io/zhqnboutlook/smart-home"
+    source = (ROOT / "compose.yaml").read_bytes().replace(b"\r\n", b"\n")
+    current = next(line.strip().split(b":")[-1].decode() for line in source.splitlines()
+                   if line.strip().startswith(b"image: ") and b":cinema-" not in line)
+    assert box.hub_compose(current, repo, check_root=True) == source
+    generated = box.hub_compose(VERSION, repo)
+    assert generated == source.replace(current.encode(), VERSION.encode())
+    monkeypatch.setattr(box, "ROOT", tmp_path)
+    path = tmp_path / "compose.yaml"
+    for invalid in (generated.replace(b":cinema-", b":"),
+                    generated.replace(b":cinema-v1.2.3", b":cinema-v1.2.4"),
+                    generated.replace(b"zhqnboutlook", b"other", 1)):
+        path.write_bytes(invalid)
+        with pytest.raises(ValueError):
+            box.hub_compose(VERSION, repo)
+
+
 def test_hub_installer_keeps_the_root_settings_and_pins_both_products(tmp_path):
     box.render(VERSION, tmp_path, REPOSITORY)
     path = tmp_path / "compose.yaml"

@@ -151,7 +151,8 @@ jobs:
               docker pull --platform "$platform" "$ref"
               docker tag "$ref" "$name:smoke"
             done
-            sed -E 's@^    image: .*(smart-home|smart-cinema):[^ ]+$@    image: \1:smoke@' \
+            sed -E -e '/^  hub:$/ { n; s@^    image: .*@    image: smart-home:smoke@; }' \
+                   -e '/^  cinema:$/ { n; s@^    image: .*@    image: smart-cinema:smoke@; }' \
               compose.yaml > "$RUNNER_TEMP/combined.yaml"
             python3 tests/auto_lan_smoke.py --compose "$RUNNER_TEMP/combined.yaml" --platform "$platform" --rotate
           done

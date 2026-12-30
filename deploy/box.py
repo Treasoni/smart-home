@@ -25,9 +25,13 @@ def read_input(path: Path) -> bytes:
 
 def hub_compose(tag: str, repository: str, *, check_root: bool = False) -> bytes:
     """Only rewrite the two reviewed image/policy pairs in the root installer."""
-    if not re.fullmatch(HUB, repository) or len(repository + "/smart-cinema") > 255:
-        raise ValueError("Docker Hub 路径须为 docker.io/用户名或组织名")
-    if not re.fullmatch(VERSION, tag) or len(tag) > 128:
+    # An explicit /smart-home selects one repository with two versioned tags.
+    # A namespace alone retains the two-repository layout of legacy releases.
+    single = repository.endswith("/smart-home") and repository.count("/") == 2
+    namespace = repository.removesuffix("/smart-home") if single else repository
+    if not re.fullmatch(HUB, namespace) or len(namespace + "/smart-cinema") > 255:
+        raise ValueError("需要 docker.io/命名空间 或 docker.io/命名空间/smart-home")
+    if not re.fullmatch(VERSION, tag) or len("cinema-" + tag if single else tag) > 128:
         raise ValueError("Docker Hub 镜像需要 vX.Y.Z 版本号")
     original = text = read_input(ROOT / "compose.yaml").decode("utf-8").replace("\r\n", "\n")
     # A previous release can be repinned. Reject partial edits and mixed versions.
@@ -43,11 +47,18 @@ def hub_compose(tag: str, repository: str, *, check_root: bool = False) -> bytes
         image, policy = match.groups()
         if (image, policy) == (f"{product}:smoke", "never"):
             sources.add(("local", "smoke"))
+        elif service == "cinema" and policy == "missing" and (
+                source := re.fullmatch(rf"({HUB})/smart-home:cinema-({VERSION})", image)):
+            sources.add(source.groups())
         elif policy == "missing" and (source := re.fullmatch(rf"({HUB})/{product}:({VERSION})", image)):
             sources.add(source.groups())
         else:
             raise ValueError(f"根 compose.yaml 中 {service} 的镜像或拉取策略无效")
-        text = text.replace(match[0], f"  {service}:\n    image: {repository}/{product}:{tag}\n    pull_policy: missing")
+        if single:
+            target = f"{repository}:{'cinema-' if service == 'cinema' else ''}{tag}"
+        else:
+            target = f"{repository}/{product}:{tag}"
+        text = text.replace(match[0], f"  {service}:\n    image: {target}\n    pull_policy: missing")
     if len(sources) != 1:
         raise ValueError("两个镜像必须来自同一命名空间和版本")
     if check_root and text != original:

@@ -1,6 +1,6 @@
 # 部署入口
 
-**全新安装**请从[仓库首页](../README.md)开始。根目录的 [compose.yaml](../compose.yaml) 同时启动智能家居中枢和家庭影视墙，无需指定部署机 IP 或修改 API 地址。若镜像标签仍为 `:smoke`，当前版本只供[本机验收](#不发布的本机验收)，需要先在本地构建两款镜像。维护者可查看 [Docker Hub 发布说明](dockerhub.md)。
+**全新安装**请从[仓库首页](../README.md)开始。根目录的 [compose.yaml](../compose.yaml) 同时启动智能家居中枢和家庭影视墙，无需指定部署机 IP 或修改 API 地址。首次启动自动拉取两款公开镜像。维护者可查看 [Docker Hub 发布说明](dockerhub.md)。
 
 **已有安装**请保留原项目名、配置、数据卷与密钥。新版合装使用独立的 `smart-home-lan` 项目，不会导入旧版数据。若旧服务占用端口，先确认服务归属，切勿删除已有容器或数据卷来腾出端口。
 
@@ -86,7 +86,7 @@ git -c push.followTags=false push origin refs/tags/v1.0.0
 
 ### 不发布的本机验收
 
-以下命令供开发者运行。两条 `docker buildx build` 命令会在本机生成根目录合装所需的两个 `:smoke` 镜像。单品测试和维护包测试不能代替合装后用另一台设备核对登录与影视权限。
+以下命令供开发者运行。两条 `docker buildx build` 命令生成单品和维护包测试专用的本地镜像，不会更改根目录合装使用的公开版本。单品测试和维护包测试不能代替合装后用另一台设备核对登录与影视权限。
 
 ```sh
 apps/api/.venv/bin/python -m pytest -q apps/api/tests/test_release*.py

@@ -4,17 +4,26 @@
 
 ## 全新安装
 
-**当前开发版仅供本地验证。** 根目录 [compose.yaml](compose.yaml) 使用两个本地 `:smoke` 镜像，尚未发布到 Docker Hub。请先按[本地构建与验证](deploy/dockerhub.md#本地构建与验证)准备镜像。已有部署请先看[停机备份与升级](#停机备份与升级)，全新合装不会导入旧数据。
+准备一台能运行 Linux 容器的电脑或 NAS，安装 Git 和 Docker Compose v2，并启动 Docker。支持 `linux/amd64` 和 `linux/arm64`。首次启动需要联网，TCP 8443、18621、18622 必须空闲。已有部署请先看[停机备份与升级](#停机备份与升级)，新项目不会自动导入旧数据。
 
-**正式版公开后**，在安装了 Git 和 Docker Compose v2 的部署机上运行以下三条命令。目标平台为 `linux/amd64` 和 `linux/arm64`，包括能运行对应 Linux 容器的 Windows、macOS、Linux 主机和 NAS。首次安装需要联网拉取镜像，无需修改 API 地址、IP、端口或 YAML 文件。
+**只在可信家庭网络启动。** 三个端口监听所有 IPv4 网卡，请限制在家庭网络内访问，不要转发到公网。第一位注册成功的人将成为管理员，首次设置期间请只允许自己的设备连接。
 
-**启动前先限制访问。** 三个端口会监听所有 IPv4 网卡。请用防火墙只允许可信家庭网络连接 TCP 8443、18621、18622，首次设置期间只允许自己的设备访问。不要转发到公网。第一个成功注册的人将成为管理员。
+在部署机上运行三条命令，中枢和影视墙会一起启动。
 
 ```sh
 git clone https://github.com/Treasoni/smart-home.git
 cd smart-home
 docker compose up -d
 ```
+
+[根目录配置](compose.yaml)会自动从 [Docker Hub](https://hub.docker.com/r/zhqnboutlook/smart-home/tags) 拉取下列公开镜像。无需登录 GitHub 或 Docker Hub，无需构建镜像、创建 `.env`、填写 API 地址或修改 YAML。
+
+| 服务 | 镜像 |
+| --- | --- |
+| 智能家居中枢 | `docker.io/zhqnboutlook/smart-home:v1.1.0` |
+| 家庭影视墙 | `docker.io/zhqnboutlook/smart-home:cinema-v1.1.0` |
+
+首次拉取和生成证书需要一点时间。需要查看进度时，在同一目录执行 `docker compose ps`。等 `hub` 和 `cinema` 都显示 `healthy` 后打开中枢。以后 Docker 启动时会自动恢复服务，手动停止的服务除外。
 
 <a id="选择测试入口"></a>
 
@@ -40,7 +49,7 @@ docker compose exec -T hub cat /tls/tls.sha256
 
 **路由器换了 IP** 时，用新地址加相同端口打开，核对证书后重新登录并更新书签。无需改配置或重启容器。支持 `10.0.0.0/8`、`172.16.0.0/12` 和 `192.168.0.0/16` 内的 IPv4，不能改用 `localhost`、域名或 IPv6。
 
-[第一次操作](#第一次操作) · [常见问题](#常见问题) · [备份与升级](#停机备份与升级) · [本机开发](docs/development.md) · [Docker Hub 发布准备](deploy/dockerhub.md)
+[第一次操作](#第一次操作) · [常见问题](#常见问题) · [备份与升级](#停机备份与升级) · [本机开发](docs/development.md) · [镜像与维护说明](deploy/dockerhub.md)
 
 ## 第一次操作
 
@@ -264,7 +273,7 @@ python3 deploy/lan.py check
 
 | 现象 | 先检查什么 |
 | --- | --- |
-| 新装提示找不到 `:smoke` 镜像 | 当前为开发配置，先[在本机构建两款镜像](deploy/dockerhub.md#本地构建与验证)。不要拉取同名的第三方镜像 |
+| 首次启动拉取镜像失败 | 用 `docker compose config --images` 核对[安装版本](#全新安装)。确认部署机能访问 Docker Hub，网络恢复后重试 `docker compose up -d` |
 | 合装端口已占用 | 检查 8443、18621、18622 是否被原服务占用。核对归属，保留原数据，选择空闲的部署机 |
 | 账号能登录，房间却是空的 | 新成员请管理员打开「成员管理 → 房间权限」。管理员已加房间但没有 3D 画面时，进入「户型设计」保存布局 |
 | 影视墙要输入配对码 | 合装请确认使用原项目的中枢管理员登录，并检查版本和文件。源码和 `manage.py` 维护包的首次安装者参考[配对步骤](deploy/fnos.md#首次配对)，家人使用 `18622/cinema` |

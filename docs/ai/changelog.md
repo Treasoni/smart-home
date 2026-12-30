@@ -1,8 +1,14 @@
 # 重要变更
 
-## 开发中 · 尚未发布
+## v1.1.0 · 公开仓库安装与 Docker Hub 镜像 · 2026-12-30
 
-T-DIST-13 · [根目录安装](../../README.md#全新安装)默认同时启动中枢和影视墙。网页首次注册、分配影视权限后，家人可从中枢直接观影。路由器换址后用新 IPv4 和原端口重新登录，服务无需改地址或重启。自签证书由两端自动同步，首次访问或续签后需核对指纹。当前分支只供[本地验收](../../deploy/dockerhub.md)。旧版源码用户请继续使用原项目及其卷，按[源码开发说明](../development.md#本机开发)指定 `compose.dev.yaml`。
+T-DIST-15 · 克隆 [smart-home](https://github.com/Treasoni/smart-home) 后进入仓库目录，执行 `docker compose up -d` 同时启动中枢和影视墙。无需本地构建、登录镜像仓库或配置 IP 和 API。[安装说明](../../README.md#全新安装)列出访问端口、首次注册和 HTTPS 证书核对方法。
+
+T-DIST-14 · [公开镜像](https://hub.docker.com/r/zhqnboutlook/smart-home/tags)支持 Linux AMD64 和 ARM64。中枢为 `zhqnboutlook/smart-home:v1.1.0`，影视墙为 `zhqnboutlook/smart-home:cinema-v1.1.0`。全新安装使用配套安装包中的 `compose.yaml`，在该目录运行 `docker compose up -d`。请在受信家庭网络完成首次注册，登录前核对自签证书指纹。已有安装不会自动升级。
+
+## 合装开发记录
+
+T-DIST-13 · [根目录安装](../../README.md#全新安装)默认同时启动中枢和影视墙。网页首次注册、分配影视权限后，家人可从中枢直接观影。路由器换址后用新 IPv4 和原端口重新登录，服务无需改地址或重启。自签证书由两端自动同步，首次访问或续签后需核对指纹。[本地验收](../../deploy/dockerhub.md)使用隔离环境。旧版源码用户请继续使用原项目及其卷，按[源码开发说明](../development.md#本机开发)指定 `compose.dev.yaml`。
 
 ## v1.0.0 · 2026-12-29
 
