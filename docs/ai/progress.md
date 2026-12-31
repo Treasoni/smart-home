@@ -54,6 +54,11 @@ T-DIST-13 · development P5 本地开发交接完成。阶段 1～6 代码由独
 
 ## 已完成
 
+T-DIST-21 · Codex，release P3。用户批准后将 T-DIST-20 提交为 `cde0bab`，推送到 `feat/managed-libretv`，发布 [GitHub 源码预览 `libretv-preview-3`](https://github.com/Treasoni/smart-home/releases/tag/libretv-preview-3)。核对远端标签及公开源码压缩包，升级服务、网关和浏览器测试文件均与提交一致。现有正式镜像和稳定更新通道未变更。
+
+- `python3.12 -B .ai/agent.py verify --run release T-DIST-21` 四项通过。后端 2,515 项通过、1 项因宿主缺 FFmpeg 跳过；前端构建、Chrome 302 项、隔离 Compose 均通过。托管更新与回退的 ARM64 实测见 T-DIST-20。
+- 已有双服务托管环境按[升级服务过渡说明](../../deploy/updates.md#更新早期托管环境的升级服务)保留控制卷后再升级。正式设备交付仍需目标 NAS 和 AMD64 验收。上一源码预览标签 `libretv-preview-2` 保留，旧源码部署可沿用原配置和升级前备份。
+
 T-DIST-20 · Codex，development P5。托管合装的签名影视墙镜像固定官方 LibreTV 摘要并包含 HTTPS 网关。升级服务调用固定容器布局，18623 入口随事务维护，保护原证书、观看密码专用卷和同一 HTTPS 地址下的浏览器片源。旧四卷备份可恢复。早期托管服务须先按[交付说明](../../deploy/updates.md)更换升级服务镜像并保留控制卷。
 
 - 隔离 ARM64 实测旧升级服务换镜像后业务容器、控制记录和原持久卷保留。全新托管版首次启动、独立观看密码设置和真实 LibreTV 浏览器登录通过。使用官方 ARM64 子清单触发实际 LibreTV 镜像切换，既有密码与浏览器测试源通过复查。

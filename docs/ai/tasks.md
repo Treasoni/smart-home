@@ -122,7 +122,7 @@
 | T-DIST-18 | 新装合装版一键升级与自动回退 | Codex | 阻塞 | development P5 本地交接完成。阶段六独立测试仓库演练见 T-DIST-19。真实 NAS、电脑、手机及断电等交付环境仍待验收。未正式发布 |
 | T-DIST-19 | 第六阶段 · Docker Hub 独立测试仓库演练 | Codex | 已完成 | release P3 · smart-home-test 双架构匿名下载、四版签名发布、网页一键升级、故障换卷恢复及重装防降级通过。测试通道停在健康版 v0.0.4。未发布正式版或修改在用设备 |
 | T-DIST-20 | 托管安装统一更新与回退 LibreTV | Codex | 已完成 | P5 交接。全量回归、ARM64 实际升级与故障回退通过，原观看密码及同地址浏览器片源保留 |
-| T-DIST-21 | 发布 LibreTV 托管更新源码预览 | Codex | 进行中 | 提交并发布 GitHub 源码预览，复核后合并 main |
+| T-DIST-21 | 发布 LibreTV 托管更新源码预览 | Codex | 已完成 | release P3。GitHub 源码预览 `libretv-preview-3` 已发布，发布前验收和公开下载包核对通过 |
 
 ## 交接约定
 
