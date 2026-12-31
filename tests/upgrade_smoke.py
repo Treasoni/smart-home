@@ -10,10 +10,12 @@ import json
 import os
 import re
 import secrets
+import socket
 import ssl
 import subprocess
 import sys
 import time
+import tempfile
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
@@ -23,8 +25,12 @@ from compose_smoke import check, credentials, smoke_environment
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from deploy.updater import channel, install
 
-BASE = {"hub": "smart-home:tdist18-local", "cinema": "smart-cinema:tdist18-local"}
-UPDATER = "smart-home-updater:tdist18-local"
+BASE = {"hub": os.getenv("UPGRADE_TEST_HUB", "smart-home:tdist18-local"),
+        "cinema": os.getenv("UPGRADE_TEST_CINEMA", "smart-cinema:tdist18-local")}
+UPDATER = os.getenv("UPGRADE_TEST_UPDATER", "smart-home-updater:tdist18-local")
+BUNDLED_CINEMA = os.getenv("UPGRADE_TEST_BUNDLED_CINEMA", "smart-cinema:tdist20-local")
+LIBRETV_PORT = 18623
+LIBRETV_GATEWAY = "libretv-gateway"
 UPDATES = "/api/updates"
 PORTS = {"hub": {8443: HOME}, "cinema": {8443: ADMIN, 8444: WATCH}}
 
@@ -47,7 +53,9 @@ def resolve(self, service, digest, pull=True):
 
 channel.fetch = fetch
 engine.Engine.resolve = resolve
-engine.PORTS = {'hub': ['127.0.0.1::8443'], 'cinema': ['127.0.0.1::8443', '127.0.0.1::8444']}
+engine.PORTS.update(hub=['127.0.0.1::8443'], cinema=['127.0.0.1::8443', '127.0.0.1::8444'])
+if libretv_port:
+    engine.PORTS['libretv-gateway'] = [f'127.0.0.1:{libretv_port}:8443']
 from deploy.updater import service
 service.main()
 """
@@ -66,7 +74,7 @@ def image_id(tag):
     return identifier
 
 
-def fixtures(ids):
+def fixtures(ids, libretv_port=None):
     """Create a one-use channel. Simulate an independent index digest per local image."""
     key = Ed25519PrivateKey.generate()
     images = {s: {} for s in BASE}
@@ -79,7 +87,7 @@ def fixtures(ids):
             "schema": channel.ARTIFACT, "repository": install.REPOSITORY, "version": f"v1.{i}.0",
             "min_version": "v1.0.0", "notes": "隔离演练", "images": digests,
         }, key)
-    code = f"images = {images!r}\nreleases = {releases!r}\n" + FIXTURE
+    code = f"images = {images!r}\nreleases = {releases!r}\nlibretv_port = {libretv_port!r}\n" + FIXTURE
     return channel.public_key(key), releases[0], code
 
 
@@ -89,8 +97,16 @@ class Stack:
     certificate = None
     config = None
 
-    def __init__(self, browser):
+    def __init__(self, browser, libretv=False):
         self.browser = browser
+        self.libretv = libretv
+        self.libretv_port = None
+        self.libretv_password = None
+        self.profile = None
+        if libretv:
+            with socket.socket() as listener:
+                listener.bind(("127.0.0.1", 0))
+                self.libretv_port = listener.getsockname()[1]
         self.project = "upgrade-test-" + secrets.token_hex(12)
         self.tags = []
         self.admin = Client(self)
@@ -101,11 +117,13 @@ class Stack:
         return docker("compose", "-p", self.project, "-f", "-", *args,
                       source=source or self.config, timeout=300)
 
-    def candidate(self, service, version, broken=False):
+    def candidate(self, service, version, broken=False, *, base=None, broken_gateway=False):
         tag = f"{self.project}:{service}-{version}"
-        dockerfile = f"FROM {BASE[service]}\nLABEL smoke={self.project}-{version}\n"
+        dockerfile = f"FROM {base or BASE[service]}\nLABEL smoke={self.project}-{version}\n"
         if broken:
             dockerfile += 'HEALTHCHECK --interval=1s --timeout=2s --start-period=1s --retries=1 CMD ["false"]\n'
+        if broken_gateway:
+            dockerfile += "RUN printf '#!/bin/sh\\nexit 1\\n' > /opt/libretv-gateway/start.sh\n"
         docker("build", "--pull=false", "--network=none", "--quiet", "-t", tag, "-",
                source=dockerfile, timeout=180)
         self.tags.append(tag)
@@ -117,9 +135,18 @@ class Stack:
         good = {**local, "hub": self.candidate("hub", 1)}
         bad = {**good, "cinema": self.candidate("cinema", 2, broken=True)}
         both = {service: self.candidate(service, 4) for service in BASE}
-        cinema = {**both, "cinema": self.candidate("cinema", 5)}
-        self.pairs = {0: local, 1: good, 2: bad, 4: both, 5: cinema}
-        public_key, initial, code = fixtures(self.pairs)
+        self.pairs = {0: local, 1: good, 2: bad, 4: both}
+        if self.libretv:
+            # Add the companion to an existing two-service managed installation.
+            self.pairs[4]["cinema"] = image_id(BUNDLED_CINEMA)
+            broken_gateway = self.candidate("cinema", 6, base=BUNDLED_CINEMA, broken_gateway=True)
+            self.pairs[3] = {**good, "cinema": broken_gateway}
+            self.pairs[5] = {**both, "cinema": self.candidate("cinema", 5, base=BUNDLED_CINEMA)}
+            self.pairs[6] = {**self.pairs[5], "cinema": broken_gateway}
+            self.profile = tempfile.TemporaryDirectory(prefix="managed-libretv-browser-")
+        else:
+            self.pairs[5] = {**both, "cinema": self.candidate("cinema", 5)}
+        public_key, initial, code = fixtures(self.pairs, self.libretv_port)
         source = install.render(initial, public_key, updater_id, project=self.project)
         cfg = json.loads(self.compose("config", "--format", "json", source=source))
         check(cfg["name"] == self.project and set(cfg["services"]) == {"updater"}, "Unexpected bootstrap")
@@ -279,14 +306,46 @@ print(json.dumps(report))
         for key, name in before["volumes"].items():
             changed = expected == "restored" and key != "hub_bridge"
             check((record["volumes"][key] != name) == changed, "Unexpected recovery volume selection")
+        if self.libretv and self.active >= 4:
+            check("libretv_auth" in record["volumes"], "Missing managed LibreTV credential volume")
+            binding = docker("port", self.project + "-" + LIBRETV_GATEWAY, "8443/tcp")
+            check(binding == f"127.0.0.1:{self.libretv_port}", "LibreTV browser origin changed")
+            routes = self.admin(WATCH, "/api/cinema/libretv")
+            if self.libretv_password:
+                check(routes == {"url": "", "port": LIBRETV_PORT}, "Wall entrance lost")
+                self.check_libretv()
+        elif self.libretv:
+            for service in ("libretv", LIBRETV_GATEWAY):
+                check(not docker("ps", "-aq", "--filter", "name=^/" + self.project + "-" + service + "$"),
+                      "Failed adoption left a LibreTV container behind")
         print(f"{expected}: backup {record['backupBytes']} bytes, downtime {record['downtime']}s", flush=True)
         self.verify()
 
+    def check_libretv(self, *, initialize=False):
+        data = dict(port=self.libretv_port, profile=self.profile.name, certificate=self.certificate,
+                    password=self.libretv_password, initialize=initialize)
+        subprocess.run(["node", Path(__file__).with_name("upgrade_libretv_browser.mjs")],
+                       input=json.dumps(data), text=True, check=True, timeout=80, env=smoke_environment())
+
+    def setup_libretv(self):
+        self.admin(ADMIN, "/api/admin/login", self.cinema)
+        config = self.admin(ADMIN, CONFIG)
+        check(config["libretv_password_managed"] and not config["libretv_password_configured"],
+              "LibreTV should require independent password setup")
+        self.libretv_password = secrets.token_urlsafe(24)
+        result = self.admin(ADMIN, "/api/admin/fnos/libretv/password",
+                            {"password": self.libretv_password, "confirmation": self.libretv_password})
+        check(result == {"configured": True}, "Web password setup failed")
+        self.check_libretv(initialize=True)
+
     def cleanup(self):
+        if self.profile:
+            self.profile.cleanup()
+
         # Only resources with this invocation's random name and managed labels.
         if self.config:
             self.compose("stop", "updater")
-            for service in BASE:
+            for service in (*BASE, "libretv", LIBRETV_GATEWAY):
                 name = self.project + "-" + service
                 ids = docker("ps", "-aq", "--filter", "name=^/" + name + "$",
                              "--filter", "label=io.smart-home.role=" + service).split()
@@ -295,13 +354,15 @@ print(json.dumps(report))
             self.compose("down", "--volumes")
             names = docker("volume", "ls", "-q", "--filter", "label=io.smart-home.owner").split()
             volumes = [name for name in names if re.fullmatch(
-                self.project + r"_[0-9a-f]{32}_(hub_data|hub_tls|hub_bridge|cinema_data|cinema_setup)", name)]
+                self.project + r"_[0-9a-f]{32}_(hub_data|hub_tls|hub_bridge|cinema_data|cinema_setup|libretv_auth)", name)]
             if volumes:
                 docker("volume", "rm", *volumes)
-            network = self.project + "-lan"
-            if network in docker("network", "ls", "--filter", "label=io.smart-home.owner",
-                                 "--format", "{{.Name}}").split():
-                docker("network", "rm", network)
+            networks = docker("network", "ls", "--filter", "label=io.smart-home.owner",
+                              "--format", "{{.Name}}").split()
+            for suffix in ("-lan", "-libretv"):
+                network = self.project + suffix
+                if network in networks:
+                    docker("network", "rm", network)
         if self.tags:
             docker("image", "rm", *self.tags)
 
@@ -311,10 +372,11 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--browser", action="store_true", help="Start each update from a real Chrome session")
     mode.add_argument("--interrupt", action="store_true", help="Restart the test updater during and after a switch")
+    mode.add_argument("--libretv", action="store_true", help="Exercise LibreTV adoption, upgrade and rollback")
     args = parser.parse_args()
     endpoint = os.getenv("DOCKER_HOST") or docker("context", "inspect", "--format", "{{.Endpoints.docker.Host}}")
     check(endpoint.startswith(("unix://", "npipe://")), "Only a local Docker daemon may run this test")
-    stack = Stack(args.browser)
+    stack = Stack(args.browser or args.libretv, args.libretv)
     print("Disposable upgrade project:", stack.project, flush=True)
     try:
         stack.prepare()
@@ -335,13 +397,24 @@ def main():
             return
         stack.apply(1, ["hub"])  # First cinema claim follows this upgrade.
         stack.apply(2, ["cinema"], "restored")
+        if args.libretv:
+            stack.apply(3, ["cinema"], "restored")
         stack.apply(4, ["hub", "cinema"])  # Skip the intermediate release.
+        if args.libretv:
+            stack.setup_libretv()
         stack.apply(5, ["cinema"])
+        if args.libretv:
+            stack.apply(6, ["cinema"], "restored")
+            stack.browser = False
+            stack.apply(6, ["cinema"], "restored", interrupt=True)
         products = stack.containers()
-        stack.start(recreate=True)  # Reapplying the installer must not downgrade either product.
-        stack.wait(lambda s: s["phase"] in ("success", "idle") and not s["available"])
+        phase = stack.journal()["phase"]
+        stack.start(recreate=True)  # Reapplying the installer must not downgrade the deployment.
+        stack.wait(lambda s: s["phase"] == phase and not s["available"])
         check(stack.containers() == products, "Reapplying installer replaced running products")
         stack.verify()
+        if args.libretv:
+            stack.check_libretv()
         print("Installation, upgrade, automatic rollback, data and repeat installation passed", flush=True)
     except Exception:
         if stack.config:

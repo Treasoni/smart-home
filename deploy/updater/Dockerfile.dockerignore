@@ -1,3 +1,4 @@
 **
 !deploy/media_guard.py
+!deploy/libretv-password.cjs
 !deploy/updater/*.py

@@ -151,10 +151,10 @@ export function SystemUpdates({ updates, unsaved, back }: {
     {status && (available || (busy && phase !== 'checking')) && <>
       {status.changes.length > 0 && <div className="update-products">
         {status.changes.map(product => <span key={product}>{product === 'hub'
-          ? <><House />智能家居</> : <><Clapperboard />影视墙</>}</span>)}
+          ? <><House />智能家居</> : <><Clapperboard />影视墙与 LibreTV</>}</span>)}
       </div>}
       {status.notes && <p className="update-notes">{status.notes}</p>}
-      <p className="account-note">升级期间服务会短暂中断，播放和设备控制可能暂停。请保持设备通电，升级失败时系统会尝试自动回退。</p>
+      <p className="account-note">升级期间中枢、影视墙与 LibreTV 会短暂停止服务。请保持设备通电，升级失败时系统会尝试自动回退。</p>
     </>}
     {canApply && unsaved && <p role="alert">请先保存户型，再进行升级。</p>}
     {!offline && error && <Alert message={error} />}

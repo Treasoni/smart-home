@@ -22,6 +22,7 @@ RELEASE = {
     "images": {s: channel.digest(s.encode()) for s in ("hub", "cinema")}, "notes": "首次安装",
 }
 UPDATER = channel.digest(b"updater")
+LIBRETV_REF = "ghcr.io/librespark/libretv@" + channel.digest(b"libretv")
 
 
 def test_installer_rejects_untrusted_input():
@@ -88,6 +89,12 @@ class Docker:
         self.objects["image"][REPO + "@" + digest] = self.objects["image"][ident] = item
         return item
 
+    def add_libretv(self):
+        ident = channel.digest(b"libretv-local-id")
+        item = {"Id": ident, "Os": "linux", "Architecture": "arm64", "RepoDigests": [LIBRETV_REF]}
+        self.objects["image"][LIBRETV_REF] = self.objects["image"][ident] = item
+        return item
+
     def __call__(self, *args, **kwargs):
         self.calls.append(args)
         kind, op = args[:2]
@@ -103,16 +110,19 @@ class Docker:
         elif kind in ("network", "volume") and op == "ls":
             return "\n".join(self.objects[kind])
         elif kind in ("network", "volume") and op == "create":
-            self.objects[kind][args[-1]] = {
+            self.objects[kind].setdefault(args[-1], {
                 "Name": args[-1], "Driver": "bridge" if kind == "network" else "local",
                 "Labels": dict(value.split("=", 1) for value in _values(args, "--label")),
-            }
+            })
         elif kind == "container" and op == "ls":
             return next((i for i, c in self.objects[kind].items()
                          if "Name" in c and args[-1] == "name=^" + c["Name"] + "$"), "")
         elif kind == "create":
             self.number += 1
             ident = f"{self.number:064x}"
+            image = next(arg for arg in args if arg in self.objects["image"])
+            command = list(args[args.index(image) + 1:])
+            network = _values(args, "--network")[0]
             labels = dict(value.split("=", 1) for value in _values(args, "--label"))
             mounts = []
             for value in _values(args, "--mount"):
@@ -124,12 +134,18 @@ class Docker:
                 ip, published, target = value.split(":")
                 ports[target + "/tcp"] = [{"HostIp": ip, "HostPort": published}]
             self.objects["container"][ident] = {
-                "Id": ident, "Name": "/" + _values(args, "--name")[0], "Image": args[-1],
-                "Config": {"Labels": labels, "Env": _values(args, "--env")},
+                "Id": ident, "Name": "/" + _values(args, "--name")[0], "Image": image,
+                "Config": {"Labels": labels, "Env": _values(args, "--env"),
+                           "Entrypoint": _values(args, "--entrypoint"), "Cmd": command,
+                           "User": next(iter(_values(args, "--user")), None),
+                           "WorkingDir": next(iter(_values(args, "--workdir")), None),
+                           "Healthcheck": {"Test": ["CMD-SHELL", *_values(args, "--health-cmd")]}},
                 "Mounts": mounts, "HostConfig": {
-                    "Privileged": False, "NetworkMode": _values(args, "--network")[0],
+                    "Privileged": False, "NetworkMode": network,
                     "SecurityOpt": _values(args, "--security-opt"), "PortBindings": ports,
+                    "GroupAdd": _values(args, "--group-add"), "CapDrop": _values(args, "--cap-drop"),
                 },
+                "NetworkSettings": {"Networks": {network: {"Aliases": _values(args, "--network-alias")}}},
                 "State": {"Running": False, "Restarting": False},
             }
         elif kind == "container" and op == "rm":
@@ -184,6 +200,95 @@ def active(machine):
     current = host.prepare(RELEASE, volumes)
     host.boot(current)
     return host, docker, current
+
+
+def test_libretv_migration_and_rollback_preserve_owned_layout(active, monkeypatch):
+    host, docker, initial = active
+    digest = channel.digest(b"wall with libretv")
+    cinema = docker.add_image("cinema", digest)
+    cinema["Config"]["Labels"][engine.LIBRETV_IMAGE] = LIBRETV_REF
+    upstream = docker.add_libretv()
+    release = {**RELEASE, "version": "v2.1.0", "images": {**RELEASE["images"], "cinema": digest}}
+    candidate = host.prepare(release, initial["volumes"], initial)
+    assert candidate["ids"]["libretv"] == upstream["Id"]
+    assert candidate["ids"]["libretv-gateway"] == candidate["ids"]["cinema"] == cinema["Id"]
+    credential_volume = candidate["volumes"]["libretv_auth"]
+    assert credential_volume == initial["volumes"]["cinema_data"].replace("cinema_data", "libretv_auth")
+    assert credential_volume not in docker.objects["volume"]
+    host.stop(initial)
+    host.provision_companion(candidate, initial)
+    host.provision_companion(candidate, initial)
+    host.boot(candidate, initial)
+    player = host.container("libretv")
+    gateway = host.container("libretv-gateway")
+    assert player["Config"]["User"] == "100:101"
+    assert player["HostConfig"]["GroupAdd"] == ["10001"]
+    assert player["HostConfig"]["PortBindings"] == {}
+    assert player["Mounts"] == [{"Destination": "/run/libretv-auth", "Type": "volume",
+                                 "Name": credential_volume, "RW": False}]
+    assert gateway["HostConfig"]["NetworkMode"] == player["HostConfig"]["NetworkMode"] == host.libretv_network
+    assert gateway["HostConfig"]["PortBindings"] == {"8443/tcp": [{"HostIp": "0.0.0.0", "HostPort": "18623"}]}
+    assert {m["Destination"]: m["RW"] for m in gateway["Mounts"]} == {"/run/upgrade-gate": False, "/tls": False}
+    assert host.container("cinema")["HostConfig"]["NetworkMode"] == host.network
+    assert "FNOS_LIBRETV_PORT=18623" in host.container("cinema")["Config"]["Env"]
+    updated = {**RELEASE, "version": "v2.2.0"}
+    with pytest.raises(RuntimeError):
+        host.prepare(updated, candidate["volumes"], candidate)
+
+    docker.busy = credential_volume
+    with pytest.raises(RuntimeError):
+        host.stop(candidate, initial)
+    docker.busy = None
+    # During a crash loop Docker can report a transient endpoint without
+    # the owning container ID. Restore is safe after that container stops.
+    network = docker.objects["network"][host.libretv_network]
+    network["Containers"] = {"ep-transient": {}}
+    original_docker = docker
+
+    def during_restart(*args, **kwargs):
+        result = original_docker(*args, **kwargs)
+        if args[0] == "stop" and args[-1] == gateway["Id"]:
+            network["Containers"].pop("ep-transient")
+        return result
+
+    monkeypatch.setattr(engine, "docker", during_restart)
+    host.stop(candidate, initial)
+    network["Containers"] = {"foreign-container": {}}
+    with pytest.raises(RuntimeError):
+        host.boot(candidate)
+    network["Containers"].clear()
+    restored = {**initial, "volumes": host.volume_names("2" * 32, initial["volumes"]["hub_bridge"])}
+    host.provision(restored["volumes"], first=False)
+    host.boot(restored, initial, candidate)
+    assert all(host.container(service) is None for service in engine.LIBRETV)
+    assert credential_volume in docker.objects["volume"]
+
+
+@pytest.mark.parametrize("reference", [
+    "librespark/libretv:2.24.6",
+    "ghcr.io/librespark/libretv:latest",
+    "ghcr.io/other/libretv@" + channel.digest(b"foreign"),
+])
+def test_libretv_rejects_non_digest_or_external_image_before_provision(active, reference):
+    host, docker, initial = active
+    cinema = docker.objects["image"][initial["ids"]["cinema"]]
+    cinema["Config"]["Labels"][engine.LIBRETV_IMAGE] = reference
+    docker.calls.clear()
+    with pytest.raises(RuntimeError):
+        host.prepare({**RELEASE, "version": "v2.1.0"}, initial["volumes"], initial)
+    assert all(args[0] != "pull" and args[1] != "create" for args in docker.calls)
+
+
+def test_libretv_enables_existing_labeled_cinema_after_updater_refresh(active):
+    host, docker, initial = active
+    cinema = docker.objects["image"][initial["ids"]["cinema"]]
+    cinema["Config"]["Labels"][engine.LIBRETV_IMAGE] = LIBRETV_REF
+    docker.add_libretv()
+    docker.calls.clear()
+    candidate = host.prepare({**RELEASE, "version": "v2.1.0"}, initial["volumes"], initial)
+    assert candidate["ids"]["cinema"] == initial["ids"]["cinema"]
+    assert "libretv_auth" in candidate["volumes"]
+    assert [args[-1] for args in docker.calls if args[0] == "pull"] == [LIBRETV_REF]
 
 
 @pytest.mark.parametrize("problem", ["read-only", "bind", "wrong-state", "external-driver"])

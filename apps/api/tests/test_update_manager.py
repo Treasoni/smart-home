@@ -6,7 +6,7 @@ from threading import Event
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 import pytest
 
-from deploy.updater import channel, snapshot
+from deploy.updater import channel, engine, snapshot
 from deploy.updater.engine import Engine
 from deploy.updater.manager import Conflict, Manager, encode
 
@@ -61,6 +61,13 @@ class Local(Engine):
     def provision(self, volumes, *, first):
         self.event("create" if first else "new volumes")
 
+    def provision_companion(self, target, old):
+        assert set(target["volumes"]) - set(old["volumes"]) == {"libretv_auth"}
+        self.event("create companion")
+
+    def resolve_libretv(self, reference, pull=True):
+        return channel.digest(reference.encode())
+
     def validate(self, volumes):
         assert volumes == self.active["volumes"]
 
@@ -85,6 +92,7 @@ class Local(Engine):
 
     def capture(self, volumes, image, destination, *, claimed):
         self.event("capture")
+        self.captured = volumes, image
         if self.waiting:
             self.waiting[0].set()
             assert self.waiting[1].wait(5)
@@ -93,8 +101,10 @@ class Local(Engine):
         return {"claimed": True, "size": 1024}
 
     def restore(self, volumes, image, directory, manifest):
-        assert set(volumes.values()) & set(self.first.values()) == {self.first["hub_bridge"]}
-        assert image == self.initial["images"]["cinema"]
+        original_volumes, original_image = self.captured
+        assert set(volumes) == set(original_volumes)
+        assert set(volumes.values()) & set(original_volumes.values()) == {original_volumes["hub_bridge"]}
+        assert image == original_image
         assert (directory / "backup.json").is_file()
         assert not (self.root / "gate/ready").exists()
         self.event("restore")
@@ -109,6 +119,7 @@ def device(tmp_path, monkeypatch):
     (tmp_path / "gate").mkdir()
     host = Local(tmp_path)
     monkeypatch.setattr(channel, "fetch", host.fetch)
+    monkeypatch.setattr(engine, "_libretv_reference", lambda _: None)
     for name in ("capture", "verify", "restore"):
         monkeypatch.setattr(snapshot, name, getattr(host, name))
     manager = host.start()
@@ -209,6 +220,44 @@ def test_recover_to_different_volumes_and_preserve_result(device, stage):
     host.available = False
     assert wait(m, automatic=True)["phase"] == "restored"
     assert host.events.count("restore") == 1
+
+
+@pytest.mark.parametrize("crash", [False, True])
+def test_adding_libretv_preserves_legacy_archive_and_recovers_on_interruption(device, monkeypatch, crash):
+    host, m = device
+    monkeypatch.setattr(
+        engine, "_libretv_reference",
+        lambda image: "ghcr.io/librespark/libretv@" + channel.digest(b"libretv")
+        if image == host.latest["images"]["cinema"] else None,
+    )
+    version = wait(m)["latest"]
+    if crash:
+        host.break_at["create companion"] = PowerLoss()
+        m._save(phase="downloading", taskId="a" * 32, job={"version": version})
+        with pytest.raises(PowerLoss):
+            m._upgrade()
+        assert m.state["phase"] == "installing" and not m.ready.exists()
+        m = host.start()
+        assert m.status()["phase"] == "restored" and m.ready.exists()
+        assert "libretv_auth" not in m.state["active"]["volumes"]
+    else:
+        assert wait(m, version)["phase"] == "success"
+        assert "libretv_auth" in m.state["active"]["volumes"]
+    assert "libretv_auth" not in host.captured[0]
+    assert host.events.index("capture") < host.events.index("create companion")
+
+
+def test_libretv_failure_restores_a_separate_credential_volume(device, monkeypatch):
+    host, m = device
+    monkeypatch.setattr(engine, "_libretv_reference",
+                        lambda _: "ghcr.io/librespark/libretv@" + channel.digest(b"libretv"))
+    assert wait(m, wait(m)["latest"])["phase"] == "success"
+    original = m.state["active"]["volumes"]["libretv_auth"]
+    host.latest = host.release("v1.4.0", "new home", "bundled cinema")
+    host.break_at["boot v1.4.0"] = RuntimeError()
+    assert wait(m, wait(m)["latest"])["phase"] == "restored"
+    assert host.captured[0]["libretv_auth"] == original
+    assert m.state["active"]["volumes"]["libretv_auth"] != original
 
 
 def test_failed_recovery_stays_closed_through_restart(device):

@@ -73,6 +73,7 @@ EXPOSE 8080 8443
 
 FROM runtime AS smart-cinema
 LABEL io.smart-home.managed="cinema-v1"
+LABEL io.smart-home.libretv="ghcr.io/librespark/libretv@sha256:8d2d91c6be418089c198c1ca9f719c5dd292386ecc36d1d4b90b502472ae0c43"
 # The search worker runs with a private filesystem and only this read-only program.
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg ca-certificates tzdata \
     && rm -rf /var/lib/apt/lists/* \
@@ -93,6 +94,9 @@ COPY apps/api/app/catalog.py apps/api/app/cinema.py apps/api/app/cloud_oauth.py 
 COPY apps/api/app/skills/ app/skills/
 COPY deploy/init.py deploy/init_fnos.py /opt/product/
 COPY deploy/nginx.fnos.conf /opt/product/site.conf
+COPY deploy/nginx.libretv.conf /opt/libretv-gateway/site.conf
+COPY deploy/libretv-gateway/nginx.conf deploy/libretv-gateway/start.sh deploy/libretv-gateway/health.py /opt/libretv-gateway/
+COPY deploy/libretv-gateway/maintenance.conf /opt/libretv-gateway/managed/
 RUN echo wall > /opt/product/product \
     && sed -i 's/api:8000/127.0.0.1:8000/g' /opt/product/site.conf \
     && mkdir -p /certs /tls /setup-data \

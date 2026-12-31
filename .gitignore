@@ -631,6 +631,10 @@ data/
 !/deploy/compose.fnos-libretv.yaml
 !/deploy/libretv-password.cjs
 !/deploy/nginx.libretv.conf
+!/deploy/libretv-gateway/nginx.conf
+!/deploy/libretv-gateway/maintenance.conf
+!/deploy/libretv-gateway/start.sh
+!/deploy/libretv-gateway/health.py
 !/deploy/reload-libretv-cert.sh
 !/apps/api/app/fnos_relay.py
 !/apps/api/tests/test_fnos_relay.py
@@ -666,3 +670,4 @@ data/
 !/apps/web/e2e/updates.spec.ts
 !/tests/upgrade_smoke.py
 !/tests/upgrade_browser.mjs
+!/tests/upgrade_libretv_browser.mjs
