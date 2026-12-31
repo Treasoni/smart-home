@@ -40,6 +40,11 @@ T-DIST-13 · development P5 本地开发交接完成。阶段 1～6 代码由独
 
 ## 已完成
 
+T-FNOS-46 · Codex，release P3。用户确认本机试用可用后，将随附部署、自动地址和网页改密提交为 `b28a6e7`，推送到 `fix/media-tvbox-pansou`，发布 [GitHub 源码预览 `libretv-preview-2`](https://github.com/Treasoni/smart-home/releases/tag/libretv-preview-2)。远端标签指向该提交，源码压缩包可匿名下载。稳定版镜像仍为 v1.3.0。
+
+- `python3.12 -B .ai/agent.py verify --run release T-FNOS-46` 四项通过。API 2,372 项通过、1 项跳过，前端构建、Chrome 294 项和 Compose 回归通过。另验证 13 项部署检查、根 Compose 镜像、从提交归档解压后四种部署路径，以及证书重载脚本可执行权限。
+- 发布内容未包含试用片源、密码、配置或数据卷。需要回退时可使用上一源码预览 `libretv-preview-1`，按原项目名及原挂载配合升级前备份恢复。回退前保留现有数据和 LibreTV 密码卷。
+
 T-FNOS-45 · Codex，本机试用已升级到网页设密版。影视墙沿用原入口、原数据卷和原账号，LibreTV 自动打开配套 HTTPS 入口。已用原查看密码完成网页保存，保留独立 DoH DNS、原片源和样片。旧浏览器站点由同一网关限制为本机 `localhost`，原站点的浏览器记录仍可访问。兼容入口与回退配置只保存在本机。
 
 - `docker buildx build --platform linux/arm64 --target smart-cinema --file deploy/product/Dockerfile --tag smart-home-cinema:media-t45-libretv --load .` 成功。两份试用 Compose 覆盖配置通过 `config --quiet`，原挂载和片源定义核对相同。分服务按依赖顺序重建，旧端口由网关接手，DNS 服务未重建。
