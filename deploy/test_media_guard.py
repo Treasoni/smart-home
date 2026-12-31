@@ -271,3 +271,46 @@ def test_isolated_worker_allows_unconfigured_links_and_fails_closed(tmp_path, ro
     (roots["cinema_setup"] / "settings.key").write_bytes(Fernet.generate_key())
     result = worker()
     assert result.returncode == 42 and not (result.stdout or result.stderr)
+
+
+@pytest.mark.parametrize(("name", "kind", "link"), [
+    ("hub_tls/../other", tarfile.REGTYPE, ""),
+    ("/hub_tls", tarfile.REGTYPE, ""),
+    ("hub_tls/server.key", tarfile.SYMTYPE, "../hub_data/private"),
+    ("hub_tls/.active", tarfile.SYMTYPE, ".cert-a/.."),
+    ("hub_tls/server.key", tarfile.LNKTYPE, "hub_data/smart-home.sqlite3"),
+    ("hub_tls/socket", tarfile.FIFOTYPE, ""),
+    ("hub_tls/unknown/file", tarfile.REGTYPE, ""),
+    ("hub_tls", tarfile.DIRTYPE, ""),
+])
+def test_restore_refuses_unsafe_entries(tmp_path, name, kind, link):
+    stream = io.BytesIO()
+    with tarfile.open(fileobj=stream, mode="w") as archive:
+        root = tarfile.TarInfo("hub_tls")
+        root.type = tarfile.DIRTYPE
+        archive.addfile(root)
+        entry = tarfile.TarInfo(name)
+        entry.type = kind
+        entry.linkname = link
+        archive.addfile(entry)
+    stream.seek(0)
+    (tmp_path / "tls").mkdir()
+    with pytest.raises((ValueError, RuntimeError)):
+        guard._restore({"hub_tls": tmp_path / "tls"}, stream)
+    assert not list((tmp_path / "tls").iterdir())
+    assert not (tmp_path / "other").exists()
+
+
+def test_database_reads_detached_wal_without_writing_to_source(tmp_path):
+    live, copy = tmp_path / "live", tmp_path / "offline"
+    with closing(sqlite3.connect(live, isolation_level=None)) as db:
+        db.execute("PRAGMA journal_mode=WAL")
+        db.execute("CREATE TABLE sample(id INTEGER)")
+        db.execute("INSERT INTO sample VALUES (8)")
+        shutil.copyfile(live, copy)
+        shutil.copyfile(tmp_path / "live-wal", tmp_path / "offline-wal")
+    with guard._database(copy) as db:
+        assert db.execute("SELECT id FROM sample").fetchall() == [(8,)]
+        with pytest.raises(sqlite3.OperationalError):
+            db.execute("INSERT INTO sample VALUES (9)")
+    assert not (tmp_path / "offline-shm").exists()

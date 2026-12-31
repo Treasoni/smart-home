@@ -1,0 +1,424 @@
+"""Managed installs. Engine tests use an in-memory CLI, never a running Docker daemon."""
+import asyncio
+import base64
+import json
+import os
+import shutil
+import subprocess
+from types import SimpleNamespace
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+import pytest
+
+from app import maintenance
+from deploy.updater import channel, engine, install
+
+
+REPO = "docker.io/test-team/smart-home"
+PROJECT = "test-managed"
+OWNER = "a" * 32
+RELEASE = {
+    "schema": channel.ARTIFACT, "repository": REPO, "version": "v2.0.0", "min_version": "v2.0.0",
+    "images": {s: channel.digest(s.encode()) for s in ("hub", "cinema")}, "notes": "首次安装",
+}
+UPDATER = channel.digest(b"updater")
+
+
+def test_installer_rejects_untrusted_input():
+    private = Ed25519PrivateKey.generate()
+    data, public = channel.sign(RELEASE, private), channel.public_key(private)
+    for change in ({"project": "other\nservices: {}"}, {"repository": "docker.io/other/smart-home"},
+                   {"updater_digest": RELEASE["images"]["hub"]}, {"updater_digest": "latest"},
+                   {"data": data + b"{}"}, {"public_key": channel.public_key(Ed25519PrivateKey.generate())}):
+        args = dict(data=data, public_key=public, updater_digest=UPDATER, project=PROJECT, repository=REPO)
+        with pytest.raises(ValueError):
+            install.render(**(args | change))
+
+
+@pytest.mark.skipif(not shutil.which("docker"), reason="Docker CLI is not installed")
+def test_self_contained_installer_only_gives_updater_docker_access(tmp_path):
+    private = Ed25519PrivateKey.generate()
+    data, public = channel.sign(RELEASE, private), channel.public_key(private)
+    text = install.render(data, public, UPDATER, project=PROJECT, repository=REPO)
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("COMPOSE_", "DOCKER_"))}
+    env["DOCKER_HOST"] = "unix://" + str(tmp_path / "nonexistent.sock")
+    raw = subprocess.check_output(["docker", "compose", "-f", "-", "config", "--format", "json"],
+                                  input=text.encode(), cwd=tmp_path, env=env, timeout=20)
+    config = json.loads(raw)
+    assert config["name"] == PROJECT and set(config["services"]) == {"updater"}
+    updater = config["services"]["updater"]
+    assert updater["image"] == REPO + "@" + UPDATER
+    assert updater["read_only"] and not updater.get("ports") and not updater.get("privileged")
+    assert updater["cap_drop"] == ["ALL"]
+    assert set(updater["cap_add"]) == {"CHOWN", "FOWNER", "DAC_OVERRIDE"}
+    assert set(config["volumes"]) == {"state", "gate", "socket"}
+    assert all(v["name"] == PROJECT + "_" + k for k, v in config["volumes"].items())
+    binds = [v for v in updater["volumes"] if v["type"] == "bind"]
+    assert len(binds) == 1 and binds[0]["source"] == binds[0]["target"] == "/var/run/docker.sock"
+    assert base64.b64decode(updater["environment"]["INITIAL_RELEASE"]) == data
+    assert updater["environment"]["PUBLIC_KEY"] == public
+
+
+def _values(args, flag):
+    return [args[i + 1] for i, value in enumerate(args) if value == flag]
+
+
+class Docker:
+    def __init__(self):
+        self.calls = []
+        self.objects = {"image": {}, "volume": {}, "network": {}, "container": {}}
+        self.running = set()
+        self.busy = None
+        self.late_busy = None
+        self.near_rotation = False
+        self.number = 0
+        for name in ("state", "gate", "socket"):
+            self.objects["volume"][PROJECT + "_" + name] = {"Driver": "local"}
+        self.objects["container"]["updater"] = {"Mounts": [
+            {"Destination": "/" + n, "Type": "volume", "Name": PROJECT + "_" + n, "RW": True}
+            for n in ("state", "gate", "socket")
+        ]}
+        for service, digest in RELEASE["images"].items():
+            self.add_image(service, digest)
+
+    def add_image(self, service, digest):
+        ident = channel.digest(digest.encode())
+        item = {"Id": ident, "Os": "linux", "Architecture": "arm64",
+                "Config": {"Labels": {engine.MANAGED: service + "-v1"}}}
+        self.objects["image"][REPO + "@" + digest] = self.objects["image"][ident] = item
+        return item
+
+    def __call__(self, *args, **kwargs):
+        self.calls.append(args)
+        kind, op = args[:2]
+        if op == "inspect":
+            item = self.objects[kind].get(args[2])
+            if not item:
+                raise RuntimeError("not found")
+            return json.dumps([item])
+        if kind == "info":
+            return {"{{.OSType}}": "linux", "{{.Architecture}}": "aarch64"}[args[-1]]
+        if kind == "pull":
+            assert args[-1] in self.objects["image"] and "@sha256:" in args[-1]
+        elif kind in ("network", "volume") and op == "ls":
+            return "\n".join(self.objects[kind])
+        elif kind in ("network", "volume") and op == "create":
+            self.objects[kind][args[-1]] = {
+                "Name": args[-1], "Driver": "bridge" if kind == "network" else "local",
+                "Labels": dict(value.split("=", 1) for value in _values(args, "--label")),
+            }
+        elif kind == "container" and op == "ls":
+            return next((i for i, c in self.objects[kind].items()
+                         if "Name" in c and args[-1] == "name=^" + c["Name"] + "$"), "")
+        elif kind == "create":
+            self.number += 1
+            ident = f"{self.number:064x}"
+            labels = dict(value.split("=", 1) for value in _values(args, "--label"))
+            mounts = []
+            for value in _values(args, "--mount"):
+                spec = dict(pair.split("=", 1) for pair in value.split(",") if "=" in pair)
+                mounts.append({"Destination": spec["target"], "Type": spec["type"],
+                               "Name": spec["source"], "RW": "readonly" not in value})
+            ports = {}
+            for value in _values(args, "--publish"):
+                ip, published, target = value.split(":")
+                ports[target + "/tcp"] = [{"HostIp": ip, "HostPort": published}]
+            self.objects["container"][ident] = {
+                "Id": ident, "Name": "/" + _values(args, "--name")[0], "Image": args[-1],
+                "Config": {"Labels": labels, "Env": _values(args, "--env")},
+                "Mounts": mounts, "HostConfig": {
+                    "Privileged": False, "NetworkMode": _values(args, "--network")[0],
+                    "SecurityOpt": _values(args, "--security-opt"), "PortBindings": ports,
+                },
+                "State": {"Running": False, "Restarting": False},
+            }
+        elif kind == "container" and op == "rm":
+            assert args[-1] not in self.running
+            del self.objects["container"][args[-1]]
+        elif kind in ("start", "stop"):
+            self.objects["container"][args[-1]]["State"].update(
+                Running=kind == "start", Health={"Status": "healthy" if kind == "start" else "stopped"})
+            if kind == "start":
+                self.running.add(args[-1])
+            else:
+                self.running.remove(args[-1])
+        elif kind == "ps":
+            volumes = {s.removeprefix("volume=") for s in _values(args, "--filter") if s.startswith("volume=")}
+            assert volumes
+            ids = [i for i in self.running if any(m.get("Name") in volumes
+                   for m in self.objects["container"][i]["Mounts"])]
+            if self.busy in volumes or (not self.running and self.late_busy in volumes):
+                ids.append("e" * 64)
+            return "\n".join(i if "--no-trunc" in args else i[:12] for i in ids)
+        elif kind == "exec":
+            if args[2:4] == ("python", "-c"):
+                assert "/tls/server.crt" in args[4]
+                if self.near_rotation:
+                    raise RuntimeError("TLS rotation pending")
+                return ""
+            assert args[2:4] == ("du", "-sb")
+            return "\n".join("1024\t" + path for path in args[4:])
+        else:
+            pytest.fail(f"Unexpected command {args}")
+        return ""
+
+
+@pytest.fixture
+def machine(monkeypatch):
+    docker = Docker()
+    monkeypatch.setenv("HOSTNAME", "updater")
+    monkeypatch.setattr(engine, "docker", docker)
+    monkeypatch.setattr(engine.time, "sleep", lambda _: None)
+    host = engine.Engine(PROJECT, REPO)
+    host.bind(OWNER)
+    return host, docker
+
+
+@pytest.fixture
+def active(machine):
+    host, docker = machine
+    host.controls()
+    host.fresh()
+    volumes = host.volume_names("1" * 32)
+    host.provision(volumes, first=True)
+    current = host.prepare(RELEASE, volumes)
+    host.boot(current)
+    return host, docker, current
+
+
+@pytest.mark.parametrize("problem", ["read-only", "bind", "wrong-state", "external-driver"])
+def test_refuse_incorrect_updater_mounts(machine, problem):
+    host, docker = machine
+    mount = docker.objects["container"]["updater"]["Mounts"][0]
+    if problem == "read-only":
+        mount["RW"] = False
+    elif problem == "bind":
+        mount["Type"] = "bind"
+    elif problem == "wrong-state":
+        mount["Name"] = "another-installation_state"
+    else:
+        docker.objects["volume"][mount["Name"]]["Options"] = {"device": "foreign"}
+    with pytest.raises(RuntimeError):
+        host.controls()
+    assert all(cmd[1] == "inspect" for cmd in docker.calls)
+
+
+def test_order_permissions_partial_upgrade_and_recovery(active):
+    host, docker, old = active
+    before = {s: host.container(s)["Id"] for s in engine.PRODUCTS}
+    commands = [args for args in docker.calls if args[0] == "create"]
+    assert [args[-1] for args in commands] == [old["ids"]["hub"], old["ids"]["cinema"]]
+    for args in commands:
+        assert {"--pull=never", "no-new-privileges:true", "SMART_HOME_UPDATES=1"} <= set(args)
+        assert "docker.sock" not in " ".join(args) and "--privileged" not in args
+    for name in engine.PRODUCTS:
+        mounts = {m["Destination"]: m for m in host.container(name)["Mounts"]}
+        assert mounts["/run/upgrade-gate"]["RW"] is False
+        assert "/state" not in mounts
+        if name == "hub":
+            assert mounts["/run/updater"]["RW"] is False
+        else:
+            assert "/run/updater" not in mounts and not mounts["/certs"]["RW"] and not mounts["/run/bridge"]["RW"]
+    assert _values(commands[0], "--publish") == ["0.0.0.0:8443:8443"]
+    assert _values(commands[1], "--publish") == ["0.0.0.0:18621:8443", "0.0.0.0:18622:8444"]
+    digest = channel.digest(b"new wall")
+    docker.add_image("cinema", digest)
+    docker.calls.clear()
+    release = {**RELEASE, "version": "v2.1.0", "images": {**RELEASE["images"], "cinema": digest}}
+    target = host.prepare(release, old["volumes"], old)
+    assert [cmd[-1] for cmd in docker.calls if cmd[0] == "pull"] == [REPO + "@" + digest]
+    host.stop(old)
+    assert [cmd[-1] for cmd in docker.calls if cmd[0] == "stop"] == [before["cinema"], before["hub"]]
+    host.boot(target, old)
+    assert host.container("hub")["Id"] == before["hub"]
+    assert host.container("cinema")["Id"] != before["cinema"]
+    host.stop(target)
+    fresh = host.volume_names("2" * 32, old["volumes"]["hub_bridge"])
+    host.provision(fresh, first=False)
+    restored = {**old, "volumes": fresh}
+    host.boot(restored, target)
+    host.audit(restored)
+    assert set(old["volumes"].values()) <= docker.objects["volume"].keys()
+    assert all(fresh[k] != old["volumes"][k] for k in engine.DATA)
+
+
+@pytest.mark.parametrize("problem", [
+    "lost-state", "missing", "owner", "driver", "options", "foreign-network", "mixed", "mixed-generation",
+])
+def test_missing_or_unowned_resources_do_not_start_fresh(active, problem):
+    host, docker, old = active
+    volumes = dict(old["volumes"])
+    item = docker.objects["volume"][volumes["hub_data"]]
+    if problem == "missing":
+        del docker.objects["volume"][volumes["hub_data"]]
+    elif problem == "owner":
+        item["Labels"][engine.OWNER] = "other"
+    elif problem == "driver":
+        item["Driver"] = "remote"
+    elif problem == "options":
+        item["Options"] = {"type": "bind"}
+    elif problem == "foreign-network":
+        docker.objects["network"][host.network]["Labels"][engine.OWNER] = "other"
+    elif problem == "mixed":
+        volumes["cinema_data"] = volumes["hub_data"]
+    elif problem == "mixed-generation":
+        recovery = host.volume_names("2" * 32, volumes["hub_bridge"])
+        host.provision(recovery, first=False)
+        volumes["cinema_data"] = recovery["cinema_data"]
+    docker.calls.clear()
+    with pytest.raises(RuntimeError):
+        if problem == "lost-state":
+            host.fresh()
+        elif problem == "mixed-generation":
+            host.validate(volumes)
+        else:
+            host.boot({**old, "volumes": volumes})
+    assert not any(cmd[0] in ("stop", "start", "create") or cmd[1] == "rm" for cmd in docker.calls)
+
+
+@pytest.mark.parametrize("service", ["hub", "cinema"])
+@pytest.mark.parametrize("problem", ["foreign", "privileged", "wrong-image", "missing-gate", "socket", "bind",
+                                     "duplicate-mount", "redirected-port", "no-security"])
+def test_never_stops_or_replaces_unrecognized_container(active, service, problem):
+    host, docker, old = active
+    ident = host.container(service)["Id"]
+    item = docker.objects["container"][ident]
+    if problem == "foreign":
+        item["Config"]["Labels"][engine.OWNER] = "0" * 32
+    elif problem == "privileged":
+        item["HostConfig"]["Privileged"] = True
+    elif problem == "wrong-image":
+        item["Image"] = "different"
+    elif problem == "missing-gate":
+        item["Config"]["Env"].remove("SMART_HOME_UPDATES=1")
+    elif problem == "bind":
+        item["Mounts"][0]["Type"] = "bind"
+    elif problem == "duplicate-mount":
+        item["Mounts"].append(dict(item["Mounts"][0]))
+    elif problem == "redirected-port":
+        item["HostConfig"]["PortBindings"]["8443/tcp"][0]["HostPort"] = "9001"
+    elif problem == "no-security":
+        item["HostConfig"]["SecurityOpt"] = []
+    else:
+        item["Mounts"].append({"Destination": "/var/run/docker.sock", "Type": "bind", "RW": True})
+    docker.calls.clear()
+    for operation in (host.audit, host.stop, host.boot):
+        with pytest.raises(RuntimeError):
+            operation(old)
+    assert not any(cmd[0] == "stop" or cmd[1] == "rm" for cmd in docker.calls)
+
+
+@pytest.mark.parametrize("source", ["wrong-product", "wrong-platform", "other-cpu", "unpinned", "changed-cache"])
+def test_rejects_wrong_image_before_stop(active, source):
+    host, docker, old = active
+    release = {**RELEASE, "images": dict(RELEASE["images"])}
+    image = docker.objects["image"][REPO + "@" + release["images"]["hub"]]
+    if source == "wrong-product":
+        image["Config"]["Labels"][engine.MANAGED] = "cinema-v1"
+    elif source == "wrong-platform":
+        image["Architecture"] = "unsupported"
+    elif source == "other-cpu":
+        image["Architecture"] = "amd64"
+    elif source == "unpinned":
+        release["images"]["hub"] = "latest"
+    else:
+        image["Id"] = UPDATER
+    docker.calls.clear()
+    with pytest.raises(RuntimeError):
+        host.prepare(release, old["volumes"], old)
+    assert not any(cmd[0] in ("pull", "stop") for cmd in docker.calls)
+
+
+def test_preflight_requires_space_and_no_pending_certificate_rotation(active, tmp_path, monkeypatch):
+    host, docker, old = active
+    docker.near_rotation = True
+    with pytest.raises(RuntimeError, match="TLS"):
+        host.space(old, tmp_path)
+    docker.near_rotation = False
+    monkeypatch.setattr(engine.shutil, "disk_usage", lambda _: SimpleNamespace(free=1024))
+    with pytest.raises(RuntimeError):
+        host.space(old, tmp_path)
+    assert len(docker.running) == 2
+
+
+@pytest.mark.parametrize("key", engine.DATA)
+def test_external_volume_writer_detected_before_stop(active, key):
+    host, docker, old = active
+    docker.busy = old["volumes"][key]
+    docker.calls.clear()
+    for operation in (host.audit, host.boot, host.stop):
+        with pytest.raises(RuntimeError):
+            operation(old)
+        assert len(docker.running) == 2
+    assert not any(cmd[0] == "stop" or cmd[1] == "rm" for cmd in docker.calls)
+
+
+def test_external_volume_writer_arriving_during_shutdown_prevents_snapshot(active):
+    host, docker, old = active
+    docker.late_busy = old["volumes"]["cinema_data"]
+    with pytest.raises(RuntimeError):
+        host.stop(old)
+    assert not docker.running
+    assert not any(cmd[1] == "rm" for cmd in docker.calls)
+
+
+def test_restart_uses_new_health_not_stale_stopped_state(active):
+    host, docker, old = active
+    host.stop(old)
+    hub = docker.objects["container"][host.container("hub")["Id"]]
+    hub["State"]["Health"]["Status"] = "unhealthy"
+    docker.calls.clear()
+    restarted = engine.Engine(PROJECT, REPO)
+    restarted.bind(OWNER)
+    restarted.boot(old)
+    assert [cmd[-1] for cmd in docker.calls if cmd[0] == "start"] == [
+        host.container("hub")["Id"], host.container("cinema")["Id"],
+    ]
+    assert not any(cmd[0] in ("create", "pull") for cmd in docker.calls)
+    hub["State"]["Health"]["Status"] = "unhealthy"
+    with pytest.raises(RuntimeError, match="启动检查"):
+        restarted.boot(old)
+
+
+def test_maintenance_gate_blocks_requests_but_not_health_or_startup(monkeypatch, tmp_path):
+    ready = tmp_path / "ready"
+    monkeypatch.setattr(maintenance, "READY", ready)
+    monkeypatch.setenv("SMART_HOME_UPDATES", "1")
+
+    async def exchange(kind, path="", method="GET"):
+        events = []
+
+        async def downstream(scope, receive, send):
+            events.append({"type": "passed"})
+
+        async def send(message):
+            events.append(message)
+
+        await maintenance.Gate(downstream)({"type": kind, "path": path, "method": method}, None, send)
+        return events[0]
+
+    async def run():
+        assert await exchange("lifespan") == {"type": "passed"}
+        assert await exchange("http", "/api/health") == {"type": "passed"}
+        for method, path in (("POST", "/api/health"), ("POST", "/api/auth/setup"), ("GET", "/api/rooms")):
+            event = await exchange("http", path, method)
+            assert event["status"] == 503 and dict(event["headers"])[b"cache-control"] == b"no-store"
+        assert await exchange("websocket") == {"type": "websocket.close", "code": 1013}
+        started = []
+
+        async def job():
+            started.append(True)
+
+        task = maintenance.worker(job)
+        await asyncio.sleep(0)
+        assert not started
+        ready.touch()
+        await asyncio.wait_for(task, 2)
+        assert started == [True]
+        assert await exchange("http", "/api/rooms") == {"type": "passed"}
+        ready.unlink()
+        assert (await exchange("http", "/api/rooms"))["status"] == 503
+        monkeypatch.delenv("SMART_HOME_UPDATES")
+        assert await exchange("http", "/api/rooms") == {"type": "passed"}
+
+    asyncio.run(run())

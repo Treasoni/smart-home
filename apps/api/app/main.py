@@ -8,11 +8,12 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from . import auth, devices, floor_plan, ha, ha_events, models, permissions, rooms, textures, users
+from . import auth, devices, floor_plan, ha, ha_events, models, permissions, rooms, textures, updates, users
 from .database import connect, initialize
 from .device_events import DeviceEvents, router as events_router
 from .ha_lights import LightChannel
 from .lan_authority import auto_lan_enabled
+from .maintenance import Gate, worker
 from .security import lan_host, local_requests
 
 
@@ -25,13 +26,17 @@ async def lifespan(app: FastAPI):
     app.state.combined = app.state.box and os.getenv("SMART_HOME_COMBINED") == "1"
     app.state.db_path = Path(os.getenv("SMART_HOME_DB", "data/smart-home.sqlite3"))
     initialize(app.state.db_path)
+    if os.getenv("SMART_HOME_UPDATES") == "1" and (app.state.db_path.parent / ".hub-claimed").exists():
+        with connect(app.state.db_path) as db:
+            if not db.execute("SELECT 1 FROM users WHERE role='admin' AND enabled=1").fetchone():
+                raise RuntimeError("中枢管理员记录缺失，请检查原数据卷")
     app.state.active_lights = set()
     app.state.light_channel = LightChannel()
     app.state.device_events = DeviceEvents()
     notify = app.state.device_events.notify
     tasks = [
-        asyncio.create_task(ha.refresh_loop(app.state.db_path, notify)),
-        asyncio.create_task(ha_events.listen(app.state.db_path, app.state.light_channel, notify)),
+        worker(ha.refresh_loop, app.state.db_path, notify),
+        worker(ha_events.listen, app.state.db_path, app.state.light_channel, notify),
     ]
     try:
         yield
@@ -44,6 +49,8 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Smart Home", lifespan=lifespan, docs_url=None, redoc_url=None)
 app.middleware("http")(local_requests)
+app.add_middleware(Gate)
+app.include_router(updates.router)
 app.include_router(auth.router)
 app.include_router(auth.internal)
 app.include_router(users.router)

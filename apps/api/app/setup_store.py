@@ -55,6 +55,9 @@ class SetupStore:
                 id INTEGER PRIMARY KEY CHECK(id=1), salt BLOB NOT NULL, verifier BLOB NOT NULL,
                 revision INTEGER NOT NULL, preferences BLOB NOT NULL)""")
             row = db.execute("SELECT revision, preferences FROM cinema_admin WHERE id=1").fetchone()
+        self.claim_marker = database.parent / ".cinema-claimed" if os.getenv("SMART_HOME_UPDATES") == "1" else None
+        if not row and self.claim_marker and self.claim_marker.exists():
+            raise RuntimeError("影视管理员记录缺失，请检查原数据卷")
         if not key.exists():
             if row:
                 raise RuntimeError("缺少原 settings.key，请恢复与数据库配套的密钥")
@@ -120,6 +123,8 @@ class SetupStore:
                 if not saved.rowcount:
                     raise HTTPException(409, "管理员已创建，请直接登录")
                 self.claimed = True
+                if self.claim_marker:
+                    _write_new(self.claim_marker, b"1")
                 self.code = ""
                 self.pair_file.unlink(missing_ok=True)
             else:

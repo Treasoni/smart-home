@@ -163,6 +163,19 @@ def health(product):
               headers={"Host": "10.0.0.1:18621"} if auto_lan() else None)
 
 
+def check_managed_data(product, gate=Path("/run/upgrade-gate")):
+    """Only a first installation may create databases, settings keys or a new identity."""
+    if os.getenv("SMART_HOME_UPDATES") != "1" or (gate / "initializing").is_file():
+        return
+    files = [Path(os.environ["SMART_HOME_DB"])]
+    if product == "home":
+        files.extend([Path("/tls/server.crt"), Path("/tls/server.key")])
+    else:
+        files.append(Path("/setup-data/settings.key"))
+    if not all(p.is_file() and p.stat().st_size for p in files):
+        raise SystemExit("原数据库、证书或密钥缺失。请恢复配套数据卷。")
+
+
 def serve(product):
     stopping = False
 
@@ -176,6 +189,7 @@ def serve(product):
     if os.getenv("SMART_HOME_COMBINED") == "1" and os.getenv("SMART_HOME_BOX") != "1":
         raise SystemExit("组合安装需要启用盒子模式")
     automatic = auto_lan()
+    check_managed_data(product)
     if product == "wall":
         if os.getenv("SMART_HOME_BOX") == "1":
             if automatic:

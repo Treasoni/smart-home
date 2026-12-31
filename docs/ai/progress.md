@@ -2,6 +2,20 @@
 
 ## 进行中
 
+T-DIST-18 · development P5 本地开发交接完成，负责人 Codex。面向首次交付的双产品合装。新增[安装包和升级服务](../../deploy/updates.md)、[签名通道](../../deploy/update-publishing.md)、管理员「系统更新」、维护模式、四卷校验与独立卷恢复。现网根配置、旧安装流程和正式仓库未改。按[18 项验收记录](../../deploy/update-acceptance.md)继续阶段六。
+
+- `python3.12 .ai/agent.py verify --run development T-DIST-18` 最终同轮四项通过。后端和部署 2037 项通过，宿主机没有 FFmpeg 跳过 1 项。使用刚构建的隔离影视镜像运行 `python -m pytest -p no:cacheprovider -q /tmp/check/test_fnos_playback.py`，包含跳过项在内的 2 项通过。前端构建通过，仍有大分块提示。Chrome 280 项通过。源码 Compose、可选 HTTPS、权限及重建持久化均通过。首次完整验证暴露开发构建白名单遗漏，已补齐两份 `.dockerignore`，以独立共享测试目录复验 `python3.12 -B tests/compose_smoke.py` 并重跑全套。
+- `apps/api/.venv/bin/python -m pytest -q apps/api/tests/test_update*.py deploy/test_media_guard.py` 155 项通过。`apps/api/.venv/bin/python tests/upgrade_smoke.py` 与 `--browser` 模式分别通过。三个本地 ARM64 镜像、测试签名、回环端口和独立卷，覆盖未设置影院、单独换中枢、故障影院换卷回退、跨版双升、单独换影院、重新导入原配置。Chrome 四次均只提交一次，维护约 18 秒，恢复约 32 秒。`--interrupt` 模式强制重启独立升级容器，原任务恢复正常，重试成功后新增的房间跨重启保留。
+- 补验使用本机临时 Registry 3、ORAS 1.3.0 和空白双架构清单，验证签名制品写入与设备读回、摘要拉取和离线镜像 ID。临时测试脚本与脱敏结果保存在本地忽略目录 `workspace/T-DIST-18/`。配置检查、`git diff --check`、88 个本地链接路径和 8 段 Shell 语法检查通过。
+- 未正式发版、未迁移旧用户。独立仓库已由 T-DIST-19 验证。下一步使用实际安装文件在拟交付的 NAS、AMD64 和 ARM64 独立设备上分别预装和自装，补测手机、实际断电、家庭外部授权和弱网。没有这些条件前不标记实机交付通过。
+
+T-DIST-19 · 2026-12-30 · Codex 完成 release P3，补充 T-DIST-18 第 6.3 项。仅写入公开测试仓库 [zhqnboutlook/smart-home-test](https://hub.docker.com/r/zhqnboutlook/smart-home-test/tags)。正式仓库的 6 个标签和摘要经前后比对完全相同，未创建正式更新通道，未更新现有安装文件或在用设备。
+
+- 新增测试仓库精确匹配及跨仓库验签拒绝测试。运行 `python3.12 -B .ai/agent.py verify --run release T-DIST-19`，后端 2038 项通过，宿主机缺 FFmpeg 跳过 1 项。测试影视墙容器中用 `python -B -m pytest -p no:cacheprovider -q /tmp/check/test_fnos_playback.py` 补跑 2 项通过。前端构建、Chrome 280 项和 Compose 均通过。
+- 演练脚本与报告位于本地忽略目录 `workspace/T-DIST-19/`。用 API 虚拟环境依次运行 `build.py`、`audit.py`、`plan.py`、`upload.py`、`live.py`、`public_download.py`、`snapshot.py after`、`report.py`。通过发布工具和 ORAS 1.3.0 逐版写入并匿名回读，核实 9 个镜像标签和 1 个签名通道。空目录下载了 6 份独立索引及其两种架构的内容，共核对 93 个对象的长度和 SHA-256。Hub 列表的总数曾滞后，逐项核对实际标签和 Registry 摘要。
+- Colima Linux ARM64 隔离项目从 v0.0.1 首装，启动自动检查和成员拒绝访问通过。逐版主动检查，Chrome 每次只提交 1 次。v0.0.2 仅更换中枢，维护 19.33 秒。v0.0.3 影视墙健康检查失败，回退到 v0.0.2 并从备份恢复四卷，维护 34.72 秒。v0.0.4 仅更换影视墙，维护 21.09 秒。每次备份 471040 字节。登录、房间、证书、影视墙设置与观影入口均通过，重建升级服务后未降级。临时项目、临时登录已清理。
+- 测试通道最终指向 v0.0.4，OCI 清单摘要为 `sha256:d51e714509a9536a8c73bf0da0dfad7e795fa2d9ea54e8f4a05aa19a82f03817`。测试密钥单独保存于项目外。仅测试镜像元数据变化和真实健康检查故障，未涉及数据库格式迁移。AMD64 为模拟运行，移动端为 Chrome 窄窗口。交付环境后续验收由 Codex 跟进 T-DIST-18。
+
 T-DIST-13 · development P5 本地开发交接完成。阶段 1～6 代码由独立工作树 `feat/dockerhub-deploy` 基于 `d84156f` 开发，本次合入 `main`。该阶段仅面向全新合装，验收时使用本地测试镜像。未部署到既有设备或迁移旧数据。阶段 6 实机验收仍需家庭路由器、手机和独立目标机，接入测试环境后从下表对应平台继续。
 
 - 合并前复核通过。开发工作树与完整验证的源码指纹一致，`python3.12 .ai/agent.py check`、`docker compose config --quiet`、`docker compose -f compose.dev.yaml config --quiet` 均通过。原根配置与 `compose.dev.yaml` 逐字节一致。补跑 `apps/api/.venv/bin/python -m pytest -q apps/api/tests/test_auto_lan.py apps/api/tests/test_dockerhub.py apps/api/tests/test_box_home.py apps/api/tests/test_lan.py apps/api/tests/test_release_compose.py apps/api/tests/test_setup.py`，90 项全部通过。
@@ -73,6 +87,10 @@ T-32 · 整层户型设计与旧图自动转换。Codex 完成 development P5 �
 - `git diff --check`、`python3.12 .ai/agent.py check`、在 apps/web 下执行 `./node_modules/.bin/tsc --noEmit` 及 `docker buildx build --file deploy/product/Dockerfile --target smart-home --output=type=cacheonly --progress plain .` 通过。常规构建仍提示部分资源超过 500 kB。
 - 本地补测 `apps/web/node_modules/.bin/playwright test --config workspace/T-32/playwright.config.cjs --reporter=line` 使用两次独立临时库，覆盖触控拖门、撤销、换端恢复，以及移墙与关联灯具两种提交顺序。均为先提交成功、后提交返回 409，重载后可继续。编辑发出零条控灯请求，主动开关一次发出一条。`PYTHONPATH=apps/api:apps/api/tests apps/api/.venv/bin/python -B workspace/T-32/rollback.py` 验证备份、布局及贴图引用写入中断时完整回滚，缺失模型或贴图时拒绝恢复。18 条验收记录和截图只存本地 `workspace/T-32/`。
 - 本地无阻塞。未发布或部署，未接触家庭在线数据。下一步用隔离副本在目标设备上复核旧图升级、真实手机和平板手势与渲染、家庭网络及真实灯具双端回报。使用限制见[遗留问题](issues.md)。
+
+T-GIT-01 · 分支清理。用 `git rev-list --left-right --count`、`git merge-base --is-ancestor`、`git worktree list` 和 `git status --porcelain` 核对，未发现打开的 PR。删除本地和远端的 `feat/box-compose`、`feat/docker-release`、`feat/phase-2-local-auth`、`release/ghcr-v1.0.0`，另删除仅在本地的 `backup/main-before-t31` 和 `feat/dockerhub-deploy`。所有分支顶端提交均在 main 中，三个干净工作树在原提交分离 HEAD，保留目录和文件。清理前记录保存在本地 `workspace/T-GIT-01/before.json`。
+
+`git ls-remote --symref` 和 `git branch -av` 复查通过。本地与远端均保留 `main`、有独立提交的 `research/ha-cn` 和有未完成工作的 `research/media-fnos`。保留所有标签。六个附加工作树的提交、待提交改动、未跟踪文件及忽略文件列表复核一致。未改业务代码或运行服务，无需业务回归。
 
 T-DIST-15 · release P3。主分支根配置与 v1.1.0 安装包逐字节一致。[首页](../../README.md#全新安装)三条命令供新装使用。GitHub 已公开，匿名 API 和 Git 均确认默认分支为 `main`。审查基点 `0c4bec7` 可达的 78 个提交、2,114 个文件对象及本次差异，未发现明确的真实凭据或家庭数据。检查过远端分支、标签、协作及构建产物元数据，没有逐条审计历史运行日志。仅更新主分支，未重新发布镜像或创建 Git 标签。
 

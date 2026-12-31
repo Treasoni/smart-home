@@ -6,6 +6,12 @@ smart-home 使用 Monorepo、模块化单体后端和 Docker Compose。Web 使�
 
 ## 目录与模块
 
+### 托管合装的一键升级
+
+T-DIST-18 · `deploy/updater/install.py` 生成单服务 Compose。只有升级服务能访问本机 Docker。它根据私有状态卷内的签名版本、镜像 ID 和实际挂载独立管理两个业务容器。控制卷提供专用 Unix 套接字与维护标志。中枢 `app/updates.py` 在每次请求时复核合装管理员身份，`SystemUpdates.tsx` 只提交当前可用的目标版本，断线恢复时只查询进度。
+
+`deploy/publish_update.py` 负责候选签名和稳定通道发布，`channel.py` 验证稳定清单和两款镜像的双架构索引。`manager.py` 记录阶段和已确认的部署，`engine.py` 核对 Docker 资源归属并切换容器。`maintenance.py` 在启动验证期间阻止外部写入和后台任务，`snapshot.py` 通过 `media_guard.py` 在无网络的本地影视镜像内核验四卷数据。恢复写入新卷，原卷保留。详见[使用与诊断](../../deploy/updates.md)。
+
 ### 盒子模式
 
 T-DIST-13 · 根目录的 `compose.yaml` 创建独立项目 `smart-home-lan`。中枢 `hub` 发布 8443，健康后 `cinema` 发布管理端 18621 和观看端 18622。数据库与密钥分属 `hub_data`、`cinema_data`、`cinema_setup`。影视墙只读挂载中枢的 `hub_tls` 和 Unix 套接字卷 `hub_bridge`。新版与 `smart-box`、旧源码项目分卷，端口冲突须另选机器或先由维护者处理。

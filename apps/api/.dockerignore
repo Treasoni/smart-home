@@ -5,6 +5,8 @@
 app/**
 !app/__init__.py
 !app/main.py
+!app/maintenance.py
+!app/updates.py
 !app/fnos_proxy.py
 !app/fnos_picks.py
 !app/fnos_organize.py

@@ -13,6 +13,7 @@ import { deviceEventsLive } from './deviceEvents'
 import { Auth } from './Auth'
 import { DeviceCenter } from './DeviceCenter'
 import { AccountDialog } from './AccountDialog'
+import { useSystemUpdates } from './SystemUpdates'
 import { cinemaUrl, type User } from './accounts'
 import './theme.css'
 import './styles.css'
@@ -43,6 +44,7 @@ function Home({ user, signOut }: { user: User; signOut: (message?: string) => vo
   const [rooms, setRooms] = useState<Room[]>([])
   const [status, setStatus] = useState<'pending' | 'online' | 'offline'>('pending')
   const [dialog, display] = useState<RoomSelection | 'help' | 'account' | null>(null)
+  const updates = useSystemUpdates(canEdit && !!user.cinema, dialog === 'account')
   const detailRequest = useRef(0)
   const pendingRoom = useRef<string | null>(null)
   function setDialog(next: typeof dialog) {
@@ -205,9 +207,10 @@ function Home({ user, signOut }: { user: User; signOut: (message?: string) => vo
               <CircleHelp />
             </button>
           </Hint>
-          <button className="account-button" aria-label="我的账号" title={user.username}
+          <button className="account-button" aria-label="我的账号" aria-description={updates?.badge || undefined}
+            title={updates?.badge ? user.username + ' · 系统更新' + updates.badge : user.username}
             onClick={() => setDialog('account')}>
-            <span className="avatar">{Array.from(user.username)[0]}</span>
+            <span className="avatar">{Array.from(user.username)[0]}{updates?.badge && <i className="update-dot" />}</span>
             <span>{user.username}</span>
           </button>
         </div>
@@ -283,7 +286,8 @@ function Home({ user, signOut }: { user: User; signOut: (message?: string) => vo
           )}</div>}
       </section>)}
     </main>}
-    {dialog === 'account' ? <AccountDialog user={user} signOut={signOut} close={() => setDialog(null)} /> :
+    {dialog === 'account' ? <AccountDialog user={user} signOut={signOut} close={() => setDialog(null)}
+      updates={updates} unsaved={dirty.current} /> :
       dialog === 'help' ? <Help cinema={user.cinema} devices={page === 'devices'} plan={page === 'plan'} control={page === 'control'}
         canEdit={canEdit} close={() => setDialog(null)} /> : dialog &&
       <RoomDialog key={'room' in dialog ? dialog.room.id : 'create'} canEdit={canEdit}

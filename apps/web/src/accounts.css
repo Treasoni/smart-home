@@ -57,6 +57,31 @@
 .role-field small { display: block; font-size: 12px; margin-top: 4px }
 .role-field input, .enable-account input { accent-color: var(--action); width: 15px; height: 15px; margin: 2px 0 0 }
 .credentials .account-link { border-block: 1px solid var(--stroke) }
+.account-button .avatar { position: relative }
+.update-dot {
+  position: absolute; top: -1px; right: -1px; width: 12px; height: 12px; border-radius: 50%;
+  background: var(--orange-9); border: 2px solid var(--surface);
+}
+.update-badge { padding: 3px 9px; font-size: 12px; border-radius: 20px; color: var(--accent); background: var(--tint) }
+.system-updates { display: grid; gap: 14px; line-height: 1.6; font-size: 14px; overflow-wrap: anywhere }
+.system-updates :is(.error-text, .actions) { margin: 0 }
+.update-summary, .update-products, .update-products span, .update-check, .update-check button { display: flex; align-items: center }
+.update-summary { background: var(--tint); border-radius: 15px; padding: 17px; gap: 14px; color: var(--accent) }
+.update-summary strong { font-size: 17px; color: var(--text) }
+.update-summary p { color: var(--muted); font-size: 13px; margin-top: 2px }
+.update-products { gap: 8px; flex-wrap: wrap }
+.update-products span { gap: 6px; border-radius: 9px; border: 1px solid var(--stroke); padding: 4px 10px; font-size: 13px }
+.update-products svg { width: 15px; height: 15px; color: var(--accent) }
+.update-notes { max-height: 20vh; overflow-y: auto; white-space: pre-line }
+.update-check {
+  padding-top: 6px; gap: 5px; justify-content: space-between; border-top: 1px solid var(--stroke);
+  color: var(--muted); font-size: 12px;
+}
+.update-check button { flex-shrink: 0; min-height: 40px; gap: 6px; color: var(--accent); font-size: 14px }
+@media (prefers-reduced-motion: no-preference) {
+  .update-spinner { animation: update-spin 1s linear infinite }
+  @keyframes update-spin { to { transform: rotate(360deg) } }
+}
 @media (hover: hover) {
   .member:is(button):hover, .account-link:hover { background: var(--bg) }
   .account-button:hover .avatar { box-shadow: 0 0 0 2px var(--accent) }

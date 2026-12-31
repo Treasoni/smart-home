@@ -68,6 +68,8 @@ python3 deploy/box.py --repository docker.io/zhqnboutlook/smart-home --tag v1.3.
 
 ## 发布与验收
 
+下一版全新合装的自动提醒还需要[签名发布步骤](update-publishing.md)。只有双产品、双架构和兼容路径均验证完成后，才更新稳定通道。两种交付方式共用[一键升级安装文件](updates.md)。
+
 同一仓库中的两个标签分别对应 Dockerfile 的 `smart-home` 和 `smart-cinema` 目标。按产品保留两份独立索引，每份都应包含 `linux/amd64` 和 `linux/arm64`。在两个标签均已上传并核对成功后再更新默认分支。
 
 - [GitHub 工作流](../.github/workflows/publish-images.yml)的手动运行仅做演练。旧的 Docker Hub 正式标签任务使用双仓库布局，不能用于当前单仓库。不要用它发布这一版或覆盖已有镜像。

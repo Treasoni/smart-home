@@ -1,3 +1,4 @@
+import os
 import secrets
 import sqlite3
 import time
@@ -94,6 +95,8 @@ def setup(data: Credentials, request: Request, response: Response) -> User:
             raise HTTPException(409, "管理员已创建，请登录")
         user = create_user(db, data, "admin")
         issue_session(db, request, response, user.id)
+        if os.getenv("SMART_HOME_UPDATES") == "1":
+            (request.app.state.db_path.parent / ".hub-claimed").touch(mode=0o600, exist_ok=False)
         return cinema_access(db, request, user)
 
 

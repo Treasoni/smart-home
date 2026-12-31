@@ -47,19 +47,20 @@ RUN apt-get update && apt-get install -y --no-install-recommends nginx tini \
     && rm -rf /var/lib/apt/lists/* \
     && install -d -o 10001 -g 10001 -m 0700 /data
 COPY deploy/product/nginx.conf deploy/product/start.py THIRD_PARTY_NOTICES.md /opt/product/
-COPY apps/api/app/__init__.py apps/api/app/database.py apps/api/app/lan_authority.py app/
+COPY apps/api/app/__init__.py apps/api/app/database.py apps/api/app/lan_authority.py apps/api/app/maintenance.py app/
 ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["python", "/opt/product/start.py"]
 HEALTHCHECK --interval=5s --timeout=4s --start-period=15s --retries=8 \
     CMD ["python", "/opt/product/start.py", "health"]
 
 FROM runtime AS smart-home
+LABEL io.smart-home.managed="hub-v1"
 ENV SMART_HOME_DB=/data/smart-home.sqlite3
 COPY apps/api/app/auth.py apps/api/app/device_events.py apps/api/app/devices.py \
      apps/api/app/floor_plan.py apps/api/app/partitions.py apps/api/app/geometry.py apps/api/app/ha*.py \
      apps/api/app/main.py apps/api/app/model_validation.py apps/api/app/models.py \
      apps/api/app/permissions.py apps/api/app/rooms.py apps/api/app/security.py \
-     apps/api/app/structures.py apps/api/app/textures.py apps/api/app/users.py app/
+     apps/api/app/structures.py apps/api/app/textures.py apps/api/app/updates.py apps/api/app/users.py app/
 COPY apps/web/nginx.conf /opt/product/site.conf
 COPY apps/web/smart-home.inc /etc/nginx/smart-home.inc
 COPY apps/web/lan.conf.template /etc/nginx/lan/lan.conf.template
@@ -71,6 +72,7 @@ COPY --from=home-ui /web/dist/ /usr/share/nginx/html/
 EXPOSE 8080 8443
 
 FROM runtime AS smart-cinema
+LABEL io.smart-home.managed="cinema-v1"
 # The search worker runs with a private filesystem and only this read-only program.
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg ca-certificates tzdata \
     && rm -rf /var/lib/apt/lists/* \

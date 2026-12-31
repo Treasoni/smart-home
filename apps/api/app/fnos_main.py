@@ -23,6 +23,7 @@ from .lan_authority import auto_lan_enabled
 from .fnos_discovery import BUNDLED_URL, bundled_available, receiving_drives
 from . import fnos_cli, fnos_cloud, fnos_official, fnos_organize, fnos_picks, fnos_proxy, fnos_skills
 from . import fnos_online, fnos_receive, fnos_trailers, native
+from .maintenance import Gate, worker as start_worker
 from .settings import using
 from .setup_store import SetupStore
 
@@ -68,14 +69,14 @@ async def lifespan(app: FastAPI):
             base_url="http://home", trust_env=False, timeout=2, follow_redirects=False,
             transport=httpx2.AsyncHTTPTransport(uds="/run/bridge/home.sock", trust_env=False),
         )
-    workers = [asyncio.create_task(fnos_companion.run_jobs(app.state.jobs), name="fnos-subscriptions")]
-    workers.append(asyncio.create_task(app.state.skills.schedule(), name="native-drive-skills"))
-    workers.append(asyncio.create_task(app.state.receiver.run(), name="receive-wall-shares"))
-    workers.append(asyncio.create_task(app.state.library.run(), name="local-library"))
-    workers.append(asyncio.create_task(app.state.local_playback.cleanup(), name="local-video"))
-    workers.append(asyncio.create_task(fnos_companion.reconcile(store), name="fnos-companion"))
+    workers = [start_worker(fnos_companion.run_jobs, app.state.jobs, name="fnos-subscriptions")]
+    workers.append(start_worker(app.state.skills.schedule, name="native-drive-skills"))
+    workers.append(start_worker(app.state.receiver.run, name="receive-wall-shares"))
+    workers.append(start_worker(app.state.library.run, name="local-library"))
+    workers.append(start_worker(app.state.local_playback.cleanup, name="local-video"))
+    workers.append(start_worker(fnos_companion.reconcile, store, name="fnos-companion"))
     if app.state.organizer.enabled:
-        workers.append(asyncio.create_task(app.state.organizer.run(), name="fnos-organizer"))
+        workers.append(start_worker(app.state.organizer.run, name="fnos-organizer"))
     try:
         yield
     finally:
@@ -94,6 +95,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="飞牛影视墙", lifespan=lifespan, openapi_url=None)
 app.add_middleware(setup.SettingsContext)
+app.add_middleware(Gate)
 app.include_router(setup.internal)
 admin = APIRouter(prefix="/api/admin", dependencies=[Depends(setup._guard)])
 admin.include_router(setup.auth)

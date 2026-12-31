@@ -133,6 +133,7 @@ src/**
 !src/accounts.ts
 !src/Auth.tsx
 !src/AccountDialog.tsx
+!src/SystemUpdates.tsx
 !src/RoomPermissions.tsx
 !src/DeviceCenter.tsx
 !src/HAConnection.tsx

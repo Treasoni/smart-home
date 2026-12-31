@@ -1,15 +1,16 @@
 import { useState } from 'react'
-import { ChevronRight, Clapperboard, DoorOpen, KeyRound, LogOut, ShieldCheck, UserPlus, Users } from 'lucide-react'
+import { ArrowUpCircle, ChevronRight, Clapperboard, DoorOpen, KeyRound, LogOut, ShieldCheck, UserPlus, Users } from 'lucide-react'
 import { accounts, cinemaUrl, roles, type Role, type User, type UserChanges } from './accounts'
 import { Alert, Password, Username } from './Auth'
 import { Modal } from './Dialogs'
 import { RoomPermissions } from './RoomPermissions'
+import { SystemUpdates, type Updates } from './SystemUpdates'
 import { ApiError } from './http'
 
-type Panel = 'profile' | 'password' | 'list' | 'create' | 'edit' | 'reset' | 'permissions'
+type Panel = 'profile' | 'password' | 'list' | 'create' | 'edit' | 'reset' | 'permissions' | 'updates'
 const titles = {
   profile: '我的账号', password: '修改密码', list: '成员管理', create: '添加成员',
-  edit: '管理成员', reset: '重置密码', permissions: '房间权限',
+  edit: '管理成员', reset: '重置密码', permissions: '房间权限', updates: '系统更新',
 }
 
 function Identity({ user, self }: { user: User; self?: boolean }) {
@@ -32,8 +33,9 @@ function RoleField({ role, change }: { role: Role; change: (value: Role) => void
   </fieldset>
 }
 
-export function AccountDialog({ user, close, signOut }: {
+export function AccountDialog({ user, close, signOut, updates, unsaved }: {
   user: User; close: () => void; signOut: (message?: string) => void
+  updates: Updates; unsaved: boolean
 }) {
   const [panel, setPanel] = useState<Panel>('profile')
   const [members, setMembers] = useState<User[]>([])
@@ -120,6 +122,11 @@ export function AccountDialog({ user, close, signOut }: {
       saved={() => show('list', '已保存房间权限')} />
   }
 
+  if (panel === 'updates') return <Modal title={titles.updates} close={close}>
+    {updates ? <SystemUpdates updates={updates} unsaved={unsaved} back={back} />
+      : <p role="alert">系统更新暂不可用。</p>}
+  </Modal>
+
   return <Modal title={titles[panel]} close={close} busy={busy}>
     {panel === 'profile' ? <>
       <div className="user-card"><Identity user={user} /></div>
@@ -129,6 +136,10 @@ export function AccountDialog({ user, close, signOut }: {
       })}><Users />成员管理<ChevronRight /></button>}
       {user.role === 'admin' && user.cinema && <a className="account-link" href={cinemaUrl('manage')}
         target="_blank" rel="noopener noreferrer"><Clapperboard />影视墙设置<ChevronRight /></a>}
+      {updates && <button className="account-link" disabled={busy} onClick={() => show('updates')}
+        aria-label="系统更新" aria-description={updates.badge || undefined}>
+        <ArrowUpCircle />系统更新{updates.badge && <span className="update-badge">{updates.badge}</span>}<ChevronRight />
+      </button>}
       <button className="account-link" disabled={busy} onClick={() => show('password')}>
         <KeyRound />修改密码<ChevronRight />
       </button>

@@ -88,11 +88,11 @@ export function Auth({ children }: {
   async function refresh(checkExpired = false) {
     if (document.hidden) return
     const id = ++generation.current
-    setOffline(false)
     try {
       const state = await accounts.session()
       if (id !== generation.current) return
       if (checkExpired && !state.user) setMessage('登录已失效，请重新登录。')
+      setOffline(false)
       setSession(state)
       setLocked(false)
     } catch {
@@ -157,6 +157,23 @@ export function Auth({ children }: {
     return () => window.clearInterval(timer)
   }, [session?.user?.role, session?.user?.cinema])
 
+  // Returning from the background during maintenance may unmount the update
+  // panel. Keep it unmounted until the server has revalidated the account.
+  const reconnect = locked && offline && session?.user?.role === 'admin' && session.user.cinema
+  useEffect(() => {
+    if (!reconnect) return
+    let stopped = false
+    async function retry() {
+      await refresh()
+      if (!stopped) timer = window.setTimeout(retry, 5000)
+    }
+    let timer = window.setTimeout(retry, 5000)
+    return () => {
+      stopped = true
+      window.clearTimeout(timer)
+    }
+  }, [reconnect])
+
   const needsHost = session?.setup_required && !session.box && location.protocol === 'https:' &&
     !['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
   const title = session?.user ? '' : needsHost ? '等待家庭初始化' : session?.setup_required ? '创建管理员' : '本地登录'
@@ -184,7 +201,7 @@ export function Auth({ children }: {
           channel.current?.postMessage('changed')
         }} /> : offline ? <div>
           <h2 role="alert">无法连接本地服务</h2>
-          <p className="subtitle">请检查中控是否正在运行。</p>
+          <p className="subtitle">{reconnect ? '正在自动重新连接。如遇系统升级，请保持设备通电。' : '请检查中控是否正在运行。'}</p>
           <button className="secondary" onClick={() => void refresh()}><RotateCw />重新连接</button>
         </div> : <p role="status">正在连接本地服务…</p>}
       </div>
