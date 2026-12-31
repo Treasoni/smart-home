@@ -22,7 +22,8 @@ async function setup(page: Page, { configured = false, available = true, connect
     const response = await route.fetch()
     await route.fulfill({ response, body: (await response.text()).replace('<html ', '<html data-fnos ') })
   })
-  await page.context().route('https://**', () => { throw new Error('测试禁止访问飞牛和外部服务') })
+  await page.context().route(url => url.protocol === 'https:' || url.hostname !== '127.0.0.1',
+    () => { throw new Error('测试禁止访问飞牛和外部服务') })
   await page.route('**/api/**', route => { throw new Error('意外请求 ' + new URL(route.request().url()).pathname) })
   await page.route('**/api/admin/session', route => route.fulfill({
     json: { enabled: true, authenticated: true, claimed: true, bundled: false },
@@ -98,6 +99,74 @@ test('首次设置前即可授权，只连接飞牛，不读取网盘容量或�
   await button(page, '确认解除').click()
   await expect(page.getByText('已解除本地连接。')).toBeVisible()
   expect(counts.reads).toBe(1)
+})
+
+test('局域网 HTTP 须确认明文风险，地址改变后重新确认，连通后按原端口授权', async ({ page }) => {
+  const { local } = await setup(page)
+  const nas = 'http://192.168.1.20:5666'
+  const address = page.getByLabel('飞牛桌面地址')
+  const login = page.getByRole('link', { name: '打开飞牛授权页' })
+  const allow = page.getByRole('checkbox', { name: /同意使用 HTTP 明文连接/ })
+  let resume!: () => void
+  const checking = new Promise<void>(resolve => { resume = resolve })
+  const url = nas + '/signin?state=temporary'
+  await page.route(api + '/start', async route => {
+    post(route, { origin: nas + '/v/', revision: 7, allow_http: true })
+    await checking
+    await route.fulfill({ json: { authorization_url: url, ticket, expires_in: 300 } })
+  })
+  await page.route(api + '/finish', route => {
+    post(route, { revision: 7, ticket, code: 'one-time', skip_baidu: true })
+    return route.fulfill({ json: { ...local, origin: nas, connected: true, revision: 8 } })
+  })
+  await expect(allow).toHaveCount(0)
+  await address.fill(nas)
+  await expect(page.getByText(/登录密码、授权码和令牌/)).toBeVisible()
+  await allow.check()
+  await address.fill(nas + '/v/')
+  await expect(allow).not.toBeChecked()
+  await fits(page)
+  await start(page)
+  await expect(page.getByText('影视墙正在检查飞牛地址…')).toBeVisible()
+  await expect(login).toHaveCount(0)
+  await expect(address).toBeDisabled()
+  resume()
+  await expect(login).toHaveAttribute('href', url)
+  await code(page).fill('one-time')
+  await button(page, '确认授权').click()
+  await expect(page.getByText('已连接飞牛')).toBeVisible()
+  await expect(page.getByText(nas, { exact: true })).toBeVisible()
+  await expect(code(page)).toHaveCount(0)
+  await fits(page)
+})
+
+test('拦截非局域网 HTTP 和错误入口，检查失败或授权地址改变时不收取授权码', async ({ page }) => {
+  await setup(page)
+  const nas = 'http://172.16.0.31'
+  const address = page.getByLabel('飞牛桌面地址')
+  let checks = 0
+  await page.route(api + '/start', route => {
+    post(route, { origin: nas, revision: 7, allow_http: true })
+    if (++checks === 1) return route.fulfill({ status: 422, json: { detail: '无法连接飞牛端口，请检查地址。' } })
+    const url = [nas + ':5666/signin', 'https://172.16.0.31/signin', nas + '/other'][checks - 2]
+    return route.fulfill({ json: { authorization_url: url, ticket, expires_in: 300 } })
+  })
+  for (const invalid of ['nas.test', '172.32.0.2', '10.1', '127.0.0.1', 'u:p@192.168.1.20', '10.1.1.1/v/?a=2']) {
+    await address.fill('http://' + invalid)
+    await start(page)
+    await expect(page.getByRole('alert')).toContainText('HTTP 只支持局域网')
+  }
+  expect(checks).toBe(0)
+  await address.fill(nas)
+  await start(page)
+  await expect(page.getByRole('alert')).toContainText('无法连接飞牛端口')
+  await expect(code(page)).toHaveCount(0)
+  for (let n = 2; n <= 4; n++) {
+    await button(page, '连接飞牛').click()
+    await expect.poll(() => checks).toBe(n)
+    await expect(page.getByRole('alert')).toContainText('授权地址与飞牛入口不符')
+    await expect(code(page)).toHaveCount(0)
+  }
 })
 
 test('未准备好授权时可以重新检测，仍可直接选片', async ({ page }) => {

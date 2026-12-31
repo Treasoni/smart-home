@@ -5,7 +5,7 @@ import re
 import time
 from urllib.parse import unquote, urlsplit
 
-from . import catalog, fnos_sites, fnos_sources, providers
+from . import catalog, fnos_model, fnos_sites, fnos_sources, providers
 from .fnos_catalog import Card
 
 _FAILURES = (ValueError, OSError, RecursionError)
@@ -24,26 +24,39 @@ async def _chat(config: dict, prompt: str, data: list, *, batch: bool = False) -
         {"role": "system", "content": prompt},
         {"role": "user", "content": json.dumps(data, separators=(",", ":"))},
     ]}
-    async with asyncio.timeout(48 if batch else 4):
-        raw = await fnos_sites.fetch(fnos_sites.public_url(config["url"]), payload=body, token=config["key"],
+    endpoint = fnos_model.endpoint(config["url"])
+    if urlsplit(endpoint).hostname == fnos_model.DEEPSEEK:
+        # Only the official endpoint gets vendor-specific parameters. Avoid a
+        # second billed request on error or retrying with a different model.
+        body.update(response_format={"type": "json_object"}, thinking={"type": "disabled"})
+        if "json" not in prompt.lower():
+            body["messages"][0]["content"] += " 只返回 JSON 对象。"
+    async with asyncio.timeout(48 if batch else 32):
+        raw = await fnos_sites.fetch(endpoint, payload=body, token=config["key"],
                                     **({"batch": True} if batch else {}))
     try:
-        content = json.loads(raw)["choices"][0]["message"]["content"]
+        reply = json.loads(raw)
+        if not isinstance(reply, dict) or reply.get("error"):
+            raise ValueError
+        content = reply["choices"][0]["message"]["content"]
         if not isinstance(content, str) or len(content) > 16384:
             raise ValueError
-        result = json.loads(content)
+        # Some compatible gateways wrap one JSON object in Markdown. Do not
+        # accept any surrounding explanation, a second result, or reasoning.
+        fenced = re.fullmatch(r"\s*```(?:json)?\s*(\{.*\})\s*```\s*", content, re.I | re.S)
+        result = json.loads(fenced[1] if fenced else content)
         if not isinstance(result, dict):
             raise ValueError
         return result
     except (TypeError, KeyError, IndexError, ValueError, RecursionError):
-        raise DiscoveryError("AI 响应不符合约定") from None
+        raise DiscoveryError("服务已响应，但格式不兼容。请检查 Chat Completions 接口能否输出 JSON 对象。") from None
 
 
 async def check_connection(config: dict):
     """Exercise the same JSON response contract as recommendations using a fixed fixture."""
     result = await _chat(config, "请选择唯一的选项。" + _INDEX, [{"kind": "json"}])
     if len(result) != 1 or type(result.get("index")) is not int or result["index"] != 0:
-        raise DiscoveryError("AI 响应不符合约定")
+        raise DiscoveryError("服务已响应，但格式不兼容。已收到 JSON，模型未按固定样例返回结果。")
 
 
 async def _pick(config: dict, prompt: str, options: list[dict]) -> int | None:

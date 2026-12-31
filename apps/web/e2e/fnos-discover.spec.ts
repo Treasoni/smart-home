@@ -11,6 +11,7 @@ test('首页直接浏览海报、横滑看片、切换日周榜，家庭入口�
   }))
   await page.route('**/api/cinema/**', route => {
     const url = new URL(route.request().url())
+    if (url.pathname.endsWith('/libretv')) return route.fulfill({ json: { url: '' } })
     if (url.pathname.endsWith('/requests')) return route.fulfill({ json: { wall_only: true, items: [], follows: [] } })
     if (url.pathname.endsWith('/availability')) {
       const results = route.request().postDataJSON().targets.map(() => ({
@@ -63,6 +64,7 @@ test('点预告后才加载播放器，选片、换预告、失败及返回均�
   await page.route('**/api/cinema/**', route => {
     const req = route.request()
     const path = new URL(req.url()).pathname
+    if (path.endsWith('/libretv')) return route.fulfill({ json: { url: '' } })
     if (path.endsWith('/requests')) return route.fulfill({ json: { wall_only: true, items: [], follows: [] } })
     if (path.endsWith('/availability')) return route.fulfill({ json: { configured: true, mode: 'wall',
       results: req.postDataJSON().targets.map(() => ({ status: 'missing', reason: '', entry: 'none', episodes: [] })) } })

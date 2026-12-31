@@ -221,7 +221,14 @@ async def probe(request: Request, edit: Probe):
     try:
         # A direct, read-only probe. No subscriptions, fallback websites, model, or drive calls.
         results = await fnos_sources.search(card, discovery.BUNDLED_URL, "")
-    except (ValueError, OSError, RecursionError):
-        raise HTTPException(503, "联系不上找片来源，请检查网络后重试。") from None
+    except (ValueError, OSError, RecursionError) as error:
+        _current(request, edit)
+        if isinstance(error, TimeoutError):
+            detail = "试搜超时，来源响应较慢。请稍后重试，已订阅的影片会继续查找。"
+        elif isinstance(error, (fnos_sources.SearchUnavailable, OSError)):
+            detail = "暂时连不上内置 PanSou。请稍后重试，若仍失败可暂停后重新启用。"
+        else:
+            detail = "内置 PanSou 返回异常，暂时无法读取搜索结果。请稍后重试。"
+        raise HTTPException(503, detail) from None
     _current(request, edit)
     return {"count": sum(item.verdict != "invalid" for item in results)}

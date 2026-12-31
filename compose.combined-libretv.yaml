@@ -1,0 +1,51 @@
+# Source deployment overlay for compose.yaml. Set the viewing password in the wall settings.
+services:
+  cinema:
+    image: smart-home-cinema:libretv-source
+    pull_policy: build
+    build:
+      context: .
+      dockerfile: deploy/product/Dockerfile
+      target: smart-cinema
+    environment:
+      FNOS_LIBRETV_PASSWORD_DIR: /run/libretv-auth
+      FNOS_LIBRETV_HAS_ENV_PASSWORD: "${LIBRETV_PASSWORD:+1}"
+      FNOS_LIBRETV_PORT: "${LIBRETV_PORT:-18623}"
+      FNOS_LIBRETV_URL: "${FNOS_LIBRETV_URL:-}"
+    volumes:
+      - type: volume
+        source: libretv_auth
+        target: /run/libretv-auth
+        volume:
+          nocopy: true
+
+  libretv:
+    extends:
+      file: deploy/compose.libretv-service.yaml
+      service: libretv-bundled
+    depends_on:
+      cinema:
+        condition: service_healthy
+
+  libretv-gateway:
+    extends:
+      file: deploy/compose.libretv-service.yaml
+      service: libretv-gateway
+    depends_on:
+      hub:
+        condition: service_healthy
+    ports:
+      - target: 8443
+        published: "${LIBRETV_PORT:-18623}"
+        host_ip: "${LIBRETV_BIND_IP:-0.0.0.0}"
+    volumes:
+      - hub_tls:/tls:ro
+
+networks:
+  libretv_proxy:
+    internal: true
+  libretv_egress: {}
+  libretv_frontend: {}
+
+volumes:
+  libretv_auth:

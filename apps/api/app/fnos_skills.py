@@ -6,12 +6,15 @@ import secrets
 import time
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import Field
 
-from . import cloud_oauth, quark_local
-from .fnos_requests import Revision, _current, _session
+from . import cloud_oauth, fnos_drive_library as collection, fnos_drive_index as index, fnos_steward, quark_local
+from .database import connect
+from .transfer_types import name_key
+from .fnos_requests import Body, Revision, _current, _session
 from .fnos_skill_plan import digest, safe
 from .fnos_skill_types import SkillError
 from .fnos_skill_worker import (DRIVES, Worker, adapter, bundle, consent, installed, key, profile,
@@ -39,6 +42,7 @@ class Connect(Start):
 class Receive(Select):
     library: str = Field(default="", max_length=32, repr=False)
     enabled: bool
+    dedicated: bool = False
 
 
 class Code(Select):
@@ -47,12 +51,49 @@ class Code(Select):
 
 class Browse(Select):
     ticket: str = Field(default="", max_length=32, repr=False)
+    offset: int = Field(default=0, ge=0, le=20_000)
 
 
 class Save(Select):
     inbox: str = Field(max_length=32)
     library: str = Field(max_length=32)
     automatic: bool
+
+
+class Organize(Select):
+    action: Literal["preview", "preview_saved", "scan", "watch", "share_watch", "copy", "pause", "show", "hide", "remove",
+                    "add", "add_saved", "forget", "restart"]
+    source: str = Field(default="", max_length=32)
+    target: str = Field(default="", max_length=32)
+    copy_files: bool = Field(default=False, alias="copy")
+
+
+class Items(Select):
+    query: str = Field(default="", max_length=160)
+    offset: int = Field(default=0, ge=0, le=collection.MAX_VIDEOS * collection.MAX_SOURCES)
+    review: bool = False
+
+
+class Match(Body):
+    title: str = Field(min_length=1, max_length=160)
+    year: str = Field(default="", max_length=4)
+    season: int = Field(default=0, ge=0, le=99)
+    episode: int = Field(default=0, ge=0, le=9999)
+    tmdb: int | None = Field(default=None, gt=0, le=2147483647)
+
+
+class Correction(Body):
+    item: str = Field(pattern=_TICKET)
+    match: Match | None = None
+    ignore: bool = False
+
+
+class Correct(Select, Correction):
+    pass
+
+
+class Group(Select):
+    edits: list[Correction] = Field(min_length=2, max_length=20)
 
 
 def _binding(request, edit):
@@ -91,6 +132,7 @@ class Pending:
 class Center(Worker):
     def __init__(self, store):
         super().__init__(store)
+        collection.initialize(self)
         self.pending = {}
         self.folders = {}
 
@@ -102,18 +144,20 @@ class Center(Worker):
             active = bool(installed(self.store, drive))
             row = dict(drive=drive, app_ready=_ready(drive), connected=bool(p), installed=active,
                        web_session=False, destination=_label(p.get("destination")), receiving=False,
-                       ai_supported=True,
+                       ai_supported=True, cautious=fnos_steward.mode(self.store) == "cautious",
                        inbox=_label(p.get("inbox")), library=_label(p.get("library")),
                        automatic=bool(active and model and p.get("auto") == model), running=drive in self.running)
             if p:
                 data = self.journal.read(p["slot"])
+                if p.get("collection"):
+                    row["collection"] = collection.summary(self, drive, p["collection"], data, active)
                 web = bool(data["auth"].get("cookie"))
                 row.update(web_session=web, receiving=bool(web and active and p.get("receive")),
                            ai_supported=supports_copy(drive, web))
                 if data.get("receipt"):
                     row["receipt"] = data["receipt"]
                 result = data.get("report")
-                if data.get("paused") and not row["running"]:
+                if data.get("paused") and (not row["running"] or drive in self.indexing):
                     row["automatic"] = False
                 if result:
                     row["report"] = result
@@ -146,6 +190,7 @@ class Center(Worker):
     def tick(self):
         self.prune()
         super().tick()
+        collection.tick(self)
 
     async def close(self):
         self.pending.clear()
@@ -185,7 +230,9 @@ async def install(request: Request, edit: Select):
         if not installed(center.store, drive):
             changes = {skill_key(drive): json.dumps(bundle(drive), ensure_ascii=False)}
             # A repair must not re-enable a stale automatic job on its own.
-            if current.get("auto") or current.get("receive"):
+            if current.get("collection"):
+                current["collection"].update(automatic=False, shared=False)
+            if current.get("auto") or current.get("receive") or current.get("collection"):
                 current.pop("receive", None)
                 changes[key(drive)] = json.dumps(dict(current, auto=""))
             center.store.save(changes)
@@ -306,10 +353,13 @@ async def folders(request: Request, edit: Browse):
         rows = await api.listing(drive, auth, path[-1][0] if path else root(drive))
         _current(request, edit)
         ancestors = {root(drive), *(part[0] for part in path)}
+        selectable = [row for row in rows if row.folder and row.id not in ancestors
+                      and safe(row.name) and len(path) < 10]
         options = [dict(label=row.name, ticket=center.issue(binding, [*path, [row.id, row.name, row.identity]]))
-                   for row in rows if row.folder and row.id not in ancestors and safe(row.name) and len(path) < 10]
+                   for row in selectable[edit.offset:edit.offset + 100]]
         return dict(current=dict(ticket=center.issue(binding, path), label=_label(path) or "网盘根目录"),
-                    parent=center.issue(binding, path[:-1]) if path else None, folders=options)
+                    parent=center.issue(binding, path[:-1]) if path else None, folders=options,
+                    offset=edit.offset, total=len(selectable), entries=len(rows))
 
 
 def _overlap(first, second):
@@ -322,9 +372,29 @@ def _check_destination(destination, inbox, library):
         raise HTTPException(422, "自动转存目录不能与已有文件整理的两个目录相同或互相包含。")
 
 
+async def _dedicated(request, edit, drive, auth):
+    """Explicitly create only this fixed child. Never take over a pre-existing folder."""
+    api = web_adapter(drive)
+    parent, name = root(drive), "影视墙新片"
+    rows = await api.listing(drive, auth, parent)
+    if any(name_key(row.name) == name_key(name) for row in rows):
+        raise SkillError("网盘已有同名项目。请打开「影视墙新片」核对后选择，或改用其他目录。")
+    _current(request, edit)
+    fid = await api.mkdir(drive, auth, parent, name)
+    if not fid or fid == parent or any(row.id == fid for row in rows):
+        raise SkillError("未确认新建目录，请在网盘核对。")
+    created = [r for r in await api.listing(drive, auth, parent)
+               if r.folder and r.name == name and r.id == fid]
+    if len(created) != 1 or await api.listing(drive, auth, fid):
+        raise SkillError("未能确认新建空目录，请在网盘核对。")
+    return [[fid, name, created[0].identity]]
+
+
 @router.post("/receive")
 async def receive(request: Request, edit: Receive):
     drive = edit.drive
+    if edit.dedicated and (not edit.enabled or edit.library):
+        raise HTTPException(422, "请选择创建新目录或使用已有目录。")
     if not edit.enabled:
         # Revocation must take effect even during a slow, read-only share inspection.
         center = request.app.state.skills
@@ -342,9 +412,12 @@ async def receive(request: Request, edit: Receive):
             raise HTTPException(422, "现有授权仅支持整理，请直接扫码连接后再开启转存。")
         path = (center.resolve(_binding(request, edit), edit.library)
                 if edit.library else current.get("destination"))
+        if edit.dedicated:
+            path = await _dedicated(request, edit, drive, auth)
         if not path:
             raise HTTPException(422, "请选择一个专用影视子目录，不能使用网盘根目录。")
         _check_destination(path, current.get("inbox"), current.get("library"))
+        _check_output(current, path)
         await verify_path(drive, auth, path)
         if current.get("destination") == path and current.get("receive"):
             _current(request, edit)
@@ -366,6 +439,7 @@ async def save(request: Request, edit: Save):
             if not inbox or not library or _overlap(inbox, library):
                 raise HTTPException(422, "请选两个互不包含的专用子目录。")
             _check_destination(current.get("destination"), inbox, library)
+            _check_output(current, inbox, library)
             auth = (await center.journal.authorized(drive, current["slot"]))["auth"]
             if not supports_copy(drive, bool(auth.get("cookie"))):
                 raise HTTPException(422, "当前连接仅支持分享转存。")
@@ -380,7 +454,7 @@ async def save(request: Request, edit: Save):
             if edit.automatic and not current["auto"]:
                 raise HTTPException(422, "请先配置 AI 模型 API。")
             center.store.save({key(drive): json.dumps(current)})
-    if edit.automatic:
+    if edit.automatic and fnos_steward.mode(center.store) != "cautious":
         center.launch(drive)
     return center.public()
 
@@ -409,5 +483,153 @@ async def disconnect(request: Request, edit: Select):
             changes[skill_key(edit.drive)] = json.dumps(package, ensure_ascii=False)
         center.store.save(changes)
         center.journal.remove(current["slot"])
+        collection.clear(center, current["slot"], disconnect=True)
         center.folders.clear()
+    return center.public()
+
+
+def _check_output(current, *paths):
+    target = current.get("collection", {}).get("target")
+    if any(_overlap(target, path) for path in paths):
+        raise HTTPException(422, "请和智能整理的副本目录分开，避免重复整理。")
+
+
+def _collection(current):
+    if not current.get("collection"):
+        raise HTTPException(422, "请先选择一个影视子目录并扫描。")
+    return current["collection"]
+
+
+@router.post("/collection/items")
+async def items(request: Request, edit: Items):
+    async with _idle(request, edit) as (center, current):
+        _collection(current)
+        return collection.page(center, current, query=edit.query.strip(), offset=edit.offset, review=edit.review)
+
+
+async def _correct(request, edit, changes):
+    async with _idle(request, edit) as (center, current):
+        _collection(current)
+        items = await collection.review(center, current, edit.drive, changes)
+        async with center.store.lock:
+            _current(request, edit)
+            collection.correct(center, current, items)
+            center.store.save({key(edit.drive): json.dumps(current)})
+            return center.public()
+
+
+@router.post("/collection/correct")
+async def correct(request: Request, edit: Correct):
+    if edit.ignore and edit.match:
+        raise HTTPException(422, "请分别修正或忽略影片。")
+    return await _correct(request, edit, [edit])
+
+
+@router.post("/collection/group")
+async def correct_group(request: Request, edit: Group):
+    if any(e.ignore or not e.match for e in edit.edits):
+        raise HTTPException(422, "请核对所有勾选的影片。")
+    rows = [e.match for e in edit.edits]
+    if len({(r.title, r.year, r.tmdb, r.season, bool(r.episode)) for r in rows}) != 1:
+        raise HTTPException(422, "只可同时纠正同一部电影或同一季剧集。")
+    return await _correct(request, edit, edit.edits)
+
+
+@router.post("/collection")
+async def organize(request: Request, edit: Organize):
+    drive, action = edit.drive, edit.action
+    center = request.app.state.skills
+    if action in ("pause", "hide"):
+        # Revoking the next scan or family view must not wait for a slow provider.
+        async with center.store.lock:
+            _current(request, edit)
+            current = profile(center.store, drive)
+            config = _collection(current)
+            if action == "pause":
+                config.update(automatic=False, action=secrets.token_hex(16))
+            else:
+                config["shared"] = False
+            center.store.save({key(drive): json.dumps(current)})
+        return center.public()
+
+    async with _idle(request, edit, require_skill=action != "remove") as (center, current):
+        binding = _binding(request, edit)
+        selected = removed = None
+        if action in ("preview_saved", "share_watch", "add_saved") and (edit.source or edit.target or edit.copy_files):
+            raise HTTPException(422, "此操作仅使用已选目录，只读扫描。")
+        if action in ("preview", "preview_saved"):
+            # Reuse the same account-bound folder identity. Scan revalidates
+            # every ancestor before reading and again before saving its index.
+            source = current.get("destination") if action == "preview_saved" else center.resolve(binding, edit.source)
+            if not source or current.get("collection") or edit.target or edit.copy_files:
+                raise HTTPException(422, "请选择一个专用影视子目录。更换前请先移除旧索引。")
+            config = current["collection"] = dict(scope=secrets.token_hex(16), action=secrets.token_hex(16),
+                                                  source=source, shared=False, automatic=False, copy=False)
+        else:
+            config = _collection(current)
+            status = collection.summary(center, drive, config, center.journal.read(current["slot"]), True)
+            if action in ("add", "add_saved", "forget"):
+                if status["automatic"] or edit.copy_files or edit.target:
+                    raise HTTPException(422, "请先暂停定时整理，单独管理片库目录。")
+                roots = index.roots(config)
+                if action == "forget":
+                    kept = [r for r in roots if index.root_key(r) != edit.source]
+                    if not kept or len(kept) != len(roots) - 1:
+                        raise HTTPException(422, "请保留至少一个目录，或使用移除索引。")
+                    removed = edit.source
+                    original = config["source"]
+                    config["source"], config["extra"] = kept[0], kept[1:]
+                    config["private"] = [k for k in config.get("private", []) if k != removed]
+                else:
+                    selected = (current.get("destination") if action == "add_saved"
+                                else center.resolve(binding, edit.source))
+                    if not selected or any(_overlap(selected, r) for r in roots):
+                        raise HTTPException(422, "请选择与已有片库互不包含的目录。")
+                    if len(roots) >= collection.MAX_SOURCES:
+                        raise HTTPException(422, "一个网盘最多添加 12 个片库目录。")
+                    _check_output(current, selected)
+                    config.setdefault("extra", []).append(selected)
+                    if config.get("shared"):
+                        config.setdefault("private", []).append(index.root_key(selected))
+                config.update(action=secrets.token_hex(16), automatic=False, copy=False)
+            elif action == "remove":
+                del current["collection"]
+            elif action == "show":
+                if not any(root["scanned"] for root in status["sources"]):
+                    raise HTTPException(422, "请先完成至少一个目录的预览。")
+                config["shared"] = True
+                config["private"] = [root["key"] for root in status["sources"] if not root["scanned"]]
+            else:
+                if status["automatic"]:
+                    raise HTTPException(422, "请先暂停自动整理。")
+                if action not in ("scan", "restart") and not all(root["scanned"] for root in status["sources"]):
+                    raise HTTPException(422, "请先完成预览。")
+                if edit.copy_files:
+                    if action not in ("copy", "watch"):
+                        raise HTTPException(422, "只读扫描不支持复制。")
+                    target = center.resolve(binding, edit.target) if edit.target else config.get("target")
+                    if not target or any(_overlap(r, target) for r in index.roots(config)) or any(
+                            _overlap(current.get(k), target) for k in ("destination", "inbox", "library")):
+                        raise HTTPException(422, "请选择独立的副本目录，不能与来源、转存或 AI 目录互相包含。")
+                    config["target"] = target
+                elif action == "copy" or edit.target:
+                    raise HTTPException(422, "请先确认复制到指定网盘目录。")
+                if action == "share_watch":
+                    config.update(shared=True, private=[])
+                config.update(action=secrets.token_hex(16), automatic=action in ("watch", "share_watch"),
+                              copy=edit.copy_files)
+
+        async with center.store.lock:
+            _current(request, edit)
+            center.store.save({key(drive): json.dumps(current)})
+            if action == "remove":
+                collection.clear(center, current["slot"])
+            elif removed:
+                collection.forget(center, current["slot"], config, removed, original)
+            elif action == "restart":
+                with connect(center.store.database) as db:
+                    index.reset(db, current["slot"], config["scope"])
+    if action in ("preview", "preview_saved", "scan", "copy", "watch", "share_watch", "add", "add_saved", "restart"):
+        copy = config["copy"] and (not config["automatic"] or fnos_steward.mode(center.store) != "cautious")
+        collection.launch(center, drive, copy=copy, selected=selected)
     return center.public()

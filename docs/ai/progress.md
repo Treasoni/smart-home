@@ -54,10 +54,140 @@ T-DIST-13 · development P5 本地开发交接完成。阶段 1～6 代码由独
 
 ## 已完成
 
-T-GIT-04 · Codex 将 T-DIST-18 和 T-DIST-19 的本地改动提交为 `7de2d7a` 并推送至 `origin/main`。提交前工作区指纹 `2ba23b04b0338f473c3b82be0cdd8e5830de2865a31b97851b8b5165618bf63a` 与 T-DIST-19 的 release P2 验证记录一致。仅推送主分支，未发布镜像、未创建正式更新通道或改动在用设备。
+T-GIT-06 · Codex，development P5。合并主线 `27383cc` 和影视墙分支 `8063fe2`。保留主线的一键升级、维护模式及回退，合入本地与网盘片库、追剧审核和 LibreTV 源码部署。五处冲突涉及 Git 白名单和协作记录，保留双方内容。
+
+- `python3.12 -B .ai/agent.py verify --run development T-GIT-06` 四项通过。API 2,495 项通过、1 项跳过，前端构建、Chrome 302 项和 Compose 回归通过。另验证 13 项部署检查、33 项媒体发布守卫和根 Compose v1.3.0 镜像。
+- 用合并后的代码在随机项目实测 LibreTV 源码单装和合装。无环境密码启动、网页设密和改密、自动 HTTPS 地址、旧会话失效、重建后登录及合成样片音画通过。使用合并后的三款 ARM64 镜像运行 `tests/upgrade_smoke.py --browser` 和 `--interrupt`，通过单服务与跳版升级、故障回退、中断恢复和重复安装。现有试用保持健康。未发布镜像，未在实机 NAS 复验。
+
+T-GIT-04（一键升级改动）· Codex 将 T-DIST-18 和 T-DIST-19 的本地改动提交为 `7de2d7a` 并推送至 `origin/main`。提交前工作区指纹 `2ba23b04b0338f473c3b82be0cdd8e5830de2865a31b97851b8b5165618bf63a` 与 T-DIST-19 的 release P2 验证记录一致。仅推送主分支，未发布镜像、未创建正式更新通道或改动在用设备。
 
 - 提交包含全新合装一键升级服务、签名发布工具、维护模式、四卷校验与独立卷恢复、中枢「系统更新」界面、相关测试和交付文档，共 48 个文件。`git diff --check`、`python3.12 .ai/agent.py check` 通过，远端 `main` 与本地提交一致。
 - 本次未重跑业务验证；工作区内容未变化，沿用 T-DIST-19 的 `verify --run release` 四项结果。实机验收仍见 T-DIST-18 与[验收记录](../../deploy/update-acceptance.md)。
+
+T-FNOS-46 · Codex，release P3。用户确认本机试用可用后，将随附部署、自动地址和网页改密提交为 `b28a6e7`，推送到 `fix/media-tvbox-pansou`，发布 [GitHub 源码预览 `libretv-preview-2`](https://github.com/Treasoni/smart-home/releases/tag/libretv-preview-2)。远端标签指向该提交，源码压缩包可匿名下载。稳定版镜像仍为 v1.3.0。
+
+- `python3.12 -B .ai/agent.py verify --run release T-FNOS-46` 四项通过。API 2,372 项通过、1 项跳过，前端构建、Chrome 294 项和 Compose 回归通过。另验证 13 项部署检查、根 Compose 镜像、从提交归档解压后四种部署路径，以及证书重载脚本可执行权限。
+- 发布内容未包含试用片源、密码、配置或数据卷。需要回退时可使用上一源码预览 `libretv-preview-1`，按原项目名及原挂载配合升级前备份恢复。回退前保留现有数据和 LibreTV 密码卷。
+
+T-FNOS-45 · Codex，本机试用已升级到网页设密版。影视墙沿用原入口、原数据卷和原账号，LibreTV 自动打开配套 HTTPS 入口。已用原查看密码完成网页保存，保留独立 DoH DNS、原片源和样片。旧浏览器站点由同一网关限制为本机 `localhost`，原站点的浏览器记录仍可访问。兼容入口与回退配置只保存在本机。
+
+- `docker buildx build --platform linux/arm64 --target smart-cinema --file deploy/product/Dockerfile --tag smart-home-cinema:media-t45-libretv --load .` 成功。两份试用 Compose 覆盖配置通过 `config --quiet`，原挂载和片源定义核对相同。分服务按依赖顺序重建，旧端口由网关接手，DNS 服务未重建。
+- `node workspace/T-FNOS-45/browser.cjs` 通过，验证管理员登录、网页密码字段、自动地址、HTTPS 与旧入口用原密码登录、23 个点播源和 25 个直播源、合成 HLS 音画和原本地片库播放。确认网关配置、密码卷权限、无密码匿名验证状态和测试域名解析。外部影片未播放。本轮仅更新本机试用，未发布。
+
+T-FNOS-44 · Codex，development P5。配套 LibreTV 与影视墙一起启动。管理员在「影视墙设置 → 在线观影」首次设置或修改独立观看密码。自动地址沿用配套 HTTPS 入口。网页保存的密码持久化到专用卷，并优先于现有配套环境密码。
+
+- `python3.12 -B .ai/agent.py verify --run development T-FNOS-44` 四项通过。API 2,372 项通过、1 项跳过，前端构建、Chrome 294 项及 Compose 回归通过。`python3 deploy/check.py` 13 项、`node --check deploy/libretv-password.cjs` 和 `git diff --check` 通过。
+- `python3.12 workspace/T-FNOS-44/runtime_check.py both --shared-root <Docker 可挂载目录>` 验证无环境密码启动、网页设密和换密、家人入口、自动地址、旧密码及旧会话失效、仅重建 LibreTV 后密码保留。两种部署均用 Chrome 播放合成 HLS 样片。隔离测试覆盖旧环境密码兼容及密码文件损坏时保持锁定。
+- 原试用容器、片源和密码均保留。未在真实局域网的第二台设备或外部片源复测。改动未提交或发布。
+
+T-FNOS-43 · Codex。源码标准单装、电视版和源码合装随影视墙部署 LibreTV。设置页与观影入口按当前主机名和部署端口生成 HTTPS 地址，保留已有地址覆盖，清空后恢复自动地址。LibreTV 由私有环境文件设置独立密码。根目录现行 v1.3.0 镜像的部署文件未变更。
+
+- `python3.12 -B .ai/agent.py verify --run development T-FNOS-43` 四项通过。API 2,371 项通过、1 项跳过，前端构建、Chrome 293 项与 Compose 回归均通过。Colima 验证使用 `SMART_HOME_TLS_TEST_ROOT` 下的共享测试目录。`git diff --check` 通过。
+- `python3 deploy/check.py` 12 项通过。`python3.12 workspace/T-FNOS-43/runtime_check.py both --shared-root <Docker 可挂载目录>` 验证单装、合装的服务、原项目卷和挂载定义、真实 LibreTV 独立登录、设置覆盖与恢复、Chrome 合成 HLS 画面与测试音。隔离网关测试核对了凭据过滤、登录与退出的 Cookie、媒体请求头及证书热更新。临时服务、容器网络和卷均清理。文档的 31 段 Shell 示例及 22 个新增本地链接校验通过。
+- 本机现有试用容器、原设置和片源保留。实播使用合成样片，未在第二台实际局域网设备或外部片源复测。本次改动未提交、推送或发布。
+
+T-FNOS-42 · Codex，release P3。在线观影设置明确网页地址用于跳转，LibreTV 使用部署者单独设定的观看密码。部署指南补充设置和重建方式。本机已验证现有地址、独立登录、新标签页跳转及本地片库播放。源码预览标签为 `libretv-preview-1`，发布分支为 `fix/media-tvbox-pansou`。
+
+- `python3.12 .ai/agent.py verify --run release T-FNOS-42` 四项通过。API 2,371 项通过、1 项跳过，前端构建、Chrome 292 项和隔离 Compose 通过。`git diff --check`、本机 ARM64 影视镜像构建、`node workspace/T-FNOS-39/browser.cjs` 与本机新版表单检查通过。
+- GitHub 发布仅包含源码，片源和试用密码在本机。现有镜像按原版本提供。这轮未发布容器镜像，也未在其他设备实测。回退本机文案可恢复前一影视墙试用镜像并沿用原卷。
+
+T-FNOS-41 · Codex，development P5。项目在线观影改为打开 LibreTV，影片详情和网盘共享片目会传入片名。管理员通过现有设置保存地址，也可用部署默认值。旧在线配置和 API 可用于旧客户端和回退。部署文档新增独立 Compose。正式实现已更新到本机试用，沿用原影视墙五个挂载、原 LibreTV 容器和已载入片源。
+
+- `python3.12 .ai/agent.py verify --run development T-FNOS-41` 四项通过。API 2,371 项通过、1 项跳过，前端构建、Chrome 292 项、隔离 Compose 和两个 HTTPS 入口的地址鉴权通过。`apps/api/.venv/bin/python -B deploy/check.py` 10 项通过，`git diff --check` 通过。
+- `docker buildx build --platform linux/arm64 --target smart-cinema --file deploy/product/Dockerfile --tag smart-home-cinema:media-t41-libretv --load .` 构建成功。试用 Compose 只重建影视墙服务，两个试用服务保持健康。`node workspace/T-FNOS-39/browser.cjs` 验证登录、设置和顶部跳转、影片与网盘片名、LibreTV 合成 HLS 样片解码和本地片库播放。`node workspace/T-FNOS-40/verify.cjs` 复测点播搜索、影片详情和五份直播清单。另用随机端口启动项目的独立 LibreTV Compose，核对密码校验已开启，结束后清理临时容器和网络。
+- 未提交、推送或发布。其他设备的实际播放与投屏仍取决于 LibreTV 和观看终端，本轮未实测。需要回退本机试用时，用保存的 Compose 副本恢复前一影视墙镜像并沿用原挂载。
+
+T-FNOS-40 · Codex，本机 LibreTV 通过部署配置预置 23 个点播源与 25 个直播源。两份源列表的点播数组相同。独立容器用 DNS-over-HTTPS 获取公网解析，点播和直播接口均继续拒绝回环地址。影视墙容器标识和健康状态复核一致。试用配置保留更新前副本，片源保存在 Git 忽略目录。
+
+- `docker compose -f workspace/T-FNOS-38/compose.yaml config --quiet` 和按服务运行 `up -d --wait --pull never` 通过。独立 DNS 与 LibreTV 健康，DNS 服务无主机端口映射。`node workspace/T-FNOS-40/verify.cjs` 通过，搜索示例片名时 22 个源完成查询，20 个返回匹配结果，1 个超时。抽查的 3 个影片详情均返回播放线路，5 份直播清单均可解析，合成 HLS 样片解码 51 帧及测试音。`node workspace/T-FNOS-39/browser.cjs` 复核影视墙跳转和本地片库播放通过。
+- 外部正片与直播频道的画面和音轨待实播。试用回退使用同目录的 `compose.before-sources.yaml` 重建原来的 LibreTV 服务。未提交、推送或发布。
+
+T-FNOS-39 · Codex，本机影视墙试用版已切换到 LibreTV。顶部入口和设置在新标签页打开 LibreTV，影片详情和网盘片目带片名打开搜索。本地入口使用 `localhost`，将 LibreTV 浏览器会话和影视墙会话隔离。试用网页在忽略目录 `workspace/T-FNOS-39/` 构建，仅替换 `workspace/T-FNOS-26/` 的试用镜像标签。后端及五个原挂载相同，试用服务继续仅绑定本机。保留原镜像和 Compose 配置用于回退。
+
+- `npm --prefix workspace/T-FNOS-39/web run build -- --mode cinema`、试用派生镜像构建、`docker compose -f workspace/T-FNOS-26/compose.yaml up -d --wait --no-deps --no-build --pull never cinema` 以及 `node workspace/T-FNOS-39/browser.cjs` 通过。Chrome 核对设置锚点、390 像素宽的顶部入口、影片详情、模拟网盘片目、LibreTV 样片视频和测试音，以及原本地影片解码。即使浏览器保存了旧在线模式也未触发旧在线接口。构建仍提示 HLS 分块超过 500 kB。
+- 两个试用容器均健康，重启计数为 0。点播片目可用性仍待添加片源后复测。未提交、推送或发布。回退时还原试用 Compose 的 `smart-home-cinema:media-t37-preview` 镜像标签，再按同样方式重建单个影视墙容器。
+
+T-FNOS-38 · Codex，本机试用已交付。以官方 LibreTV 2.24.6 固定镜像摘要在独立 Compose 项目启动，仅监听回环端口 28622。独立样片卷只读挂载，旧影视墙仍在 28621 健康运行。试用配置和检查脚本位于忽略目录 `workspace/T-FNOS-38/`。
+
+- `docker compose config --quiet`、`docker compose up -d --wait --wait-timeout 45 --pull never` 和 `node workspace/T-FNOS-38/browser.cjs` 通过。Chrome 检查了密码登录、空源搜索提示和 640×360 合成 HLS 播放，确认超过两秒播放进度、51 帧及测试音解码。现有影视墙设置页仍返回 HTTP 200，两容器重启计数均为 0。
+- 真实片目的命中和播放尚无点播源可实测。拿到可用的点播接口或订阅后，在试用版源管理导入并选常看片目验证，届时再评估替换入口。结束试用可在独立试用目录执行 `docker compose stop`。
+
+T-FNOS-36 · Claude Code（接手 Codex P0–P2），development P5 完成。修复本机百度网盘网页扫码确认后的登录接口处理：补齐桌面浏览器请求头、PANWEB/BAIDUID 等 Cookie 与网盘专属 STOKEN；兼容网盘主页/首页地址、相对路径与 301、302、303、307、308 回跳；识别 text/html 包裹的 JSON 错误和验证码；长轮询在网关 502/503/504 或超时后继续等待。保留官方开放平台设备码入口，不修改其他网盘、真实账号凭据和用户数据。已提交并推送至 `fix/media-tvbox-pansou`，未合并或发布。
+
+- `git diff --check`、`python3.12 -B .ai/agent.py check` 通过。`python3.12 -B .ai/agent.py verify --run development T-FNOS-36` 在将 `SMART_HOME_TLS_TEST_ROOT` 指向 Colima 共享目录内的临时子目录后同轮通过：后端 2,369 项通过、1 项跳过，网页生产构建，Chrome 浏览器 316 项，隔离 Compose（含可选 HTTPS 与独立影视墙）。临时证书目录、测试容器、网络与卷已清理。
+- 专项 pytest 287 项通过：`test_fnos_baidu_qr.py`、`test_fnos_drive.py`、`test_transfer_baidu.py`、`test_fnos_bundles.py`、`test_fnos_skills.py`、`test_cloud_oauth.py`。覆盖浏览器请求头与 Cookie 白名单、五种重定向与相对回跳、text/html 包裹的过期与验证码、长轮询网关重试、阶段诊断不泄露凭据，以及官方设备码授权路径回归。
+- P4 审查补充：删除未使用的 `_XHR`，统一 `transfer_baidu.py` 空行，为 HTML 包裹分支补验证码判断与测试，并增加相对回跳、`fnos_drive` 会话浏览器头断言；修改测试后重新运行完整验证并通过。
+- 未验证：真实百度账号在目标网络完成手机确认后的完整扫码登录与网盘目录核对，需持有人复测；百度网页接口非官方，风控变化可能再次要求更新。官方开放平台入口仍需自备应用密钥。改动已在 `fix/media-tvbox-pansou` 分支提交并推送，未合并、未发布镜像或更新试用。
+
+T-FNOS-37 · Codex，development P5 完成。修正 IPv4/IPv6 虚拟 DNS 混合返回时未提示备用 DNS 的问题；在线观影默认把 HTTP 地址改试同路径 HTTPS，并将原址 HTTP 和备用 DNS 收进高级网络选项。普通非公网解析仍拒绝。已更新本机隔离试用镜像 `smart-home-cinema:media-t37-preview` 与试用 Compose，保留原配置、证书和片库卷；仅本机回环可访问，未发布。
+
+- `python3 .ai/agent.py verify --run development T-FNOS-37` 最终四项通过：API 2,370 项通过、1 项跳过；Web 构建通过；浏览器 316 项通过；隔离 Compose 通过。验证用 Colima 可挂载的临时 TLS 目录。HLS 构建块仍有超过 500 kB 的提示，未在本任务调整。
+- 专项 API 回归 79 项及在线设置浏览器回归 3 项通过。对用户给出的 TVBox 地址只做了未保存的导入预览：普通 DNS 先正确提示代理虚拟地址并展开高级选项；启用备用 DNS 后找到 4 个站点，但跳过 49 个需专用插件的条目，未识别到可直放频道。未保存该源或发起转存。
+- `docker buildx build --platform linux/arm64 --target smart-cinema --file deploy/product/Dockerfile --tag smart-home-cinema:media-t37-preview --load .` 成功。试用容器健康、重启次数为 0、端口仍限于 `127.0.0.1:28621`。真实网盘、PanSou 其他来源和最终视频播放仍待持有人验证。
+
+T-FNOS-34 · Codex，development P5 完成。在影视工作树完成模型兼容、网盘多目录与大库续扫、网盘及本机和 NAS 版本对账、长剧分源补集、连续编号、评分、字幕与升级、别名和审核中心。默认智能，存疑手动核对。仅更新本机试用，未提交或发布。
+
+- `git diff --check`、`python3.12 -B .ai/agent.py check` 通过。`python3.12 -B .ai/agent.py verify --run development T-FNOS-34` 首轮发现旧版整包路径限制和离线整理测试配置问题。分开分享读取与整包边界、补充隔离加密配置后，最终同轮后端 2,359 项、生产构建、浏览器 316 项和隔离 Compose 均通过。
+- `docker buildx build --platform linux/arm64 --target smart-cinema --file deploy/product/Dockerfile --tag smart-home-cinema:media-t34-preview --load .` 成功。通过本地 Compose 更换单个试用服务，核对原挂载、订阅数量、HTTPS 健康状态与实际浏览器中的管理员入口。隔离试验用合成视频检查抽样、容器解码与单文件确认。三份重叠的模拟分享补齐六个已播集数并回读，重复刷新无额外写入。
+- 无开发阻塞。真实账号配额和远程大库仍需持有人试用确认。升级前保存的模型基础地址需核对实际路径并重存才能启用后台模型。未主动使用真实模型计费或对用户网盘执行试验转存。
+
+T-GIT-05 · Codex，已用 `git push origin HEAD:refs/heads/fix/media-tvbox-pansou` 将影视墙提交 `3d91224` 从基点 `cca8e59` 推送到 GitHub。包含 T-FNOS-31 至 33 的程序、测试和使用说明。保留主工作树，未合并或发布镜像。
+
+- `git diff --cached --check`、`python3.12 -B .ai/agent.py check` 通过。业务文件指纹与 T-FNOS-33 四项验收记录一致，本次推送未重复运行全套测试。真实账号、个人模型和网盘远程抽样仍待持有人复测。
+
+T-FNOS-33 · Codex，development P5 完成。合装版家庭订阅增加管理员按文件核对。弱线索单列，AI 按次授权，视频只读抽样。手动转存重新校验来源、文件和目录并核对回执。保留 T-FNOS-31/32 修改和试用数据，未提交或发布。
+
+- `python3.12 -B .ai/agent.py verify --run development T-FNOS-33` 最终同轮四项通过。后端 2,201 项、网页构建、Chrome 302 项、隔离 Compose 通过。首次运行中更新流程备注导致验证记录保存失败，未改业务代码，完整重跑后记录成功。专项 pytest 369 项通过，另用独立测试库确认会话失效、写入前撤权、模拟百度与 115 单文件回执。
+- `docker buildx build`、`python3.12 -B workspace/T-FNOS-33/switch.py` 保留挂载与订阅更新本机试用。浏览器验证管理员设置锚点、实际核对列表和手机布局。合成视频实测读取首尾 8 MiB，得到 1280×720、12 秒和三张画面。独立浏览器联调走通本机样本、模型建议和一次模拟转存。没有调用真实模型、读取用户视频或替用户转存。
+- 试用容器健康。下一步由持有人试用个人模型与有权读取的夸克视频。远程样本及真实网盘写入未经实测，不阻塞本机试用。
+
+T-FNOS-32 · Codex，development P5 完成。百度移动授权增加一次限定回跳，区分账号、授权、移动授权和网盘主页异常。PanSou 返回清单可用已核对的原片名复筛，核对文件时按同一实际文件去重，拒绝附属内容、冲突编号和季集。沿用 T-FNOS-31 本地修改，未合并、推送或发布。
+
+- `python3.12 -B .ai/agent.py verify --run development T-FNOS-32` 四项通过，后端 2,091 项、网页构建、Chrome 295 项及 Compose。百度及网盘登录专项 110 项、搜索与转存专项 211 项通过。已调整模拟测试中对官方同域辅助字段的预期，保留跨域和存储隔离检查。`git diff --check` 和 `python3.12 -B .ai/agent.py check` 通过。
+- 主机及试用容器的匿名请求均确认移动回跳被接受，未登录状态不会被认定为已授权。`docker buildx build` 和 `python3.12 -B workspace/T-FNOS-32/switch.py` 完成试用更新，挂载、订阅数量和健康检查正常。真实百度手机确认后的完整登录仍需账号持有人验证。未发起真实文件转存或播放。
+
+T-FNOS-31 · Codex，development P5 完成。修复百度手机确认后的回调、网盘会话兼容性及换码提示。家庭订阅和详情按需核对分享，识别同一 TMDB 记录的原片名，剔除确认撤销的分享。管理员可给原有订阅逐条确认自动转存，也可从片库复用网盘转存目录做只读扫描，再决定是否共享。未合并、推送或发布。
+
+- `python3.12 -B .ai/agent.py verify --run development T-FNOS-31` 同轮四项通过。后端 2,044 项、网页构建、Chrome 295 项及 Compose，构建保留大包提示。已修正首轮发现的本地整理待核对状态误判，并同步浏览器的授权提示断言。专项回归 130 项和订阅浏览器测试 7 项通过。`git diff --check`、`python3.12 -B .ai/agent.py check` 通过。
+- `docker buildx build` 构建本机 ARM64 试用镜像。`python3.12 -B workspace/T-FNOS-31/switch_c.py` 保留原挂载及订阅数量。任务目录下 `node preview.cjs` 验证真实夸克分享清单、失效剔除、旧订阅授权入口和片库设置入口。`python3.12 -B workspace/T-FNOS-31/upgrade.py` 验证临时合装 v1.3.0 升级、旧候选保留、权限收回及重启恢复。未用真实网盘做转存或开启共享。百度匿名二维码、等待和模拟确认已验证，真实手机确认需账号持有人复测。磁力离线任务保留为可选后续方向。
+
+T-GIT-04（影视墙开发版）· Codex，已将影视墙功能提交 `c7927ec` 推送到 GitHub 分支 `fix/media-tvbox-pansou`，基点为 `bd6fcf6`。包含 T-FNOS-24、25、27、30 的产品、测试与使用说明，未带入已撤回的 Cue 二创或本机试用数据。未合入主分支、未发布标签或镜像。
+
+- `git diff --cached --check`、`python3.12 -B .ai/agent.py check` 通过。当前业务文件指纹与 T-FNOS-30 完整验证记录一致，本次推送未另跑全套。已用 `git push --set-upstream origin` 指定影视分支，并核对本地与远端跟踪引用。真实网盘和目标 NAS 的验证范围沿用 T-FNOS-30 交接记录。
+
+T-FNOS-30 · Codex，development P5 完成。内置 PanSou 放宽试搜、主查及其他网盘补查的响应时限，区分慢响应、连接失败与异常应答。订阅详情和家庭订阅列表均可修改最低画质，无结果时也可保留原订阅重找。保留旧候选确认方式、用户暂停状态和写入保护。已更新本机原版试用镜像，未合并或发布。
+
+- `python3.12 -B .ai/agent.py verify --run development T-FNOS-30` 同轮四项通过，后端 2,005 项、网页构建、Chrome 288 项及 Compose。前端保留大包提示。`git diff --check`、`python3.12 -B .ai/agent.py check` 通过。专项测试曾发现暂停时组件键冲突，已修复，画质和配套服务的浏览器专项 6 项复验通过。
+- `docker buildx build --platform linux/arm64 --target smart-cinema --file deploy/product/Dockerfile --tag smart-home-cinema:media-t30-local --load .` 通过。使用本地忽略目录中的临时验证脚本，两版 `docker run --network none` 运行 `lag.py` 对比同一 5.6 秒延迟的模拟源，旧版试搜和后台均超时，新版均取得候选。`node live.cjs` 在独立容器中实测内置片单试搜 6.38 秒返回 25 条待核对分享，未新增订阅。另建独立测试订阅验证 4K 改 1080p 和不限，原记录重搜。
+- `python3.12 -B workspace/T-FNOS-30/upgrade.py` 通过。临时合装 v1.3.0 旧订阅升级后从家庭端原位改画质，陈旧请求拒绝，重启后保留，权限撤销有效，中枢与五卷不变。`switch.py` 和 `node preview.cjs` 确认原试用卷、订阅数量、菜单及取消编辑，未替用户更改原订阅。未用真实网盘转存，外部来源可用性、目标 NAS 的网络和实际文件分辨率需在有权访问的环境继续核验。
+
+T-FNOS-29 · Codex，已定向撤回 T-FNOS-28 本地试用。通过 `git apply --reverse --unidiff-zero` 还原涉及 Cue 的改动，移出试用构建目录。恢复后的业务源码指纹与 T-FNOS-27 验证记录完全一致。仅停止独立 Cue 试用容器，原版容器健康，保留所有数据卷。未变更主分支或发布。
+
+- `git diff --check`、`python3.12 -B .ai/agent.py check` 和 `npm --prefix apps/web run build` 通过，保留已有大分块提示。用 `docker ps -a` 和 `curl` 确认原影视入口未登录时跳转到设置页并返回 200。未重跑全套回归，真实飞牛授权仍待实测。
+
+T-FNOS-27 · Codex，development P5 完成。官方授权支持可信局域网 HTTP，预检并分类错误，保留原 HTTPS 校验。试用镜像已在本机更新，未发布。
+
+- `apps/api/.venv/bin/python -B -m pytest -q apps/api/tests/test_fnos_official.py` 33 项，Chrome 专项 19 项通过。`python3.12 -B .ai/agent.py verify --run development T-FNOS-27` 同一轮通过后端 1,990 项、前端构建、Chrome 287 项与隔离 Compose，仍有大分块提示。
+- `docker buildx build --platform linux/arm64 --target smart-cinema --file deploy/product/Dockerfile --tag smart-home-cinema:media-t27-local --load .` 通过。临时脚本 `workspace/T-FNOS-27/official-test.py` 使用模拟 NAS 和官方 CLI 实测两段式授权与会话恢复。原试用容器保留原卷更换镜像，容器实测明文可达，错填 HTTPS 能在授权前拦截。未读取或提交真实授权码。下一步另行实测真实 NAS 兑换、续签。
+
+T-FNOS-26 · Codex，本机试用已交付。复用 T-FNOS-25 影视镜像，以独立模式在回环地址启动，不接入中枢或原有数据库。隔离的 Compose 配置、验证脚本与 Chrome 试用配置均在本地忽略目录，未改业务代码或发布。
+
+- 在试用目录运行 `docker compose up -d --wait --no-build --pull never`、`python3.12 -B prepare.py`、`node browser.cjs` 和 `docker compose ps`。初次挂载的目录在虚拟机中不可见，改为已共享位置下新建的只读子目录。修正浏览器检查脚本对已登录状态与非空地址的判断后，实测登录、两条纠错来源、22 秒合成样片的站内解码和填写片源地址后显示检查按钮。容器健康，独立 Chrome 窗口已启动，原环境不变。
+- 未保存第三方片源或连接真实网盘、NAS。试用期间保持运行，结束后可在专用试用目录执行 `docker compose stop` 保留试用数据。
+
+T-FNOS-25 · Codex，development P5。在 `fix/media-tvbox-pansou` 工作树继续 T-FNOS-24，保留原 HTTP 和 PanSou 改动。网盘、本机和 NAS 使用共同识别与纠错，已有影片和新下载均支持。支持 TVBox 备用 DNS、HTTP 授权、HLS 站内分片和 HTTPS 单文件备用中转。未发布，未修改用户部署。
+
+- 审阅 `.ai/verification.json` 后运行 `python3.12 -B .ai/agent.py verify --run development T-FNOS-25`。首轮发现相对路径解析接受了省略协议的跨站 URL，修复后重新运行。第二轮后端 1,974 项、前端构建、Chrome 285 项通过，Compose 发现开发镜像遗漏新文件。已补齐两份 `.dockerignore` 清单，`apps/api/.venv/bin/python -B deploy/check.py Deploy.test_fnos_wall_build_inputs Deploy.test_fnos_wall_gateway` 两项及前后端镜像缓存构建通过。最终同一轮四项均通过，后端 1,974 项、前端构建、Chrome 285 项、隔离 Compose 访问控制、HTTPS、重建持久化和独立影视墙全部通过。Vite 仍提示有分块超过 500 kB。`git diff --check` 和 `python3.12 -B .ai/agent.py check` 通过。
+- `docker buildx build --platform linux/arm64 --target smart-cinema --file deploy/product/Dockerfile --tag smart-home-cinema:media-t25-local --load .` 及 `python3.12 -B deploy/media_smoke.py smart-home-cinema:media-t25-local` 通过。从 v1.3.0 隔离合装环境只换影视镜像，保留中枢、权限、设置、账户、房间与原有五卷，校验 PanSou 启停、重启和撤权。`docker buildx build --platform linux/amd64 --target smart-cinema --file deploy/product/Dockerfile --output=type=cacheonly .` 构建通过，未运行 AMD64 容器。
+- 使用临时脚本 `python3.12 -B workspace/T-FNOS-25/folders_smoke.py` 在 ARM64 隔离合装容器验证后台扫描。原电影立即可见，已纠正剧集约 91 秒入库，新加入下一集约 180 秒入库，同名中文字幕复制、保留原件、跳过未完成文件和撤销成员权限后拒绝访问均通过。
+- 32 条入口在开发机系统 DNS 下全部得到虚拟地址。启用备用 DNS 并修正一处拼写后，首次批量有 11 条检出站点，去重后 24 站。第二次分组重查又有 4 条检出。抽测 5 个点播站点中 4 个返回 HLS 候选，未请求第三方正片。临时 FFmpeg 无声样片经中转 API 重写清单并读取 4 段后，Chrome 390 像素宽页面验证播放进度与解码帧，未测真实网盘、NAS 或外部播放器。
+- 无开发阻塞。网盘使用模拟接口，夸克复制仍为实验功能，网盘共享只提供片目。下一步在已授权的真实网盘、NAS 与目标网络核对同盘复制权限、断线恢复、源站响应与实机解码。
+
+T-FNOS-24 · Codex，development P5。在 fix/media-tvbox-pansou 工作树实现 TVBox 公网 HTTP 原址检查及站点搜索、单仓多仓标题和部分非标准配置解析、合装内置与外接 PanSou 表单区分。保留 HTTPS 视频、原有站点和 DNS 公网校验。未合并或发布，未修改目标机器。恢复旧版之前可移除新增的 HTTP 站点。
+
+- 审阅验证配置后执行 `python3.12 -B .ai/agent.py verify --run development T-FNOS-24`。首轮两项旧 CMS 测试失败，已改为在选定的 HTTP 站点上单独保存许可。再次运行同一命令，后端及部署 1,920 项、Web 构建、Chrome 274 项、隔离 Compose 重建持久化、HTTPS 和影视权限检查全部通过。构建仍有大分块提示。另运行 `apps/api/.venv/bin/python -B -m pytest -q` 指定 tvbox、online、sites、companion、receive 与 providers 共 129 项通过。四组前端专项测试 39 项通过。`git diff --check` 和 `python3.12 -B .ai/agent.py check` 通过。
+- 用现有与开发版导入器核对 32 个入口。11 个 HTTP 原址能进入 DNS 检查，20 条 HTTPS 同样进入 DNS，1 条缺斜杠。当前测试网络 DNS 公网校验不通过，实际导入成功 0 条。普通客户端另行读取指定配置，校正拼写并复核部分跳转后，其中 20 份可解析站点列表、3 份可解析子仓。未验证外站可播放数量。下一步在返回真实公网地址的目标环境按预览、选站、搜片、出画面分步验收。
+- 对照 Cue 与 MoviePilot，使用虚构文件名验证本地识别和网盘规则，错名纠正及多版本整理仅为建议。FFmpeg 生成的三份无声样片在本机 Chrome 出画面。未测试真实网盘、物理 NAS、外接播放器或电视。
 
 T-DIST-17 · Codex 完成 release P3。在 [Docker Hub](https://hub.docker.com/r/zhqnboutlook/smart-home/tags) 发布中枢 `v1.3.0` 和影视墙 `cinema-v1.3.0`，索引分别为 `sha256:665c5fcfdfebe4e74a6449b264e0bb52fb355a8e80495db56927f2f79507bd03` 和 `sha256:b6a005c0e1e02d3945b60364d004a704ebf9e5796828a60fca77454844288c8d`。主线基点 `9c242d4`。保留 v1.1.0、v1.2.0 标签及现有部署，未修改 latest。更新根 Compose、首页及升级说明，未改用户机器。
 

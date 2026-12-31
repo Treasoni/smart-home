@@ -44,6 +44,9 @@ class DriveAPI:
         assert req.url.host == self.host and req.url.scheme == "https"
         assert "private-test" in req.headers["Cookie"] and "old-session" not in req.headers["Cookie"]
         assert "private-test" not in str(req.url)
+        if self.key == "baidu":
+            assert req.headers["User-Agent"].startswith("Mozilla/5.0")
+            assert req.headers["X-Requested-With"] == "XMLHttpRequest"
         self.requests.append(req)
         if req.url.path.endswith(self.endpoint):
             self.writes.append(req)
@@ -260,7 +263,7 @@ def test_invalid_input_never_reaches_network(api):
 
 
 def test_incomplete_collection_does_not_produce_partial_offer(api, monkeypatch):
-    monkeypatch.setattr(drive, "MAX_ITEMS", 2)
+    monkeypatch.setattr(drive, "SHARE_MAX_ITEMS", 2)
     with pytest.raises(drive.DriveError, match="limit"):
         asyncio.run(drive.inspect(api.key, SHARE, api.account))
     assert asyncio.run(drive.save(api.key, SHARE, api.account, TARGET)) == Outcome("failed", "limit")
@@ -278,3 +281,41 @@ def test_unsafe_path_or_duplicate_id_rejected(api, changes):
 @pytest.mark.parametrize("dest", ["/", "//媒体", "/..", "/媒体/", "/%2E%2E", "/媒体\\其他", "/媒体/\n"])
 def test_baidu_destination_is_a_safe_non_root_folder(dest):
     assert not drive.validate("baidu", Account("BDUSS=value", dest))
+
+
+def test_check_share_does_not_query_personal_destination(api):
+    assert asyncio.run(drive.shared_files(api.key, SHARE, api.account)) == [OTHER, TARGET]
+    assert not api.writes
+    assert all(req.url.path not in ("/files", "/api/list", "/1/clouddrive/file/sort") for req in api.requests)
+
+
+@pytest.mark.parametrize("status,code,reason", [
+    (404, 41004, "expired"), (404, 41006, "expired"), (200, 41011, "expired"),
+    (404, 41008, "service"), (404, None, "service"), (403, 41031, "blocked"), (401, 41004, "auth"),
+])
+def test_quark_share_removal_requires_explicit_token_rejection(monkeypatch, status, code, reason):
+    def handle(req):
+        assert req.url.path.endswith("/share/sharepage/token")
+        return httpx2.Response(status, json={"status": status, "code": code}) if code else httpx2.Response(404)
+
+    monkeypatch.setattr(drive, "_client", lambda: httpx2.AsyncClient(transport=httpx2.MockTransport(handle)))
+    with pytest.raises(drive.DriveError) as error:
+        asyncio.run(drive.shared_files("quark", SHARE, DRIVES["quark"][1]))
+    assert error.value.reason == reason
+
+
+
+@pytest.mark.parametrize("nested,reason", [(True, "service"), (False, "expired")])
+def test_quark_token_succeeds_but_root_or_child_is_missing(monkeypatch, nested, reason):
+    api = DriveAPI("quark")
+
+    def handle(req):
+        if req.url.params.get("pdir_fid") == ("41" if nested else "0"):
+            return httpx2.Response(404, json={"status": 404, "code": 41004, "message": "文件不存在"})
+        return api.handle(req)
+
+    monkeypatch.setattr(drive, "_client", lambda: httpx2.AsyncClient(transport=httpx2.MockTransport(handle)))
+    with pytest.raises(drive.DriveError) as error:
+        asyncio.run(drive.shared_files("quark", SHARE, api.account))
+    assert error.value.reason == reason
+    assert api.tokens == 1 and not api.writes

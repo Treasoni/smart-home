@@ -1,7 +1,9 @@
 """Exercise the admin-only OAuth workflow using temporary CLI files, never a NAS."""
+import asyncio
 import json
 from pathlib import Path
 
+import httpx2
 import pytest
 
 from app import fnos_cli
@@ -20,6 +22,8 @@ CONNECTED = dict(EMPTY, connected=True, origin=NAS, revision=1)
 class Cli:
     def __init__(self, root):
         self.root = root
+        self.target = NAS
+        self.checks = []
         self.actions = []
         self.url = URL
         self.failing = ""
@@ -32,7 +36,7 @@ class Cli:
         ]
 
     async def run(self, directory: Path, origin, action, **kwargs):
-        assert origin == NAS and directory.is_relative_to(self.root)
+        assert origin == self.target and directory.is_relative_to(self.root)
         assert action in {"start", "finish", "status", "quota", "folders"}
         self.actions.append(action)
         device = directory / "oauth-device-id"
@@ -71,6 +75,11 @@ def cli(home, monkeypatch):
     root = home / "cli"
     root.mkdir(mode=0o700)
     fake = Cli(root)
+
+    async def preflight(target):
+        fake.checks.append(target)
+
+    monkeypatch.setattr(fnos_cli, "preflight", preflight)
     monkeypatch.setattr(fnos_cli, "ROOT", root)
     monkeypatch.setattr(fnos_cli, "available", lambda: True)
     monkeypatch.setattr(fnos_cli, "run", fake.run)
@@ -264,7 +273,7 @@ def test_no_quota_probe_or_false_authorization_after_denial(cli, admin):
     assert admin.get(API).json() == CONNECTED
 
 
-def test_only_https_oauth_and_read_subcommands_are_permitted(monkeypatch):
+def test_https_oauth_and_read_subcommands_are_permitted(monkeypatch):
     binary = "/opt/fnos-cli"
     monkeypatch.setenv("FNOS_CLI_BIN", binary)
     prefix = [binary, "--profile", "wall", "--host", "nas.test", "--port", "443", "--scheme", "https"]
@@ -280,6 +289,105 @@ def test_only_https_oauth_and_read_subcommands_are_permitted(monkeypatch):
     for invalid in ("--yes", "bad\ncode", "", "https://nas.test/signin"):
         with pytest.raises(fnos_cli.CliError):
             fnos_cli._args(NAS, "finish", code=invalid)
+
+
+LAN = "http://192.168.1.20:5666"
+
+
+def test_http_requires_consent_then_keeps_the_same_origin_and_ticket(cli, admin, monkeypatch):
+    cli.target = LAN
+    cli.url = URL.replace(NAS, LAN)
+    assert post(admin, "start", origin=LAN).status_code == 422
+    assert post(admin, "start", origin=LAN, allow_http="true").status_code == 422
+    assert not cli.actions and not cli.checks
+    result = post(admin, "start", origin=LAN + "/v/", allow_http=True)
+    result.raise_for_status()
+    assert cli.checks == [LAN] and result.json()["authorization_url"] == cli.url
+    ticket = result.json()["ticket"]
+    assert post(admin, "finish", ticket=ticket, code=OTP, skip_baidu=True).json() == dict(CONNECTED, origin=LAN)
+    assert post(admin, "finish", 1, ticket=ticket, code=OTP).status_code == 409
+    assert post(admin, "check", 1).json()["baidu"]["state"] == "authorized"
+    monkeypatch.setenv("FNOS_CLI_BIN", "/opt/fnos-cli")
+    for action in ("start", "finish", "status", "quota", "folders"):
+        args = fnos_cli._args(LAN, action, code=OTP)
+        assert args[3:10] == ["--host", "192.168.1.20", "--port", "5666", "--scheme", "http", "--allow-insecure-http"]
+    assert fnos_cli._args("http://10.0.0.9:80", "start")[6] == "80"
+    assert fnos_cli.origin("http://172.31.254.1/") == "http://172.31.254.1"
+
+
+def test_http_rejects_non_lan_targets_and_ambiguous_addresses_before_contact(cli, admin):
+    for target in ("127.0.0.1", "localhost", "10.1", "0x0a000001", "10.0.0.01", "10.0.0.1:",
+                   "172.32.0.1", "192.0.2.1", "169.254.169.254", "0.0.0.0", "[::ffff:10.0.0.2]",
+                   "nas.test", "10.1.2.3:0", "10.1.2.3:65536", "10.1.2.3/path", "10.1.2.3?x",
+                   "10.1.2.3#x", "user@10.1.2.3", "10.1.2.3\\@127.0.0.1"):
+        assert post(admin, "start", origin="http://" + target, allow_http=True).status_code == 422
+    assert not cli.checks and not cli.actions
+
+
+def test_authorization_never_switches_scheme_host_or_port(cli, admin):
+    cli.target = LAN
+    for new in (LAN.replace("http:", "https:"), LAN.replace("5666", "5667"), "http://10.0.0.2"):
+        cli.url = URL.replace(NAS, new)
+        assert post(admin, "start", origin=LAN, allow_http=True).status_code == 422
+    assert not app.state.official.pending
+
+
+def test_connection_failure_never_issues_a_ticket_or_exchanges_code(cli, admin, monkeypatch):
+    async def broken(target):
+        raise fnos_cli.ConnectionIssue(fnos_cli._PROTOCOL)
+
+    monkeypatch.setattr(fnos_cli, "preflight", broken)
+    result = post(admin, "start", origin=NAS)
+    assert result.status_code == 422 and "协议与端口" in result.json()["detail"]
+    assert not app.state.official.pending and not cli.actions
+
+
+@pytest.mark.parametrize(("result", "expected"), [
+    (httpx2.ConnectError("SSL: WRONG_VERSION_NUMBER"), "协议与端口"),
+    (httpx2.ConnectError("SSL: CERTIFICATE_VERIFY_FAILED"), "证书"),
+    (httpx2.ConnectError("Name or service not known"), "域名"),
+    (httpx2.ReadTimeout("private"), "超时"),
+    (httpx2.ConnectError("private"), "无法连接"),
+    (404, "授权响应"), (502, "授权响应"), ("https://elsewhere.test/login", "跳转"),
+    ("//10.1.2.3/login", "跳转"), ("/login", ""), (200, ""),
+])
+def test_preflight_never_sends_secrets_or_follows_redirects(monkeypatch, result, expected):
+    received = []
+    def respond(request):
+        received.append(request)
+        if isinstance(result, Exception):
+            raise result
+        if isinstance(result, str):
+            return httpx2.Response(302, headers={"location": result})
+        return httpx2.Response(result)
+
+    client = httpx2.AsyncClient
+    monkeypatch.setattr(httpx2, "AsyncClient", lambda **kw: client(transport=httpx2.MockTransport(respond), **kw))
+    if expected:
+        with pytest.raises(fnos_cli.ConnectionIssue, match=expected) as caught:
+            asyncio.run(fnos_cli.preflight(NAS))
+        assert "private" not in str(caught.value)
+    else:
+        asyncio.run(fnos_cli.preflight(NAS))
+    assert len(received) == 1 and str(received[0].url) == NAS + "/signin"
+    assert "cookie" not in received[0].headers and "authorization" not in received[0].headers
+
+
+def test_exchange_errors_are_classified_without_disclosing_cli_output(monkeypatch, tmp_path, caplog):
+    monkeypatch.setattr(fnos_cli, "available", lambda: True)
+    program = tmp_path / "test-cli"
+    monkeypatch.setenv("FNOS_CLI_BIN", str(program))
+    for message, expected in [
+        ("invalid peer certificate: UnknownIssuer", "证书"), ("returned HTTP 401 Unauthorized", "拒绝"),
+        ("Connection refused", "无法连接"), ("non-JSON response", "授权响应"),
+        ("InvalidContentType", "协议与端口"), ("unexpected", "兑换"),
+    ]:
+        program.write_text("#!/bin/sh\necho 'private " + message + "' >&2\nexit 1\n")
+        program.chmod(0o700)
+        with pytest.raises(fnos_cli.ConnectionIssue, match=expected) as caught:
+            asyncio.run(fnos_cli.run(tmp_path, LAN, "finish", code=OTP))
+        for secret in ("private", OTP, LAN):
+            assert secret not in str(caught.value) and secret not in caplog.text
 
 
 def test_json_envelopes_never_hide_errors():

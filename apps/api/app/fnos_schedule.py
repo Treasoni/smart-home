@@ -11,8 +11,8 @@ import httpx2 as httpx
 
 from . import fnos_catalog, fnos_proxy, providers
 
-MAX_SEASONS = 50
-MAX_EPISODES = 2000
+MAX_SEASONS = 120
+MAX_EPISODES = 6000
 _PARALLEL = 4
 _ORIGIN = "https://api.themoviedb.org/3/tv"
 _BEIJING = timezone(timedelta(hours=8))
@@ -121,8 +121,13 @@ def _client():
     return providers._client()
 
 
+# Successful pages of long shows survive a subsequent timeout. Cache only
+# validated regular-episode numbers and dates, never raw responses or tokens.
+_pages: OrderedDict[tuple, tuple[float, tuple[Episode, ...]]] = OrderedDict()
+
+
 async def _fetch(card, token):
-    async with asyncio.timeout(12), _client() as client:
+    async with asyncio.timeout(25), _client() as client:
         async def get(path):
             url = f"{_ORIGIN}/{card.number}{path}?language=zh-CN"
             if re.fullmatch(r"[0-9a-fA-F]{32}", token):
@@ -132,15 +137,39 @@ async def _fetch(card, token):
 
         seasons = _seasons(card, await get(""))
         numbers = sorted(seasons)
+        large = len(numbers) > 12 or sum(n for _, n in seasons.values()) > 1000
+        scope = card.number, card.year, hashlib.sha256(token.encode()).digest()
+
+        async def page(number):
+            key = scope, number, seasons[number]
+            cached = _pages.get(key) if large else None
+            if cached and cached[0] > monotonic():
+                return cached[1]
+            data = await get(f"/season/{number}")
+            if not isinstance(data, dict):
+                raise ValueError
+            rows = tuple(_episodes(card, number, seasons[number], data))
+            if large:
+                # Keep enough time for the worker's two-minute retry interval.
+                _pages[key] = monotonic() + 600, rows
+                _pages.move_to_end(key)
+                while len(_pages) > MAX_SEASONS * 2 or sum(len(v[1]) for v in _pages.values()) > 3 * MAX_EPISODES:
+                    _pages.popitem(last=False)
+            return rows
+
         episodes = []
-        # Finish each bounded group before closing the client or scheduling more reads.
+        # Never publish a partial directory or schedule phantom gaps on failure.
         for start in range(0, len(numbers), _PARALLEL):
             group = numbers[start:start + _PARALLEL]
-            pages = await asyncio.gather(*(get(f"/season/{n}") for n in group), return_exceptions=True)
-            for number, data in zip(group, pages):
-                if not isinstance(data, dict):
+            pages = await asyncio.gather(*(page(n) for n in group), return_exceptions=True)
+            for rows in pages:
+                if not isinstance(rows, tuple):
                     raise ValueError
-                episodes.extend(_episodes(card, number, seasons[number], data))
+                episodes.extend(rows)
+        # Once complete, only the shorter directory cache should govern freshness.
+        if large:
+            for number in numbers:
+                _pages.pop((scope, number, seasons[number]), None)
         return episodes
 
 

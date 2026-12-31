@@ -14,7 +14,7 @@ const videos = [
   { id: '3'.repeat(32), title: '归途', year: '2025', season: 0, episode: 0 },
 ]
 
-async function entry(page: Page, admin: boolean) {
+async function entry(page: Page, admin: boolean, owner = false) {
   await page.setViewportSize({ width: 320, height: 800 })
   await page.route('**/*', route => {
     expect(new URL(route.request().url()).hostname).toBe('127.0.0.1')
@@ -22,7 +22,7 @@ async function entry(page: Page, admin: boolean) {
   })
   await page.route(admin ? '**/setup' : /\/cinema(?:\?.*)?$/, async route => {
     const response = await route.fetch()
-    const html = admin ? '<html data-fnos ' : '<html data-fnos data-cinema-lan '
+    const html = admin || owner ? '<html data-fnos ' : '<html data-fnos data-cinema-lan '
     await route.fulfill({ response, body: (await response.text()).replace('<html ', html) })
   })
 }
@@ -39,7 +39,7 @@ async function setup(page: Page, mounted = true) {
     return name + (place.path ? ' / ' + place.path : '')
   }
   let pending = { name: '', target: '' }
-  const state = { previews: [] as object[], confirmations: [] as object[], actions: [] as string[], browsed: [] as object[] }
+  const state = { config, previews: [] as object[], confirmations: [] as object[], actions: [] as string[], browsed: [] as object[] }
   const saved = { id, name: '', paused: false, target: '', busy: false, status: '已收录 2 部' }
   const info = () => ({ roots, revision: config.revision, devices: [], entries: saved.name ? [saved] : [] })
   await page.route('**/api/**', route => {
@@ -250,12 +250,13 @@ function clip(route: Route) {
 
 const session = (index: number) => String(index).padStart(32, 'f')
 
-async function library(page: Page, deny = false) {
-  await entry(page, false)
+async function library(page: Page, deny = false, items: object[] = videos, owner = false, libretv = '') {
+  await entry(page, false, owner)
   const state = { played: [] as object[], stopped: [] as string[], failMedia: false }
   await page.route('**/api/**', route => {
     const req = route.request()
     const path = new URL(req.url()).pathname
+    if (path === '/api/cinema/libretv') return route.fulfill({ json: { url: libretv } })
     if (path === '/api/cinema/requests') return route.fulfill({ json: { wall_only: true, items: [], follows: [] } })
     if (path === '/api/cinema/trending') return route.fulfill({ json: { source: 'collection', items: [] } })
     if (path === '/api/cinema/fnos/availability') {
@@ -265,7 +266,7 @@ async function library(page: Page, deny = false) {
     if (req.method() === 'GET') {
       if (path === local) {
         if (deny) { deny = false; return route.fulfill({ status: 403, json: { detail: '访问受限' } }) }
-        return route.fulfill({ json: { items: videos } })
+        return route.fulfill({ json: { items } })
       }
       if (path.startsWith(local + '/status/')) return route.fulfill({ json: { status: 'ready', message: '' } })
       expect(path).toMatch(/^\/api\/cinema\/local\/video\/[a-f0-9]{32}$/)
@@ -356,4 +357,192 @@ test('原片不能播放时仅自动转换一次，兼容失败可在影视墙�
   await expect(page).toHaveURL(/\/cinema\?section=local$/)
   await button(page, '关闭播放器').click()
   await expect.poll(() => state.stopped).toContain(session(4))
+})
+
+test('已有片库重新核对整季，保留原集号并确认后才保存', async ({ page }) => {
+  const state = await setup(page)
+  await button(page, '扫描已有影片').click()
+  await button(page, '本机片库').click()
+  await button(page, '预览此文件夹').click()
+  await button(page, '确认加入片库').click()
+  await expect(button(page, '核对影片')).toBeVisible()
+  const rows = [1, 3].map(episode => ({
+    path: '电视剧/错片名.S01E0' + episode + '.mkv', match: { ...series, episode }, size: 1024 ** 3,
+  }))
+  await page.route('**' + folders + '/review', route => {
+    expect(route.request().postDataJSON()).toEqual({ revision: 1, id, target: false })
+    return route.fulfill({ json: {
+      ticket, name: '本机片库', target: '', count: 2, review: 0, size: 2 * 1024 ** 3, sample: [], unknown: [],
+      page: 0, more: false, skipped: 0, total: rows.length, rows,
+    } })
+  })
+  await button(page, '核对影片').click()
+  await page.locator('.fl-files input[type=checkbox]').first().check()
+  await button(page, '勾选本页同季 2 个').click()
+  await button(page, '纠正所选 2 个').click()
+  await field(page, '正确片名').fill('归港')
+  await field(page, '季号').fill('2')
+  await expect(button(page, '确认保存更正')).toBeDisabled()
+  await fits(page)
+  await button(page, '应用纠正').click()
+  await expect(page.getByText(/有 2 个更正待保存/)).toBeVisible()
+  expect(state.confirmations).toHaveLength(1)
+  await button(page, '确认保存更正').click()
+  await expect(page.getByText('已保存更正，扫描后会更新片库。')).toBeVisible()
+  expect(state.confirmations[1]).toEqual({ revision: 1, ticket, titles: {}, edits:
+    Object.fromEntries(rows.map(row => [row.path, { ...row.match, title: '归港', season: 2 }])) })
+})
+
+test('同一集多个版本只计一集，选择另一版本在站内播放', async ({ page }) => {
+  const alternate = { ...videos[0], id: '5'.repeat(32), quality: '1080p', size: 1024 ** 3 }
+  const state = await library(page, false, [
+    { ...videos[0], quality: '4k', size: 2 * 1024 ** 3 }, alternate, videos[1],
+  ])
+  await page.getByRole('button', { name: /回声航线.*2 集.*多版本/ }).click()
+  await button(page, '版本 2 · 1080P · 1.0 GB').click()
+  await expect.poll(() => state.played.at(-1)).toEqual({ id: alternate.id, convert: false })
+  await expect(button(page, '第 1 季 · 第 1 集')).toHaveAttribute('aria-pressed', 'true')
+  await fits(page)
+  await button(page, '第 1 季 · 第 2 集').click()
+  await expect(page.getByRole('group', { name: '选择版本' })).toHaveCount(0)
+  await expect.poll(() => state.played.at(-1)).toEqual({ id: videos[1].id, convert: false })
+})
+
+test('主动查找 TMDB 只发送片名，选中同名影片后以预览票据保存编号', async ({ page }) => {
+  const state = await setup(page)
+  const path = '未命名目录/未知文件.mkv'
+  await page.route('**' + folders + '/preview', route => route.fulfill({ json: {
+    ticket, name: '本机片库', target: '', count: 0, review: 1, size: 0, sample: [], unknown: [path],
+    page: 0, more: false, skipped: 0, total: 1, rows: [{ path, match: null, size: 1024 ** 3 }],
+  } }))
+  const queries: object[] = []
+  await page.route('**/api/cinema/search', route => {
+    queries.push(route.request().postDataJSON())
+    return route.fulfill({ json: { source: 'tmdb', items: ['晨光', '晚霞'].map((original, index) => ({
+      kind: 'movie', id: 'movie-' + (123 + index), title: '归港', year: '2024', original, poster: null,
+    })) } })
+  })
+  await button(page, '扫描已有影片').click()
+  await button(page, '本机片库').click()
+  await button(page, '预览此文件夹').click()
+  await button(page, '跳过此文件').click()
+  await expect(page.locator('.fl-files')).toContainText('待保存 · 已跳过')
+  await button(page, '恢复收录').click()
+  await expect(page.locator('.fl-files')).not.toContainText('待保存')
+  await page.locator('.fl-files').getByRole('button', { name: '核对', exact: true }).click()
+  await field(page, '正确片名').fill('归港')
+  expect(queries).toEqual([])
+  await button(page, '查找 TMDB').click()
+  await page.getByRole('button', { name: /归港.*晚霞/ }).click()
+  await expect(page.getByText('已匹配 TMDB · 124')).toBeVisible()
+  expect(queries).toEqual([{ query: '归港', kind: 'all' }])
+  await button(page, '应用纠正').click()
+  expect(state.confirmations).toEqual([])
+  await button(page, '确认加入片库').click()
+  await expect.poll(() => state.confirmations).toEqual([{ revision: 0, ticket, titles: {},
+    edits: { [path]: { title: '归港', year: '2024', season: 0, episode: 0, tmdb: 124 } } }])
+})
+
+test('同名同年但 TMDB 编号不同的电影分开显示', async ({ page }) => {
+  const item = { ...videos[2], ambiguous: true, size: 1024 ** 3 }
+  const state = await library(page, false, [
+    { ...item, tmdb: 123 }, { ...item, tmdb: 456, id: '6'.repeat(32) },
+  ])
+  await expect(page.getByRole('button', { name: /归途.*TMDB/ })).toHaveCount(2)
+  await page.getByRole('button', { name: /归途.*TMDB 456/ }).click()
+  await expect.poll(() => state.played.at(-1)).toEqual({ id: '6'.repeat(32), convert: false })
+  await expect(page.getByRole('group', { name: '选择版本' })).toHaveCount(0)
+})
+
+for (const owner of [false, true]) {
+  test((owner ? '管理员' : '家人') + '查看空网盘片库时只提供对应入口', async ({ page }) => {
+    await library(page, false, videos, owner)
+    await page.route('**/api/cinema/local/cloud', route => route.fulfill({ json: { items: [] } }))
+    await page.goto('/cinema?section=local#drive-library')
+    await page.reload()
+    const shelf = page.locator('.fm-shelf')
+    if (owner) {
+      await expect(shelf.getByRole('link', { name: '设置网盘片库' })).toHaveAttribute('href', '/setup#drive-library')
+    } else {
+      await expect(shelf).toContainText('尚无已共享的影片')
+      await expect(shelf.getByRole('link')).toHaveCount(0)
+    }
+    await fits(page)
+  })
+}
+
+test('打开网盘片库设置，用转存目录只读预览，确认后才共享并更新', async ({ page }) => {
+  const { config } = await setup(page)
+  const requests: string[] = []
+  const collection = { source: '/家庭电影', shared: false, scanned: true, automatic: false, running: false,
+    count: 0, review: 0, ignored: 0, message: '扫描完成，未修改网盘文件。' }
+  const drive = { drive: 'baidu', connected: true, web_session: true, receiving: true, installed: true,
+    destination: collection.source, collection: undefined as typeof collection | undefined }
+  const state = { ai_enabled: false, revision: 0, drives: [{ drive: 'quark', connected: false }, drive] }
+  await page.route('**/api/admin/fnos/skills**', route => {
+    const req = route.request()
+    if (req.method() === 'GET') return route.fulfill({ json: state })
+    if (req.url().endsWith('/items')) return route.fulfill({ json: { total: 0, items: [] } })
+    const { action } = req.postDataJSON()
+    expect(req.postDataJSON()).toEqual({ action, drive: 'baidu', revision: state.revision })
+    requests.push(action)
+    if (action === 'preview_saved') drive.collection = collection
+    else if (action === 'share_watch') Object.assign(collection, { shared: true, automatic: true })
+    else throw new Error('意外操作')
+    state.revision = ++config.revision
+    return route.fulfill({ json: state })
+  })
+  await page.goto('/setup#drive-library')
+  await page.reload()
+  await expect(button(page, '只读扫描保存目录')).toBeVisible()
+  expect(requests).toEqual([])
+  await button(page, '只读扫描保存目录').click()
+  await expect(page.getByText(/尚未识别出影片/)).toBeVisible()
+  expect(requests).toEqual(['preview_saved'])
+  await fits(page)
+  await button(page, '共享并每 30 分钟只读更新').click()
+  await expect(page.getByRole('link', { name: '查看网盘片库' })).toHaveAttribute('href', '/cinema?section=local#drive-library')
+  await expect(button(page, '关闭家庭共享')).toBeVisible()
+  await expect(button(page, '暂停定时整理')).toBeVisible()
+  expect(requests).toEqual(['preview_saved', 'share_watch'])
+  await fits(page)
+})
+
+test('网盘片库按需读取，按季集合并多盘版本，按片名打开 LibreTV', async ({ page, context }) => {
+  const libretv = 'https://libretv.test/'
+  await library(page, false, videos, false, libretv)
+  let reads = 0
+  let lookups = 0
+  await context.route('https://libretv.test/**', route => {
+    expect(new URL(route.request().url()).searchParams.get('s')).toBe('雾港')
+    lookups++
+    return route.fulfill({ body: 'LibreTV' })
+  })
+  await page.route('**/api/cinema/local/cloud', route => {
+    reads++
+    return route.fulfill({ json: { items: [
+      { ...series, id: 'q1', title: '雾港', drive: 'quark', size: 1342177280, quality: '1080p' },
+      { ...series, id: 'b1', title: '雾港', drive: 'baidu', size: 2684354560, quality: '4k' },
+      { ...series, id: 'b2', title: '雾港', drive: 'baidu', episode: 2, size: 2147483648, quality: '4k' },
+    ] } })
+  })
+  expect(reads).toBe(0)
+  await page.getByText('网盘片库', { exact: true }).click()
+  await page.getByRole('button', { name: /雾港.*2 集/ }).click()
+  expect(reads).toBe(1)
+  const list = page.locator('.fm-versions li')
+  await expect(list).toHaveCount(3)
+  await expect(list.first()).toContainText('百度网盘 · 第 1 季 · 第 1 集 · 4K')
+  await expect(list.nth(1)).toContainText('夸克网盘')
+  await fits(page)
+  expect(lookups).toBe(0)
+  const popup = context.waitForEvent('page')
+  await page.getByRole('link', { name: '在 LibreTV 搜索' }).click()
+  const tab = await popup
+  await tab.waitForURL(url => url.origin === new URL(libretv).origin)
+  await tab.close()
+  expect(lookups).toBe(1)
+  await button(page, '刷新网盘片库').click()
+  await expect(list).toHaveCount(0)
+  await expect.poll(() => reads).toBe(2)
 })

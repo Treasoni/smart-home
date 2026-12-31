@@ -1,12 +1,12 @@
-import { isPublicMedia, probeMedia } from './onlineProbe'
+import { isPublicMedia, isRelay, probeMedia } from './onlineProbe'
 
-export type Stream = { label: string; provider: string; url: string; quality?: number }
+export type Stream = { label: string; provider: string; url: string; relay?: string; quality?: number }
 export type Track = Stream & {
   id: string
   part?: { series: string; number: number }
   match?: string
 }
-export type Candidate = { stream: Track; height: number; status: 'ready' | 'unknown' | 'failed' }
+export type Candidate = { stream: Track; viaRelay?: boolean; height: number; status: 'ready' | 'unknown' | 'failed' }
 export type Preference = 0 | 720 | 1080 | 2160
 
 const setting = 'cinema.fnos.online.quality'
@@ -28,7 +28,7 @@ export function qualityLabel(height: number) {
 export function playable(item: Stream) {
   return item && typeof item.label === 'string' && item.label.trim().length > 0 &&
     typeof item.provider === 'string' && item.provider.trim().length > 0 &&
-    typeof item.url === 'string' && isPublicMedia(item.url)
+    typeof item.url === 'string' && (isRelay(item.url) || isPublicMedia(item.url))
 }
 
 // A search can contain sequels, remakes, extras and multiple seasons. Preserve
@@ -72,10 +72,10 @@ export function equivalents(items: Track[], selected: Track) {
   const counts = new Map<string, number>()
   for (const row of same) counts.set(row.provider, (counts.get(row.provider) ?? 0) + 1)
   if (counts.get(selected.provider) !== 1) return [selected]
-  const urls = new Set([new URL(selected.url).href])
+  const urls = new Set([new URL(selected.url, location.origin).href])
   const choices = [selected]
   for (const row of same) {
-    const address = new URL(row.url).href
+    const address = new URL(row.url, location.origin).href
     if (counts.get(row.provider) !== 1 || urls.has(address)) continue
     urls.add(address)
     choices.push(row)
@@ -89,7 +89,10 @@ function tier(height?: number) {
 }
 
 export function candidate(stream: Track): Candidate {
-  return { stream, height: tier(stream.quality), status: 'unknown' }
+  // A manifest can reference many independent hosts. Let the wall check them
+  // before the browser loads a variant, audio track or media segment.
+  const viaRelay = isRelay(stream.relay) && stream.relay.endsWith('.m3u8')
+  return { stream, viaRelay, height: tier(stream.quality), status: 'unknown' }
 }
 
 function compare(preferred: Preference) {
@@ -116,7 +119,11 @@ export async function detect(tracks: Track[], preferred: Preference, signal: Abo
   async function worker() {
     while (index < pool.length && !controller.signal.aborted && !signal.aborted) {
       const row = pool[index++]
-      const result = await probeMedia(row.stream.url, controller.signal)
+      let result = await probeMedia(row.viaRelay ? row.stream.relay! : row.stream.url, controller.signal)
+      if (result.status === 'failed' && !row.viaRelay && isRelay(row.stream.relay) && !controller.signal.aborted && !signal.aborted) {
+        row.viaRelay = true
+        result = await probeMedia(row.stream.relay, controller.signal)
+      }
       if (controller.signal.aborted || signal.aborted) return
       row.status = result.status
       const levels = result.heights?.map(tier)

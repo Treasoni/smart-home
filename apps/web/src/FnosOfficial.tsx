@@ -7,11 +7,26 @@ type Status = { available: boolean; connected: boolean; origin: string; revision
 type Start = { ticket: string; authorization_url: string; expires_in: number }
 type Action = '' | '/start' | '/finish' | '/disconnect' | '/cancel'
 
-function trustedLogin(address: string, raw: string) {
+function nasAddress(address: string) {
+  // Check the literal host too. URL alone would turn abbreviated or hex input into a private IP.
+  const match = /^https?:\/\/([a-z0-9.\[\]:-]+)(?:\/v)?\/?$/i.exec(address)
+  if (!match) return
+  try {
+    const url = new URL(address)
+    if (url.port === '0' || !['/', '/v', '/v/'].includes(url.pathname)) return
+    if (url.protocol === 'http:') {
+      const host = match[1].replace(/:\d+$/, '')
+      if (host !== url.hostname || !/^(?:10\.\d+|172\.(?:1[6-9]|2\d|3[01])|192\.168)\.\d+\.\d+$/.test(host)) return
+    }
+    return url
+  } catch { return }
+}
+
+function trustedLogin(address: URL, raw: string) {
   try {
     const url = new URL(raw)
-    return url.protocol === 'https:' && url.origin === new URL(address).origin && url.pathname === '/signin'
-      && !url.username && !url.password && !url.hash
+    return /^https?:\/\/[a-z0-9.\[\]:-]+\/signin(?:\?[^\s#\\]*)?$/i.test(raw)
+      && url.origin === address.origin && url.pathname === '/signin'
   } catch { return false }
 }
 
@@ -34,6 +49,7 @@ function DriveGuide() {
 export function FnosOfficial({ reload }: { reload: () => void }) {
   const [status, setStatus] = useState<Status>()
   const [origin, setOrigin] = useState('')
+  const plainHttp = /^http:\/\//i.test(origin.trim())
   const [consent, setConsent] = useState(false)
   const [challenge, setChallenge] = useState<Start>()
   const [code, setCode] = useState('')
@@ -101,8 +117,14 @@ export function FnosOfficial({ reload }: { reload: () => void }) {
   function start(event: FormEvent) {
     event.preventDefault()
     if (!status || !consent || pending.current) return
-    const address = origin.trim()
-    void request<Start>('/start', { origin: address, revision: status.revision }, data => {
+    const address = nasAddress(origin.trim())
+    if (!address) {
+      setError(plainHttp ? 'HTTP 只支持局域网 IPv4 地址，例如 http://192.168.1.20:5666。请去掉账号、参数和页面路径。'
+        : '请填写以 http:// 或 https:// 开头的飞牛桌面地址，保留端口，去掉账号、参数和页面路径。')
+      return
+    }
+    const body = { origin: origin.trim(), revision: status.revision, ...(plainHttp && { allow_http: true }) }
+    void request<Start>('/start', body, data => {
       if (!trustedLogin(address, data.authorization_url) || !(data.expires_in > 0)) {
         setError('授权地址与飞牛入口不符或已过期，请核对后重新开始。')
         return
@@ -138,7 +160,7 @@ export function FnosOfficial({ reload }: { reload: () => void }) {
     {error && <div ref={feedback}><Alert message={error} /></div>}
     {notice && <p className="setup-alert positive" role="status">{notice}</p>}
     {busy && <p className="fs-empty" role="status"><Spinner />
-      {processing === '/finish' ? '正在确认授权…' : '正在读取飞牛连接…'}
+      {processing === '/start' ? '影视墙正在检查飞牛地址…' : processing === '/finish' ? '正在确认授权…' : '正在读取飞牛连接…'}
     </p>}
     {((!status && error) || conflict) && <Button radius="full" variant="soft" disabled={busy}
       onClick={() => { reset(); void request<Status>('', undefined, update) }}>重新加载本地状态</Button>}
@@ -149,13 +171,17 @@ export function FnosOfficial({ reload }: { reload: () => void }) {
           重新检测飞牛授权
         </Button>
       </>}
-      {status.available && !status.connected && !challenge && <form className="fs-fields" onSubmit={start}>
-        <Input field={{ key: 'official-origin', label: '飞牛 HTTPS 地址', example: 'https://nas.example.com:5667',
-          hint: '填写平时打开飞牛桌面的网址，保留端口。只在飞牛官方页面登录。', max: 1024 }}
-          value={origin} change={value => { setOrigin(value); setConsent(false) }} />
+      {status.available && !status.connected && !challenge && <form className="fs-fields" method="post" autoComplete="off" onSubmit={start}>
+        <Input field={{ key: 'official-origin', label: '飞牛桌面地址', example: 'http://192.168.1.20:5666',
+          hint: '填写平时打开飞牛桌面的地址，保留端口。支持 HTTPS，也可用局域网 IP 通过 HTTP 连接。', max: 1024 }}
+          value={origin} change={value => { setOrigin(value); setConsent(false); setError(''); setNotice('') }} />
+        {plainHttp && <div className="setup-alert" role="status">
+          HTTP 不加密传输，登录密码、授权码和令牌可能被他人读取或篡改。请只在可信的家庭局域网内使用。
+        </div>}
         <label className="fs-check"><input type="checkbox" checked={consent}
           onChange={event => setConsent(event.target.checked)} />
-          <span>我已了解权限范围，会在飞牛核对文件写入、Docker 管理等权限。授权会话将加密保存。</span>
+          <span>我已了解权限范围，会在飞牛核对文件写入、Docker 管理等权限。授权会话将加密保存。
+            {plainHttp && '我信任此局域网，同意使用 HTTP 明文连接。'}</span>
         </label>
         <div className="fs-row">
           <Button type="submit" className="commit" radius="full" disabled={!consent || !origin.trim()}>连接飞牛</Button>

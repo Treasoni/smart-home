@@ -14,6 +14,22 @@
 .fl-tree { max-height: 280px; overflow: auto; padding: 6px; background: white }
 .fl-tree:empty { display: none }
 .fl-place p, .fl-folders p { margin: 0 }
+.fl-place, .fl-review, .fl-file, .fl-folders bdi { overflow-wrap: anywhere }
+.fl-review { display: grid; min-width: 0; gap: 12px }
+.fl-review input:not([type=checkbox]) { width: 100%; min-width: 0; flex: 1 1 130px; padding: 9px;
+  border: 1px solid var(--line); border-radius: 8px; font: inherit; color: var(--navy); background: white }
+.fl-review small { color: var(--muted); line-height: 1.5 }
+.fl-review input[type=checkbox] { flex: none; width: 17px; height: 17px; margin: 2px 0; accent-color: var(--navy) }
+.fl-files { max-height: min(46vh, 460px); overflow: auto; border: 1px solid var(--line); border-radius: 12px }
+.fl-files:empty { display: none }
+.fl-file { display: flex; flex-wrap: wrap; gap: 9px; align-items: center; padding: 12px }
+.fl-file + .fl-file { border-top: 1px solid var(--line) }
+.fl-file:has(input:checked) { background: #f1f9fa }
+.fl-file label { display: flex; gap: 10px; align-items: start; flex: 1 1 180px; min-width: 0; cursor: pointer }
+.fl-file label span { display: grid; gap: 3px; min-width: 0; font-size: 13px }
+.fl-file strong { color: var(--navy) }
+.fl-file .fl-row { margin-left: auto }
+.fl-episodes + .fl-episodes { margin-top: 12px }
 .fl-library { padding-block: 40px 100px }
 .fl-library h2 { margin-block: 0 }
 .fl-titles { margin-top: 25px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr)) }

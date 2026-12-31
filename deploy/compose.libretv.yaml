@@ -1,0 +1,13 @@
+# Run as a separate Compose project. Set the password in a private env file.
+name: smart-home-libretv
+services:
+  libretv:
+    extends:
+      file: compose.libretv-service.yaml
+      service: libretv
+    environment:
+      PASSWORD: "${LIBRETV_PASSWORD:?请设置 LibreTV 的独立访问密码 LIBRETV_PASSWORD}"
+    ports:
+      - target: 8080
+        published: "${LIBRETV_PORT:-18623}"
+        host_ip: "${LIBRETV_BIND_IP:-127.0.0.1}"

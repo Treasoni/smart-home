@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { Button, Dialog, IconButton, Select, Spinner, TextField, Theme } from '@radix-ui/themes'
 import {
   ArrowLeft, Bookmark, BookmarkCheck, Check, ChevronLeft, ChevronRight, CircleCheck,
-  CircleHelp, CircleMinus, Info, Library, ListFilter, Play, RefreshCw, Search, Settings, Sparkles, Star, X,
+  CircleHelp, CircleMinus, Info, Library, ListFilter, MonitorPlay, Play, RefreshCw, Search, Settings, Sparkles, Star, X,
 } from 'lucide-react'
 import { type Feed, type Film, loadTrending, offlinePreview, readWatchlist } from './catalog'
 import { Art, useTitleSearch } from './shelf'
@@ -14,7 +14,7 @@ import { Trailer, hasTrailer } from './FnosTrailer'
 import '@radix-ui/themes/styles.css'
 import './cinema.css'
 import './fnos-wall.css'
-import { ModeSwitch, OnlineResults, preferOnline } from './FnosOnline'
+import { LibreTvLink, useLibreTvAddress, type LibreTvAddress } from './LibreTvLink'
 import './fnos-discover.css'
 
 const family = document.documentElement.hasAttribute('data-cinema-lan')
@@ -234,7 +234,7 @@ function Connection({ film, requests, collection }: Item) {
   </section>
 }
 
-type Item = { film: Film; collection: boolean; online: boolean; result?: Result; saved: boolean; toggle: () => void; requests: ReturnType<typeof useRequests> }
+type Item = { film: Film; collection: boolean; libreTvAddress: LibreTvAddress; result?: Result; saved: boolean; toggle: () => void; requests: ReturnType<typeof useRequests> }
 function Save({ saved, toggle }: Item) {
   return <Button className="save" radius="full" color="gray" variant="soft" aria-pressed={saved}
     title={saved ? '移出本机收藏' : '仅收藏到本机'} onClick={toggle}>
@@ -244,14 +244,7 @@ function Save({ saved, toggle }: Item) {
 
 function Details({ item, children }: { item: Item; children: React.ReactElement }) {
   const { film } = item
-  const [visible, setVisible] = useState(false)
-  const [mode, setMode] = useState<boolean>()
-  const [preview, setPreview] = useState(false)
-  const online = mode ?? item.online
-  return <Dialog.Root onOpenChange={open => {
-    setVisible(open)
-    if (open) { setMode(undefined); setPreview(false) }
-  }}>
+  return <Dialog.Root>
     <Dialog.Trigger>{children}</Dialog.Trigger>
     <Dialog.Content className="film-detail fn-detail" maxWidth="640px">
       <Dialog.Close>
@@ -263,12 +256,14 @@ function Details({ item, children }: { item: Item; children: React.ReactElement 
           <Dialog.Title>{film.title}</Dialog.Title>
           {film.original !== film.title && <p className="original">{film.original}</p>}
           <Facts film={film} />
-          <div className="fn-detail-actions"><Trailer film={film} change={setPreview} /><Save {...item} /></div>
+          <div className="fn-detail-actions"><Trailer film={film} /><Save {...item} /></div>
         </div>
       </div>
       <Dialog.Description className="story">{film.overview || '暂无中文简介'}</Dialog.Description>
-      <ModeSwitch online={online} choose={setMode} />
-      {online ? visible && !preview && <OnlineResults film={film} /> : <Connection {...item} />}
+      <LibreTvLink className="fn-online fn-detail-online" url={item.libreTvAddress} filmTitle={film.title}>
+        <MonitorPlay size={16} />在线观影
+      </LibreTvLink>
+      <Connection {...item} />
     </Dialog.Content>
   </Dialog.Root>
 }
@@ -328,7 +323,7 @@ function Spotlight({ items, collection }: { items: Item[]; collection: boolean }
           <Trailer key={'preview-' + film.id} film={film} />
           <Details key={film.id} item={item}>
             <button className="fn-more" data-primary={!trailer} type="button">
-              <Info size={18} />{item.online ? film.kind === 'movie' ? '选择片源' : '在线选集' : '影片详情'}
+              <Info size={18} />影片详情
             </button>
           </Details>
           <button type="button" className="fn-save" aria-pressed={item.saved}
@@ -415,9 +410,7 @@ function Browse({ feed = waitingFeed, reload }: { feed?: Feed; reload: () => voi
   const collection = feed.source === 'collection'
   const demo = feed.source === 'unconfigured'
   const unavailable = feed.source === 'unavailable'
-  const [mode, setMode] = useState<boolean | undefined>(() => preferOnline() || undefined)
-  const online = mode ?? (!loading && unavailable)
-  const [submitted, setSubmitted] = useState('')
+  const libreTvAddress = useLibreTvAddress()
   const [week, setWeek] = useState(false)
   const [weekly, setWeekly] = useState<Film[]>()
   const [loadingWeek, setLoadingWeek] = useState(false)
@@ -455,15 +448,15 @@ function Browse({ feed = waitingFeed, reload }: { feed?: Feed; reload: () => voi
     return () => window.removeEventListener('storage', sync)
   }, [storageKey, loading])
   const term = query.trim().toLowerCase()
-  const searching = !local && !online && feed.source === 'tmdb' && section !== 'saved' && !!term
+  const searching = !local && feed.source === 'tmdb' && section !== 'saved' && !!term
   const matches = useTitleSearch(searching ? query.trim() : '', section)
   const waiting = searching && matches === undefined
   const pool = matches ?? (section === 'saved' ? saved : unavailable ? waitingFeed.items : week && weekly ? weekly : feed.items)
-  const targets = useMemo(() => online || local ? [] : pool.map(film => target(film)), [online, local, pool, revision, requests.revision])
+  const targets = useMemo(() => local ? [] : pool.map(film => target(film)), [local, pool, revision, requests.revision])
   const results = useAvailability(targets)
   const items: Item[] = pool.map((film, i) => {
     const active = saved.some(other => other.id === film.id)
-    return { film, collection, online, result: results?.[i], saved: active, requests, toggle() {
+    return { film, collection, libreTvAddress, result: results?.[i], saved: active, requests, toggle() {
       const latest = temporary ? saved : readWatchlist(storageKey)
       const rest = latest.filter(other => other.id !== film.id)
       const next = active ? rest : [film, ...rest]
@@ -476,7 +469,6 @@ function Browse({ feed = waitingFeed, reload }: { feed?: Feed; reload: () => voi
     } }
   })
   const discover = !local && section === 'all' && !term && !demo && !unavailable
-  const direct = !local && online && section !== 'saved' && !!term
   const candidates = items.filter(({ film }) =>
     (section === 'all' || section === 'saved' || section === film.kind) &&
     (matches != null || [film.title, film.original].some(title => title.toLowerCase().includes(term))))
@@ -493,18 +485,8 @@ function Browse({ feed = waitingFeed, reload }: { feed?: Feed; reload: () => voi
     history.replaceState(null, '', url)
     setSection(next)
     setQuery('')
-    setSubmitted('')
     setGenre('all')
   }
-  function chooseMode(next: boolean) {
-    if (local) navigate('all')
-    setMode(next)
-    if (online === next) return
-    setSubmitted('')
-    setGenre('all')
-    if (section === 'saved') navigate('all')
-  }
-
   return <>
     <header className={discover && items.some(i => i.film.backdrop) ? 'fn-overlay' : ''}>
       <div className="wrap bar">
@@ -520,15 +502,14 @@ function Browse({ feed = waitingFeed, reload }: { feed?: Feed; reload: () => voi
               onClick={() => navigate(key)}>{sections[key]}</button>)}
           <button aria-current={local ? 'page' : undefined} onClick={() => navigate('all', true)}>本地片库</button>
         </nav>
-        <ModeSwitch online={online} choose={chooseMode} persist />
+        <LibreTvLink className="fn-online" url={libreTvAddress} filmTitle={local || section === 'saved' ? undefined : query.trim()}>
+          <MonitorPlay size={16} />在线观影
+        </LibreTvLink>
         <TextField.Root className="film-search" type="search" radius="full" size="3" variant="soft"
-          aria-label="搜索片名" placeholder={local ? '搜索本地影片' : section === 'saved' ? '在想看中搜索' : online ? '搜索在线片源' : collection ? '搜索精选片名' : '搜索片名'}
+          aria-label="搜索片名" placeholder={local ? '搜索本地影片' : section === 'saved' ? '在想看中搜索' : collection ? '搜索精选片名' : '搜索片名'}
           enterKeyHint="search" maxLength={120} value={query}
-          onChange={event => { setQuery(event.target.value); setSubmitted(''); setGenre('all') }}
-          onKeyDown={event => {
-            if (event.key === 'Escape') navigate(section, local)
-            if (direct && event.key === 'Enter' && !event.nativeEvent.isComposing) setSubmitted(query.trim())
-          }}>
+          onChange={event => { setQuery(event.target.value); setGenre('all') }}
+          onKeyDown={event => { if (event.key === 'Escape') navigate(section, local) }}>
           <TextField.Slot><Search size={17} /></TextField.Slot>
           {query && <TextField.Slot side="right"><IconButton aria-label="清空搜索" size="1" variant="ghost"
             onClick={() => navigate(section, local)}><X size={16} /></IconButton></TextField.Slot>}
@@ -537,14 +518,11 @@ function Browse({ feed = waitingFeed, reload }: { feed?: Feed; reload: () => voi
       </div>
     </header>
     <main>
-      {!local && !loading && !online && <Arrivals requests={requests} view={() => { navigate('saved'); window.scrollTo(0, 0) }} />}
-      {local ? <FnosLibrary query={term} /> : direct ? <section className="wrap fo-search" aria-label="在线搜索">
-        <h2>{query.trim()}</h2>
-        {submitted ? <OnlineResults key={submitted} film={{ title: submitted }} fallback={() => chooseMode(false)} />
-          : <Button radius="full" onClick={() => setSubmitted(query.trim())}><Search size={16} />搜索在线片源</Button>}
-      </section> : loading ? <div className="loading" role="status"><Spinner />正在载入影视墙</div>
+      {!local && !loading && <Arrivals requests={requests} view={() => { navigate('saved'); window.scrollTo(0, 0) }} />}
+      {local ? <FnosLibrary query={term} libreTvAddress={libreTvAddress} />
+      : loading ? <div className="loading" role="status"><Spinner />正在载入影视墙</div>
       : unavailable && section !== 'saved' ? <div className="loading" role="status">
-        {online ? '影视墙暂时无法载入，可直接搜索在线片源。' : '暂时无法载入影视墙'}
+        暂时无法载入影视墙
         <Button onClick={reload}><RefreshCw size={14} />重新加载</Button>
       </div> : <>
       {discover && <>
@@ -560,7 +538,7 @@ function Browse({ feed = waitingFeed, reload }: { feed?: Feed; reload: () => voi
           <h2 id="shelf-title">{section === 'saved' ? '本机收藏' : term ? '搜索结果'
             : section === 'all' ? '示例片目' : sections[section]}</h2>
           <span className="source-note">{demo ? '模拟片库' : collection ? '精选' : 'TMDB'}</span>
-          {!online && !requests.wallOnly && <IconButton aria-label="刷新片库" title="刷新片库" ml="auto" radius="full" color="gray" variant="soft"
+          {!requests.wallOnly && <IconButton aria-label="刷新片库" title="刷新片库" ml="auto" radius="full" color="gray" variant="soft"
             disabled={waiting || !pool.length || !results} onClick={() => setRevision(r => r + 1)}><RefreshCw size={16} /></IconButton>}
           {!waiting && genres.length > 0 && <Select.Root value={genre} onValueChange={setGenre} size="2">
             <Select.Trigger ml="auto" className="genre" aria-label="筛选类型" radius="full" variant="soft">
@@ -593,7 +571,7 @@ function Browse({ feed = waitingFeed, reload }: { feed?: Feed; reload: () => voi
         <Dialog.Content maxWidth="440px">
           <Dialog.Title>关于影视墙</Dialog.Title>
           <Dialog.Description>{demo ? '当前使用原创示例影片。' : collection ? '当前为精选片单。' : '热榜与片名搜索由 TMDB 提供。'}
-            在线观影使用管理员配置的片源，浏览器直接播放，不会自动订阅。
+            在线观影会在新标签页打开 LibreTV。
             {requests.live ? '收录状态来自已连接的飞牛影视。' : requests.wallOnly ? '已接入本机或 NAS 的影片可以在本地片库播放。' : '收录状态和详情来自飞牛模拟片库。'}
             「想看」会发起家庭订阅，后台持续找片。本机收藏不会自动订阅。</Dialog.Description>
           <a href="https://www.themoviedb.org/" target="_blank" rel="noreferrer"><img className="tmdb-logo" src="/tmdb.svg" width="110" alt="TMDB" /></a>

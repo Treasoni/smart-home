@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { AlertDialog, Button, Dialog, IconButton, Spinner } from '@radix-ui/themes'
 import { BellPlus, Check, ChevronDown, ChevronUp, CircleCheck, Clock3, RefreshCw, Tv, X } from 'lucide-react'
 import type { Film } from './catalog'
-import type { Requests, Target } from './FnosRequests'
+import { Resources, type Requests, type Target } from './FnosRequests'
+import { admin, RequestError } from './setup-client'
 import { Art } from './shelf'
 import { QualityPicker, QualityResult, qualityName, type Quality } from './FnosQuality'
 
@@ -12,11 +13,13 @@ const labels = { present: '已入库', missing: '缺集', upcoming: '待播', un
 type Mode = keyof typeof modes
 type Episode = {
   season: number; episode: number; air_date: string | null; aired: boolean
-  status: keyof typeof labels; job?: string; cloud_saved?: boolean
+  status: keyof typeof labels; job?: string; deferred?: boolean; cloud_saved?: boolean; indexed?: boolean; quality?: Quality
 }
 export type Follow = {
   id: string; target: Target; mode: Mode; season?: number; episodes: Episode[]
   next_run: number | null; status: keyof typeof states; message: string
+  coverage?: { provider: string; episodes: [number, number][] }[]
+  numbering?: { season: number; offset: number }[]
 }
 type Show = { requests: Requests; film: Film; preferred?: number }
 const clock = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
@@ -32,6 +35,11 @@ export function validFollow(item: Follow) {
     && Object.hasOwn(modes, item.mode) && Object.hasOwn(states, item.status) && typeof item.message === 'string'
     && (item.mode !== 'season' || Number.isInteger(item.season))
     && (item.next_run == null || Number.isFinite(new Date(item.next_run * 1000).getTime()))
+    && (item.coverage === undefined || Array.isArray(item.coverage) && item.coverage.every(h =>
+      h && typeof h.provider === 'string' && Array.isArray(h.episodes) && h.episodes.every(pair =>
+        Array.isArray(pair) && pair.length === 2 && pair.every(n => Number.isInteger(n) && n > 0))))
+    && (item.numbering === undefined || Array.isArray(item.numbering) && item.numbering.every(n =>
+      n && Number.isInteger(n.season) && Number.isInteger(n.offset)))
     && validEpisodes(item.episodes)
 }
 
@@ -42,12 +50,17 @@ const latest = (items: Episode[]) => items.filter(ep => ep.aired).at(-1)?.season
 const name = (rule: Follow) => rule.mode === 'season' ? '第 ' + rule.season + ' 季'
   : rule.mode === 'all' ? '全集' : '指定 ' + rule.episodes.length + ' 集'
 
-function Episodes({ rows, season, change, selected, toggle }: {
+function Episodes({ rows, season, change, selected, toggle, onPage }: {
   rows: Episode[]; season: number; change: (season: number) => void
-  selected?: (ep: Episode) => boolean; toggle?: (ep: Episode) => void
+  selected?: (ep: Episode) => boolean; toggle?: (ep: Episode) => void; onPage?: (ep: Episode) => void
 }) {
   const seasons = Array.from(new Set(rows.map(ep => ep.season)))
   const current = rows.filter(ep => ep.season === season)
+  const batch = 100
+  const [page, setPage] = useState(0)
+  const selectedPage = selected ? Math.max(0, Math.floor(current.findIndex(selected) / batch)) : 0
+  useEffect(() => setPage(selectedPage), [season, selectedPage])
+  const start = page * batch < current.length ? page * batch : 0
   return <>
     <div className="fn-season">
       <select aria-label="追剧季号" value={season} onChange={e => change(Number(e.target.value))}>
@@ -55,8 +68,18 @@ function Episodes({ rows, season, change, selected, toggle }: {
       </select>
       <span>已播 {current.filter(ep => ep.aired).length} 集 · {current.some(ep => ep.cloud_saved) ? '已存网盘' : '已入库'} {ready(current)} 集</span>
     </div>
-    <div key={season} className="fn-grid" aria-label={'第 ' + season + ' 季集数'} role="group">
-      {current.map(ep => {
+    {current.length > batch && <div className="fn-season">
+      <label>选择集数范围 <select value={start / batch} onChange={e => {
+        const index = Number(e.target.value)
+        setPage(index)
+        onPage?.(current[index * batch])
+      }}>
+        {Array.from({ length: Math.ceil(current.length / batch) }, (_, i) =>
+          <option key={i} value={i}>第 {current[i * batch].episode}–{current[Math.min((i + 1) * batch, current.length) - 1].episode} 集</option>)}
+      </select></label>
+    </div>}
+    <div key={season + '-' + start} className="fn-grid" aria-label={'第 ' + season + ' 季集数'} role="group">
+      {current.slice(start, start + batch).map(ep => {
         const description = episodeName(ep) + ' · ' + (ep.cloud_saved ? '已存网盘' : labels[ep.status])
         const contents = <>{String(ep.episode).padStart(2, '0')}
           {ep.status === 'present' ? <Check size={12} /> : ep.status === 'upcoming' ? <Clock3 size={11} /> : <i />}</>
@@ -179,6 +202,115 @@ export function FollowPicker(props: Show) {
   </Dialog.Root>
 }
 
+function ranges(numbers: number[]) {
+  const groups: string[] = []
+  for (let i = 0; i < numbers.length; i++) {
+    const start = numbers[i]
+    while (i + 1 < numbers.length && numbers[i + 1] === numbers[i] + 1) i++
+    groups.push(start === numbers[i] ? String(start) : start + '–' + numbers[i])
+  }
+  return groups.join('、')
+}
+
+function Coverage({ rule, season, jump }: { rule: Follow; season: number; jump: (ep: Episode) => void }) {
+  const missing = rule.episodes.filter(ep => ep.season === season && ep.aired && ep.status === 'missing')
+  if (!missing.length) return null
+  const found = new Set<number>()
+  const sources = (rule.coverage ?? []).map((row, index) => {
+    const episodes = row.episodes.filter(([s]) => s === season).map(([, e]) => e)
+    episodes.forEach(n => found.add(n))
+    return { provider: row.provider, index: index + 1, episodes }
+  }).filter(row => row.episodes.length)
+  const unresolved = missing.filter(ep => !found.has(ep.episode))
+  return <div className="fs-coverage">
+    <strong>本季还缺 {missing.length} 集</strong>
+    <span>第 {ranges(missing.map(ep => ep.episode))} 集</span>
+    {!!sources.length && <>
+      <small>按搜索清单预计可补 {found.size} 集。重复集只列一次，转存前还会核验网盘文件。</small>
+      {sources.map(row => <button key={row.index} type="button" className="rt-reset"
+        onClick={() => { const ep = missing.find(x => x.episode === row.episodes[0]); if (ep) jump(ep) }}>
+        <span>{row.provider} · 分享 {row.index}</span>
+        <span>第 {ranges(row.episodes)} 集</span>
+      </button>)}
+    </>}
+    {!!unresolved.length && <small>仍在寻找第 {ranges(unresolved.map(ep => ep.episode))} 集</small>}
+  </div>
+}
+
+type NumberPreview = { ticket: string; season: number; offset: number; episodes: number[]; configured: boolean }
+function Numbering({ rule, season, requests }: { rule: Follow; season: number; requests: Requests }) {
+  const rows = rule.episodes.filter(ep => ep.season === season)
+  const offset = rule.numbering?.find(x => x.season === season)?.offset
+  const anchor = rows[0].episode
+  const [first, setFirst] = useState(offset == null ? '' : String(offset + anchor))
+  const valid = /^\d{1,5}$/.test(first) && Number(first) > 0
+  const [plan, setPlan] = useState<NumberPreview & { clear: boolean }>()
+  const [busy, lock] = useState(false)
+  const [error, fail] = useState('')
+  const [notice, done] = useState('')
+  const url = 'fnos/follows/' + encodeURIComponent(rule.id) + '/numbering'
+  async function act(op: 'preview' | 'remove' | 'confirm') {
+    if (busy) return
+    fail('')
+    done('')
+    lock(true)
+    try {
+      if (op === 'confirm' && plan) {
+        const result = await admin<{ ok: boolean }>(url, { action: plan.clear ? 'clear' : 'apply',
+          season, ticket: plan.ticket, confirmed: true })
+        if (!result?.ok) throw new Error()
+        setPlan(undefined)
+        if (plan.clear) setFirst('')
+        done(plan.clear ? '已移除编号规则。' : '已保存，正在复查本季。')
+        await requests.refresh()
+      } else {
+        setPlan(undefined)
+        const clear = op === 'remove'
+        const result = await admin<NumberPreview>(url,
+          { action: 'preview', season, ...(clear ? {} : { first: Number(first) }) })
+        if (!result?.ticket || result.season !== season || !Number.isInteger(result.offset)
+          || result.episodes?.length !== rows.length || rows.some((row, i) => row.episode !== result.episodes[i])
+          || !clear && anchor + result.offset !== Number(first)) throw new Error()
+        setPlan({ ...result, clear })
+      }
+    } catch (cause) {
+      setPlan(undefined)
+      fail(cause instanceof RequestError ? cause.message : '编号操作尚未确认，请刷新追剧进度。')
+    } finally {
+      lock(false)
+    }
+  }
+  return <details className="fs-number">
+    <summary>动漫连续编号{offset != null ? ' · 已设置' : ''}</summary>
+    <p>适用于资源按总集数编号、影视墙按季显示的情况。请以网盘中实际编号为准，特典和多集合并文件不自动换算。</p>
+    {offset != null && <p>现有规则 · 第 {season} 季第 {anchor} 集对应资源第 {anchor + offset} 集</p>}
+    <fieldset disabled={busy || requests.busy}>
+      <label>第 {season} 季第 {anchor} 集在资源中是第几集？
+        <input inputMode="numeric" placeholder="例如 37" aria-invalid={!!first && !valid} value={first}
+          onChange={e => { setFirst(e.target.value.trim()); setPlan(undefined); fail(''); done('') }} />
+      </label>
+      {!!first && !valid && <p role="alert">请输入 1 到 99999 之间的整数。</p>}
+      {plan ? <>
+        <p>本季订阅的 {plan.episodes.length} 集{plan.clear ? '将停止以下换算' : '将按以下规则换算'}，已存文件保持不变。</p>
+        <div className="fs-pairs" tabIndex={0} aria-label="编号对照">
+          {plan.episodes.map(n => <span key={n}>资源第 {n + plan.offset} 集 → 第 {season} 季第 {n} 集</span>)}
+        </div>
+        {!plan.clear && <p>本季后续订阅范围内的正片沿用该规则。仅在播出后查找，已有的自动转存授权仍然生效。</p>}
+        <Button radius="full" onClick={() => void act('confirm')}>
+          {busy && <Spinner />}{plan.clear ? '确认移除编号规则' : '确认使用编号'}</Button>
+        <Button radius="full" variant="soft" color="gray" onClick={() => setPlan(undefined)}>返回修改</Button>
+      </> : <>
+        <Button radius="full" variant="soft" disabled={!valid} onClick={() => void act('preview')}>
+          {busy && <Spinner />}预览编号</Button>
+        {offset != null && <Button radius="full" variant="soft" color="gray"
+          onClick={() => void act('remove')}>移除编号规则</Button>}
+      </>}
+    </fieldset>
+    {notice && <p role="status">{notice}</p>}
+    {error && <p role="alert">{error}</p>}
+  </details>
+}
+
 function FollowDetails({ rule, requests, preview }: {
   rule: Follow; requests: Requests; preview: (target: Target) => ReactNode
 }) {
@@ -189,19 +321,27 @@ function FollowDetails({ rule, requests, preview }: {
     ?? rows.filter(ep => ep.status === 'present').at(-1) ?? rows[0]
   if (!selected) return null
   const item = requests.items?.find(row => row.id === selected.job)
+  const owner = document.documentElement.hasAttribute('data-fnos') && !document.documentElement.hasAttribute('data-cinema-lan')
   return <div className="fn-expanded">
     <Episodes rows={rows} season={selected.season} change={n => setChoice(rows.find(ep => ep.season === n))}
-      selected={ep => key(ep) === key(selected)} toggle={setChoice} />
+      selected={ep => key(ep) === key(selected)} toggle={setChoice} onPage={setChoice} />
+    {requests.wallOnly && <Coverage rule={rule} season={selected.season} jump={setChoice} />}
     <div className="fn-follow-item">
       <div><strong>{episodeName(selected)} · {selected.cloud_saved ? '已存网盘' : labels[selected.status]}</strong>
         <p>{selected.status === 'upcoming' ? (selected.air_date ? selected.air_date + ' 预计播出' : '播出日期待定')
-          : (selected.status !== 'present' || selected.cloud_saved) && item ? item.message : ''}</p>
+          : selected.deferred ? '本集上次未找到合适资源，后续会分批重试。'
+            : (selected.status !== 'present' || selected.cloud_saved) && item ? item.message : ''}</p>
+        {selected.indexed && <p>已有共享片库记录{selected.quality ? ' · ' + qualityName(selected.quality) : ''}，不重复转存。</p>}
         {item && <QualityResult item={item} requests={requests} />}
       </div>
+      {item?.status === 'review' && !!item.candidate_count &&
+        <Resources key={[item.id, item.target.quality, item.updated_at].join(':')} item={item} requests={requests} />}
       {selected.status === 'present' && <div key={key(selected)}>
         {preview({ ...rule.target, season: selected.season, episode: selected.episode })}
       </div>}
     </div>
+    {owner && requests.wallOnly && <Numbering key={rule.id + '-' + selected.season}
+      rule={rule} season={selected.season} requests={requests} />}
   </div>
 }
 
@@ -240,7 +380,7 @@ export function FollowProgress({ rule, requests, preview, film }: {
       </span>
     </div>
     <div className="fn-follow-summary">
-      <div><strong>{aired ? (requests.wallOnly ? '已存网盘 ' : '已入库 ') + count + ' / ' + aired + ' 集' : upcoming ? '等待播出' : '待核实'}</strong>
+      <div><strong>{aired ? (requests.wallOnly ? (rule.episodes.some(ep => ep.indexed) ? '已有 ' : '已存网盘 ') : '已入库 ') + count + ' / ' + aired + ' 集' : upcoming ? '等待播出' : '待核实'}</strong>
         {upcoming > 0 && <span>{aired ? '另有 ' : '共 '}{upcoming} 集待播</span>}</div>
       {aired > 0 && <progress max={aired} value={count} aria-label="已播集数收录进度" />}
       <p>{rule.message}</p>

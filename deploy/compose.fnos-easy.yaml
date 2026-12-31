@@ -1,7 +1,8 @@
-# A single installation with the official fnOS CLI and a private PanSou.
+# A single installation with the official fnOS CLI, PanSou and LibreTV.
 name: smart-home-fnos
 include:
   - path:
       - compose.fnos.yaml
       - compose.fnos-cli.yaml
       - compose.fnos-pansou.yaml
+      - compose.fnos-libretv.yaml

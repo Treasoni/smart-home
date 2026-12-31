@@ -4,7 +4,7 @@ import ipaddress
 import json
 import re
 import unicodedata
-from urllib.parse import SplitResult, unquote, urlsplit
+from urllib.parse import SplitResult, unquote, urljoin, urlsplit
 
 import httpx2 as httpx
 
@@ -12,6 +12,7 @@ from .media_types import Choice, Selection, Source
 
 MAX_BYTES = 1024 * 1024
 MAX_CMS = 4
+VIDEO_EXTENSIONS = (".mp4", ".webm", ".m3u8", ".m4v", ".mov", ".mkv", ".ts")
 DRIVES = {
     "baidu": ("百度网盘", {"pan.baidu.com", "yun.baidu.com"}),
     "quark": ("夸克网盘", {"pan.quark.cn"}),
@@ -86,6 +87,20 @@ async def _json(client: httpx.AsyncClient, method: str, url: httpx.URL, **kwargs
     return payload
 
 
+def ascii_host(address: str) -> str:
+    if not address.isprintable() or re.search(r'[\s\\<>"\ud800-\udfff]', address):
+        raise ValueError
+    url = urlsplit(address)
+    if not url.netloc.isascii():
+        if not url.hostname or "@" in url.netloc or "%" in url.netloc:
+            raise ValueError
+        host = url.hostname.encode("idna").decode("ascii")
+        if not re.fullmatch(r"[a-z0-9.-]+", host, re.I):
+            raise ValueError
+        address = url._replace(netloc=host + (f":{url.port}" if url.port is not None else "")).geturl()
+    return address
+
+
 def _link(raw: str) -> SplitResult | None:
     if not raw or len(raw) > 4096 or re.search(r'[\x00-\x20\x7f\\<>"\s]', raw):
         return None
@@ -109,14 +124,14 @@ def share_link(address: str, drive: str) -> SplitResult | None:
 
 def _direct(raw: str, endpoint: httpx.URL) -> bool:
     url = _link(raw)
-    if not url or not url.path.lower().endswith((".mp4", ".webm", ".m3u8")):
+    if not url or not url.path.lower().endswith(VIDEO_EXTENSIONS):
         return False
     # Only the explicitly configured CMS origin may serve local media.
     default = 443 if url.scheme == "https" else 80
     if (url.scheme == endpoint.scheme and url.hostname == endpoint.host
             and (url.port or default) == (endpoint.port or default)):
         return True
-    # A result is a client-side video candidate, never a server-side proxy target.
+    # Client candidate only. A server relay must independently validate and pin its destination.
     host = url.hostname.rstrip(".")
     try:
         return ipaddress.ip_address(host).is_global
@@ -167,9 +182,22 @@ def _streams(row: dict, selection: Selection, number: int, endpoint: httpx.URL) 
         quality = _quality(hint, *notes, title)
         for entry in group.split("#", 200)[:200]:
             episode, _, address = entry.partition("$")
-            if entry.startswith(("http://", "https://")):
+            if entry.startswith(("http://", "https://", "/", "./", "../")):
                 episode, address = "", entry
             address = address.strip()
+            # Resolve same-origin paths only. A new authority must declare its protocol.
+            if address.startswith("//"):
+                continue
+            if address.startswith(("/", "./", "../")) and address.isprintable() and "\\" not in address:
+                try:
+                    address = urljoin(str(endpoint), address)
+                except ValueError:
+                    continue
+            if not address.isascii():
+                try:
+                    address = ascii_host(address)
+                except ValueError:
+                    continue
             if _direct(address, endpoint):
                 episode = _label(episode) or "正片"
                 matches.append((score, Choice(

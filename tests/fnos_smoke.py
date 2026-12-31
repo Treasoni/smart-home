@@ -98,15 +98,20 @@ def exercise(directory: Path):
                 time.sleep(0.25)
         check(b"<html data-fnos" in page, "未加载影视墙设置")
         devices = "/api/cinema/cast/devices"
+        online = "/api/cinema/libretv"
         request(admin, devices, data={}, status=401)
         request(family, devices, data={}, status=403)
+        request(admin, online, status=401)
+        request(family, online, status=403)
         code = compose("exec", "-T", "api", "cat", "/setup-data/pairing.txt")
         _, headers = request(admin, "/api/admin/claim", data={"code": code, "password": secrets.token_hex(18)})
         owner = {"Cookie": headers["Set-Cookie"].split(";", 1)[0]}
         revision = json.loads(request(admin, "/api/admin/fnos/config", headers=owner)[0])["revision"]
         password = secrets.token_hex(18)
+        libre_tv = "https://libretv.test/"
         request(admin, "/api/admin/fnos/wall", headers=owner,
-                data={"revision": revision, "family_enabled": True, "family_password": password})
+                data={"revision": revision, "family_enabled": True, "family_password": password,
+                      "libretv_url": libre_tv})
         viewer = {"Authorization": "Basic " + b64encode(("cinema:" + password).encode()).decode()}
         request(family, devices, data={}, headers=owner, status=401)
         request(admin, devices, data={}, headers=viewer, status=401)
@@ -116,6 +121,9 @@ def exercise(directory: Path):
             html, _ = request(entry, "/cinema", headers=identity)
             check(b"<html data-fnos" in html and (b"data-cinema-lan" in html) == (entry == family),
                   "入口未区分管理员和家人")
+            payload, headers = request(entry, online, headers=identity)
+            check(json.loads(payload) == {"url": libre_tv} and headers["Cache-Control"] == "private, no-store",
+                  "在线地址应仅向获授权的观看者提供")
             request(entry, "/api/rooms", headers=identity, status=404)
             request(entry, "/cinema/tv", headers=identity, status=404)
             request(entry, "/api/cinema/cast/open", data={}, headers=identity, status=404)
@@ -132,4 +140,4 @@ if __name__ == "__main__":
     folder.mkdir(mode=0o700, exist_ok=True, parents=True)
     with tempfile.TemporaryDirectory(dir=folder) as temporary:
         exercise(Path(temporary))
-    print("影视墙首次设置、HTTPS、管理与家人投屏权限隔离、默认禁用 DLNA 发现均通过。")
+    print("影视墙首次设置、HTTPS、LibreTV 地址访问和投屏权限隔离均通过。")

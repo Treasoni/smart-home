@@ -4,7 +4,7 @@ import { CircleAlert, Eye, EyeOff } from 'lucide-react'
 export type Drive = '115' | 'quark' | 'baidu'
 export type Field = {
   key: string; label: string; hint?: string; example?: string; secret?: boolean; optional?: boolean
-  min?: number; max?: number
+  min?: number; max?: number; autoComplete?: 'new-password'
 }
 export class RequestError extends Error {
   constructor(readonly status: number, message: string) { super(message) }
@@ -43,7 +43,7 @@ export function Input({ field, saved = false, value, change }: {
       <input id={field.key} aria-label={field.label} aria-describedby={field.hint ? hint : undefined}
         placeholder={saved ? '如需更新，请输入新值' : field.example} value={value}
         type={field.secret && !visible ? 'password' : 'text'} autoCapitalize="none" spellCheck={false}
-        autoComplete={field.key === 'admin-password' ? 'current-password' : 'off'}
+        autoComplete={field.autoComplete ?? (field.key === 'admin-password' ? 'current-password' : 'off')}
         required={!saved && !field.optional} minLength={field.min} maxLength={field.max}
         onChange={e => change(e.target.value)} />
       {field.secret && <button type="button" onClick={() => setVisible(!visible)}

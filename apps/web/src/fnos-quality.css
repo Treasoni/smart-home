@@ -31,4 +31,94 @@
   line-height: 1.55;
 }
 .fn-quality-result > strong { width: 100%; font-weight: 600 }
-.fn-quality-result .rt-Button { min-height: 38px }
+.fn-quality-result > small { width: 100%; font-size: 13px; color: var(--quiet) }
+.fn-quality-result .rt-Button { min-height: 40px }
+.fn-want .fn-quality-result .rt-Button { width: auto }
+
+.fn-resources { width: 100%; font-size: 14px; line-height: 1.55 }
+.fn-resources-head, .fn-resources-body [role="listitem"] {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px;
+}
+.fn-resources .rt-Button { min-height: 38px; width: auto }
+.fn-resources [aria-expanded="true"] svg { transform: rotate(180deg) }
+.fn-resources-body:not([hidden]) {
+  display: grid; gap: 8px; margin-block: 8px 12px; padding: 12px; border-radius: 12px;
+  border: 1px solid #ffffff1c; background: #090c1044;
+}
+.fn-resources-body strong { display: flex; gap: 6px; align-items: center; color: #b1efd0; font-weight: 600 }
+.fn-resources-body [role="listitem"] { padding-block: 7px; border-top: 1px solid #ffffff17; font-size: 13px }
+.fn-resources-body b { margin-right: auto; font-weight: 550 }
+.fn-resources-body small { font-size: 13px; color: var(--quiet) }
+.fn-resources-body .rt-Button { justify-self: start }
+
+/* Administrator-only file review opens outside the cinema page in a portal. */
+.rt-DialogContent.fr-review {
+  display: grid; gap: 13px; grid-template-columns: minmax(0, 1fr);
+  padding: clamp(16px, 5vw, 24px); color: #f7f8f9; background: #191c20;
+  border: 1px solid #ffffff1f; border-radius: 18px; font-size: 14px; line-height: 1.55;
+  overflow-wrap: anywhere; color-scheme: dark;
+}
+.fr-review :is(small, .fr-target) { display: block; font-size: 13px; color: #bdc5cc }
+.fr-review a { color: #f8db96; padding-inline: 3px; text-underline-offset: 3px }
+.fr-review :is(.fr-title, .fr-actions, .fr-frames) {
+  display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
+}
+.fr-review .fr-title { justify-content: space-between; padding-right: 6px }
+.fr-review .rt-Button { min-height: 38px; max-width: 100%; white-space: normal }
+.fr-review .fr-select { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; font-size: 13px }
+.fr-select select {
+  min-height: 44px; width: 100%; padding: 8px 10px; font-size: 16px;
+  border-radius: 10px; border: 1px solid #ffffff36; color: #fff; background: #23272b;
+  text-overflow: ellipsis;
+}
+.fr-review :is(.fr-file, .fr-confirm, .fr-preview, .fr-local) {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px;
+  padding: 12px; border-radius: 12px; background: #ffffff0a;
+}
+.fr-review .fr-file > bdi { font-size: 15px; font-weight: 600 }
+.fr-review .fr-alert { color: #ffcf83 }
+.fr-review .fr-ok { color: #b1efd0 }
+.fr-review .fr-preview { padding: 0; background: none; font-variant-numeric: tabular-nums }
+.fr-preview img {
+  display: block; width: 100%; max-height: 30vh; object-fit: contain; border-radius: 10px; background: #080b0c;
+}
+.fr-review .fr-frames { justify-content: center }
+.fr-review .fr-local label {
+  position: relative; display: inline-flex; align-items: center; justify-self: start; min-height: 40px;
+  color: #f8db96; cursor: pointer;
+}
+.fr-local input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer }
+.fr-select select:focus-visible, .fr-local label:focus-within { outline: 2px solid #f8db96; outline-offset: 2px }
+.fr-review .fr-decide { border-top: 1px solid #ffffff1f; padding-top: 13px; justify-content: space-between }
+.fr-review .fr-confirm { gap: 12px; background: #ffcf8314; border: 1px solid #ffcf8336 }
+.fr-review .fr-confirm .fr-actions { justify-content: flex-end }
+
+/* Family series progress and owner-confirmed continuous episode numbers. */
+.fn-expanded .fn-season + .fn-season { margin-top: 8px }
+.fs-coverage, .fs-number {
+  background: #0e11157a; border-radius: 12px; border: 1px solid #ffffff18;
+  color: var(--quiet); margin-top: 14px; padding: 12px; font-size: 14px; line-height: 1.6;
+}
+.fs-coverage, .fs-pairs { display: grid; gap: 6px; grid-template-columns: minmax(0, 1fr) }
+.fs-coverage strong { color: #f9cf95; font-weight: 600 }
+.fs-coverage small { font-size: 13px }
+.fs-coverage button {
+  display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between;
+  color: #f8d48b; cursor: pointer; min-height: 40px; padding-block: 6px;
+  border-top: 1px solid #ffffff18; gap: 2px 10px; text-align: left;
+}
+.fs-coverage button span:last-child { color: #f8f8f8 }
+.fs-coverage > span, .fs-coverage button span { max-height: 6.4em; overflow-y: auto }
+.fs-number summary { color: var(--gold); cursor: pointer; padding-block: 4px }
+.fs-number p { margin-block: 8px }
+.fs-number fieldset { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; border: 0; min-width: 0 }
+.fs-number fieldset > :is(label, p, div) { width: 100%; margin: 0 }
+.fs-number input {
+  display: block; max-width: 100%; font-size: 16px; color: #fff; padding: 6px 10px;
+  background: #23272b; min-height: 42px; border: 1px solid #ffffff36; margin-block: 6px; border-radius: 10px;
+}
+.fs-number .rt-Button { min-height: 40px }
+.fs-pairs { max-height: 180px; overflow-y: auto; overscroll-behavior: contain; color: #f8f8f8 }
+.fs-number :is(summary, input, .fs-pairs):focus-visible, .fs-coverage button:focus-visible {
+  outline: 2px solid var(--gold); outline-offset: 2px;
+}

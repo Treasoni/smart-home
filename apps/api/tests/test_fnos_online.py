@@ -199,7 +199,7 @@ def test_quality_uses_only_specific_grade_hints_and_no_source_data(wall, monkeyp
     assert [item.get("quality") for item in response.json()["items"]] == [
         2160, 4320, None, 720, 1440, 1080, None, 2160, 720]
     assert "private" not in response.text
-    assert all(set(item) <= {"url", "provider", "label", "quality"} for item in response.json()["items"])
+    assert all(set(item) <= {"url", "relay", "provider", "label", "quality"} for item in response.json()["items"])
 
 
 @pytest.mark.parametrize("kind,page", [("movie", 20), ("tv", 200)])

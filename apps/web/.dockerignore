@@ -92,6 +92,10 @@ src/**
 !src/Setup.tsx
 !src/FnosWallSettings.tsx
 !src/FnosQuality.tsx
+!src/ReceiveExisting.tsx
+!src/ResourceReview.tsx
+!src/ReviewDesk.tsx
+!src/fnos-desk.css
 !src/PlayerGuide.tsx
 !src/fnos-quality.css
 !src/fnos-discover.css
@@ -100,10 +104,15 @@ src/**
 !src/fnos-wizard.css
 !src/FnosWall.tsx
 !src/FnosLibrary.tsx
+!src/DriveShelf.tsx
+!src/FnosDriveLibrary.tsx
+!src/FnosMatch.tsx
+!src/fnos-match.css
 !src/FnosFolders.tsx
 !src/fnos-library.css
 !src/FnosTrailer.tsx
 !src/FnosOnline.tsx
+!src/LibreTvLink.tsx
 !src/onlineSources.ts
 !src/onlineProbe.ts
 !src/fnos-online.css

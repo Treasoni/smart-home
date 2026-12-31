@@ -65,6 +65,7 @@ def test_search_bounded_and_deduplicated_by_provider_and_share_id(index):
     request, = requests
     assert request.method == "POST" and str(request.url) == SERVICE + "api/search"
     assert request.headers["authorization"] == "Bearer " + TOKEN
+    assert request.extensions["timeout"]["read"] == 5
     assert json.loads(request.content) == {"kw": MOVIE.title, "res": "merge",
                                            "cloud_types": ["baidu", "quark", "aliyun", "115"]}
 
@@ -241,3 +242,59 @@ def test_only_explicit_simulated_targets_can_match_automatically(index):
     assert sources.simulated(SERIES).verdict == "review"
     assert sources.simulated(MOVIE.model_copy(update={"year": ""})).verdict == "review"
     assert index[0] == []
+
+
+def test_original_title_is_a_review_only_fallback_on_indexed_files(index):
+    requests, replies = index
+    card = Card(id="movie-27205", title="盗梦空间", kind="movie", year="2010")
+    rows = [
+        {"note": "盗梦空间 2010", "files": ["Inception.2010.2160p.mkv"]},
+        {"note": "盗梦空间 2008", "files": ["Inception.2010.2160p.mkv"]},
+        {"note": "盗梦空间 2010", "files": ["Inception.2011.2160p.mkv"]},
+        {"note": "盗梦空间 2010", "files": ["Inception.2010.S01E03.4k.mkv"]},
+        {"note": "盗梦空间 2010", "files": ["Inception.2010.trailer.4k.mkv"]},
+        {"note": "盗梦空间 2010", "files": ["Inception.2010.2160p.mkv"], "expired": True},
+        {"note": "稻梦空尖 2010", "files": ["稻梦空尖.2010.2160p.mkv"], "original": "稻梦空尖"},
+        {"note": "盗梦空间 2010", "files": ["u09x8we.2010.2160p.mkv"], "original_title": "u09x8we"},
+    ]
+    replies.append({"merged_by_type": {"quark": [dict(row, url=SHARE + str(i)) for i, row in enumerate(rows)]}})
+    batch = sources.SeriesBatch()
+    assert asyncio.run(sources.search(card, SERVICE, TOKEN, batch=batch)) == []
+    result = asyncio.run(sources.search(card, SERVICE, TOKEN, batch=batch, original="Inception"))
+    assert result.withdrawn == {"quark:abcdef5"}
+    item, = result
+    assert item.verdict == "review" and item.key == "quark:abcdef0" and item.qualities == ["4k"]
+    assert asyncio.run(sources.search(card, SERVICE, TOKEN, batch=batch)) == []
+    request, = requests
+    assert json.loads(request.content)["kw"] == card.title
+    assert b"Inception" not in request.content
+
+
+def test_concurrent_original_titles_are_request_scoped(monkeypatch):
+    started = asyncio.Event()
+    second = asyncio.Event()
+
+    async def respond(request):
+        name = json.loads(request.content)["kw"]
+        if name == "甲片":
+            started.set()
+            await second.wait()
+        else:
+            await started.wait()
+            second.set()
+        return httpx.Response(200, json={"merged_by_type": {"quark": [
+            {"url": SHARE + title, "note": name, "files": [title + ".2026.1080p.mkv"]}
+            for title in ("Alpha", "Beta")
+        ]}})
+
+    monkeypatch.setattr(sources.providers, "_client", lambda: httpx.AsyncClient(transport=httpx.MockTransport(respond)))
+
+    async def run():
+        a = Card(id="movie-31", title="甲片", kind="movie", year="2026")
+        b = Card(id="movie-32", title="乙片", kind="movie", year="2026")
+        return await asyncio.gather(sources.search(a, SERVICE, TOKEN, original="Alpha"),
+                                    sources.search(b, SERVICE, TOKEN, original="Beta"))
+
+    first, second_items = asyncio.run(run())
+    assert [r.key for r in first] == ["quark:abcdefAlpha"]
+    assert [r.key for r in second_items] == ["quark:abcdefBeta"]

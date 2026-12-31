@@ -1,13 +1,16 @@
 """Dedicated fnOS deployment. Only the administrator may authorize a file save."""
 import asyncio
 import http.client
+import json
 import os
 import re
 import sqlite3
+import tempfile
 from collections import deque
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 
 import httpx2
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Response
@@ -16,7 +19,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from . import cinema, fnos_catalog, fnos_jobs, fnos_requests, lan, setup, setup_checks, setup_fnos
-from . import fnos_companion, fnos_library, fnos_playback
+from . import fnos_companion, fnos_desk, fnos_drive_library, fnos_library, fnos_playback
 from .database import connect
 from .fnos_jobs import selection as _selection
 from .lan_authority import auto_lan_enabled
@@ -100,6 +103,7 @@ app.include_router(setup.internal)
 admin = APIRouter(prefix="/api/admin", dependencies=[Depends(setup._guard)])
 admin.include_router(setup.auth)
 admin.include_router(fnos_requests.admin)
+admin.include_router(fnos_desk.router)
 admin.include_router(fnos_official.router)
 admin.include_router(fnos_cloud.router)
 admin.include_router(fnos_skills.router)
@@ -140,9 +144,67 @@ class Edit(BaseModel):
     bundled: bool = False
 
 
+def _libretv_address(value: str) -> str:
+    if not value:
+        return ""
+    if (len(value) > 2048 or any(char.isspace() or not char.isprintable() for char in value)
+            or any(mark in value for mark in "\\?#")):
+        raise ValueError
+    address = urlsplit(value)
+    if (address.scheme not in ("http", "https") or not address.hostname or address.port == 0
+            or address.netloc.endswith(":") or any(mark in address.netloc for mark in "@%<>^|")):
+        raise ValueError
+    url = str(httpx2.URL(value))
+    if len(url) > 2048:
+        raise ValueError
+    return url
+
+
+def _libretv_url(store: SetupStore) -> str:
+    # An empty user preference restores the address from the deployment.
+    for value in (store.values.get("FNOS_LIBRETV_URL"), os.getenv("FNOS_LIBRETV_URL")):
+        if value:
+            try:
+                return _libretv_address(value)
+            except (ValueError, httpx2.InvalidURL):
+                continue
+    return ""
+
+
+def _libretv_port() -> int | None:
+    value = os.getenv("FNOS_LIBRETV_PORT", "")
+    if re.fullmatch(r"[0-9]{1,5}", value):
+        port = int(value)
+        if 1 <= port <= 65535:
+            return port
+    return None
+
+
+def _libretv_password_file() -> Path | None:
+    directory = os.getenv("FNOS_LIBRETV_PASSWORD_DIR")
+    return Path(directory) / "password.json" if directory and _libretv_port() else None
+
+
+def _valid_libretv_password(password: object) -> bool:
+    return (isinstance(password, str) and 12 <= len(password) <= 128
+            and password.isprintable() and bool(password.strip()))
+
+
+def _libretv_password_configured(path: Path) -> bool:
+    try:
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        return isinstance(saved, dict) and _valid_libretv_password(saved.get("password"))
+    except FileNotFoundError:
+        return os.getenv("FNOS_LIBRETV_HAS_ENV_PASSWORD") == "1"
+    except (OSError, ValueError):
+        return False
+
+
 def _public(state):
     store = state.setup
     selected = _selection(store)
+    libretv_url = _libretv_url(store)
+    libretv_password = None if libretv_url else _libretv_password_file()
     return {
         "bundled_pansou": bundled_available() and not fnos_companion.managed(), "cli_available": fnos_cli.available(),
         "player": store.values.get("FNOS_PLAYER", "fnos" if selected else state.default_player),
@@ -150,6 +212,9 @@ def _public(state):
         "receiving_drives": receiving_drives(store),
         "player_environment": store.values.get("FNOS_PLAYER_ENVIRONMENT", "direct"),
         "wall_only": state.jobs.wall_only, "proxy": store.values.get("FNOS_PROXY", ""),
+        "libretv_url": libretv_url, "libretv_port": None if libretv_url else _libretv_port(),
+        "libretv_password_managed": libretv_password is not None,
+        "libretv_password_configured": bool(libretv_password and _libretv_password_configured(libretv_password)),
         "organizer_enabled": state.organizer.enabled,
         "mode": "live" if store.values.get("FNOS_LIVE") else "simulation",
         "live": bool(store.values.get("FNOS_LIVE")), "configured": selected is not None, "revision": store.revision,
@@ -167,6 +232,45 @@ async def settings(request: Request):
     return _public(request.app.state)
 
 
+class LibreTvPasswordEdit(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    password: str = Field(max_length=128, repr=False)
+    confirmation: str = Field(max_length=128, repr=False)
+
+
+@admin.post("/fnos/libretv/password")
+async def configure_libretv_password(request: Request, edit: LibreTvPasswordEdit, response: Response):
+    store = request.app.state.setup
+    async with store.lock:
+        if not setup._signed_in(request):
+            raise HTTPException(401, "请重新登录")
+        path = _libretv_password_file()
+        if path is None or _libretv_url(store):
+            raise HTTPException(409, "此地址的观看密码请在对应的 LibreTV 部署中管理")
+        if not _valid_libretv_password(edit.password):
+            raise HTTPException(422, "请输入 12 至 128 个可见字符作为 LibreTV 观看密码")
+        if edit.password != edit.confirmation:
+            raise HTTPException(422, "两次输入的观看密码不一致")
+        temporary = None
+        try:
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+                                             prefix=".password-", delete=False) as stream:
+                temporary = Path(stream.name)
+                json.dump({"password": edit.password}, stream, ensure_ascii=False)
+                stream.flush()
+                os.fchmod(stream.fileno(), 0o640)
+                os.fsync(stream.fileno())
+            os.replace(temporary, path)
+        except OSError:
+            raise HTTPException(503, "无法保存 LibreTV 观看密码，请检查配套服务的数据卷") from None
+        finally:
+            if temporary is not None:
+                with suppress(OSError):
+                    temporary.unlink(missing_ok=True)
+    response.headers["Cache-Control"] = "private, no-store"
+    return {"configured": True}
+
+
 class WallEdit(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
     revision: int = Field(ge=0)
@@ -175,6 +279,7 @@ class WallEdit(BaseModel):
     player_environment: Literal["direct", "fnos", "apple_share"] | None = None
     wall_only: bool | None = None
     proxy: str | None = Field(default=None, max_length=128)
+    libretv_url: str | None = Field(default=None, max_length=2048, repr=False)
     tmdb_token: str = Field(default="", max_length=4096, repr=False)
     clear_token: bool = False
     family_enabled: bool | None = None
@@ -295,6 +400,11 @@ async def configure_wall(request: Request, edit: WallEdit):
             changes["FNOS_PROXY"] = fnos_proxy.normalize(edit.proxy)
         except ValueError:
             raise HTTPException(422, "请输入 HTTP 代理的 IPv4 地址，可附带端口，如 192.168.1.20:7890") from None
+    if edit.libretv_url is not None:
+        try:
+            changes["FNOS_LIBRETV_URL"] = _libretv_address(edit.libretv_url)
+        except (ValueError, httpx2.InvalidURL):
+            raise HTTPException(422, "请输入完整的 LibreTV HTTP 或 HTTPS 地址，请勿包含账号、查询参数或片段。") from None
     if edit.family_enabled is not None and not store.combined:
         password = ""
         if edit.family_enabled:
@@ -379,6 +489,17 @@ wall.include_router(native.router)
 wall.include_router(fnos_trailers.family)
 
 
+@wall.get("/api/cinema/libretv")
+async def libretv(request: Request, response: Response):
+    response.headers["Cache-Control"] = "private, no-store"
+    url = _libretv_url(request.app.state.setup)
+    port = None if url else _libretv_port()
+    path = _libretv_password_file() if port else None
+    if port and (path is None or _libretv_password_configured(path)):
+        return {"url": url, "port": port}
+    return {"url": url}
+
+
 def _wall_feed(state, feed, *, curated=False):
     state.jobs.remember(feed)
     items = []
@@ -447,6 +568,14 @@ async def artwork(request: Request, size: str, file: str):
             return await asyncio.to_thread(_read_art, path)
     except (OSError, http.client.HTTPException, ValueError):
         raise HTTPException(502, "无法加载海报") from None
+
+
+@wall.get("/api/cinema/local/cloud")
+async def shared_drive_titles(request: Request, response: Response):
+    response.headers["Cache-Control"] = "private, no-store"
+    rows = await asyncio.to_thread(fnos_drive_library.titles, request.app.state.skills)
+    fields = ("id", "drive", "title", "year", "season", "episode", "quality", "size", "tmdb")
+    return {"items": [{key: row[key] for key in fields if key in row} for row in rows]}
 
 
 @wall.post("/api/cinema/fnos/availability")

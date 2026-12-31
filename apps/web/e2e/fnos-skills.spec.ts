@@ -320,3 +320,128 @@ test('已有连接可以原地修复，管理员预设的开放平台授权仅�
   await expect(button(page, '选择待整理文件夹')).toBeVisible()
   expect(stats.starts).toEqual([{ drive: 'baidu', oauth: true }])
 })
+
+test('网盘智能整理无需模型，先预览和纠正，另行确认家庭共享、定时复制与移除', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 810 })
+  const { state, stats } = await setup(page)
+  state.ai_enabled = false
+  const drive = Object.assign(state.drives[0], { connected: true, web_session: true })
+  const collection = {
+    source: '/源目录', target: '', shared: false, running: false, automatic: false, copy: false,
+    count: 0, review: 1, ignored: 0, scanned: true, message: '扫描完成，未修改网盘文件。',
+  }
+  const row = { id: 'entry', path: '剧集/错误文件名很长'.repeat(12) + '.mkv', quality: '4k', size: 5280000 }
+  const requests: object[] = []
+  await page.route(endpoint + '/collection**', route => {
+    const request = route.request()
+    const { revision, drive: selected, ...fields } = request.postDataJSON()
+    expect(request.headers()['x-smart-home']).toBe('1')
+    expect(selected).toBe('quark')
+    expect(revision).toBe(state.revision)
+    if (request.url().endsWith('/items')) return route.fulfill({ json: { total: 1, items: [row] } })
+    requests.push(fields)
+    if (request.url().endsWith('/correct')) {
+      Object.assign(row, { film: fields.match, edited: true })
+      Object.assign(collection, { count: 1, review: 0 })
+    } else {
+      switch (fields.action) {
+        case 'preview': Object.assign(drive, { collection }); break
+        case 'show': collection.shared = true; break
+        case 'watch': Object.assign(collection, { target: '/家庭片库', copy: true, automatic: true }); break
+        case 'pause': collection.automatic = false; break
+        case 'remove': Object.assign(drive, { collection: undefined }); break
+        default: throw new Error('意外的整理请求')
+      }
+    }
+    state.revision++
+    return route.fulfill({ json: state })
+  })
+  await toggle(page)
+  await button(page, '选择影视文件夹').click()
+  await button(page, '源目录').click()
+  await button(page, '只读扫描并预览').click()
+  await button(page, '补充片名').click()
+  await page.getByLabel('正确片名').fill('海边来信')
+  await page.locator('.ns-index .fm-match select').selectOption('tv')
+  await page.getByLabel('季号').fill('2')
+  await page.getByLabel('集号').fill('6')
+  await fits(page)
+  await button(page, '应用纠正').click()
+  await expect(page.getByText('海边来信 · 第 2 季 第 6 集')).toBeVisible()
+  await button(page, '共享到网盘片库').click()
+  await expect(button(page, '关闭家庭共享')).toBeVisible()
+  await page.getByLabel(/同时在本盘/).check()
+  await expect(button(page, '每 30 分钟整理并复制')).toBeDisabled()
+  await button(page, '选择副本目录').click()
+  await button(page, '源目录').click()
+  await expect(button(page, '用作副本目录')).toBeDisabled()
+  await button(page, '返回上级').click()
+  await button(page, '家庭片库').click()
+  await button(page, '用作副本目录').click()
+  await button(page, '每 30 分钟整理并复制').click()
+  await button(page, '暂停定时整理').click()
+  await button(page, '移除索引或更换目录').click()
+  await button(page, '确认移除索引').click()
+  await expect(button(page, '选择影视文件夹')).toBeVisible()
+  expect(requests).toEqual([
+    { action: 'preview', source: 'a' },
+    { item: 'entry', match: { title: '海边来信', year: '', season: 2, episode: 6 }, ignore: false },
+    { action: 'show' }, { action: 'watch', copy: true, target: 'b' }, { action: 'pause' }, { action: 'remove' },
+  ])
+  expect(stats.runs).toBe(0)
+  expect(stats.receives).toHaveLength(0)
+})
+
+test('网盘同目录连续纠正先按自然序预览，确认前不写入', async ({ page }) => {
+  await page.setViewportSize({ width: 340, height: 800 })
+  const { state } = await setup(page)
+  const collection = { source: '/剧集', scanned: true, count: 0, review: 3, ignored: 0 }
+  Object.assign(state.drives[0], { connected: true, web_session: true, collection })
+  const rows = ['本季/错误10.mp4', '本季/错误2.mp4', '另一季/错误3.mp4'].map((path, i) =>
+    ({ id: String(i + 1), path, quality: '', size: 12345 }))
+  const edits: object[] = []
+  await page.route(endpoint + '/collection/items', route => route.fulfill({ json: { total: rows.length, items: rows } }))
+  await page.route(endpoint + '/collection/group', route => {
+    const body = route.request().postDataJSON()
+    edits.push(...body.edits)
+    for (const change of body.edits) Object.assign(rows[Number(change.item) - 1], { film: change.match, edited: true })
+    state.revision++
+    return route.fulfill({ json: state })
+  })
+  await toggle(page)
+  await page.getByLabel('本季/错误10.mp4').check()
+  await expect(page.getByLabel('另一季/错误3.mp4')).toBeDisabled()
+  await page.getByLabel('本季/错误2.mp4').check()
+  await button(page, '纠正所选 2 个').click()
+  await page.getByLabel('正确片名').fill('归航')
+  await page.locator('.ns-index .fm-match select').selectOption('tv')
+  await page.getByLabel('集号').fill('8')
+  await button(page, '应用纠正').click()
+  await expect(page.locator('.ns-group li').first()).toContainText('本季/错误2.mp4')
+  await expect(page.locator('.ns-group li').last()).toContainText('第 1 季 第 9 集')
+  await fits(page)
+  expect(edits).toHaveLength(0)
+  await button(page, '确认纠正 2 个').click()
+  await expect(page.getByText('归航 · 第 1 季 第 8 集')).toBeVisible()
+  expect(edits).toEqual([
+    { item: '2', match: { title: '归航', year: '', season: 1, episode: 8 } },
+    { item: '1', match: { title: '归航', year: '', season: 1, episode: 9 } },
+  ])
+})
+
+test('百度手机确认失败后保留具体提示并可直接换码', async ({ page }) => {
+  const { stats } = await setup(page)
+  let polls = 0
+  await page.route(endpoint + '/poll', route => ++polls === 1
+    ? route.fulfill({ json: { status: 'scanned', interval: 1 } })
+    : route.fulfill({ status: 422, json: { detail: '百度网盘未能建立登录会话，请重新扫码。' } }))
+  await toggle(page)
+  await button(page, '扫码连接百度网盘').click()
+  await expect(page.getByText(/正在等待百度返回登录结果/)).toBeVisible()
+  await expect(page.getByText(/百度网盘未能建立登录会话/)).toBeVisible()
+  await expect(page.getByAltText('百度网盘授权二维码')).toHaveCount(0)
+  await button(page, '重新获取百度二维码').click()
+  await expect(page.getByAltText('百度网盘授权二维码')).toBeVisible()
+  expect(stats.starts).toEqual([{ drive: 'baidu' }, { drive: 'baidu' }])
+  expect(stats.receives).toEqual([])
+})

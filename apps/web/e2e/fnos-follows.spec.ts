@@ -34,6 +34,7 @@ async function home(page: Page) {
   await page.route('**/api/**', async route => {
     const request = route.request()
     const path = new URL(request.url()).pathname
+    if (path === '/api/cinema/libretv') return route.fulfill({ json: { url: '' } })
     if (path === '/api/cinema/trending') return route.fulfill({ json: { source: 'unconfigured', items: [] } })
     if (path === '/api/cinema/fnos/availability') {
       const results = request.postDataJSON().targets.map(() => ({ status: 'present', entry: 'detail', reason: '模拟核对',

@@ -25,9 +25,11 @@ def read(card=SHOW, token=TOKEN, release=0):
 @pytest.fixture(autouse=True)
 def isolate(monkeypatch):
     schedule._cache.clear()
+    schedule._pages.clear()
     monkeypatch.setattr(schedule, "_client", lambda: pytest.fail("Unexpected TMDB connection"))
     yield
     schedule._cache.clear()
+    schedule._pages.clear()
 
 
 @pytest.mark.parametrize(("name", "counts"), [
@@ -131,7 +133,7 @@ def test_complete_directory_preserves_gaps_and_refreshes_without_crossing_tokens
 @pytest.mark.parametrize("changes", [
     {"id": 431}, {"adult": True}, {"first_air_date": "2020-03-01"},
     {"seasons": []}, {"seasons": None}, {"number_of_seasons": 1}, {"number_of_episodes": 2},
-    series(*([1] * 51)), series(1001, 1000),
+    series(*([1] * (schedule.MAX_SEASONS + 1))), series(schedule.MAX_EPISODES, 1),
     {"seasons": [{"season_number": True, "episode_count": 3, "id": 51}]},
     {"seasons": [{"season_number": 1, "episode_count": 1, "id": 51}] * 2},
 ])

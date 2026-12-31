@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from init import prepare_tls
-from init_fnos import prepare_socket
+from init_fnos import prepare_libretv, prepare_socket
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes
 
@@ -17,7 +17,8 @@ COMPOSE = [os.environ["COMPOSE_BIN"]] if "COMPOSE_BIN" in os.environ else ["dock
 
 # Do not interpolate a developer's local settings, passwords or Compose project.
 ENV = {key: value for key, value in os.environ.items()
-       if not key.startswith(("COMPOSE_", "FNOS_", "SMART_HOME_", "CINEMA_"))}
+       if not key.startswith(("COMPOSE_", "FNOS_", "SMART_HOME_", "CINEMA_", "LIBRETV_"))
+       and key not in ("DEFAULT_SOURCES", "DEFAULT_LIVE_SOURCES", "DEFAULT_SUBSCRIPTIONS")}
 ENV["COMPOSE_DISABLE_ENV_FILE"] = "1"
 
 
@@ -134,7 +135,7 @@ class Deploy(unittest.TestCase):
         base, cli, search = "compose.fnos.yaml", "compose.fnos-cli.yaml", "compose.fnos-pansou.yaml"
         self.assertNotIn("FNOS_CLI_BIN", services(base, search)["api"]["environment"])
         full = services("compose.fnos-easy.yaml")
-        self.assertEqual(full, services(base, cli, search))
+        self.assertEqual(full, services(base, cli, search, "compose.fnos-libretv.yaml"))
         self.assertNotIn("ports", full["pansou"])
         organized = services(base, cli, search, "compose.fnos-organize.yaml")
         mounts = {v["target"]: v for v in organized["api"]["volumes"]}
@@ -143,12 +144,135 @@ class Deploy(unittest.TestCase):
         for key in ("/organize/inbox", "/organize/media"):
             self.assertFalse(mounts[key]["bind"].get("create_host_path"))
 
+    def test_libretv_bundle_keeps_credentials_and_networks_separate(self):
+        for files, app, initiator, start_condition, tls, bind_var in (
+            (("deploy/compose.fnos.yaml", "deploy/compose.fnos-libretv.yaml"), "api", "init",
+             "service_completed_successfully", "fnos_tls", "FNOS_BIND_IP"),
+            (("compose.yaml", "compose.combined-libretv.yaml"), "cinema", "hub",
+             "service_healthy", "hub_tls", "LIBRETV_BIND_IP"),
+        ):
+            with self.subTest(files=files), tempfile.TemporaryDirectory() as directory:
+                base = [*COMPOSE, "-f", files[0]]
+                env = {**ENV, bind_var: "127.0.0.1", "CINEMA_LAN_PASSWORD": "do-not-inherit"}
+                original = json.loads(subprocess.check_output(
+                    [*base, "config", "--format", "json"], cwd=ROOT.parent, env=env))
+                command = [*base, "-f", files[1], "config"]
+                default = json.loads(subprocess.check_output(
+                    [*command, "--format", "json"], cwd=ROOT.parent, env=env))
+                self.assertEqual(default["services"]["libretv"]["environment"]["PASSWORD"], "")
+                self.assertEqual(default["services"][app]["environment"]["FNOS_LIBRETV_HAS_ENV_PASSWORD"], "")
+
+                private = Path(directory) / ".env"
+                private.write_text("LIBRETV_PASSWORD='fixture-password'\nLIBRETV_PORT=28623\n"
+                                   "FNOS_LIBRETV_URL=https://video.example.invalid/\n")
+                rendered = subprocess.check_output([*COMPOSE, "--env-file", str(private), *command[len(COMPOSE):],
+                                                    "--format", "json"], cwd=ROOT.parent, env=env)
+                self.assertNotIn(b"do-not-inherit", rendered)
+                self.assertNotIn(b"docker.sock", rendered)
+                self.assertEqual(rendered.count(b"fixture-password"), 1)
+                project = json.loads(rendered)
+                self.assertEqual(project["name"], original["name"])
+                credential_volume = project["volumes"].pop("libretv_auth")
+                self.assertEqual(credential_volume["name"], project["name"] + "_libretv_auth")
+                self.assertFalse(credential_volume.get("external"))
+                self.assertEqual(project["volumes"], original["volumes"])
+                services = project["services"]
+                self.assertEqual(set(services), set(original["services"]) | {"libretv", "libretv-gateway"})
+                cinema, libretv, gateway = services[app], services["libretv"], services["libretv-gateway"]
+                credential_mount = {"source": "libretv_auth", "target": "/run/libretv-auth", "type": "volume",
+                                    "volume": {"nocopy": True}}
+                self.assertEqual([m for m in cinema["volumes"] if m["source"] != "libretv_auth"],
+                                 original["services"][app]["volumes"])
+                self.assertIn(credential_mount, cinema["volumes"])
+                self.assertEqual(cinema["environment"], original["services"][app]["environment"] |
+                                 {"FNOS_LIBRETV_PORT": "28623", "FNOS_LIBRETV_URL": "https://video.example.invalid/",
+                                  "FNOS_LIBRETV_PASSWORD_DIR": "/run/libretv-auth", "FNOS_LIBRETV_HAS_ENV_PASSWORD": "1"})
+                if app == "cinema":
+                    self.assertEqual(cinema["build"]["target"], "smart-cinema")
+                    self.assertEqual(cinema["pull_policy"], "build")
+                    self.assertEqual(libretv["depends_on"]["cinema"]["condition"], "service_healthy")
+                    self.assertEqual(services["hub"], original["services"]["hub"])
+                else:
+                    self.assertIn(credential_mount, services["init"]["volumes"])
+                    self.assertEqual(services["init"]["environment"], original["services"]["init"]["environment"] |
+                                     {"FNOS_LIBRETV_PASSWORD_DIR": "/run/libretv-auth"})
+                    self.assertEqual(libretv["depends_on"]["init"]["condition"], "service_completed_successfully")
+                    self.assertEqual(services["web"], original["services"]["web"])
+                self.assertEqual(libretv["environment"], {
+                    "PASSWORD": "fixture-password", "COOKIE_SECURE": "true", "DEFAULT_SOURCES": "",
+                    "DEFAULT_LIVE_SOURCES": "", "DEFAULT_SUBSCRIPTIONS": "",
+                })
+                for key in ("ports", "secrets", "privileged", "devices", "cap_add", "network_mode"):
+                    self.assertFalse(libretv.get(key), key)
+                self.assertEqual(libretv["group_add"], ["10001"])
+                self.assertEqual(libretv["command"], ["node", "--require", "/opt/libretv-password.cjs", "server.js"])
+                self.assertEqual({mount["target"]: mount for mount in libretv["volumes"]}, {
+                    "/run/libretv-auth": credential_mount | {"read_only": True},
+                    "/opt/libretv-password.cjs": {"type": "bind", "source": str(ROOT / "libretv-password.cjs"),
+                                                "target": "/opt/libretv-password.cjs", "read_only": True,
+                                                "bind": {"create_host_path": False}},
+                })
+                self.assertEqual(set(libretv["networks"]), {"libretv_proxy", "libretv_egress"})
+                self.assertEqual(set(gateway["networks"]), {"libretv_proxy", "libretv_frontend"})
+                self.assertTrue(project["networks"]["libretv_proxy"]["internal"])
+                for role in original["services"]:
+                    self.assertFalse(set(services[role].get("networks", {})) & set(gateway["networks"]))
+                self.assertEqual(gateway["depends_on"][initiator]["condition"], start_condition)
+                self.assertEqual(gateway["depends_on"]["libretv"]["condition"], "service_healthy")
+                self.assertEqual([(p["host_ip"], str(p["published"]), p["target"]) for p in gateway["ports"]],
+                                 [("127.0.0.1", "28623", 8443)])
+                mounts = {mount["target"]: mount for mount in gateway["volumes"]}
+                self.assertEqual({target: mount["source"] for target, mount in mounts.items()}, {
+                    "/tls": tls, "/etc/nginx/conf.d/default.conf": str(ROOT / "nginx.libretv.conf"),
+                    "/docker-entrypoint.d/40-reload-libretv-cert.sh": str(ROOT / "reload-libretv-cert.sh"),
+                })
+                self.assertTrue(all(mount["read_only"] for mount in mounts.values()))
+
+    def test_libretv_standalone_remains_available(self):
+        command = [*COMPOSE, "-f", "compose.libretv.yaml", "config"]
+        missing = subprocess.run([*command, "--quiet"], cwd=ROOT, env=ENV, capture_output=True)
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertIn(b"LIBRETV_PASSWORD", missing.stderr)
+        project = json.loads(subprocess.check_output(
+            [*command, "--format", "json"], cwd=ROOT,
+            env={**ENV, "LIBRETV_PASSWORD": "fixture-password"}))
+        self.assertEqual(set(project["services"]), {"libretv"})
+        service = project["services"]["libretv"]
+        self.assertEqual(service["environment"]["COOKIE_SECURE"], "")
+        self.assertEqual(service["environment"]["PASSWORD"], "fixture-password")
+        self.assertFalse(service.get("command") or service.get("volumes") or service.get("group_add"))
+        self.assertEqual([(p["host_ip"], str(p["published"]), p["target"]) for p in service["ports"]],
+                         [("127.0.0.1", "18623", 8080)])
+
+    def test_fnos_wall_build_inputs(self):
+        # Development images use explicit allowlists, unlike the product image.
+        for app, files in {
+            "api": ("app/fnos_drive_library.py", "app/fnos_relay.py"),
+            "web": ("src/FnosDriveLibrary.tsx", "src/DriveShelf.tsx", "src/FnosMatch.tsx", "src/fnos-match.css",
+                    "src/LibreTvLink.tsx"),
+        }.items():
+            folder = ROOT.parent / "apps" / app
+            rules = (folder / ".dockerignore").read_text().splitlines()
+            for path in files:
+                self.assertTrue((folder / path).is_file(), path)
+                self.assertIn("!" + path, rules)
+
     def test_fnos_wall_gateway(self):
         nginx = (ROOT / "nginx.fnos.conf").read_text()
         shared, admin, family = nginx.split("server {")
         self.assertIn("ssl_certificate_key /tls/server.key;", shared)
+        self.assertIn("proxy_buffering off;", shared)
+        self.assertNotIn("proxy_buffering on;", nginx)
         for listener in (admin, family):
-            self.assertIn("location ~ ^/api/cinema/(?:trending|search|online|trailer|local(?:/(?:play|stop|(?:status|video)/[a-f0-9]+))?|art/(?:w500|w1280)/[A-Za-z0-9_-]+[.](?:jpg|jpeg|png|webp)|fnos/availability|requests(?:/[a-f0-9]+(?:/(?:cancel|quality))?|/episodes|/follows(?:/[a-f0-9]+/(?:refresh|cancel))?)?)$", listener)
+            relay = 'location ~ "^/api/cinema/(?:local/cloud|relay/[a-f0-9]{32}[.]'
+            self.assertEqual(listener.count(relay), 1)
+            media = listener.split(relay, 1)[1].split("\n    }", 1)[0]
+            self.assertIn("if ($request_method != GET) { return 405; }", media)
+            self.assertIn("proxy_pass http://$backend$uri$is_args$args;", media)
+            self.assertNotIn("auth_request off;", media)
+            if listener == admin:
+                self.assertIn("auth_request /internal/setup-access;", media)
+            self.assertIn("location ~ ^/api/cinema/(?:trending|search|online|trailer|local(?:/(?:play|stop|(?:status|video)/[a-f0-9]+))?|art/(?:w500|w1280)/[A-Za-z0-9_-]+[.](?:jpg|jpeg|png|webp)|fnos/availability|requests(?:/[a-f0-9]+(?:/(?:cancel|quality|resources))?|/episodes|/follows(?:/[a-f0-9]+/(?:refresh|cancel))?)?)$", listener)
             self.assertIn("location / { return 404; }", listener)
             route = "location ~ ^/api/cinema/cast/(?:devices|connect|command|state|close)$"
             self.assertEqual(listener.count("/api/cinema/cast/"), 1)
@@ -198,7 +322,7 @@ class Deploy(unittest.TestCase):
         with_discovery = config(*options)
         shortcut = json.loads(subprocess.check_output(
             [*COMPOSE, "-f", "compose.fnos-tv.yaml", "config", "--format", "json"], cwd=ROOT, env=env))
-        self.assertEqual(shortcut, with_discovery)
+        self.assertEqual(shortcut, config("-f", "compose.fnos-libretv.yaml", *options))
         self.assertEqual(set(with_discovery["volumes"]), set(fixed["volumes"]) | {"dlna_socket"})
         services = with_discovery["services"]
         self.assertEqual(set(services), set(fixed["services"]) | {"dlna"})
@@ -231,6 +355,25 @@ class Deploy(unittest.TestCase):
         missing = subprocess.run([*args, *options, "config", "--quiet"], cwd=ROOT,
                                  env={**env, "CINEMA_DLNA_INTERFACE": ""}, capture_output=True)
         self.assertNotEqual(missing.returncode, 0)
+
+    def test_libretv_init_only_changes_private_volume_directory(self):
+        with tempfile.TemporaryDirectory() as folder, patch("init_fnos.os.fchown") as owner, \
+                patch("init_fnos.os.fchmod") as mode:
+            directory = Path(folder) / "credentials"
+            directory.mkdir()
+            credential = directory / "password.json"
+            credential.write_bytes(b"fixture password")
+            prepare_libretv(directory)
+            fd, _, _ = owner.call_args.args
+            owner.assert_called_once_with(fd, 10001, 10001)
+            mode.assert_called_once_with(fd, 0o750)
+            self.assertEqual(credential.read_bytes(), b"fixture password")
+            alias = directory.parent / "alias"
+            alias.symlink_to(directory, target_is_directory=True)
+            with self.assertRaises(OSError):
+                prepare_libretv(alias)
+            self.assertEqual(owner.call_count, 1)
+            self.assertEqual(mode.call_count, 1)
 
     def test_socket_volume_only_touches_the_private_mount_root(self):
         with tempfile.TemporaryDirectory() as folder, patch("init_fnos.os.chown", create=True) as owner, \

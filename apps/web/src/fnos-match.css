@@ -1,0 +1,39 @@
+.fw-settings .fm-match {
+  display: grid; gap: 12px; min-width: 0; margin: 0; padding: 16px;
+  background: white; border: 1px solid var(--line); border-radius: 14px; overflow-wrap: anywhere
+}
+.fm-match legend { padding: 0 6px; font-size: 15px; font-weight: 620; color: var(--navy) }
+.fm-match small, .fm-match bdi { font-size: 13px; line-height: 1.5; color: var(--muted) }
+.fm-fields { display: flex; align-items: end; flex-wrap: wrap; gap: 10px }
+.fm-fields label { display: grid; flex: 1 1 80px; min-width: 0; gap: 5px; font-size: 14px }
+.fm-fields :is(input,select) {
+  min-width: 0; width: 100%; padding: 8px; border-radius: 9px; font: inherit; color: var(--navy);
+  background: #fafcfc; border: 1px solid var(--line); box-sizing: border-box
+}
+.fm-fields button { min-height: 38px }
+.fm-choices { display: grid; gap: 6px; max-height: 260px; overflow: auto }
+.fm-choices button {
+  display: flex; gap: 12px; align-items: center; text-align: left; padding: 8px; cursor: pointer;
+  border: none; border-radius: 10px; background: #f2f7f8; color: var(--navy); font: inherit
+}
+.fm-choices button:hover, .fm-choices button:focus-visible { background: #e1eff0 }
+.fm-choices img { width: 36px; height: 54px; border-radius: 5px; object-fit: cover }
+.fm-choices small { display: block }
+.fm-organize { padding-block: 24px; border-top: 1px solid var(--line); display: flex; align-items: center; gap: 20px; flex-wrap: wrap }
+.fm-organize > div:first-child { flex: 1 1 270px }
+.fm-organize h2 { margin: 0; font-size: 20px }
+.fm-organize p { color: var(--muted); font-size: 14px; margin: 6px 0 0; line-height: 1.55 }
+.fm-shelf { border-block: 1px solid #ffffff21; margin-block: 20px; padding-block: 16px }
+.fm-shelf { scroll-margin-top: 110px }
+.fm-empty { margin-top: 12px; background: #151c22; border-radius: 14px; padding: 16px }
+.fm-empty p { color: #c4cbd1; font-size: 14px; line-height: 1.6; margin: 6px 0 14px }
+.ns-share { display: grid; gap: 10px; min-width: 0; padding: 12px; border-radius: 12px; background: #f0f8fa }
+.ns-share .rt-Button { min-height: 40px; height: auto; white-space: normal; text-align: center }
+.fm-shelf summary { display: flex; align-items: center; gap: 10px; cursor: pointer; font-weight: 600 }
+.fm-shelf summary svg:first-child { color: var(--gold) }
+.fm-shelf[open] summary svg:last-child { transform: rotate(180deg) }
+.fm-shared, .fm-versions { margin-block: 16px; overflow-wrap: anywhere }
+.fm-shared .fl-row > span, .fm-versions li { font-size: 14px; color: #c4cbd1; line-height: 1.6 }
+.fm-versions { padding: 18px; background: #151c22; border-radius: 14px; scroll-margin-top: 120px }
+.fm-versions ul { max-height: 230px; overflow-y: auto; padding-left: 20px }
+.fn-wall .fm-shared .fl-titles button[aria-expanded=true] { border-color: var(--gold) }

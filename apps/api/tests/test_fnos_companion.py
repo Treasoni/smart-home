@@ -121,6 +121,50 @@ def test_probe_only_transmits_selected_title_and_distinguishes_source_errors(wal
             assert not db.execute("SELECT * FROM " + table).fetchall()
 
 
+@pytest.mark.parametrize(("problem", "detail"), [
+    (httpx2.ReadTimeout("private"), "试搜超时"),
+    (httpx2.ConnectError("private"), "暂时连不上内置 PanSou"),
+    (httpx2.Response(200, text="private"), "返回异常"),
+])
+def test_probe_errors_do_not_leak_details_or_change_state(wall, monkeypatch, problem, detail):
+    wall.post(ENABLE, json={"revision": 0}).raise_for_status()
+
+    def fail(request):
+        assert request.url.path == "/api/search"
+        if isinstance(problem, Exception):
+            raise problem
+        return problem
+
+    monkeypatch.setattr(providers, "_client", lambda: httpx2.AsyncClient(transport=httpx2.MockTransport(fail)))
+    reply = wall.post(PROBE, json={"revision": 1, "film": TARGET["id"]})
+    assert reply.status_code == 503 and detail in reply.json()["detail"]
+    assert "private" not in reply.text and not queue() and app.state.setup.revision == 1
+
+
+def test_bundled_probe_and_both_drive_queries_have_time_to_aggregate(wall, monkeypatch):
+    wall.post(ENABLE, json={"revision": 0}).raise_for_status()
+    seen = []
+
+    async def respond(request):
+        assert request.url.path == "/api/search"
+        timing = request.extensions["timeout"]
+        assert timing["read"] == fnos_sources.BUNDLED_SECONDS > 5 and timing["connect"] == 2
+        seen.append(json.loads(request.content)["cloud_types"])
+        await asyncio.sleep(0.02)
+        return httpx2.Response(200, json={"code": 0, "data": {"total": 0}})
+
+    monkeypatch.setattr(providers, "_client", lambda: httpx2.AsyncClient(transport=httpx2.MockTransport(respond)))
+    monkeypatch.setattr(fnos_discovery, "PRIMARY_SECONDS", 0.005)
+    monkeypatch.setattr(fnos_discovery, "SITE_SECONDS", 0.005)
+    assert wall.post(PROBE, json={"revision": 1, "film": TARGET["id"]}).json() == {"count": 0}
+    store = app.state.setup
+    store.save({"FNOS_PLAYER_DRIVES": "quark"})
+    card = fnos_sources.Card.model_validate(TARGET)
+    result = asyncio.run(fnos_discovery.find(store, card, None, set(), set(), active=lambda: True))
+    assert result.refreshed and not result.failure and not result.candidates
+    assert seen == [list(providers.DRIVES), ["quark"], ["baidu", "aliyun", "115"]]
+
+
 def test_pause_discards_late_search_preserves_follows_and_stops_even_if_controller_lost(wall, controller, monkeypatch):
     wall.post(ENABLE, json={"revision": 0}).raise_for_status()
     jobs = app.state.jobs

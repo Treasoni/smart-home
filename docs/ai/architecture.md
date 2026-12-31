@@ -49,6 +49,16 @@ T-DIST-08 · `verify` 验证应用和部署工具。分支及手动演练时，`
 
 ### 家庭影视墙与投屏
 
+T-FNOS-43 · 标准单装、电视版和源码合装预览随影视墙启动 LibreTV。独立 HTTPS 网关只读使用对应的证书卷，并通过专用容器网络转发给 LibreTV。影视墙在鉴权后的 API 返回配置地址或配套端口，浏览器按当前主机名生成 HTTPS 链接。
+
+T-FNOS-44 · 影视墙的已登录管理员可设置或更新配套 LibreTV 的独立观看密码。密码保存在专用卷，经同目录原子替换写入。LibreTV 以只读权限加载密码，沿用上游登录与会话机制。未配置的配套入口保持锁定。外接服务继续使用地址设置和自己的身份验证。
+
+T-FNOS-34 · `fnos_model` 统一对话路径、模型列表和失败诊断。`fnos_drive_index` 维护加密目录快照、扫描断点和转存到达队列，`fnos_inventory` 依据快照版本及共享范围合并网盘与本机或 NAS 库存。`fnos_series` 和 `fnos_follows` 对账已播缺集，处理管理员确认的连续编号、来源覆盖和长剧排队。`fnos_steward` 保存模式、别名和处理记录。`fnos_desk` 只向管理员的 `ReviewDesk` 提供审核与升级操作，文件核对和回执仍走原有转存流程。
+
+T-FNOS-25 · 网盘、本机和 NAS 共用 `fnos_library_scan.Film`、识别规则和 `FnosMatch`。管理员对本地目录预览、复核、确认时绑定会话、设置版本和文件版本。下载整理把已复制版本保存在 `fn_local_imported`。网盘由 `fnos_drive_library` 调用已授权的适配器，复用 `fnos_skill_worker.Publisher` 完成同盘复制。索引按授权和目录隔离并加密，复制前写入回执。家庭 GET `/api/cinema/local/cloud` 仅返回开启共享的已识别片目信息。文件路径和授权留在管理端。
+
+`fnos_online` 完成来源级过滤后，由 `fnos_relay` 为请求人签发短期路径。两个入口的 `/api/cinema/relay/` 均只允许 GET。服务端按跳限制域名、解析、端口、响应类型、字节范围、时限与并发，改写 HLS 清单、媒体分片和音轨。HTTPS 单文件先直连，失败后按原进度中转一次，再按同集选源。可中转的 HLS 从检测阶段就使用站内路径。DLNA 仅使用获准的 HTTPS 原始地址。
+
 T-GIT-03 · `fnos_tvbox` 读取订阅并适配多种数据接口，`fnos_online` 管理检查结果、选站和检索。合装影视镜像将飞牛 CLI 的临时目录放在内存盘。管理员通过 `fnos_companion` 控制找片进程。影视 API 与 `deploy/companion/controller.py` 使用私有套接字传递启停和状态请求。进程以独立低权限用户运行，只监听容器回环。重启后按设置恢复。
 
 `FnosFolders` 与 `fnos_library` 处理目录预览、确认与管理。`fnos_storage` 及 SMB、WebDAV 适配器负责限定目录和无覆盖复制。`fnos_library_scan` 识别文件名及 NFO，用 SQLite 记录文件稳定性和索引。家庭端 `FnosLibrary` 和 `fnos_playback` 通过受观影权限保护的接口提供分段读取和临时 FFmpeg 转换。

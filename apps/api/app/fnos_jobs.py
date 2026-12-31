@@ -15,7 +15,7 @@ from . import fnos_acquire as acquire, fnos_catalog as catalog, fnos_drive, fnos
 from .database import connect
 from . import fnos_bundles, fnos_discovery as discovery, fnos_quality as quality, providers, settings
 from .fnos_follows import Follows, SCHEMA as FOLLOW_SCHEMA
-from . import fnos_receive
+from . import fnos_receive, fnos_review, fnos_steward as steward, fnos_inventory, fnos_series
 from .setup_store import SetupStore
 
 LEASE = 110  # live library lookup plus a bounded drive preflight
@@ -96,12 +96,15 @@ class Jobs:
     def __init__(self, store: SetupStore):
         self.store = store
         self.wake = asyncio.Event()
+        self.resource_check = asyncio.Lock()
+        self.reviews = fnos_review.Book()
         self.seen = OrderedDict()
+        self.original_titles = OrderedDict()
         self.batch = sources.SeriesBatch()
         self.tickets = acquire.Tickets()
         with connect(store.database) as db:
             db.executescript(SCHEMA + acquire.SCHEMA + FOLLOW_SCHEMA + fnos_bundles.SCHEMA + discovery.SCHEMA
-                             + fnos_receive.SCHEMA)
+                             + fnos_receive.SCHEMA + steward.SCHEMA)
         self.follows = Follows(self)
         self.bundles = fnos_bundles.Bundles(self)
 
@@ -139,6 +142,8 @@ class Jobs:
     def remember(self, feed):
         # A family request may not turn a fabricated title into a PanSou query.
         for film in feed.items:
+            if getattr(film, "original", ""):
+                fnos_receive.remember_original(self, film, film.original)
             self.seen[film.id] = film.title, film.year
             self.seen.move_to_end(film.id)
             if len(self.seen) > 2048:
@@ -179,6 +184,10 @@ class Jobs:
         return result["results"][0]["status"]
 
     def _state(self, db, card):
+        if self.wall_only:
+            existing = fnos_inventory.lookup(db, self.store, card)
+            if existing:
+                return "present"
         return self.availability(db, catalog.Batch(targets=[card]))["results"][0]["status"]
 
     def _get(self, db, job):
@@ -191,28 +200,49 @@ class Jobs:
         with connect(self.store.database) as db:
             return self._summary(db, self._get(db, job))
 
+    def active_offers(self, db, job):
+        """Bound by the per-job candidate limit. Never trust an expired search result."""
+        now = time.time()
+        revoked = {self.store.box.decrypt(r[0]).decode() for r in db.execute(
+            "SELECT evidence FROM fn_search_exclusions WHERE job=? AND expired=1 AND until>?", (job, now))}
+        rows = db.execute("""SELECT * FROM fn_candidates WHERE job=? AND expires_at>?
+                             ORDER BY origin='manual' DESC, rowid""", (job, now))
+        return [(row, item) for row in rows if (item := self._evidence(row)).verdict != "invalid"
+                and item.key not in revoked]
+
     def _summary(self, db, row):
         item = public(row)
+        if self.wall_only and steward.upgrading(db, row["id"]):
+            item["upgrading"] = True
+        item["quality_editable"] = self._quality_editable(db, row)
         if row["status"] == "review":
+            offers = self.active_offers(db, row["id"])
+            item["candidate_count"] = len(offers)
+            if not offers:
+                # Local handoff can also be in review, without any cloud search history.
+                history = db.execute("""SELECT 1 FROM fn_candidates WHERE job=?
+                    UNION ALL SELECT 1 FROM fn_search_exclusions WHERE job=? AND expired=1 LIMIT 1""",
+                    (row["id"], row["id"])).fetchone()
+                if history:
+                    item.update(status="waiting", qualities=[], message="上次找到的资源已过期，继续寻找")
+                else:
+                    del item["candidate_count"]
+                    item["qualities"] = []
+                return item
             preferred = discovery.preferred_drives(self.store)
             if preferred and self.mode in ("sites", "pansou"):
-                summary = self._drive_summary(db, row, item, preferred)
+                summary = self._drive_summary(db, row, item, preferred, offers)
                 if summary:
                     return summary
             # Aggregate only. Family clients never receive file names, links or drive credentials.
-            found = db.execute("""SELECT DISTINCT grade FROM fn_candidates c LEFT JOIN fn_resolutions r
-                                  ON c.id=r.offer WHERE c.job=? AND expires_at>?""",
-                               (row["id"], time.time()))
-            grades = {r["grade"] for r in found}
+            grades = {q for _, candidate in offers for q in candidate.qualities}
             item["qualities"] = [q for q in quality.LEVELS if q in grades]
-            if not grades and db.execute("SELECT 1 FROM fn_candidates WHERE job=?", (row["id"],)).fetchone():
-                item.update(status="waiting", message="上次找到的资源已过期，继续寻找")
-            elif minimum := item["target"].get("quality"):
+            if minimum := item["target"].get("quality"):
                 if not any(quality.accepts(minimum, q) for q in grades):
                     item["message"] = "暂未找到所选画质，仍在继续寻找"
         return item
 
-    def _drive_summary(self, db, row, item, preferred):
+    def _drive_summary(self, db, row, item, preferred, offers):
         """Derive a public hint from *current* offers, even after expiry or a quality change."""
         groups = {"preferred": [], "alternative": []}
         now = time.time()
@@ -220,13 +250,11 @@ class Jobs:
         excluded = {self.store.box.decrypt(r[0]).decode() for r in db.execute(
             "SELECT evidence FROM fn_search_exclusions WHERE job=? AND until>?", (row["id"], now))}
         matched = False
-        for offer in db.execute("SELECT origin,evidence FROM fn_candidates WHERE job=? AND expires_at>?",
-                                (row["id"], now)):
-            candidate = self._evidence(offer)
+        for offer, candidate in offers:
             drive = candidate.key.partition(":")[0]
             if drive in preferred:
                 groups["preferred"].append((drive, candidate.qualities))
-                if candidate.key not in excluded and (not minimum or any(
+                if not candidate.manual_only and candidate.key not in excluded and (not minimum or any(
                         quality.accepts(minimum, q) for q in candidate.qualities)):
                     matched = True
             elif offer["origin"] == "pansou" and drive in providers.DRIVES:
@@ -246,13 +274,45 @@ class Jobs:
             item["message"] = "已选网盘暂无所需画质，后台会继续寻找"
         return item
 
+    def _quality_editable(self, db, row):
+        # A search lease can be superseded. A review lease belongs to the
+        # receiver and may already be preparing folders on the user's drive.
+        if steward.upgrading(db, row["id"]):
+            return False
+        editable = db.execute("""SELECT 1 FROM fn_jobs WHERE id=? AND """ + _PENDING_SEARCH + """
+            AND (status!='review' OR lease_until<=?)
+            AND NOT EXISTS (SELECT 1 FROM fn_receive WHERE job=fn_jobs.id AND receipt IS NOT NULL)
+            AND NOT EXISTS (SELECT 1 FROM fn_managed WHERE job=fn_jobs.id)""",
+            (row["id"], row["library"], time.time())).fetchone()
+        return bool(editable) and not (row["season"] > 0 and self.follows.covered(db, row))
+
+    def change_quality(self, job, expected, grade):
+        """Change an independent subscription in place even after an empty search."""
+        with self.transaction() as db:
+            row = self._get(db, job)
+            card = catalog.Card.model_validate_json(row["target"])
+            if card.quality != expected or not self._quality_editable(db, row):
+                raise HTTPException(409, "订阅进度或画质已变化，请刷新后重新选择")
+            if grade != expected:
+                updated = card.model_copy(update={"quality": grade})
+                db.execute("UPDATE fn_jobs SET target=?, attempts=0 WHERE id=?", (updated.model_dump_json(), job))
+                # Keep existing grants, manual offers and expired-share exclusions.
+                # _update invalidates any older search still awaiting a response.
+                db.execute("DELETE FROM fn_search_log WHERE job=?", (job,))
+                db.execute("UPDATE fn_receive SET due=0 WHERE job=? AND receipt IS NULL", (job,))
+                if discovery.paused(self.store):
+                    _update(db, row, "waiting", "画质已更新，恢复自动找片后将重新寻找", None)
+                else:
+                    _update(db, row, "queued", "画质已更新，正在重新寻找", int(time.time()))
+            return {**self._summary(db, self._get(db, job)), "managed": False}
+
     def accept_quality(self, job, grade):
         with self.transaction() as db:
             row = self._get(db, job)
             card = catalog.Card.model_validate_json(row["target"])
             summary = self._summary(db, row)
             available = summary.get("qualities", [])
-            if (not card.quality or grade not in available or any(quality.accepts(card.quality, q) for q in available)
+            if (steward.upgrading(db, job) or not card.quality or grade not in available or any(quality.accepts(card.quality, q) for q in available)
                     or self._save(db, job) or self._watch(db, job)):
                 raise HTTPException(409, "候选或画质要求已变化，请刷新后重新选择")
             updated = card.model_copy(update={"quality": grade})
@@ -267,6 +327,7 @@ class Jobs:
         # household's pending queue budget indefinitely.
         count = db.execute("""SELECT COUNT(*) FROM fn_jobs j LEFT JOIN fn_managed m ON j.id=m.job
                               WHERE library=? AND status!='cancelled'
+                              AND NOT EXISTS (SELECT 1 FROM fn_follow_parked p WHERE p.job=j.id)
                               AND (m.job IS NULL OR status NOT IN ('ready','cloud_saved'))""", (self.scope,)).fetchone()[0]
         return count < MAX_ACTIVE
 
@@ -280,6 +341,10 @@ class Jobs:
             if (known.title, known.year) != (card.title, card.year):
                 raise HTTPException(409, "影片资料有变化，请刷新后核对")
             if not managed:
+                if db.execute("SELECT 1 FROM fn_follow_parked WHERE job=?", (row["id"],)).fetchone():
+                    if not self.room(db):
+                        raise HTTPException(429, "家庭订阅已满，请先整理想看列表")
+                    db.execute("DELETE FROM fn_follow_parked WHERE job=?", (row["id"],))
                 db.execute("DELETE FROM fn_managed WHERE job=?", (row["id"],))
             if row["status"] != "cancelled":
                 if known.quality != card.quality:
@@ -298,6 +363,7 @@ class Jobs:
         row = self._get(db, job)
         if self.wall_only:
             fnos_receive.register(db, self.store, job, card)
+            steward.log(db, self.store, job, "subscription", "追剧新增待补集数" if managed else "已加入家庭订阅")
         if managed:
             db.execute("INSERT OR IGNORE INTO fn_managed(job) VALUES(?)", (job,))
         if self.wall_only and db.execute("""UPDATE fn_receive SET due=0,checks=0
@@ -307,7 +373,7 @@ class Jobs:
             self.mark_ready(db, row)
         else:
             _update(db, row, "queued", "已保存想看，正在找片" if self.wall_only else "已保存想看，等待后台查库", now)
-        return public(self._get(db, job)), True
+        return self._summary(db, self._get(db, job)), True
 
     def add_episode(self, db, card):
         self._start(db, card, managed=True)
@@ -320,6 +386,9 @@ class Jobs:
 
     def mark_ready(self, db, row):
         message = "飞牛影视已收录" if acquire.live(self.store) else "已核对模拟片库，影片已入库"
+        if self.wall_only:
+            message = "共享片库已有本集" if row["episode"] else "共享片库已有这部影片"
+            steward.log(db, self.store, row["id"], "library", message)
         _update(db, row, "ready", message, None)
         db.execute("DELETE FROM fn_candidates WHERE job=?", (row["id"],))
         db.execute("DELETE FROM fn_saves WHERE job=? AND phase='queued'", (row["id"],))
@@ -330,9 +399,10 @@ class Jobs:
 
     @staticmethod
     def stop(db, row):
+        db.execute("DELETE FROM fn_follow_parked WHERE job=?", (row["id"],))
         fnos_bundles.Bundles.stop(db, row["id"])
         _update(db, row, "cancelled", "已停止寻找，保留已收录影片", None)
-        for table in ("fn_candidates", "fn_managed", "fn_search_log", "fn_search_exclusions", "fn_watches"):
+        for table in ("fn_candidates", "fn_managed", "fn_search_log", "fn_search_exclusions", "fn_review_holds", "fn_watches"):
             db.execute(f"DELETE FROM {table} WHERE job=?", (row["id"],))
         db.execute("DELETE FROM fn_saves WHERE job=? AND phase='queued'", (row["id"],))
         db.execute("DELETE FROM fn_receive WHERE job=? AND receipt IS NULL", (row["id"],))
@@ -342,12 +412,16 @@ class Jobs:
             row = self._get(db, job)
             if db.execute("SELECT 1 FROM fn_managed WHERE job=?", (job,)).fetchone():
                 raise HTTPException(409, "这集由追剧订阅管理，请在追剧进度中停止追剧")
+            if steward.upgrading(db, job):
+                raise HTTPException(409, "请先在审核中心停止画质升级，保留原版。")
             if row["status"] != "cancelled" and row["season"] > 0 and self.follows.covered(db, row):
                 # Drop only the independent subscription. Keep the same work and
                 # receipt alive while at least one series rule still needs it.
                 db.execute("INSERT INTO fn_managed(job) VALUES(?)", (job,))
                 return {**public(row), "status": "cancelled", "message": "已取消单集订阅，追剧仍在继续"}
             self.stop(db, row)
+            if self.wall_only:
+                steward.log(db, self.store, job, "cancel", "已停止订阅，已有文件保持不变")
             return public(self._get(db, job))
 
     def retry(self, job):
@@ -484,7 +558,8 @@ class Jobs:
             row = self._get(db, job)
             card = catalog.Card.model_validate_json(row["target"])
             if (row["status"] in ("cancelled", "ready", "submitted", "cloud_saved", "cloud_check")
-                    or self.wall_only and row["status"] == "verifying" or self._state(db, card) == "present"
+                    or self.wall_only and row["status"] == "verifying"
+                    or self._state(db, card) == "present" and not steward.upgrading(db, job)
                     or self._save(db, job) or self._watch(db, job)):
                 raise HTTPException(409, "订阅已结束或已提交")
             try:
@@ -750,6 +825,7 @@ class Jobs:
             db.execute("DELETE FROM fn_search_exclusions WHERE until<=?", (now,))
             paused = discovery.paused(self.store)
             row = db.execute("""SELECT * FROM fn_jobs WHERE library=? AND next_run<=? AND lease_until<=?
+                                AND NOT EXISTS (SELECT 1 FROM fn_follow_parked p WHERE p.job=fn_jobs.id)
                                 AND (?=0 OR NOT (""" + _PENDING_SEARCH + """))
                                 ORDER BY (attempts=0 AND status='queued' AND NOT EXISTS (
                                   SELECT 1 FROM fn_managed WHERE job=fn_jobs.id)) DESC, next_run, rowid LIMIT 1""",
@@ -763,6 +839,8 @@ class Jobs:
             return self._get(db, row["id"])
 
     def _check(self, db, row, card, live_state=None):
+        if self.wall_only and steward.upgrading(db, row["id"]):
+            return False
         state = live_state or self._state(db, card)
         now = int(time.time())
         if state == "present":
@@ -805,6 +883,13 @@ class Jobs:
                 return
             bundled = (mode == "pansou" and not row["attempts"] and card.episode
                        and db.execute("SELECT 1 FROM fn_managed WHERE job=?", (row["id"],)).fetchone())
+            options = {}
+            if self.wall_only:
+                names = [a["name"] for a in steward.aliases(db, self.store, card)]
+                if names:
+                    options["aliases"] = steward.search_order(names, row["attempts"], steward.mode(self.store))
+                if absolute := fnos_series.absolute(db, self.scope, card):
+                    options["absolute"] = absolute
             expired, unmatched = set(), set()
             for entry in db.execute("SELECT * FROM fn_search_exclusions WHERE job=? AND until>?",
                                     (row["id"], time.time())):
@@ -820,9 +905,14 @@ class Jobs:
                 with connect(self.store.database) as db:
                     return self._owns(db, row)
 
+            # Discovery can reuse a title already verified by the wall, but
+            # never starts another metadata request. Only approved aliases become queries.
+            until, original = self.original_titles.get((card.id, card.title, card.year), (0, ""))
+            if time.monotonic() >= until or not card.year or card.id.startswith("sample-") or original == card.title:
+                original = ""
             with settings.using(self.store.values):
                 result = await discovery.find(self.store, card, self.batch if bundled else None,
-                                              expired, unmatched, active=active)
+                                              expired, unmatched, active=active, original=original, **options)
         elif mode == "demo" and row["attempts"] > 0:
             result.candidates = [sources.simulated(card)]
         candidates, failure = result.candidates, result.failure and not result.candidates
@@ -881,6 +971,14 @@ class Jobs:
                 if result.refreshed and db.execute(
                         "UPDATE fn_receive SET due=0 WHERE job=? AND receipt IS NULL", (row["id"],)).rowcount:
                     message = "已找到候选，正在核对可自动转存的文件"
+            if self.wall_only:
+                if state == "review" and (steward.mode(self.store) == "cautious"
+                                          or steward.upgrading(db, row["id"])):
+                    message = "已找到候选，请由管理员核对后转存"
+                if mode in ("pansou", "sites"):
+                    steward.log(db, self.store, row["id"], "search",
+                                "搜索暂时失败" if failure else f"本轮找到 {len(candidates)} 条候选",
+                                providers=list(dict.fromkeys(c.key.partition(":")[0] for c in candidates)))
             _update(db, row, state, message, due)
 
     def _owns(self, db, row):

@@ -8,6 +8,7 @@ from pathlib import PurePosixPath
 from . import fnos_discovery, fnos_skill_open, fnos_skill_quark, settings
 from . import fnos_skill_plan as plan
 from .database import connect
+from . import fnos_steward
 from .fnos_skill_types import Entry, SkillError
 from .transfer_types import name_key
 
@@ -177,7 +178,36 @@ async def prepare_folder(drive, auth, base, folders, check, avoid=None):
     return path
 
 
-class Batch:
+class Publisher:
+    """Verified same-drive copy shared by opt-in AI and local rules."""
+    async def ls(self, folder):
+        return await self.api.listing(self.drive, self.auth, folder)
+
+    async def publish(self, item, origin, library):
+        source = item.source
+        inbox = await verify_path(self.drive, self.auth, origin)
+        await verify_path(self.drive, self.auth, library)
+        if source not in await self.ls(inbox):
+            return False
+        path = await prepare_folder(self.drive, self.auth, library, item.folders, self.check, inbox)
+        if not path:
+            return False
+        await verify_path(self.drive, self.auth, origin)
+        folder = await verify_path(self.drive, self.auth, path)
+        if source not in await self.ls(inbox) or await self.ls(folder):
+            raise SkillError(CHANGED)
+        name = item.base + PurePosixPath(source.name).suffix if self.drive == "baidu" else source.name
+        self.check()
+        await self.api.copy(self.drive, self.auth, source, folder, name)
+        result = await self.ls(folder)
+        if (len(result) != 1 or result[0].folder or result[0].name != name or result[0].size != source.size
+                or result[0].id == source.id or (source.identity and source.identity == result[0].identity)
+                or source not in await self.ls(inbox)):
+            raise SkillError(UNCERTAIN)
+        return True
+
+
+class Batch(Publisher):
     def __init__(self, center, drive, manual):
         self.manual = manual
         self.center, self.drive = center, drive
@@ -190,38 +220,14 @@ class Batch:
         self.copied = self.skipped = 0
 
     def check(self):
+        if not self.manual and fnos_steward.mode(self.store) == "cautious":
+            raise SkillError("谨慎模式已暂停后台 AI 整理。")
         if (not self.model or self.model != fnos_discovery.personal(self.store)
                 or profile(self.store, self.drive) != self.profile):
             raise SkillError(CHANGED)
 
-    async def ls(self, folder):
-        return await self.api.listing(self.drive, self.auth, folder)
-
     def persist(self):
         self.center.journal.put(self.slot, self.data)
-
-    async def publish(self, item):
-        source = item.source
-        for field in ("inbox", "library"):
-            await verify_path(self.drive, self.auth, self.profile[field])
-        if source not in await self.ls(self.inbox):
-            return False
-        path = await prepare_folder(self.drive, self.auth, self.profile["library"], item.folders, self.check, self.inbox)
-        if not path:
-            return False
-        await verify_path(self.drive, self.auth, self.profile["inbox"])
-        folder = await verify_path(self.drive, self.auth, path)
-        if source not in await self.ls(self.inbox) or await self.ls(folder):
-            raise SkillError(CHANGED)
-        name = item.base + PurePosixPath(source.name).suffix if self.drive == "baidu" else source.name
-        self.check()
-        await self.api.copy(self.drive, self.auth, source, folder, name)
-        result = await self.ls(folder)
-        if (len(result) != 1 or result[0].folder or result[0].name != name or result[0].size != source.size
-                or result[0].id == source.id or (source.identity and source.identity == result[0].identity)
-                or source not in await self.ls(self.inbox)):
-            raise SkillError(UNCERTAIN)
-        return True
 
     async def process(self):
         package = installed(self.store, self.drive)
@@ -270,7 +276,7 @@ class Batch:
             fid = fingerprint(item.source)
             marks[fid] = "pending"
             self.persist()
-            if await self.publish(item):
+            if await self.publish(item, self.profile["inbox"], self.profile["library"]):
                 self.copied += 1
                 marks[fid] = "copied"
             else:
@@ -311,11 +317,15 @@ class Worker:
         self.journal = Journal(store)
         self.busy = {d: asyncio.Lock() for d in DRIVES}
         self.running = {}
+        self.indexing = set()
 
-    def launch(self, drive, *, manual=False):
+    def launch(self, drive, *, manual=False, batch=None):
         if drive in self.running or self.busy[drive].locked():
             raise SkillError("网盘正在处理其他请求，请稍后再试。")
-        batch = Batch(self, drive, manual)
+        if batch is None:
+            batch = Batch(self, drive, manual)
+        else:
+            self.indexing.add(drive)
 
         async def run():
             try:
@@ -326,9 +336,12 @@ class Worker:
                 return
             finally:
                 self.running.pop(drive, None)
+                self.indexing.discard(drive)
         self.running[drive] = asyncio.create_task(run(), name="organize-" + drive)
 
     def tick(self):
+        if fnos_steward.mode(self.store) == "cautious" or fnos_discovery.needs_confirmation(self.store):
+            return
         for drive in DRIVES:
             p = profile(self.store, drive)
             if (drive in self.running or self.busy[drive].locked() or not p.get("auto")

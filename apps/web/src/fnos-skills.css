@@ -68,3 +68,34 @@
   .ns-qr { gap: 12px; text-align: center }
   .ns-panel .fs-row .rt-Button { flex: 1 1 auto }
 }
+
+.ns-collection { border-block: 1px solid var(--line); padding-block: 16px }
+.ns-collection > .ns-line strong { display: inline-flex; align-items: center; gap: 7px }
+.ns-collection > .ns-line strong svg { color: var(--gold) }
+.ns-collection > .rt-Button { justify-self: start }
+.ns-collection small { color: var(--muted); font-size: 12px }
+.ns-collection .ns-advanced > summary { flex-wrap: wrap; gap: 7px }
+.ns-collection .ns-advanced > summary small { white-space: normal }
+.ns-index, .ns-entry { display: grid; grid-template-columns: minmax(0,1fr); gap: 8px }
+.ns-index { margin-top: 12px }
+.ns-index input[type=search] {
+  min-width: 0; flex: 1 1 160px; min-height: 40px; padding-inline: 10px;
+  border: 1px solid #bdced7; border-radius: 10px; font: inherit; font-size: 14px;
+}
+.ns-items { max-height: min(65vh, 580px); overflow: auto; overscroll-behavior: contain }
+.ns-entry { padding: 12px 6px; border-top: 1px solid var(--line); overflow-wrap: anywhere }
+.ns-entry > label { display: flex; align-items: baseline; gap: 8px; font-size: 13px; color: var(--muted) }
+.ns-entry > label input { flex-shrink: 0 }
+.ns-group { display: grid; gap: 10px; grid-template-columns: minmax(0,1fr) }
+.ns-group ol { padding-inline-start: 24px; max-height: 230px; overflow: auto; font-size: 13px }
+.ns-group li { margin: 6px 0; overflow-wrap: anywhere }
+.ns-entry > strong { font-size: 14px }
+.ns-entry > .ns-line { gap: 5px }
+
+.ns-dedicated, .ns-origin, .ns-progress {
+  display: grid; min-width: 0; gap: 8px; padding: 12px;
+  background: #eef8fa; border-radius: 12px; overflow-wrap: anywhere;
+}
+.ns-dedicated .rt-Button { white-space: normal; height: auto; min-height: 44px; padding-block: 9px }
+.ns-origin .ns-path { background: transparent; padding: 0 }
+.ns-progress { gap: 3px }

@@ -1,5 +1,6 @@
 """Shared Quark request, listing and task status checks."""
 import asyncio
+import json
 import re
 
 import httpx2
@@ -46,12 +47,26 @@ async def _request(client: httpx2.AsyncClient, path: str, *, params=None, body=N
         params={"pr": "ucpro", "fr": "pc", "uc_param_str": "", **(params or {})},
         json=body, follow_redirects=False,
     )
+    # A token can outlive the shared file. Check the first page of the
+    # root as well. A missing subfolder or a generic 404 is inconclusive.
+    share_root = path == "/share/sharepage/token" or (
+        path == "/share/sharepage/detail" and params and params.get("pdir_fid") == "0" and params.get("_page") == 1)
+    if share_root and response.status_code == 404 and len(response.content) <= 65536:
+        try:
+            rejection = json.loads(response.content)
+        except (ValueError, RecursionError):
+            rejection = None
+        if (isinstance(rejection, dict) and rejection.get("status") == 404
+                and type(rejection.get("code")) is int and rejection["code"] in (41004, 41006, 41011, 41012)):
+            raise _Rejected("expired")
     if response.status_code in (400, 401, 403, 404, 409, 413, 429):
         raise _Rejected({401: "auth", 403: "blocked", 409: "conflict", 413: "limit",
                          429: "blocked"}.get(response.status_code, "service"))
     payload = await read_json(response)
     code = payload.get("code")
     if type(code) is int and code != 0:
+        if share_root and code in (41004, 41006, 41011):
+            raise _Rejected("expired")
         raise _Rejected(_reason(payload))
     if (type(code) is not int or payload.get("status", 200) != 200
             or not isinstance(payload.get("data"), dict)):
@@ -71,10 +86,11 @@ def _token(value: object) -> str:
     return value
 
 
-async def _listing(client: httpx2.AsyncClient, path: str, params: dict) -> dict:
+async def _listing(client: httpx2.AsyncClient, path: str, params: dict, *,
+                   limit: int = _MAX_PAGES * _PAGE_SIZE) -> dict:
     files: dict[str, dict] = {}
     total = None
-    for page in range(1, _MAX_PAGES + 1):
+    for page in range(1, (limit + _PAGE_SIZE - 1) // _PAGE_SIZE + 1):
         detail = await _request(client, path, params={
             **params, "_page": page, "_size": _PAGE_SIZE, "_fetch_total": 1,
             "_sort": "file_type:asc,updated_at:desc",
@@ -86,10 +102,12 @@ async def _listing(client: httpx2.AsyncClient, path: str, params: dict) -> dict:
         if type(count) is not int or count < 0 or (total is not None and count != total):
             raise ValueError
         total = count
-        if total > _MAX_PAGES * _PAGE_SIZE:
+        if total > limit:
             raise _Rejected("limit")
         if total == 0 and not rows:
             return {}
+        if total > 500 and len(rows) < _PAGE_SIZE and len(files) + len(rows) < total:
+            raise ValueError
         if not rows or len(rows) > _PAGE_SIZE or len(files) + len(rows) > total:
             raise ValueError
         for row in rows:

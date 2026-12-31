@@ -21,30 +21,22 @@ _IMPORT_SECONDS = 14
 # Labels are generated here. Subscription-supplied labels, URLs and tokens must
 # not be echoed in diagnostics or in the household search results.
 _LABELS = {"cms": "点播", "xml": "点播 · XML", "t4": "点播 · T4", "app": "点播 · App V2", "live": "直播"}
-_MEDIA = (".mp4", ".webm", ".m3u8")
+_MEDIA = providers.VIDEO_EXTENSIONS
 _UNSAFE = (".js", ".jar", ".py", ".zip", ".apk", ".dex", ".wasm", ".so", ".exe", ".dll")
 
 
-def _ascii_host(address: str) -> str:
-    if not address.isprintable() or re.search(r'[\s\\<>"\ud800-\udfff]', address):
-        raise ValueError
-    url = urlsplit(address)
-    if not url.netloc.isascii():
-        if not url.hostname or "@" in url.netloc or "%" in url.netloc:
-            raise ValueError
-        host = url.hostname.encode("idna").decode("ascii")
-        if not re.fullmatch(r"[a-z0-9.-]+", host, re.I):
-            raise ValueError
-        address = url._replace(netloc=host + (f":{url.port}" if url.port is not None else "")).geturl()
-    return address
-
-
-def _url(address: str) -> str:
-    raw = _ascii_host(address)
+def _url(address: str, *, allow_http: bool = False) -> str:
+    raw = providers.ascii_host(address)
     if not providers._link(raw) or "#" in raw or urlsplit(raw).path.lower().endswith(_UNSAFE):
         raise ValueError
     base, query, value = raw.partition("?")
-    return fnos_sites.public_url(base) + query + value
+    return fnos_sites.public_url(base, allow_http=allow_http) + query + value
+
+
+def input_line(line: str) -> bool:
+    text = line.strip().lstrip("\ufeff")
+    return bool(text and not text.startswith("#") and
+                not re.fullmatch(r"""[“”"']?(?:单仓|多仓)\s*[:：]?[“”"']?""", text))
 
 
 def _pasted(line: str) -> str:
@@ -63,7 +55,7 @@ def _jsonc(text: str):
     # A small scanner, not a JavaScript evaluator. Do not split URLs or
     # comment-like content inside quoted strings.
     try:
-        return json.loads(text)
+        return json.loads(text, strict=False)
     except json.JSONDecodeError:
         pass
     out = []
@@ -71,15 +63,25 @@ def _jsonc(text: str):
     i = 0
     while i < len(text):
         if text[i] == '"':
-            value, end = json.decoder.scanstring(text, i + 1)
+            # Some feeds wrap long display labels over multiple lines. Keep
+            # the control characters in the value so URL validation rejects them.
+            value, end = json.decoder.scanstring(text, i + 1, False)
             out.append(text[i:end])
             i = end
             # Some boxes use unquoted identifiers in display-only fields.
             if value in ("key", "name") and (match := bare.match(text, i)):
                 out += [":", json.dumps(match[1])]
                 i = match.end()
-        elif text.startswith("//", i):
-            end = text.find("\n", i + 2)
+        elif text[i] == "<" and re.match(r"<[a-zA-Z]", text[i:i + 2]):
+            # A few hosts append an HTML footer. Only accept a complete
+            # document above it, never parse the footer for links.
+            if "\n" not in text[:i] or text[text.rfind("\n", 0, i) + 1:i].strip():
+                raise ValueError
+            break
+        elif text.startswith("//", i) or text[i] == "#":
+            if text[i] == "#" and text[text.rfind("\n", 0, i) + 1:i].strip():
+                raise ValueError
+            end = text.find("\n", i + 1)
             i = end if end >= 0 else len(text)
             out.append(" ")
         elif text.startswith("/*", i):
@@ -93,7 +95,7 @@ def _jsonc(text: str):
                     out.pop()
             out.append(text[i])
             i += 1
-    return json.loads("".join(out))
+    return json.loads("".join(out), strict=False)
 
 
 def _xml(text: str) -> dict:
@@ -136,20 +138,53 @@ def _lines(text: str):
                     yield name, address.strip()
 
 
+class _WebPage(ValueError):
+    """A browser landing page is not a subscription or a CMS response."""
+
+
+class _UnknownFormat(ValueError):
+    """Plain text that is neither a known subscription nor a playlist."""
+
+
 def _decode(body: bytes) -> dict:
-    text = body.decode("utf-8-sig").strip()
+    # A JPEG may carry an ordinary Base64 subscription after its end marker.
+    # Ignore the binary part entirely. Never run a decoder from the source.
+    if body.startswith(b"\xff\xd8"):
+        _, end, tail = body.rpartition(b"\xff\xd9")
+        if not end or b"**" not in tail:
+            raise ValueError
+        body = tail.partition(b"**")[2].strip()
+        if not body.startswith((b"ey", b"ew", b"e0")) or not re.fullmatch(rb"[A-Za-z0-9+/=\s]+", body):
+            raise ValueError
+    try:
+        text = body.decode("utf-8-sig").strip()
+    except UnicodeDecodeError:
+        # Some legacy Chinese text and XML feeds predate UTF-8.
+        text = body.decode("gb18030").strip()
     if not text:
         raise ValueError
+    if re.match(r"<(?:!doctype\s+html|html|head|body)\b", text, re.I):
+        raise _WebPage
     if text.startswith("<"):
         return _xml(text)
-    if not text.startswith(("{", "[", "//", "/*")):
+    if not text.startswith(("{", "[", "//", "/*")) and not re.match(r"(?:#[^\n]*\n\s*)+[\[{]", text):
         encoded = text.partition("**")[2] or text
         if encoded.startswith(("ey", "ew", "e0")) and re.fullmatch(r"[0-9a-zA-Z+/=\s]+", encoded):
             text = base64.b64decode(encoded).decode("utf-8-sig").strip()
         else:
             channels = ({"name": name, "urls": [url]} for name, url in _lines(text)
-                        if url.startswith("https://"))
-            return {"channels": list(islice(channels, 2000))}
+                        if url.startswith(("https://", "http://", "/", "./", "../")))
+            found = list(islice(channels, 2000))
+            if not found and not text.startswith("#EXTM3U") and "," not in text:
+                raise _UnknownFormat
+            if not text.startswith("#EXTM3U"):
+                # Plain multiline stores may also use "label,URL". Do not
+                # mistake unknown streams or arbitrary web links for stores.
+                stores = [row["urls"][0] for row in found
+                          if re.fullmatch(r"[^?#]+\.(?:json|txt|m3u)(?:\?[^#]*)?", row["urls"][0], re.I)]
+                if stores:
+                    return {"urls": stores[:100], "channels": found}
+            return {"channels": found}
     data = _jsonc(text)
     if isinstance(data, list):
         data = {"urls": data}
@@ -163,11 +198,15 @@ def _array(data, field, limit=100):
     return value[:limit] if isinstance(value, list) else []
 
 
-def _media(address: str) -> str:
-    if not isinstance(address, str) or not address.startswith("https://") or "#" in address:
+def _media(address: str, origin: str, allow_http: bool) -> str:
+    if not isinstance(address, str) or address.startswith("//") or not address.isprintable() or "#" in address or "\\" in address:
         return ""
     try:
-        address = _ascii_host(address)
+        if address.startswith(("/", "./", "../")):
+            address = urljoin(origin, address)
+        if not address.startswith("https://") and not (allow_http and address.startswith("http://")):
+            return ""
+        address = providers.ascii_host(address)
         if providers._direct(address, httpx2.URL()):
             return address
     except ValueError:
@@ -175,7 +214,7 @@ def _media(address: str) -> str:
     return ""
 
 
-def _channels(data: dict):
+def _channels(data: dict, origin: str, allow_http: bool):
     count = 0
     for group in [data, *_array(data, "lives")]:
         if not isinstance(group, dict):
@@ -187,7 +226,7 @@ def _channels(data: dict):
             if not name:
                 continue
             for address in _array(channel, "urls", 8) or [channel.get("url")]:
-                if url := _media(address):
+                if url := _media(address, origin, allow_http):
                     yield name, url
                     count += 1
                     if count >= 2000:
@@ -216,21 +255,29 @@ class Source:
     # A child station could echo a subscription credential even though its
     # own endpoint omits it. These values stay in encrypted settings only.
     inherited: tuple[str, ...] = field(default=(), repr=False)
+    allow_http: bool = False
+    public_dns: bool = False
 
     def private(self):
         return tuple(dict.fromkeys(self.inherited + _private(self.url)))
 
     def encode(self):
         # Existing encrypted installations store MacCMS endpoints as strings.
-        if self.kind == "cms" and not self.inherited:
+        if self.kind == "cms" and not self.inherited and not self.allow_http and not self.public_dns:
             return self.url
-        return {"url": self.url, "kind": self.kind, "inherited": self.inherited}
+        data = {"url": self.url, "kind": self.kind, "inherited": self.inherited}
+        if self.allow_http:
+            data["allow_http"] = True
+        if self.public_dns:
+            data["public_dns"] = True
+        return data
 
     @classmethod
     def decode(cls, value):
         if isinstance(value, str):
             return cls(value)
-        return cls(value["url"], value["kind"], tuple(value.get("inherited", ())))
+        return cls(value["url"], value["kind"], tuple(value.get("inherited", ())), value.get("allow_http") is True,
+                   value.get("public_dns") is True)
 
 
 @dataclass
@@ -280,11 +327,19 @@ def _mac_sites(site):
             if isinstance(origin, str) and re.fullmatch(r"https?://[^/?#]+/?", origin)]
 
 
-async def _read(url, **params):
-    return _decode(await fnos_sites.fetch(str(httpx2.URL(url).copy_merge_params(params)) if params else url))
+async def _read(url, *, allow_http=False, public_dns=False, **params):
+    options = {"public_dns": True} if public_dns else {}
+    target = str(httpx2.URL(url).copy_merge_params(params)) if params else url
+    if allow_http and url.startswith("http://"):
+        # Only saved/probed HTTP stations get this transport. Query parameters
+        # for these stations must come from the built-in adapter itself.
+        if "?" in url:
+            raise ValueError
+        return _decode(await fnos_sites.fetch(target, tvbox_http=True, **options))
+    return _decode(await fnos_sites.fetch(target, **options))
 
 
-async def inspect(lines: list[str], upgrade: bool = False):
+async def inspect(lines: list[str], upgrade: bool = False, *, allow_http: bool = False, public_dns: bool = False):
     """Share one time, connection and request budget across an entire paste."""
     slots = asyncio.Semaphore(8)
     available = _MAX_NODES
@@ -296,30 +351,41 @@ async def inspect(lines: list[str], upgrade: bool = False):
                 raise OverflowError
             available -= 1
             async with asyncio.timeout(4):
-                return await _read(url, **params)
+                return await _read(url, allow_http=allow_http, public_dns=public_dns, **params)
 
     async def visit(report, parent, raw, kind, depth, inherited=()):
-        if not isinstance(raw, str) or not raw.strip() or raw.startswith("//"):
+        if not isinstance(raw, str) or not raw.strip() or raw.startswith("//") or not raw.strip().isprintable():
             return report.note("缺少有效地址")
         raw = raw.strip()
+        if raw.startswith("//") or "\\" in raw:
+            return report.note("缺少有效地址")
         try:
             if raw.lower().startswith("http://"):
-                if not upgrade:
-                    return report.note("仅提供 HTTP，可尝试检查 HTTPS 版本")
-                raw = "https://" + raw[7:]
-            if parent and not raw.startswith(("https://", "./", "../", "/")):
-                return report.note("需要专用插件或不支持的地址格式")
-            url = _url(urljoin(parent, raw) if parent else raw)
+                if upgrade:
+                    raw = "https://" + raw[7:]
+                elif not allow_http:
+                    return report.note("含 HTTP 地址，可选择按原址读取或检查 HTTPS 版本")
+                else:
+                    raw = "http://" + raw[7:]
+            if parent and not raw.startswith(("https://", "http://", "./", "../", "/")):
+                if not (kind in ("box", "live") and re.fullmatch(r"[\w./-]+\.(json|txt|m3u)", raw, re.I)):
+                    return report.note("需要专用插件或不支持的地址格式")
+            url = _url(urljoin(parent, raw) if parent else raw, allow_http=allow_http)
+            if url.startswith("http://") and ("?" in url or inherited):
+                return report.note("含参数或凭据的订阅请使用 HTTPS")
             if urlsplit(url).path.lower().endswith(_MEDIA):
                 return report.note("这是播放地址，请使用订阅或频道清单")
         except ValueError:
-            return report.note("请核对公网 HTTPS 地址及默认端口")
+            return report.note("请使用公网域名，HTTPS 仅限 443，HTTP 仅限 80 或 81")
         if url in report.visited:
             return report.note("跳过重复地址")
         if depth > _MAX_DEPTH or len(report.visited) >= _MAX_PER_SOURCE:
             return report.note("已到检查上限，可单独添加子订阅")
         report.visited.add(url)
-        private = Source(url, kind, inherited).private()
+        def station(adapter):
+            return Source(url, adapter, inherited, allow_http, public_dns)
+
+        private = station(kind).private()
         if len(private) > 32:
             return report.note("订阅参数过多，请核对地址")
         try:
@@ -327,44 +393,53 @@ async def inspect(lines: list[str], upgrade: bool = False):
                 data = await fetch(url + "nav")
                 if not any(isinstance(row, dict) and "type_id" in row for row in _array(data, "list")):
                     raise ValueError
-                report.sources.append(Source(url, kind, inherited))
+                report.sources.append(station(kind))
                 return
             if kind in ("cms", "xml", "t4"):
                 data = await fetch(url, ac="list")
                 _rows(data)
-                report.sources.append(Source(url, "xml" if data.get("_xml") else kind, inherited))
+                report.sources.append(station("xml" if data.get("_xml") else kind))
                 return
             try:
                 data = await fetch(url)
             except fnos_sites.Moved as moved:
                 # Preserve relative child paths at the final subscription URL.
                 # A redirect never inherits query credentials or weakens HTTPS.
-                if (not moved.location.startswith(("https://", "/", "./", "../"))
-                        or moved.location.startswith("//") or len(moved.location) > 4096):
+                if (not moved.location.startswith(("https://", "http://", "/", "./", "../"))
+                        or not moved.location.isprintable() or moved.location.startswith("//") or len(moved.location) > 4096):
                     return report.note("订阅跳转地址不受支持")
                 target = urljoin(url, moved.location)
+                if target.startswith("http://") and not url.startswith("http://"):
+                    return report.note("已阻止 HTTPS 跳转至 HTTP")
                 if urlsplit(url).query and urlsplit(url).netloc != urlsplit(target).netloc:
                     return report.note("含参数的订阅不能跨站跳转")
                 return await visit(report, url, target, kind, depth + 1, private)
             except fnos_sites.NonPublicHost:
                 raise
+            except (_WebPage, fnos_sites.MissingPage):
+                if not re.search(r"/api\.php/provide/vod/?$", urlsplit(url).path, re.I):
+                    raise
+                data = {}
             except ValueError:
                 data = {}
             if "list" in data:
                 _rows(data)
-                report.sources.append(Source(url, "xml" if data.get("_xml") else "cms", inherited))
+                report.sources.append(station("xml" if data.get("_xml") else "cms"))
                 return
-            channels = next(_channels(data), None)
+            channels = next(_channels(data, url, allow_http), None)
             if channels:
-                report.sources.append(Source(url, "live", inherited))
+                report.sources.append(station("live"))
             if kind == "live" or "channels" in data and not any(k in data for k in ("sites", "urls", "lives")):
                 if not channels:
-                    report.note("未识别到可直放的 HTTPS 频道")
+                    if not allow_http and next(_channels(data, url, True), None):
+                        report.note("频道使用 HTTP，请确认风险后选择按原址读取")
+                    else:
+                        report.note("未识别到可直放的频道")
                 return
             if not any(key in data for key in ("sites", "urls", "lives", "storeHouse")):
                 details = await fetch(url, ac="list")
                 _rows(details)
-                report.sources.append(Source(url, "xml" if details.get("_xml") else "cms", inherited))
+                report.sources.append(station("xml" if details.get("_xml") else "cms"))
                 return
             children, wrapped = [], []
             for entry in _array(data, "urls") + _array(data, "storeHouse"):
@@ -401,8 +476,16 @@ async def inspect(lines: list[str], upgrade: bool = False):
             report.note("已到本次检查上限，请分批添加")
         except TimeoutError:
             report.note("连接超时")
+        except fnos_sites.VirtualHost:
+            report.note("DNS 返回代理虚拟地址，可启用备用 DNS 后重新检查")
         except fnos_sites.NonPublicHost:
-            report.note("域名解析到非公网地址，请检查部署机的 DNS 或代理设置")
+            report.note("域名解析到非公网地址，出于安全原因已拦截。请检查部署机或容器 DNS；备用 DNS 仅适用于代理虚拟地址")
+        except fnos_sites.MissingPage:
+            report.note("地址不存在或已下线（404）")
+        except _WebPage:
+            report.note("返回了网页，请检查订阅地址或客户端要求")
+        except _UnknownFormat:
+            report.note("无法识别配置，可能需要专用客户端")
         except providers._FAILURES:
             report.note("无法读取订阅或接口格式不兼容")
 
@@ -410,7 +493,10 @@ async def inspect(lines: list[str], upgrade: bool = False):
         try:
             address = _pasted(line)
         except ValueError:
-            report.note("请核对地址，每行粘贴一条完整链接")
+            if re.search(r"https?:/[^/]", line, re.I):
+                report.note("地址缺少斜杠，请使用 https:// 或 http:// 开头")
+            else:
+                report.note("请核对地址，每行粘贴一条完整链接")
             return
         try:
             await visit(report, "", address, "box", 0)
@@ -418,7 +504,7 @@ async def inspect(lines: list[str], upgrade: bool = False):
             report.note("检查超时，仅保留已验证的站点")
             raise
 
-    reports = [Report(i) for i, line in enumerate(lines, 1) if line.strip()]
+    reports = [Report(i) for i, line in enumerate(lines, 1) if input_line(line)]
     try:
         async with asyncio.timeout(_IMPORT_SECONDS):
             await asyncio.gather(*(root(report, lines[report.line - 1]) for report in reports))
@@ -428,28 +514,38 @@ async def inspect(lines: list[str], upgrade: bool = False):
 
 
 def options(reports, existing):
-    seen = {Source.decode(entry).url for entry in existing}
+    old = {s.url: (index, s) for index, s in enumerate(map(Source.decode, existing))}
+    seen = set()
     sources, public = [], []
     # Prefer one station from each submitted line, then their backup sites.
     for i, group in enumerate(zip_longest(*(rep.sources for rep in reports)), 1):
         for report, source in zip(reports, group):
             if not source:
                 continue
+            option = {"line": report.line, "label": f"站点 {i} · {_LABELS[source.kind]}"}
+            if source.url in old:
+                index, saved = old[source.url]
+                if (source.allow_http, source.public_dns) != (saved.allow_http, saved.public_dns):
+                    option["replace"] = index
+                else:
+                    report.note("已添加或重复的站点")
+                    continue
             if source.url in seen:
                 report.note("已添加或重复的站点")
                 continue
             seen.add(source.url)
-            public.append({"line": report.line, "label": f"站点 {i} · {_LABELS[source.kind]}"})
+            public.append(option)
             sources.append(source.encode())
     return sources, public
 
 
-async def _app_rows(base, params):
+async def _app_rows(source, params):
+    base = source.url
     if "wd" in params:
-        return _rows(await _read(base + "search", text=params["wd"], pg=1))
+        return _rows(await _read(base + "search", allow_http=source.allow_http, public_dns=source.public_dns, text=params["wd"], pg=1))
 
     async def detail(key):
-        data = (await _read(base + "video_detail", id=key)).get("data")
+        data = (await _read(base + "video_detail", allow_http=source.allow_http, public_dns=source.public_dns, id=key)).get("data")
         if not isinstance(data, dict) or str(data.get("vod_id")) != key:
             raise ValueError
         if not data.get("vod_play_url"):
@@ -458,7 +554,7 @@ async def _app_rows(base, params):
                 if isinstance(line, dict):
                     links = [providers._label(item.get("name")).replace("#", "").replace("$", "") + "$" + link
                              for item in _array(line, "urls", 200)
-                             if isinstance(item, dict) and (link := _media(item.get("url")))]
+                             if isinstance(item, dict) and (link := _media(item.get("url"), base, source.allow_http))]
                     groups.append("#".join(links))
             data["vod_play_url"] = "$$$".join(groups)
         return data
@@ -478,9 +574,9 @@ async def search(source, query, number, timeout):
     if source.kind == "live":
         try:
             async with asyncio.timeout(timeout):
-                data = await _read(source.url)
+                data = await _read(source.url, allow_http=source.allow_http, public_dns=source.public_dns)
                 matches = []
-                for name, address in _channels(data):
+                for name, address in _channels(data, source.url, source.allow_http):
                     score = 1 if query.title == "直播" else providers._score(query, name)
                     if score:
                         matches.append((score, providers.Choice(
@@ -503,8 +599,8 @@ async def search(source, query, number, timeout):
                 params.pop("ac")
             elif "ids" in params:
                 params["ids"] = ",".join(identifiers[key] for key in params["ids"].split(","))
-        rows = (await _app_rows(source.url, params) if source.kind == "app"
-                else _rows(await _read(source.url, **params)))
+        rows = (await _app_rows(source, params) if source.kind == "app"
+                else _rows(await _read(source.url, allow_http=source.allow_http, public_dns=source.public_dns, **params)))
         for index, row in enumerate(rows, 1):
             if source.kind == "t4":
                 raw = str(row.get("vod_id") or "")
