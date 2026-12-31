@@ -15,6 +15,16 @@ def prepare_socket(directory: Path):
     os.chmod(directory, 0o700)
 
 
+def prepare_libretv(directory: Path):
+    # The wall owns this volume. LibreTV joins its read-only group.
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fchown(fd, 10001, 10001)
+        os.fchmod(fd, 0o750)
+    finally:
+        os.close(fd)
+
+
 if __name__ == "__main__":
     os.umask(0o077)
     setup = Path("/setup-data")
@@ -24,6 +34,12 @@ if __name__ == "__main__":
             prepare_socket(Path("/dlna-socket"))
         except OSError:
             raise SystemExit("请检查 DLNA 套接字卷的挂载和写入权限。") from None
+    libretv = os.getenv("FNOS_LIBRETV_PASSWORD_DIR")
+    if libretv:
+        try:
+            prepare_libretv(Path(libretv))
+        except OSError:
+            raise SystemExit("请检查 LibreTV 密码卷的挂载和写入权限。") from None
     try:
         # Do not take ownership of a different directory accidentally mounted here.
         allowed = {"settings.key", "pairing.txt", "tls.sha256", ".DS_Store", "Thumbs.db"}

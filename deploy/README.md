@@ -36,6 +36,7 @@
 | 智能家居 | `docker compose -f compose.dev.yaml` | [本机开发](../docs/development.md#本机开发) · [家庭 HTTPS](lan.md) |
 | 影视墙、在线观影、AirPlay | `deploy/compose.fnos-easy.yaml` | [安装与设置](fnos.md) · [在线片源](fnos.md#在线观影) |
 | 影视墙加 Linux 电视自动发现 | `deploy/compose.fnos-tv.yaml` | [DLNA 和 AirPlay](fnos.md#把在线影片投到电视) |
+| 中枢、影视墙和 LibreTV | `compose.yaml` + `compose.combined-libretv.yaml` | [源码合装预览](media.md#源码合装预览) |
 
 标准版与电视版是**同一影视墙的两种启动配置**。切换时保留相同项目名、端口、数据卷和配对目录，只选一份配置运行。只需 AirPlay 或已有固定 DLNA 设备地址时，可以沿用标准版。
 

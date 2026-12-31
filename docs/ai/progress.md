@@ -40,6 +40,23 @@ T-DIST-13 · development P5 本地开发交接完成。阶段 1～6 代码由独
 
 ## 已完成
 
+T-FNOS-45 · Codex，本机试用已升级到网页设密版。影视墙沿用原入口、原数据卷和原账号，LibreTV 自动打开配套 HTTPS 入口。已用原查看密码完成网页保存，保留独立 DoH DNS、原片源和样片。旧浏览器站点由同一网关限制为本机 `localhost`，原站点的浏览器记录仍可访问。兼容入口与回退配置只保存在本机。
+
+- `docker buildx build --platform linux/arm64 --target smart-cinema --file deploy/product/Dockerfile --tag smart-home-cinema:media-t45-libretv --load .` 成功。两份试用 Compose 覆盖配置通过 `config --quiet`，原挂载和片源定义核对相同。分服务按依赖顺序重建，旧端口由网关接手，DNS 服务未重建。
+- `node workspace/T-FNOS-45/browser.cjs` 通过，验证管理员登录、网页密码字段、自动地址、HTTPS 与旧入口用原密码登录、23 个点播源和 25 个直播源、合成 HLS 音画和原本地片库播放。确认网关配置、密码卷权限、无密码匿名验证状态和测试域名解析。外部影片未播放。本轮仅更新本机试用，未发布。
+
+T-FNOS-44 · Codex，development P5。配套 LibreTV 与影视墙一起启动。管理员在「影视墙设置 → 在线观影」首次设置或修改独立观看密码。自动地址沿用配套 HTTPS 入口。网页保存的密码持久化到专用卷，并优先于现有配套环境密码。
+
+- `python3.12 -B .ai/agent.py verify --run development T-FNOS-44` 四项通过。API 2,372 项通过、1 项跳过，前端构建、Chrome 294 项及 Compose 回归通过。`python3 deploy/check.py` 13 项、`node --check deploy/libretv-password.cjs` 和 `git diff --check` 通过。
+- `python3.12 workspace/T-FNOS-44/runtime_check.py both --shared-root <Docker 可挂载目录>` 验证无环境密码启动、网页设密和换密、家人入口、自动地址、旧密码及旧会话失效、仅重建 LibreTV 后密码保留。两种部署均用 Chrome 播放合成 HLS 样片。隔离测试覆盖旧环境密码兼容及密码文件损坏时保持锁定。
+- 原试用容器、片源和密码均保留。未在真实局域网的第二台设备或外部片源复测。改动未提交或发布。
+
+T-FNOS-43 · Codex。源码标准单装、电视版和源码合装随影视墙部署 LibreTV。设置页与观影入口按当前主机名和部署端口生成 HTTPS 地址，保留已有地址覆盖，清空后恢复自动地址。LibreTV 由私有环境文件设置独立密码。根目录现行 v1.3.0 镜像的部署文件未变更。
+
+- `python3.12 -B .ai/agent.py verify --run development T-FNOS-43` 四项通过。API 2,371 项通过、1 项跳过，前端构建、Chrome 293 项与 Compose 回归均通过。Colima 验证使用 `SMART_HOME_TLS_TEST_ROOT` 下的共享测试目录。`git diff --check` 通过。
+- `python3 deploy/check.py` 12 项通过。`python3.12 workspace/T-FNOS-43/runtime_check.py both --shared-root <Docker 可挂载目录>` 验证单装、合装的服务、原项目卷和挂载定义、真实 LibreTV 独立登录、设置覆盖与恢复、Chrome 合成 HLS 画面与测试音。隔离网关测试核对了凭据过滤、登录与退出的 Cookie、媒体请求头及证书热更新。临时服务、容器网络和卷均清理。文档的 31 段 Shell 示例及 22 个新增本地链接校验通过。
+- 本机现有试用容器、原设置和片源保留。实播使用合成样片，未在第二台实际局域网设备或外部片源复测。本次改动未提交、推送或发布。
+
 T-FNOS-42 · Codex，release P3。在线观影设置明确网页地址用于跳转，LibreTV 使用部署者单独设定的观看密码。部署指南补充设置和重建方式。本机已验证现有地址、独立登录、新标签页跳转及本地片库播放。源码预览标签为 `libretv-preview-1`，发布分支为 `fix/media-tvbox-pansou`。
 
 - `python3.12 .ai/agent.py verify --run release T-FNOS-42` 四项通过。API 2,371 项通过、1 项跳过，前端构建、Chrome 292 项和隔离 Compose 通过。`git diff --check`、本机 ARM64 影视镜像构建、`node workspace/T-FNOS-39/browser.cjs` 与本机新版表单检查通过。

@@ -65,11 +65,11 @@
 
 标准版可直接使用 Safari AirPlay。Linux 主机想让家人自动搜索 DLNA 电视，可直接选择[电视版安装](#dlna-自动发现)，两版只需部署一个。
 
-在运行 Docker 的设备上保留完整的 `main` 源码，进入项目根目录。使用支持 [include](https://docs.docker.com/compose/how-tos/multiple-compose-files/include/) 的 Docker Compose v2 和 BuildKit。首次构建需要联网。
+在运行 Docker 的设备上解压当前源码预览版本的完整源码，进入项目根目录。使用支持 [include](https://docs.docker.com/compose/how-tos/multiple-compose-files/include/) 的 Docker Compose v2 和 BuildKit。首次构建需要联网。
 
-和智能家居同机运行时，按[主分支部署指南](../README.md#部署家庭影视墙)分别启动两套服务。下文用 `-p smart-home-fnos` 指定影视墙的项目名，防止与中控混用。已有影视墙则沿用原项目名。第二套影视墙还需独立的 `FNOS_SETUP_DIR` 和端口。
+需要同时安装中枢时，可用[源码合装预览](media.md#源码合装预览)。下文用 `-p smart-home-fnos` 指定影视墙的项目名，防止与中控混用。已有影视墙则沿用原项目名。第二套影视墙还需独立的 `FNOS_SETUP_DIR` 和端口。
 
-下面的示例只在运行 Docker 的电脑上试用。要从手机或另一台电脑打开 NAS 上的影视墙，请先把 `127.0.0.1` 换成 NAS 在家中的固定地址。重建时保持相同设置。若省略该变量，源码模板默认监听全部网卡。
+下面的示例只在运行 Docker 的电脑上试用。要从手机或另一台电脑打开 NAS 上的影视墙，请先把 `127.0.0.1` 换成 NAS 在家中的固定地址。重建时保持相同设置。若省略绑定地址，源码模板默认监听全部网卡。
 
 ```sh
 export FNOS_BIND_IP=127.0.0.1
@@ -77,17 +77,18 @@ docker compose -p smart-home-fnos -f deploy/compose.fnos-easy.yaml up -d --build
 docker compose -p smart-home-fnos -f deploy/compose.fnos-easy.yaml ps -a
 ```
 
-看到 `init` 以状态码 0 退出、`api`、`web` 和 `pansou` 显示 `healthy`，就可以[读取配对信息](#源码部署后的配对信息)。
+看到 `init` 以状态码 0 退出，且 `api`、`web`、`pansou`、`libretv` 和 `libretv-gateway` 显示 `healthy`，就可以[读取配对信息](#源码部署后的配对信息)。
 
 只用网盘时可省去飞牛组件，改用 `docker compose -p smart-home-fnos -f deploy/compose.fnos.yaml -f deploy/compose.fnos-pansou.yaml up -d --build --wait`。已有 PanSou 还可去掉第二个 `-f` 参数和其文件名。后续管理命令沿用同一组配置。
 
-完整命令安装影视墙、飞牛官方 CLI 和同版本 Skill，并启动配套 PanSou。需要找片时再到网页启用。仅在可信家庭网络开放管理端口 `18621` 和家庭端口 `18622`，不要转发到公网。
+完整命令安装影视墙、飞牛官方 CLI 和同版本 Skill，并启动配套 PanSou 和 LibreTV。仅在可信家庭网络开放管理端口 `18621`、家庭端口 `18622` 和 LibreTV 端口 `18623`。
 
-如果 Compose 不支持 `include`，可以按顺序组合这三个文件，功能与完整命令相同。后续查看状态、读取配对码或升级时也要沿用这三个文件。
+如果 Compose 不支持 `include`，可以按顺序组合以下文件。后续查看状态、读取配对码或升级时也沿用这组文件。
 
 ```sh
 docker compose -p smart-home-fnos -f deploy/compose.fnos.yaml \
-  -f deploy/compose.fnos-cli.yaml -f deploy/compose.fnos-pansou.yaml up -d --build --wait
+  -f deploy/compose.fnos-cli.yaml -f deploy/compose.fnos-pansou.yaml \
+  -f deploy/compose.fnos-libretv.yaml up -d --build --wait
 ```
 
 ### 源码部署后的配对信息
@@ -113,7 +114,7 @@ docker compose -p smart-home-fnos -f deploy/compose.fnos-easy.yaml exec -T api c
 
 | 想做什么 | 怎么设置 |
 | --- | --- |
-| 不用网盘直接看 | 在「在线观影」保存 LibreTV 网址，再到 LibreTV 添加有权使用的片源。[接入步骤](#在线观影) |
+| 不用网盘直接看 | 打开「在线观影」，用 LibreTV 观看密码登录，再添加有权使用的片源。[接入步骤](#在线观影) |
 | 连接网盘 | 在「连接网盘」点夸克、百度或 115 旁的「扫码连接」。按[授权教程](fnos-skills.md)选一个专用保存目录，点「确认并开启自动转存」。无需另装组件、申请 App ID 或配置 AI。115 登录可能使其他网页端下线。 |
 | 选择播放器 | 在「常用播放器」直接点选或选「暂不选择」。推荐标签仅供参考。按[连接教程](players.md)把同一保存目录添加到播放器。 |
 | 让家人直接选片 | 在「家人入口」勾选「开放给家人」，设置 12–128 位独立观看密码并保存。把 `https://主机地址:18622/cinema`、账号 `cinema` 和观看密码告诉家人。 |
@@ -132,26 +133,40 @@ docker compose -p smart-home-fnos -f deploy/compose.fnos-easy.yaml exec -T api c
 
 以下步骤适用于设有「LibreTV 网页地址」的新版影视墙。仍在用已发布的 v1.3.0 时，见[原版在线观影](#原版在线观影)。
 
-1. 管理员准备一个家人的浏览器能打开的 LibreTV 网址。已有服务可直接使用，也可以[另启 LibreTV](#独立部署-libretv)。
-2. 在「影视墙设置 → 在线观影」填入 LibreTV 的完整网页地址并保存。该地址是「在线观影」按钮打开的网址。安装人员也可给影视墙容器传入 `FNOS_LIBRETV_URL` 作为默认地址，网页保存的设置优先。
-3. 打开 LibreTV，在「设置 → 源管理」添加有权使用的点播源、直播源或数据源订阅。片源列表和数据备份属于不同的导入方式，按 LibreTV 的界面选择。部署文件未预置正片源。
-4. 家人获准进入影视墙后，点「在线观影」会在新标签页打开 LibreTV。从影片详情或网盘共享片目进入时会带上片名。LibreTV 登录时只需输入部署者单独设置的观看密码。使用已有的 LibreTV 时，沿用该服务的密码。
+1. 源码标准版、电视版和[源码合装预览](media.md#源码合装预览)会一起启动 LibreTV。「在线观影」自动使用当前影视墙的主机名，例如 `https://192.168.1.20:18623/`。管理员先在网页[设置独立观看密码](#设置-libretv-观看密码)。
+2. 点「在线观影」进入新标签页，用刚设置的 LibreTV 观看密码登录。从影片详情或网盘共享片目进入时会带上片名。首次访问配套 LibreTV 时，可用影视墙的证书指纹核对 HTTPS 证书。
+3. 在 LibreTV 的「设置 → 源管理」添加有权使用的点播源、直播源或数据源订阅。片源列表和数据备份使用各自的导入入口。部署文件未预置正片源。
+4. 已有 LibreTV 时，可在「影视墙设置 → 在线观影」保存观看设备能打开的网页地址，并沿用该服务的密码。网页保存的地址优先，其次是部署变量 `FNOS_LIBRETV_URL`，最后是配套地址。清空并保存可恢复自动地址。
+
+#### 设置 LibreTV 观看密码
+
+1. 登录影视墙管理员，打开「影视墙设置 → 在线观影」。
+2. 填写两遍 LibreTV 观看密码，点「设置观看密码」。保存后就可以打开 LibreTV 并用这个密码登录。
+3. 要更换时，在同一位置输入两遍新密码并保存。已有 LibreTV 登录会话需要用新密码重新登录。
+
+配套部署用网页即可完成这些操作，密码保存在 `libretv_auth` 卷中。之前已用环境变量设置密码的配套部署可以继续登录。网页保存的新密码优先。
 
 #### 独立部署 LibreTV
 
-在部署机上准备一个权限仅自己可读的环境文件，例如 `~/.config/smart-home/libretv.env`，写入单独设定的 LibreTV 密码。若要调整对外地址或端口，再增加相应的变量。
+已有反代或希望单独运行 LibreTV 时，可使用独立部署。部署者在自己的私有环境文件中设置密码，然后从仓库根目录启动 [LibreTV Compose](compose.libretv.yaml)。
 
-```dotenv
-LIBRETV_PASSWORD='替换为单独设定的密码'
+```sh
+mkdir -p "$HOME/.config/smart-home"
+(umask 077; touch "$HOME/.config/smart-home/libretv.env")
+chmod 600 "$HOME/.config/smart-home/libretv.env"
 ```
 
-在仓库根目录启动 [LibreTV Compose](compose.libretv.yaml)。
+用文本编辑器打开该文件，写入下方变量并替换示例值。
+
+```dotenv
+LIBRETV_PASSWORD='这里填你的独立观看密码'
+```
 
 ```sh
 docker compose --env-file "$HOME/.config/smart-home/libretv.env" -f deploy/compose.libretv.yaml up -d --wait
 ```
 
-- 修改密码时，在这个私有文件中更新 `LIBRETV_PASSWORD`，再运行上面的 Compose 命令。若直接使用 LibreTV 官方镜像，其容器环境变量名是 `PASSWORD`。
+- 修改这个独立实例的密码时，编辑私有环境文件并用原项目名重跑命令。直接使用 LibreTV 官方镜像时，其容器环境变量名是 `PASSWORD`。
 - 本机使用默认打开 `http://127.0.0.1:18623/`。若用不同的设备看，请把 `LIBRETV_BIND_IP` 设为部署机家庭网络的具体 IP，并在影视墙填写用该设备能打开的地址，例如 `http://192.168.1.20:18623/`。需要换端口时设置 `LIBRETV_PORT`。只在可信家庭网络使用直接 HTTP 入口。
 - 使用 HTTPS 反代时，给 LibreTV 单独的主机名并设置 `LIBRETV_COOKIE_SECURE=true`，由反代转发至 LibreTV 的 HTTP 监听地址。将反代的 HTTPS 外部地址填入影视墙。同一主机名的不同 HTTPS 端口仍共享 Cookie。
 - 如果要预置有权使用的源，可在环境文件中设置 LibreTV 的 `DEFAULT_SOURCES`、`DEFAULT_LIVE_SOURCES` 或 `DEFAULT_SUBSCRIPTIONS`。配置格式见[官方说明](https://github.com/LibreSpark/LibreTV/wiki/Configuration)。请使用无需凭据的预置地址，LibreTV 会通过状态接口公开这些地址。
@@ -472,5 +487,5 @@ docker compose -p smart-home-fnos -f deploy/compose.fnos.yaml up -d --build --wa
 **安装包用户**请保留原状态目录，按[随包说明](release/README.md)用 `manage.py` 操作。以下配置和命令仅适用于源码自建。
 
 - 可按需设置 `FNOS_ADMIN_PORT`、`FNOS_FAMILY_PORT`、`FNOS_BIND_IP`、`FNOS_TLS_HOST` 和 `FNOS_SETUP_DIR`。默认设置目录为 `deploy/fnos-setup`，只可用专用空目录或本项目的配置备份。自备证书可放在 `deploy/fnos-certs/server.crt` 和 `server.key`。只读挂载的网关配置和初始化脚本必须在 Docker 主机上可见。如果命令找不到 `/init_fnos.py`，请检查 Docker 使用的文件共享目录。
-- 在同一目录、同一 Compose 项目名下重跑原启动命令即可重建。停机时保留原命令中的目录变量和所有 `-f` 参数，将 `up -d --build --wait` 换成 `down`，保留数据卷。备份应在停机后成套保存 `fnos_data` 卷中的 `fnos.sqlite3`、`fnos-setup/settings.key` 和 `fnos_tls` 卷，使用自有证书时另备份 `fnos-certs`。恢复时使用原配置的独立副本，数据库和密钥要配套。请勿把旧版独立影院的原始数据卷直接挂到本项目。
+- 在同一目录、同一 Compose 项目名下重跑原启动命令即可重建。停机时保留原命令中的目录变量和所有 `-f` 参数，将 `up -d --build --wait` 换成 `down`，保留数据卷。备份应在停机后成套保存 `fnos_data` 卷中的 `fnos.sqlite3`、`fnos-setup/settings.key` 和 `fnos_tls` 卷。配套 LibreTV 另备份 `libretv_auth` 卷，使用自有证书时另备份 `fnos-certs`。恢复时使用原配置的独立副本，数据库和密钥要配套。请勿把旧版独立影院的原始数据卷直接挂到本项目。
 - 保留已有令牌或观看密码时，输入框留空即可。停用对应服务会清除凭据。若另一窗口刚修改过设置，重新加载再保存。

@@ -14,6 +14,11 @@ function destination(raw: string | undefined, filmTitle?: string) {
   }
 }
 
+export function automaticLibreTvAddress(port?: number | null) {
+  if (typeof port !== 'number' || !Number.isInteger(port) || port < 1 || port > 65535) return undefined
+  return destination(`https://${window.location.hostname}:${port}/`)
+}
+
 export function useLibreTvAddress(): LibreTvAddress {
   const [address, setAddress] = useState<LibreTvAddress>()
   useEffect(() => {
@@ -24,9 +29,9 @@ export function useLibreTvAddress(): LibreTvAddress {
       cache: 'no-store', credentials: 'same-origin', redirect: 'error', signal: controller.signal,
     }).then(async response => {
       if (!response.ok) throw new Error()
-      const { url } = await response.json()
+      const { url, port } = await response.json()
       if (typeof url !== 'string' || (url && !destination(url))) throw new Error()
-      if (active) setAddress(url)
+      if (active) setAddress(url || automaticLibreTvAddress(port) || '')
     }).catch(() => { if (active) setAddress(null) }).finally(() => clearTimeout(timeout))
     return () => { active = false; controller.abort(); clearTimeout(timeout) }
   }, [])

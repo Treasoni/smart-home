@@ -1,5 +1,7 @@
 """The dedicated service is usable without any media server or network connection."""
+import json
 from shutil import copyfile
+from stat import S_IMODE
 
 import pytest
 from fastapi.testclient import TestClient
@@ -252,6 +254,7 @@ def test_libretv_address_uses_existing_wall_permissions_and_revision(home, monke
     default = "http://192.168.1.40:28622"
     address = "https://[fd12:3456::1]:8443/view"
     monkeypatch.setenv("FNOS_LIBRETV_URL", default)
+    monkeypatch.setenv("FNOS_LIBRETV_PORT", "18623")
     with client() as owner:
         assert owner.get(playback).status_code == 403
         owner.post("/api/admin/claim", json={"code": CODE, **LOGIN}).raise_for_status()
@@ -288,9 +291,77 @@ def test_libretv_address_uses_existing_wall_permissions_and_revision(home, monke
         assert restored.get(CONFIG).json()["libretv_url"] == address
         assert restored.post(config, json={"revision": 1, "libretv_url": ""}).json()["libretv_url"] == default
         monkeypatch.setenv("FNOS_LIBRETV_URL", "https://private-secret@libre.test")
-        assert restored.get(playback).json() == {"url": ""}
+        assert restored.get(playback).json() == {"url": "", "port": 18623}
         monkeypatch.delenv("FNOS_LIBRETV_URL")
-        assert restored.get(CONFIG).json()["libretv_url"] == ""
+        automatic = restored.get(CONFIG).json()
+        assert automatic["libretv_url"] == "" and automatic["libretv_port"] == 18623
+        for invalid in ("0", "65536", "-1", " 18623", "18.623", "１８６２３", "18623/test"):
+            monkeypatch.setenv("FNOS_LIBRETV_PORT", invalid)
+            assert restored.get(playback).json() == {"url": ""}
+            assert restored.get(CONFIG).json()["libretv_port"] is None
+
+
+def test_bundled_libretv_password_is_managed_only_by_wall_admin(admin, home, monkeypatch):
+    route = "/api/admin/fnos/libretv/password"
+    playback = "/api/cinema/libretv"
+    wall = "/api/admin/fnos/wall"
+    directory = home / "libretv-auth"
+    directory.mkdir()
+    credential = directory / "password.json"
+    monkeypatch.setenv("FNOS_LIBRETV_PORT", "18623")
+    monkeypatch.setenv("FNOS_LIBRETV_PASSWORD_DIR", str(directory))
+    monkeypatch.delenv("FNOS_LIBRETV_HAS_ENV_PASSWORD", raising=False)
+
+    def settings(configured):
+        result = admin.get(CONFIG).json()
+        assert result["libretv_password_managed"] is True
+        assert result["libretv_password_configured"] is configured
+        assert result["libretv_port"] == 18623
+
+    def save(password, confirmation=None, **kwargs):
+        return admin.post(route, json={"password": password,
+                                       "confirmation": password if confirmation is None else confirmation}, **kwargs)
+
+    settings(False)
+    assert admin.get(playback).json() == {"url": ""}
+    admin.post(wall, json={"revision": 0, "family_enabled": True, "family_password": FAMILY[1]}).raise_for_status()
+    secret = "观看密码 example-1234"
+    viewer = client()
+    try:
+        assert viewer.post(route, auth=FAMILY, json={"password": secret, "confirmation": secret}).status_code == 401
+    finally:
+        viewer.close()
+    assert save(secret, headers={"origin": "https://elsewhere.test"}).status_code == 403
+    assert save("short").status_code == 422
+    assert save("one\0with-nul-2027").status_code == 422
+    assert save(secret, "different-password").status_code == 422
+    assert not credential.exists()
+
+    monkeypatch.setenv("FNOS_LIBRETV_HAS_ENV_PASSWORD", "1")
+    settings(True)
+    assert admin.get(playback).json() == {"url": "", "port": 18623}
+    credential.write_text('{"password": ""}')
+    settings(False)
+    assert admin.get(playback).json() == {"url": ""}
+
+    for password in (secret, "a new viewing password"):
+        assert save(password).json() == {"configured": True}
+        assert json.loads(credential.read_text()) == {"password": password}
+        assert S_IMODE(credential.stat().st_mode) == 0o640
+        assert list(directory.iterdir()) == [credential]
+        assert password not in admin.get(CONFIG).text
+        assert password.encode() not in app.state.setup.database.read_bytes()
+        settings(True)
+
+    override = "https://external-libretv.test/"
+    admin.post(wall, json={"revision": 1, "libretv_url": override}).raise_for_status()
+    assert admin.get(CONFIG).json()["libretv_password_managed"] is False
+    assert save(secret).status_code == 409
+    assert admin.get(playback).json() == {"url": override}
+    admin.post(wall, json={"revision": 2, "libretv_url": ""}).raise_for_status()
+    settings(True)
+    monkeypatch.delenv("FNOS_LIBRETV_HAS_ENV_PASSWORD")
+    assert admin.get(playback).json() == {"url": "", "port": 18623}
 
 
 def test_wall_key_and_separate_daily_weekly_cache(admin, monkeypatch):

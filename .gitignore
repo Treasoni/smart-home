@@ -21,6 +21,7 @@
 !/apps/api/tests/test_design.py
 !/compose.yaml
 !/compose.lan.yaml
+!/compose.combined-libretv.yaml
 !/deploy/compose.env.example
 !/deploy/lan.py
 !/deploy/lan_cert.py
@@ -626,6 +627,11 @@ data/
 !/apps/api/tests/test_fnos_library_scan.py
 !/deploy/compose.media.yaml
 !/deploy/compose.libretv.yaml
+!/deploy/compose.libretv-service.yaml
+!/deploy/compose.fnos-libretv.yaml
+!/deploy/libretv-password.cjs
+!/deploy/nginx.libretv.conf
+!/deploy/reload-libretv-cert.sh
 !/apps/api/app/fnos_relay.py
 !/apps/api/tests/test_fnos_relay.py
 !/apps/api/app/fnos_drive_library.py

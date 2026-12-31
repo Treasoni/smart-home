@@ -4,11 +4,7 @@
 
 ## 安装和使用
 
-1. 新用户在完整项目根目录运行下列命令。[一键部署](fnos.md#在-nas-或电脑上安装)会在构建时下载并校验[官方 CLI v0.9.0](https://github.com/fnnas-labs/fnos-cli-skill/releases/tag/v0.9.0) 和同版本 Skill，预装在 API 镜像里。授权时无需再下载，也无需在 NAS 上另装 Skills。
-
-   ```sh
-   docker compose -f deploy/compose.fnos-easy.yaml up -d --build --wait
-   ```
+1. 新用户先按[一键部署步骤](fnos.md#在-nas-或电脑上安装)启动影视墙。构建时会下载并校验[官方 CLI v0.9.0](https://github.com/fnnas-labs/fnos-cli-skill/releases/tag/v0.9.0) 和同版本 Skill，预装在 API 镜像里。授权时无需再下载，也无需在 NAS 上另装 Skills。
 
 2. 打开 `https://主机地址:18621/setup`，首次先[配对](fnos.md#首次配对)。在「飞牛官方授权」填平时打开飞牛桌面的地址，保留协议和端口，例如 `https://nas.example.com:5667`。浏览器和影视墙容器都要能访问，HTTPS 证书须受信任。
    开发版在可信局域网还支持 `http://192.168.1.20:5666` 这样的私网 IPv4 地址。确认风险后才启用。HTTP 会明文传输登录和授权信息，请勿在公共网络使用。影视墙会先检查登录页，再生成授权链接，始终使用选定的协议。已发布的 v1.3.0 仍需 HTTPS。

@@ -25,7 +25,8 @@ export type FnosConfig = Partial<PlayerPreferences> & {
   library_id: string; scenario: Scenario; imported: boolean
   tmdb_enabled: boolean; family_enabled: boolean; family_port: string; combined?: boolean
   bundled_pansou?: boolean; wall_only?: boolean; proxy?: string; cli_available?: boolean; organizer_enabled?: boolean
-  libretv_url?: string
+  libretv_url?: string; libretv_port?: number | null
+  libretv_password_managed?: boolean; libretv_password_configured?: boolean
 }
 export type WizardProps = { config: FnosConfig; saved: (data: FnosConfig) => void; reload: () => void }
 const steps = [

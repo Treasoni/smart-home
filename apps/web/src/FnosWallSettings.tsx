@@ -11,12 +11,12 @@ import { FnosSearch } from './FnosSearch'
 import { FnosCloud } from './FnosCloud'
 import { FnosFolders } from './FnosFolders'
 import { FnosSkills } from './FnosSkills'
-import { LibreTvLink } from './LibreTvLink'
+import { automaticLibreTvAddress, LibreTvLink } from './LibreTvLink'
 import { TmdbHelp } from './FnosTmdbHelp'
 import type { FnosConfig, WizardProps } from './FnosWizard'
 
 type Props = WizardProps & { advanced: () => void; search: () => void }
-type Panel = 'player' | 'proxy' | 'tmdb' | 'family' | 'mode' | 'online'
+type Panel = 'player' | 'proxy' | 'tmdb' | 'family' | 'mode' | 'online' | 'online-password'
 
 function Setting({ title, icon: Icon, children, summary, id }: {
   title: string; icon: LucideIcon; children: ReactNode; summary?: string; id?: string
@@ -62,6 +62,12 @@ export function FnosWallSettings({ config, saved, reload, advanced, search }: Pr
   const player = config.player ?? 'fnos'
   const [showOfficial, setShowOfficial] = useState(false)
   const [libreTv, setLibreTv] = useState(config.libretv_url ?? '')
+  const automaticAddress = automaticLibreTvAddress(config.libretv_port)
+  const libreTvAddress = config.libretv_url || automaticAddress
+  const passwordManaged = config.libretv_password_managed && !config.libretv_url
+  const passwordConfigured = config.libretv_password_configured
+  const [onlinePassword, setOnlinePassword] = useState('')
+  const [onlineConfirmation, setOnlineConfirmation] = useState('')
   const onlinePanel = useRef<HTMLDetailsElement>(null)
   const [proxy, setProxy] = useState(config.proxy ?? '')
   const [token, setToken] = useState('')
@@ -87,6 +93,10 @@ export function FnosWallSettings({ config, saved, reload, advanced, search }: Pr
   async function save(event: FormEvent, panel: Panel, update: object, test = false) {
     event.preventDefault()
     if (pending || searchBusy) return
+    if (panel === 'online-password' && onlinePassword !== onlineConfirmation) {
+      setResult({ panel, error: '两次输入的密码不一致。' })
+      return
+    }
     setPending(panel)
     setTesting(test)
     setResult(undefined)
@@ -96,9 +106,21 @@ export function FnosWallSettings({ config, saved, reload, advanced, search }: Pr
         setResult({ panel, message: check.message + (token.trim() ? '。请点「保存 TMDB」使新凭据生效。' : '。') })
         return
       }
+      if (panel === 'online-password') {
+        const { configured } = await admin<{ configured: boolean }>('fnos/libretv/password', update)
+        saved({ ...config, libretv_password_configured: configured })
+        setOnlinePassword('')
+        setOnlineConfirmation('')
+        setResult({ panel, message: passwordConfigured ? '观看密码已更新，请用新密码登录 LibreTV。' : '观看密码已保存。' })
+        return
+      }
       const data = await admin<FnosConfig>('fnos/wall', { revision: config.revision, ...update })
       saved(data)
-      if (panel === 'online') setLibreTv(data.libretv_url ?? '')
+      if (panel === 'online') {
+        setLibreTv(data.libretv_url ?? '')
+        setOnlinePassword('')
+        setOnlineConfirmation('')
+      }
       if (panel === 'proxy') setProxy(data.proxy ?? '')
       if (panel === 'tmdb') { setToken(''); setClear(false) }
       if (panel === 'family') setPassword('')
@@ -139,17 +161,31 @@ export function FnosWallSettings({ config, saved, reload, advanced, search }: Pr
     </div>
     <details className="fw-setting" id="online" ref={onlinePanel}>
       <summary><MonitorPlay size={21} />在线观影<small>LibreTV</small><ChevronDown size={17} /></summary>
+      {passwordManaged && <form className="fs-fields" method="post" onChange={() => setResult(undefined)}
+        onSubmit={event => save(event, 'online-password', { password: onlinePassword, confirmation: onlineConfirmation })}>
+        <p>{passwordConfigured ? '家人使用独立的观看密码登录 LibreTV。' : '请为 LibreTV 设置独立的观看密码以开启在线观影。'}</p>
+        <fieldset disabled={pending === 'online-password'}>
+          <Input field={{ key: 'libretv-password', label: 'LibreTV 观看密码', secret: true, autoComplete: 'new-password',
+            hint: '使用 12–128 个可打印字符。' }} value={onlinePassword} change={setOnlinePassword} />
+          <Input field={{ key: 'libretv-confirmation', label: '确认 LibreTV 观看密码', secret: true, autoComplete: 'new-password' }}
+            value={onlineConfirmation} change={setOnlineConfirmation} />
+        </fieldset>
+        {actions('online-password', passwordConfigured ? '修改观看密码' : '设置观看密码', !onlinePassword || !onlineConfirmation)}
+      </form>}
       <form className="fs-fields" onChange={() => setResult(undefined)}
         onSubmit={event => save(event, 'online', { libretv_url: libreTv.trim() })}>
         <fieldset disabled={pending === 'online'}>
-          <Input field={{ key: 'wall-libretv', label: 'LibreTV 网页地址', example: 'https://libretv.example.com/', optional: true,
-            hint: '点击「在线观影」时会打开这个网页。留空时使用部署默认地址。',
+          <Input field={{ key: 'wall-libretv', label: 'LibreTV 网页地址',
+            example: automaticAddress || 'https://libretv.example.com/', optional: true,
+            hint: automaticAddress
+              ? '点击「在线观影」时会打开自动填写的地址。如需改用其他地址，可在此填写。'
+              : '点击「在线观影」时会打开这个网页。清空并保存可恢复部署默认地址。',
             max: 2048 }} value={libreTv} change={setLibreTv} />
         </fieldset>
-        <p>LibreTV 使用独立的观看密码。通过本项目的 Compose 部署时，在 <code>LIBRETV_PASSWORD</code> 中设置。</p>
+        {!passwordManaged && <p>LibreTV 使用独立的观看密码。片源在 LibreTV 中管理。</p>}
         {actions('online', '保存地址', libreTv.trim() === (config.libretv_url ?? ''))}
-        {config.libretv_url && <div className="tmdb-actions">
-          <Button radius="full" variant="soft" asChild><LibreTvLink url={config.libretv_url}>
+        {libreTvAddress && (!passwordManaged || passwordConfigured) && <div className="tmdb-actions">
+          <Button radius="full" variant="soft" asChild><LibreTvLink url={libreTvAddress}>
             打开 LibreTV<ExternalLink size={14} />
           </LibreTvLink></Button>
         </div>}

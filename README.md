@@ -155,14 +155,14 @@ python3 deploy/lan.py check
 
 ### 启动影视墙和配套搜索
 
-本节只用于单独从源码运行影视墙。根目录合装已经包含影视墙，无需执行本节命令或进行配对。选一种配置启动即可。两种配置均支持飞牛官方授权和配套 PanSou。
+本节用于单独从源码运行影视墙。如果要同时安装中枢、影视墙和 LibreTV，请用[源码合装预览](deploy/media.md#源码合装预览)。下方两种单装配置均包含飞牛官方授权工具、配套 PanSou 和 LibreTV。
 
 | 你想怎样使用 | 启动配置 |
 | --- | --- |
 | 浏览器观影、网盘找片 | 使用下方标准版 `compose.fnos-easy.yaml` |
 | 仍使用旧版在线播放器，需要在 Linux 或 NAS 自动搜索 DLNA 电视 | 跳至[电视版启动命令](#手机投到电视)，随后回到[首次配对](#首次配对与选片) |
 
-在**服务器**终端指定本机实际拥有的内网 IP。示例使用独立项目名 `smart-home-fnos`。新开终端后需要重新设置 `FNOS_BIND_IP`，也可以把同名变量保存在仓库根目录的本机 `.env` 中。未指定时模板默认监听所有网卡。
+在**服务器**终端指定本机实际拥有的内网 IP。已有安装请沿用项目名和绑定地址。
 
 ```sh
 export FNOS_BIND_IP=192.168.1.20
@@ -170,7 +170,7 @@ docker compose -p smart-home-fnos -f deploy/compose.fnos-easy.yaml up -d --build
 docker compose -p smart-home-fnos -f deploy/compose.fnos-easy.yaml ps -a
 ```
 
-`init` 成功退出一次、`api`、`web` 和 `pansou` 健康即为正常。完整配置带飞牛官方 CLI、Skill 和内部 PanSou。**浏览精选片单无需飞牛 NAS、网盘或 AI 密钥。** 已有 PanSou、无需飞牛组件或管理器不支持 `include` 时，见[其他部署选项](deploy/fnos.md#在-nas-或电脑上安装)。
+`init` 成功退出一次，`api`、`web`、`pansou`、`libretv` 和 `libretv-gateway` 均健康后，即可访问。**浏览精选片单无需飞牛 NAS、网盘或 AI 密钥。** 已有 PanSou、无需飞牛组件或管理器不支持 `include` 时，见[其他部署选项](deploy/fnos.md#在-nas-或电脑上安装)。
 
 ### 首次配对与选片
 
@@ -186,11 +186,11 @@ docker compose -p smart-home-fnos -f deploy/compose.fnos-easy.yaml exec -T api c
 
 ### 在线观影
 
-新版影视墙在「影视墙设置 → 在线观影」保存 LibreTV 地址后，点击「在线观影」会在新标签页打开 LibreTV。从影片详情或网盘共享片目进入时会带上片名，可以继续搜片、选集和播放。
+部署完成后，在「影视墙设置 → 在线观影」[设置独立观看密码](deploy/fnos.md#设置-libretv-观看密码)。配套部署会自动填写 LibreTV 的 HTTPS 地址。打开「在线观影」后，用刚设置的密码登录，再添加有权使用的点播源或直播源。从影片详情或网盘共享片目进入时会带上片名。
 
-已有 LibreTV 的家庭可以直接填网址。需要另装时，见[部署和接入 LibreTV](deploy/fnos.md#独立部署-libretv)。点播源、直播源和独立登录由 LibreTV 管理。单装和合装的家人权限继续控制进入影视墙。
+已有 LibreTV 的家庭可以在「影视墙设置 → 在线观影」填入现有网址，沿用该服务的密码和片源。[地址、密码和片源设置](deploy/fnos.md#在线观影)
 
-根目录 Compose 当前固定使用 v1.3.0，该版本仍按[原版在线观影](deploy/fnos.md#原版在线观影)添加 TVBox 或兼容采集接口。
+根目录 Compose 固定使用已发布的 v1.3.0，该版本仍按[原版在线观影](deploy/fnos.md#原版在线观影)添加 TVBox 或兼容采集接口。要合装新版影视墙与 LibreTV，请用[源码合装预览](deploy/media.md#源码合装预览)。
 
 ### 智能整理（开发版）
 
@@ -296,7 +296,7 @@ NAS 网页用户在原项目应用更新，保留原卷。两个服务显示 `he
 docker compose -f compose.dev.yaml stop
 ```
 
-标准版影视墙用下面这条命令。
+配套 LibreTV 的标准版影视墙用下面这条命令。已有部署停机时沿用该版本的原命令和配置。一并备份 `libretv_auth` 卷可保留网页设置的 LibreTV 观看密码，请与其他凭据备份一起保管。
 
 ```sh
 docker compose -p smart-home-fnos -f deploy/compose.fnos-easy.yaml stop
@@ -333,6 +333,6 @@ python3 deploy/lan.py check
 | 搜得到片名却不能播放 | 确认选择在线或网盘模式。TMDB 提供资料，PanSou 查找分享，正片需要可访问的片源或已保存的影片 |
 | 手机能看但电视不能播 | [检查投屏方式](deploy/fnos.md#投屏排查)、电视能否直连片源以及编码兼容性。DLNA 地址过期后请重新搜片 |
 
-根目录合装可用 `docker compose logs --tail=60 hub cinema` 查看日志。旧版盒子用户看[盒子排查表](deploy/box/README.md#遇到问题)，使用 `manage.py` 的用户看[随包排查表](deploy/release/README.md#遇到问题怎么办)。源码自建遇到启动问题，可分别执行 `docker compose -f compose.dev.yaml logs --tail=60 web api` 和 `docker compose -p smart-home-fnos -f deploy/compose.fnos-easy.yaml logs --tail=60 init web api`。分享日志前移除账号、地址、配对码和令牌。
+根目录合装可用 `docker compose logs --tail=60 hub cinema` 查看日志。旧版盒子用户看[盒子排查表](deploy/box/README.md#遇到问题)，使用 `manage.py` 的用户看[随包排查表](deploy/release/README.md#遇到问题怎么办)。源码自建遇到启动问题，可以沿用部署时的 Compose 参数，运行 `logs --tail=60 init web api libretv libretv-gateway` 查看影视墙日志。分享日志前移除账号、地址、配对码和令牌。
 
 [智能家居详细操作](docs/home.md) · [家庭影视墙配置](deploy/fnos.md) · [本机开发与验收](docs/development.md) · [项目架构](docs/ai/architecture.md) · [第三方许可](THIRD_PARTY_NOTICES.md)

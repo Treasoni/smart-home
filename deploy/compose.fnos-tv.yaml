@@ -6,4 +6,5 @@ include:
       - compose.fnos.yaml
       - compose.fnos-cli.yaml
       - compose.fnos-pansou.yaml
+      - compose.fnos-libretv.yaml
       - compose.fnos-dlna.yaml

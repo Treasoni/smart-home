@@ -1,5 +1,11 @@
 # 重要变更
 
+## LibreTV 源码预览 2
+
+T-FNOS-44 · 配套 LibreTV 的独立观看密码可在「影视墙设置 → 在线观影」创建和修改。首次启动无需填写 Docker 密码配置。更换密码后，LibreTV 需要重新登录。
+
+T-FNOS-43 · [影视墙源码单装](../../deploy/fnos.md#在-nas-或电脑上安装)和[源码合装预览](../../deploy/media.md#源码合装预览)可一起启动 LibreTV，自动生成在线观影的 HTTPS 地址。已有 LibreTV 仍可通过设置页配置地址。
+
 ## 未发布
 
 T-FNOS-42 · GitHub 源码预览 `libretv-preview-1` 区分 LibreTV 网页地址和独立观看密码，部署指南补充设置及更新密码的步骤。
