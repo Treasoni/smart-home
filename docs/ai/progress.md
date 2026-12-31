@@ -40,12 +40,12 @@ T-DIST-13 · development P5 本地开发交接完成。阶段 1～6 代码由独
 
 ## 已完成
 
-T-FNOS-36 · Claude Code（接手 Codex P0–P2），development P5 完成。修复本机百度网盘网页扫码确认后的登录接口处理：补齐桌面浏览器请求头、PANWEB/BAIDUID 等 Cookie 与网盘专属 STOKEN；兼容网盘主页/首页地址、相对路径与 301、302、303、307、308 回跳；识别 text/html 包裹的 JSON 错误和验证码；长轮询在网关 502/503/504 或超时后继续等待。保留官方开放平台设备码入口，不修改其他网盘、真实账号凭据和用户数据；未提交或发布。
+T-FNOS-36 · Claude Code（接手 Codex P0–P2），development P5 完成。修复本机百度网盘网页扫码确认后的登录接口处理：补齐桌面浏览器请求头、PANWEB/BAIDUID 等 Cookie 与网盘专属 STOKEN；兼容网盘主页/首页地址、相对路径与 301、302、303、307、308 回跳；识别 text/html 包裹的 JSON 错误和验证码；长轮询在网关 502/503/504 或超时后继续等待。保留官方开放平台设备码入口，不修改其他网盘、真实账号凭据和用户数据。已提交并推送至 `fix/media-tvbox-pansou`，未合并或发布。
 
 - `git diff --check`、`python3.12 -B .ai/agent.py check` 通过。`python3.12 -B .ai/agent.py verify --run development T-FNOS-36` 在将 `SMART_HOME_TLS_TEST_ROOT` 指向 Colima 共享目录内的临时子目录后同轮通过：后端 2,369 项通过、1 项跳过，网页生产构建，Chrome 浏览器 316 项，隔离 Compose（含可选 HTTPS 与独立影视墙）。临时证书目录、测试容器、网络与卷已清理。
 - 专项 pytest 287 项通过：`test_fnos_baidu_qr.py`、`test_fnos_drive.py`、`test_transfer_baidu.py`、`test_fnos_bundles.py`、`test_fnos_skills.py`、`test_cloud_oauth.py`。覆盖浏览器请求头与 Cookie 白名单、五种重定向与相对回跳、text/html 包裹的过期与验证码、长轮询网关重试、阶段诊断不泄露凭据，以及官方设备码授权路径回归。
 - P4 审查补充：删除未使用的 `_XHR`，统一 `transfer_baidu.py` 空行，为 HTML 包裹分支补验证码判断与测试，并增加相对回跳、`fnos_drive` 会话浏览器头断言；修改测试后重新运行完整验证并通过。
-- 未验证：真实百度账号在目标网络完成手机确认后的完整扫码登录与网盘目录核对，需持有人复测；百度网页接口非官方，风控变化可能再次要求更新。官方开放平台入口仍需自备应用密钥。改动仅在 `fix/media-tvbox-pansou` 工作树，未提交、未推送、未发布镜像或更新试用。
+- 未验证：真实百度账号在目标网络完成手机确认后的完整扫码登录与网盘目录核对，需持有人复测；百度网页接口非官方，风控变化可能再次要求更新。官方开放平台入口仍需自备应用密钥。改动已在 `fix/media-tvbox-pansou` 分支提交并推送，未合并、未发布镜像或更新试用。
 
 T-FNOS-34 · Codex，development P5 完成。在影视工作树完成模型兼容、网盘多目录与大库续扫、网盘及本机和 NAS 版本对账、长剧分源补集、连续编号、评分、字幕与升级、别名和审核中心。默认智能，存疑手动核对。仅更新本机试用，未提交或发布。
 
