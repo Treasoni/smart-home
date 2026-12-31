@@ -1,6 +1,8 @@
 # 重要变更
 
-## 未发布 · 全新合装一键升级
+## v1.4.0 · 托管合装一键升级
+
+T-DIST-22 · 首个正式托管版已发布至 Docker Hub。Linux AMD64 和 ARM64 可使用同一份[安装文件](https://github.com/Treasoni/smart-home/releases/tag/managed-v1.4.0)。导入后一起启动中枢、影视墙和 LibreTV，后续从中枢网页检查和安装新版本。
 
 T-DIST-20 · 配套 LibreTV 纳入托管版一键升级和自动回退。原观看密码随备份恢复，同一浏览器访问原 HTTPS 地址时保留片源。已有两产品托管环境先由维护者更新升级服务。操作见[交付说明](../../deploy/updates.md)。
 

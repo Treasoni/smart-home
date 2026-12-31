@@ -123,6 +123,7 @@
 | T-DIST-19 | 第六阶段 · Docker Hub 独立测试仓库演练 | Codex | 已完成 | release P3 · smart-home-test 双架构匿名下载、四版签名发布、网页一键升级、故障换卷恢复及重装防降级通过。测试通道停在健康版 v0.0.4。未发布正式版或修改在用设备 |
 | T-DIST-20 | 托管安装统一更新与回退 LibreTV | Codex | 已完成 | P5 交接。全量回归、ARM64 实际升级与故障回退通过，原观看密码及同地址浏览器片源保留 |
 | T-DIST-21 | 发布 LibreTV 托管更新源码预览 | Codex | 已完成 | release P3。GitHub 源码预览 `libretv-preview-3` 已发布，发布前验收和公开下载包核对通过 |
+| T-DIST-22 | 正式发布 LibreTV 托管合装 Docker 版 | Codex | 已完成 | release P3。三个 v1.4.0 双架构镜像、签名稳定通道和 GitHub 安装文件已发布，首装与网页检查更新通过 |
 
 ## 交接约定
 

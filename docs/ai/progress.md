@@ -54,6 +54,13 @@ T-DIST-13 · development P5 本地开发交接完成。阶段 1～6 代码由独
 
 ## 已完成
 
+T-DIST-22 · 2027-01-01 · Codex 完成 release P3。源码为 `ad3648b`。公开仓库 `docker.io/zhqnboutlook/smart-home` 已发布 `v1.4.0`、`cinema-v1.4.0` 和 `updater-v1.4.0`。三个索引及两个架构的清单和镜像均完成匿名拉取与摘要校验。签名稳定通道 `updates-stable` 指向首个正式托管版，清单摘要为 `sha256:c351bf144fbcf304e9468a22a1670cd2881535cb2c121be80d12e09fba5a229c`。
+
+- `python3.12 -B .ai/agent.py verify --run release T-DIST-22` 四项通过。API 2,515 项通过、1 项跳过，前端构建、Chrome 302 项、隔离 Compose 均通过。
+- 用[公开发布附件](https://github.com/Treasoni/smart-home/releases/tag/managed-v1.4.0)中的 `compose.managed.yaml` 在隔离 ARM64 环境安装，验证中枢、影视墙、LibreTV、独立观看密码和稳定通道检查。两个业务镜像及升级服务按摘要安装。GitHub 三个附件已匿名下载并逐字节比对。
+- ARM64 在签名测试通道实测一键更新、故障回退、中断恢复和重复导入，保留观看密码及原 HTTPS 地址下的浏览器片源。QEMU AMD64 验证安装和升级，原 AMD64 Docker CLI 首次回退时有一次命令失败，原因未确认。回退复测仅在测试环境改用同版原生 ARM64 Docker CLI，旧密码、片源和恢复卷均通过。未进行 AMD64 真机或实体 NAS 验收。
+- v1.4.0 是新装托管版的最低版本。v1.3.0 和在用源码试用仍由原项目管理，数据不会自动迁移。若发现交付问题，由维护者暂停分发该安装文件，保留已有卷，修复后发布更高兼容版本。
+
 T-DIST-21 · Codex，release P3。用户批准后将 T-DIST-20 提交为 `cde0bab`，推送到 `feat/managed-libretv`，发布 [GitHub 源码预览 `libretv-preview-3`](https://github.com/Treasoni/smart-home/releases/tag/libretv-preview-3)。核对远端标签及公开源码压缩包，升级服务、网关和浏览器测试文件均与提交一致。现有正式镜像和稳定更新通道未变更。
 
 - `python3.12 -B .ai/agent.py verify --run release T-DIST-21` 四项通过。后端 2,515 项通过、1 项因宿主缺 FFmpeg 跳过；前端构建、Chrome 302 项、隔离 Compose 均通过。托管更新与回退的 ARM64 实测见 T-DIST-20。
