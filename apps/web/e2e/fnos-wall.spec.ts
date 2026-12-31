@@ -17,6 +17,7 @@ async function gateway(page: Page, family = false) {
   await page.route('**/api/**', route => {
     throw new Error('飞牛模式不得请求其他接口 ' + new URL(route.request().url()).pathname)
   })
+  await page.route('**/api/cinema/libretv', route => route.fulfill({ json: { url: '' } }))
   await page.route('**/api/cinema/requests', route => {
     expect(route.request().method()).toBe('GET')
     return route.fulfill({ json: { items: [] } })

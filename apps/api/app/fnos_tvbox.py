@@ -479,7 +479,7 @@ async def inspect(lines: list[str], upgrade: bool = False, *, allow_http: bool =
         except fnos_sites.VirtualHost:
             report.note("DNS 返回代理虚拟地址，可启用备用 DNS 后重新检查")
         except fnos_sites.NonPublicHost:
-            report.note("域名解析到非公网地址，请检查部署机的 DNS 或代理设置")
+            report.note("域名解析到非公网地址，出于安全原因已拦截。请检查部署机或容器 DNS；备用 DNS 仅适用于代理虚拟地址")
         except fnos_sites.MissingPage:
             report.note("地址不存在或已下线（404）")
         except _WebPage:

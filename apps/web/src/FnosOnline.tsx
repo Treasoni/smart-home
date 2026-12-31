@@ -74,7 +74,8 @@ export function OnlineSettings({ revision, saved, locked, onBusy, reload }: Prop
   const [selected, setSelected] = useState<number[]>([])
   const [keep, setKeep] = useState<number[]>([])
   const [publicDns, setPublicDns] = useState(false)
-  const [httpMode, setHttpMode] = useState<'skip' | 'upgrade' | 'original'>('skip')
+  const [httpMode, setHttpMode] = useState<'upgrade' | 'original'>('upgrade')
+  const [advancedOpen, setAdvancedOpen] = useState(false)
   const checkVersion = useRef(0)
   const ready = config?.revision === revision
   const replacing = selected.map(i => preview?.options[i]?.replace)
@@ -102,7 +103,7 @@ export function OnlineSettings({ revision, saved, locked, onBusy, reload }: Prop
   useEffect(() => {
     if (!open || ready) return
     let live = true
-    resetCheck(); setConflict(false); setClear(false); setDraft(''); setHttpMode('skip'); setPublicDns(false)
+    resetCheck(); setConflict(false); setClear(false); setDraft(''); setHttpMode('upgrade'); setPublicDns(false)
     admin<Config>(endpoint).then(data => {
       if (!live) return
       if (data.revision !== revision) throw new RequestError(409, '设置已更新，请重新加载。')
@@ -151,7 +152,7 @@ export function OnlineSettings({ revision, saved, locked, onBusy, reload }: Prop
       const result = await admin<Config & { message: string }>(endpoint,
         { revision, enabled: !clear, urls: [], ...(!clear && { ticket: preview?.ticket, selected, keep }) })
       setConfig(result); setKeep(slots(result.count))
-      resetCheck(); setDraft(''); setClear(false); setHttpMode('skip'); setPublicDns(false)
+      resetCheck(); setDraft(''); setClear(false); setHttpMode('upgrade'); setPublicDns(false); setAdvancedOpen(false)
       setNotice(result.message || (result.enabled ? '已保存在线片源。' : '已停用在线片源。'))
       saved(result.revision)
     } catch (cause) {
@@ -164,7 +165,7 @@ export function OnlineSettings({ revision, saved, locked, onBusy, reload }: Prop
   return <details className="fw-setting" ref={panel} id="online" onToggle={e => {
     setOpen(e.currentTarget.open)
     if (!e.currentTarget.open) {
-      setDraft(''); setClear(false); resetCheck(); setConfig(undefined); setHttpMode('skip'); setPublicDns(false)
+      setDraft(''); setClear(false); resetCheck(); setConfig(undefined); setHttpMode('upgrade'); setPublicDns(false); setAdvancedOpen(false)
     }
   }}>
     <summary><MonitorPlay size={21} />在线观影<small>{config?.enabled ? '已启用 ' + config.count + ' 个片源' : 'TVBox · 无需网盘'}</small>
@@ -181,19 +182,19 @@ export function OnlineSettings({ revision, saved, locked, onBusy, reload }: Prop
                 onChange={e => { setDraft(e.target.value); resetCheck() }} />
             </label>
             <p>粘贴有权使用的 TVBox 单仓、多仓、采集接口或直播清单。每行一个地址，最多检查 32 条，可保留「单仓」「多仓」标题和 # 说明。最多保存 4 个站点。</p>
-            <label className="fs-check"><input type="checkbox" checked={httpMode === 'upgrade'}
-              onChange={e => { setHttpMode(e.target.checked ? 'upgrade' : 'skip'); resetCheck() }} />
-              遇到 HTTP 地址，尝试检查同一站点的 HTTPS 版本</label>
-            <label className="fs-check"><input type="checkbox" checked={httpMode === 'original'}
-              onChange={e => { setHttpMode(e.target.checked ? 'original' : 'skip'); resetCheck() }} />
-              按原址读取 HTTP</label>
-            {httpMode === 'original' && <p role="status">本次保存的站点可通过 HTTP 读取订阅、搜片和播放。影视墙会中转 HTTP 视频。HTTP 明文传输，搜索词、结果和视频可能被他人看到或篡改。请勿使用带账号、密码或令牌的地址。</p>}
-            <details className="fw-help" open={publicDns || dnsHint}>
-              <summary>代理与备用 DNS<ChevronDown size={16} /></summary>
+            <details className="fw-help" open={advancedOpen || httpMode === 'original' || publicDns || dnsHint}
+              onToggle={e => setAdvancedOpen(e.currentTarget.open)}>
+              <summary>高级网络选项<ChevronDown size={16} /></summary>
+              <p>HTTP 地址默认先检查同路径的 HTTPS。只有确认来源可信、且确实不支持 HTTPS 时，才启用原址 HTTP。</p>
+              <label className="fs-check"><input type="checkbox" checked={httpMode === 'original'}
+                onChange={e => { setHttpMode(e.target.checked ? 'original' : 'upgrade'); resetCheck() }} />
+                允许按原址读取 HTTP</label>
+              {httpMode === 'original' && <p role="status">本次保存的站点可通过 HTTP 读取订阅、搜片和播放。影视墙会中转 HTTP 视频。HTTP 明文传输，搜索词、结果和视频可能被他人看到或篡改。请勿使用带账号、密码或令牌的地址。</p>}
               <label className="fs-check"><input type="checkbox" checked={publicDns}
                 onChange={e => { setPublicDns(e.target.checked); resetCheck() }} />
-                启用备用 DNS，遇到代理虚拟地址时让 Cloudflare 解析域名。适用于本次检查及保存后站点的搜索和中转。</label>
-              <p>修改已有站点的授权时，重新粘贴订阅并检查，勾选要更新的在线源再保存。</p>
+                启用备用 DNS，遇到代理虚拟地址时让 Cloudflare 解析域名</label>
+              <p>备用 DNS 只处理代理虚拟地址，不会放行家庭内网或其他非公网地址。</p>
+              {config.enabled && <p>修改已有站点的授权时，重新粘贴订阅并检查，勾选要更新的在线源再保存。</p>}
             </details>
             {config.enabled && <div className="fo-options">
               <strong>保留已有片源</strong>
@@ -223,12 +224,12 @@ export function OnlineSettings({ revision, saved, locked, onBusy, reload }: Prop
             </>}
             <details className="fw-help">
               <summary>什么片源可以播放？<ChevronDown size={16} /></summary>
-              <p>默认只读取公网 HTTPS 地址。遇到 HTTP 地址，可选上方两种方式之一。支持苹果 CMS 的 JSON 和 XML、兼容的 T4 接口、M3U 和文本频道清单。部分插件可提取标准采集接口，其他插件会跳过。不会运行订阅里的脚本。</p>
+              <p>只读取公网地址。HTTP 地址默认先按同路径 HTTPS 检查；确认来源可信且确实不支持 HTTPS 时，可在高级网络选项中选择按原址读取。支持苹果 CMS 的 JSON 和 XML、兼容的 T4 接口、M3U 和文本频道清单。部分插件可提取标准采集接口，其他插件会跳过。不会运行订阅里的脚本。</p>
               <p>通过检查说明接口可读。保存后搜片名并选择影片或集数试播。HTTPS 单文件优先直连，跨域失败会尝试由影视墙中转。兼容的 HLS 清单与分片由影视墙中转。支持常见 MP4、WebM 和 HLS，其他格式取决于设备解码能力。</p>
             </details>
           </>}
           {config.enabled && <label className="fs-check"><input type="checkbox" checked={clear} onChange={e => {
-            setClear(e.target.checked); setDraft(''); setHttpMode('skip'); setPublicDns(false); resetCheck(); setKeep(slots(config.count))
+            setClear(e.target.checked); setDraft(''); setHttpMode('upgrade'); setPublicDns(false); resetCheck(); setKeep(slots(config.count))
           }} />停用并清除全部在线片源，保留网盘设置</label>}
           <div className="fo-actions">
             {!clear && !!lines && <Button radius="full" type="button" className={preview?.ticket ? '' : 'commit'} onClick={check}>

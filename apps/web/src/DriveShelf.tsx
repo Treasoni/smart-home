@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Button, Spinner } from '@radix-ui/themes'
 import { ChevronDown, Cloud, RefreshCw, Search } from 'lucide-react'
-import { OnlineResults } from './FnosOnline'
+import { LibreTvLink, type LibreTvAddress } from './LibreTvLink'
 import type { MatchValue } from './FnosMatch'
 import './fnos-match.css'
 
@@ -15,12 +15,11 @@ function describe(row: Title) {
       ? (bytes / 1073741824).toFixed(1) + ' GB' : Math.ceil(bytes / 1048576) + ' MB')].filter(Boolean).join(' · ')
 }
 
-function Shared({ query }: { query: string }) {
+function Shared({ query, libreTvAddress }: { query: string; libreTvAddress: LibreTvAddress }) {
   const [rows, setRows] = useState<Title[]>()
   const [failed, setFailed] = useState(false)
   const [revision, setRevision] = useState(0)
   const [selected, setSelected] = useState('')
-  const [search, setSearch] = useState(false)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -47,9 +46,9 @@ function Shared({ query }: { query: string }) {
   const first = copies?.[0]
   return <div className="fm-shared">
     <div className="fl-row">
-      <span>这里显示已共享的影片信息。查找在线片源时会用片名搜索其他线路。</span>
+      <span>这里显示已共享的影片信息。</span>
       <Button variant="soft" radius="full" disabled={!rows && !failed} onClick={() => {
-        setFailed(false); setRows(undefined); setSelected(''); setSearch(false); setRevision(v => v + 1)
+        setFailed(false); setRows(undefined); setSelected(''); setRevision(v => v + 1)
       }}><RefreshCw size={15} />刷新网盘片库</Button>
     </div>
     {failed ? <p role="alert">暂时无法读取网盘片库，请刷新重试。</p> : !rows ? <Spinner /> :
@@ -62,7 +61,7 @@ function Shared({ query }: { query: string }) {
           const item = films[0]
           const episodes = new Set(films.map(f => f.season + '-' + f.episode))
           return <button key={key} aria-expanded={key === selected} onClick={() => {
-            setSearch(false); setSelected(key === selected ? '' : key)
+            setSelected(key === selected ? '' : key)
           }}>
             <Cloud size={22} /><span><b>{item.title}</b>
               <small>{[item.year, item.episode ? episodes.size + ' 集' : '电影', item.tmdb && 'TMDB ' + item.tmdb,
@@ -72,16 +71,16 @@ function Shared({ query }: { query: string }) {
         })}</div>}
     {first && copies && <div className="fm-versions" key={selected}>
       <div className="fl-row"><strong>{first.title} {first.year}</strong>
-        <Button radius="full" variant="soft" onClick={() => setSearch(v => !v)}>
-          <Search size={16} />{search ? '收起在线片源' : '查找在线片源'}</Button></div>
-      {search && <OnlineResults film={{ title: first.title, year: first.year, kind: first.episode ? 'tv' : 'movie' }} />}
+        <LibreTvLink className="fn-online" url={libreTvAddress} filmTitle={first.title}>
+          <Search size={16} />在 LibreTV 搜索
+        </LibreTvLink></div>
       <ul>{[...copies].sort((a, b) => a.season - b.season || a.episode - b.episode || b.size - a.size)
         .map(row => <li key={row.drive + row.id}>{describe(row)}</li>)}</ul>
     </div>}
   </div>
 }
 
-export function DriveShelf({ query }: { query: string }) {
+export function DriveShelf({ query, libreTvAddress }: { query: string; libreTvAddress: LibreTvAddress }) {
   const [open, setOpen] = useState(false)
   useEffect(() => {
     if (location.hash !== '#drive-library') return
@@ -93,6 +92,6 @@ export function DriveShelf({ query }: { query: string }) {
   }, [])
   return <details className="fm-shelf" id="drive-library" onToggle={e => setOpen(e.currentTarget.open)}>
     <summary><Cloud size={21} />网盘片库<ChevronDown size={17} /></summary>
-    {open && <Shared query={query} />}
+    {open && <Shared query={query} libreTvAddress={libreTvAddress} />}
   </details>
 }

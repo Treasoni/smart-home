@@ -8,6 +8,7 @@ from collections import deque
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 
 import httpx2
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Response
@@ -139,6 +140,31 @@ class Edit(BaseModel):
     bundled: bool = False
 
 
+def _libretv_address(value: str) -> str:
+    if not value:
+        return ""
+    if (len(value) > 2048 or any(char.isspace() or not char.isprintable() for char in value)
+            or any(mark in value for mark in "\\?#")):
+        raise ValueError
+    address = urlsplit(value)
+    if (address.scheme not in ("http", "https") or not address.hostname or address.port == 0
+            or address.netloc.endswith(":") or any(mark in address.netloc for mark in "@%<>^|")):
+        raise ValueError
+    url = str(httpx2.URL(value))
+    if len(url) > 2048:
+        raise ValueError
+    return url
+
+
+def _libretv_url(store: SetupStore) -> str:
+    # An empty user preference restores the address from the deployment.
+    value = store.values.get("FNOS_LIBRETV_URL") or os.getenv("FNOS_LIBRETV_URL", "")
+    try:
+        return _libretv_address(value)
+    except (ValueError, httpx2.InvalidURL):
+        return ""
+
+
 def _public(state):
     store = state.setup
     selected = _selection(store)
@@ -149,6 +175,7 @@ def _public(state):
         "receiving_drives": receiving_drives(store),
         "player_environment": store.values.get("FNOS_PLAYER_ENVIRONMENT", "direct"),
         "wall_only": state.jobs.wall_only, "proxy": store.values.get("FNOS_PROXY", ""),
+        "libretv_url": _libretv_url(store),
         "organizer_enabled": state.organizer.enabled,
         "mode": "live" if store.values.get("FNOS_LIVE") else "simulation",
         "live": bool(store.values.get("FNOS_LIVE")), "configured": selected is not None, "revision": store.revision,
@@ -174,6 +201,7 @@ class WallEdit(BaseModel):
     player_environment: Literal["direct", "fnos", "apple_share"] | None = None
     wall_only: bool | None = None
     proxy: str | None = Field(default=None, max_length=128)
+    libretv_url: str | None = Field(default=None, max_length=2048, repr=False)
     tmdb_token: str = Field(default="", max_length=4096, repr=False)
     clear_token: bool = False
     family_enabled: bool | None = None
@@ -294,6 +322,11 @@ async def configure_wall(request: Request, edit: WallEdit):
             changes["FNOS_PROXY"] = fnos_proxy.normalize(edit.proxy)
         except ValueError:
             raise HTTPException(422, "请输入 HTTP 代理的 IPv4 地址，可附带端口，如 192.168.1.20:7890") from None
+    if edit.libretv_url is not None:
+        try:
+            changes["FNOS_LIBRETV_URL"] = _libretv_address(edit.libretv_url)
+        except (ValueError, httpx2.InvalidURL):
+            raise HTTPException(422, "请输入完整的 LibreTV HTTP 或 HTTPS 地址，请勿包含账号、查询参数或片段。") from None
     if edit.family_enabled is not None and not store.combined:
         password = ""
         if edit.family_enabled:
@@ -376,6 +409,12 @@ wall.include_router(fnos_requests.family)
 wall.include_router(fnos_online.family)
 wall.include_router(native.router)
 wall.include_router(fnos_trailers.family)
+
+
+@wall.get("/api/cinema/libretv")
+async def libretv(request: Request, response: Response):
+    response.headers["Cache-Control"] = "private, no-store"
+    return {"url": _libretv_url(request.app.state.setup)}
 
 
 def _wall_feed(state, feed, *, curated=False):

@@ -112,6 +112,7 @@ src/**
 !src/fnos-library.css
 !src/FnosTrailer.tsx
 !src/FnosOnline.tsx
+!src/LibreTvLink.tsx
 !src/onlineSources.ts
 !src/onlineProbe.ts
 !src/fnos-online.css

@@ -456,7 +456,7 @@ def doh(host, *ips):
 def test_virtual_dns_opt_in_follows_preview_to_saved_search_and_relay(wall, network, monkeypatch):
     _, answers, requests, responses = network
     monkeypatch.setattr(fnos_sites, "_dns_cache", {})
-    answers[:] = ["198.18.1.5", "198.19.1.6"]
+    answers[:] = ["198.18.1.5", "198.19.1.6", "2001:2::3a"]
     url = "https://example.test/list?key=never-in-dns"
     assert "代理虚拟地址" in str(inspect(wall, url)) and not requests
     rev = wall.get(EDIT).json()["revision"]
@@ -480,6 +480,15 @@ def test_virtual_dns_opt_in_follows_preview_to_saved_search_and_relay(wall, netw
     answers[:] = ["198.18.0.1", "127.0.0.1"]
     assert not asyncio.run(fnos_tvbox.inspect([url], public_dns=True))[0].sources
     assert len(requests) == 5
+
+
+def test_non_public_dns_error_explains_safe_recovery(monkeypatch):
+    async def blocked(*_args, **_kwargs):
+        raise fnos_sites.NonPublicHost("blocked")
+
+    monkeypatch.setattr(fnos_sites, "fetch", blocked)
+    report, = asyncio.run(fnos_tvbox.inspect(["https://example.test/tvbox.json"]))
+    assert report.public()["notes"] == ["域名解析到非公网地址，出于安全原因已拦截。请检查部署机或容器 DNS；备用 DNS 仅适用于代理虚拟地址"]
 
 
 @pytest.mark.parametrize("reply", [

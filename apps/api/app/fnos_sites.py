@@ -65,7 +65,10 @@ class VirtualHost(NonPublicHost):
     """A virtual DNS pool is not a destination. Require a separate opt-in lookup."""
 
 
-_VIRTUAL = ipaddress.ip_network("198.18.0.0/15")
+_VIRTUAL = (
+    ipaddress.ip_network("198.18.0.0/15"),
+    ipaddress.ip_network("2001:2::/48"),
+)
 _dns_cache = {}
 
 
@@ -114,7 +117,7 @@ async def _public_lookup(host):
 async def _resolve(host: str, port: int = 443, *, public_dns: bool = False) -> str:
     answers = await asyncio.get_running_loop().getaddrinfo(host, port, type=socket.SOCK_STREAM)
     addresses = [ipaddress.ip_address(answer[4][0]) for answer in answers]
-    if addresses and all(ip in _VIRTUAL for ip in addresses):
+    if addresses and all(any(ip in network for network in _VIRTUAL) for ip in addresses):
         if not public_dns:
             raise VirtualHost("域名解析到代理虚拟地址")
         addresses = await _public_lookup(host)

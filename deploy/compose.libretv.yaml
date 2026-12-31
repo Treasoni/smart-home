@@ -1,0 +1,23 @@
+# Run as a separate Compose project. Set the password in a private env file.
+name: smart-home-libretv
+services:
+  libretv:
+    image: ghcr.io/librespark/libretv:2.24.6@sha256:8d2d91c6be418089c198c1ca9f719c5dd292386ecc36d1d4b90b502472ae0c43
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      PASSWORD: "${LIBRETV_PASSWORD:?请设置 LibreTV 的独立访问密码 LIBRETV_PASSWORD}"
+      COOKIE_SECURE: "${LIBRETV_COOKIE_SECURE:-}"
+      DEFAULT_SOURCES: "${DEFAULT_SOURCES:-}"
+      DEFAULT_LIVE_SOURCES: "${DEFAULT_LIVE_SOURCES:-}"
+      DEFAULT_SUBSCRIPTIONS: "${DEFAULT_SUBSCRIPTIONS:-}"
+    ports:
+      - target: 8080
+        published: "${LIBRETV_PORT:-18623}"
+        host_ip: "${LIBRETV_BIND_IP:-127.0.0.1}"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/api/status').then(r => r.json()).then(s => process.exit(s.passwordRequired === true ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 3s
+      start_period: 10s
+      retries: 3

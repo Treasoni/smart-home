@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Button, Spinner } from '@radix-ui/themes'
 import { Clapperboard, Film, FolderOpen, Play, RefreshCw, X } from 'lucide-react'
 import { DriveShelf } from './DriveShelf'
+import type { LibreTvAddress } from './LibreTvLink'
 import './fnos-library.css'
 
 type Video = {
@@ -121,7 +122,7 @@ function Watch({ item, close, next }: { item: Video; close: () => void; next?: (
   </div>
 }
 
-export function FnosLibrary({ query }: { query: string }) {
+export function FnosLibrary({ query, libreTvAddress }: { query: string; libreTvAddress: LibreTvAddress }) {
   const [videos, setVideos] = useState<Video[]>()
   const [revision, setRevision] = useState(0)
   const [failed, setFailed] = useState(false)
@@ -152,7 +153,7 @@ export function FnosLibrary({ query }: { query: string }) {
   return <section className="wrap fl-library" aria-label="本地片库">
     <div className="fl-row"><h2>本地片库</h2><Button radius="full" variant="soft" onClick={() => setRevision(n => n + 1)}>
       <RefreshCw size={15} />刷新片库</Button></div>
-    <DriveShelf query={query} />
+    <DriveShelf query={query} libreTvAddress={libreTvAddress} />
     {failed ? <p role="alert">读取失败，请检查影视访问权限或重试。</p> : !videos ? <Spinner /> : <>
       {current && <div ref={focus}>
         <Watch key={current.id} item={current} close={() => setSelected('')} next={next ? () => setSelected(next.id) : undefined} />

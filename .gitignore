@@ -530,6 +530,7 @@ data/
 !/apps/api/app/fnos_online.py
 !/apps/api/tests/test_fnos_online.py
 !/apps/web/src/FnosOnline.tsx
+!/apps/web/src/LibreTvLink.tsx
 !/apps/web/src/fnos-online.css
 !/apps/web/e2e/fnos-online.spec.ts
 !/apps/web/src/FnosTmdbHelp.tsx
@@ -624,6 +625,7 @@ data/
 !/deploy/media_smoke.py
 !/apps/api/tests/test_fnos_library_scan.py
 !/deploy/compose.media.yaml
+!/deploy/compose.libretv.yaml
 !/apps/api/app/fnos_relay.py
 !/apps/api/tests/test_fnos_relay.py
 !/apps/api/app/fnos_drive_library.py

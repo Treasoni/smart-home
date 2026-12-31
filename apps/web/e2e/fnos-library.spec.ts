@@ -250,12 +250,13 @@ function clip(route: Route) {
 
 const session = (index: number) => String(index).padStart(32, 'f')
 
-async function library(page: Page, deny = false, items: object[] = videos, owner = false) {
+async function library(page: Page, deny = false, items: object[] = videos, owner = false, libretv = '') {
   await entry(page, false, owner)
   const state = { played: [] as object[], stopped: [] as string[], failMedia: false }
   await page.route('**/api/**', route => {
     const req = route.request()
     const path = new URL(req.url()).pathname
+    if (path === '/api/cinema/libretv') return route.fulfill({ json: { url: libretv } })
     if (path === '/api/cinema/requests') return route.fulfill({ json: { wall_only: true, items: [], follows: [] } })
     if (path === '/api/cinema/trending') return route.fulfill({ json: { source: 'collection', items: [] } })
     if (path === '/api/cinema/fnos/availability') {
@@ -507,10 +508,16 @@ test('打开网盘片库设置，用转存目录只读预览，确认后才共�
   await fits(page)
 })
 
-test('网盘片库按需读取，按季集合并多盘版本，仅主动搜索时查线上片源', async ({ page }) => {
-  await library(page)
+test('网盘片库按需读取，按季集合并多盘版本，按片名打开 LibreTV', async ({ page, context }) => {
+  const libretv = 'https://libretv.test/'
+  await library(page, false, videos, false, libretv)
   let reads = 0
   let lookups = 0
+  await context.route('https://libretv.test/**', route => {
+    expect(new URL(route.request().url()).searchParams.get('s')).toBe('雾港')
+    lookups++
+    return route.fulfill({ body: 'LibreTV' })
+  })
   await page.route('**/api/cinema/local/cloud', route => {
     reads++
     return route.fulfill({ json: { items: [
@@ -518,11 +525,6 @@ test('网盘片库按需读取，按季集合并多盘版本，仅主动搜索�
       { ...series, id: 'b1', title: '雾港', drive: 'baidu', size: 2684354560, quality: '4k' },
       { ...series, id: 'b2', title: '雾港', drive: 'baidu', episode: 2, size: 2147483648, quality: '4k' },
     ] } })
-  })
-  await page.route('**/api/cinema/online', route => {
-    expect(route.request().postDataJSON()).toEqual({ title: '雾港', kind: 'tv', year: '2026' })
-    lookups++
-    return route.fulfill({ json: { status: 'empty', items: [] } })
   })
   expect(reads).toBe(0)
   await page.getByText('网盘片库', { exact: true }).click()
@@ -534,8 +536,11 @@ test('网盘片库按需读取，按季集合并多盘版本，仅主动搜索�
   await expect(list.nth(1)).toContainText('夸克网盘')
   await fits(page)
   expect(lookups).toBe(0)
-  await button(page, '查找在线片源').click()
-  await expect(page.getByText(/暂未找到这部影片/)).toBeVisible()
+  const popup = context.waitForEvent('page')
+  await page.getByRole('link', { name: '在 LibreTV 搜索' }).click()
+  const tab = await popup
+  await tab.waitForURL(url => url.origin === new URL(libretv).origin)
+  await tab.close()
   expect(lookups).toBe(1)
   await button(page, '刷新网盘片库').click()
   await expect(list).toHaveCount(0)

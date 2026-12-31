@@ -48,7 +48,7 @@ export function PlayerPicker({ player, preferences, receiving, legacy, disabled,
     </Button>}
     <details className="fw-help">
       <summary>其他播放器设置（可选）</summary>
-      <p>在线观影和本地片库直接在影视墙播放，无需另外安装播放器。</p>
+      <p>在线观影使用 LibreTV，本地片库在影视墙播放。</p>
       <div className="fw-player" role="group" aria-label="常用播放器">
         {(Object.keys(players) as Player[]).map(key =>
           <button type="button" key={key} aria-label={players[key]} aria-pressed={player === key}

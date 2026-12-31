@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Button, Spinner } from '@radix-ui/themes'
 import {
   ArrowRight, ChevronDown, CircleCheck, Clapperboard, ExternalLink, FolderSync, Globe,
@@ -11,12 +11,12 @@ import { FnosSearch } from './FnosSearch'
 import { FnosCloud } from './FnosCloud'
 import { FnosFolders } from './FnosFolders'
 import { FnosSkills } from './FnosSkills'
-import { OnlineSettings } from './FnosOnline'
+import { LibreTvLink } from './LibreTvLink'
 import { TmdbHelp } from './FnosTmdbHelp'
 import type { FnosConfig, WizardProps } from './FnosWizard'
 
 type Props = WizardProps & { advanced: () => void; search: () => void }
-type Panel = 'player' | 'proxy' | 'tmdb' | 'family' | 'mode'
+type Panel = 'player' | 'proxy' | 'tmdb' | 'family' | 'mode' | 'online'
 
 function Setting({ title, icon: Icon, children, summary, id }: {
   title: string; icon: LucideIcon; children: ReactNode; summary?: string; id?: string
@@ -61,6 +61,8 @@ function OrganizerHistory({ reload }: Pick<WizardProps, 'reload'>) {
 export function FnosWallSettings({ config, saved, reload, advanced, search }: Props) {
   const player = config.player ?? 'fnos'
   const [showOfficial, setShowOfficial] = useState(false)
+  const [libreTv, setLibreTv] = useState(config.libretv_url ?? '')
+  const onlinePanel = useRef<HTMLDetailsElement>(null)
   const [proxy, setProxy] = useState(config.proxy ?? '')
   const [token, setToken] = useState('')
   const [clear, setClear] = useState(false)
@@ -70,12 +72,17 @@ export function FnosWallSettings({ config, saved, reload, advanced, search }: Pr
   const [finding, setFinding] = useState(false)
   const [cloudBusy, setCloudBusy] = useState(false)
   const [skillBusy, setSkillBusy] = useState(false)
-  const [onlineBusy, setOnlineBusy] = useState(false)
-  const searchBusy = finding || cloudBusy || skillBusy || onlineBusy
+  const searchBusy = finding || cloudBusy || skillBusy
   const [pending, setPending] = useState<Panel>()
   const [testing, setTesting] = useState(false)
   const [result, setResult] = useState<{ panel: Panel; message?: string; error?: string; conflict?: boolean }>()
   const familyUrl = 'https://' + location.hostname + ':' + config.family_port + '/cinema'
+
+  useEffect(() => {
+    if (location.hash !== '#online' || !onlinePanel.current) return
+    onlinePanel.current.open = true
+    onlinePanel.current.scrollIntoView({ block: 'start' })
+  }, [])
 
   async function save(event: FormEvent, panel: Panel, update: object, test = false) {
     event.preventDefault()
@@ -91,6 +98,7 @@ export function FnosWallSettings({ config, saved, reload, advanced, search }: Pr
       }
       const data = await admin<FnosConfig>('fnos/wall', { revision: config.revision, ...update })
       saved(data)
+      if (panel === 'online') setLibreTv(data.libretv_url ?? '')
       if (panel === 'proxy') setProxy(data.proxy ?? '')
       if (panel === 'tmdb') { setToken(''); setClear(false) }
       if (panel === 'family') setPassword('')
@@ -129,8 +137,24 @@ export function FnosWallSettings({ config, saved, reload, advanced, search }: Pr
         <a href="/cinema">打开影视墙<ArrowRight size={16} /></a>
       </Button>
     </div>
-    <OnlineSettings revision={config.revision} locked={!!pending || finding || cloudBusy || skillBusy}
-      reload={reload} onBusy={setOnlineBusy} saved={revision => saved({ ...config, revision })} />
+    <details className="fw-setting" id="online" ref={onlinePanel}>
+      <summary><MonitorPlay size={21} />在线观影<small>LibreTV</small><ChevronDown size={17} /></summary>
+      <form className="fs-fields" onChange={() => setResult(undefined)}
+        onSubmit={event => save(event, 'online', { libretv_url: libreTv.trim() })}>
+        <fieldset disabled={pending === 'online'}>
+          <Input field={{ key: 'wall-libretv', label: 'LibreTV 网页地址', example: 'https://libretv.example.com/', optional: true,
+            hint: '点击「在线观影」时会打开这个网页。留空时使用部署默认地址。',
+            max: 2048 }} value={libreTv} change={setLibreTv} />
+        </fieldset>
+        <p>LibreTV 使用独立的观看密码。通过本项目的 Compose 部署时，在 <code>LIBRETV_PASSWORD</code> 中设置。</p>
+        {actions('online', '保存地址', libreTv.trim() === (config.libretv_url ?? ''))}
+        {config.libretv_url && <div className="tmdb-actions">
+          <Button radius="full" variant="soft" asChild><LibreTvLink url={config.libretv_url}>
+            打开 LibreTV<ExternalLink size={14} />
+          </LibreTvLink></Button>
+        </div>}
+      </form>
+    </details>
     <section className="fm-organize" aria-label="智能整理">
       <div>
         <h2>智能整理</h2>
@@ -155,14 +179,14 @@ export function FnosWallSettings({ config, saved, reload, advanced, search }: Pr
     </Setting>
     <FnosSkills revision={config.revision} drives={config.player_drives ?? []} legacy={config.wall_only === false}
       receiving={config.receiving_drives ?? []}
-      locked={!!pending || finding || cloudBusy || onlineBusy} onBusy={setSkillBusy} reload={reload}
+      locked={!!pending || finding || cloudBusy} onBusy={setSkillBusy} reload={reload}
       saved={(revision, receiving_drives) => saved({ ...config, revision, receiving_drives })} />
     <Setting title="飞牛官方授权" icon={Server}>
       {player === 'fnos' || showOfficial ? <FnosOfficial reload={reload} /> :
         <div className="fw-block"><Button radius="full" variant="soft" onClick={() => setShowOfficial(true)}>连接飞牛</Button></div>}
     </Setting>
     <FnosSearch key={String(config.wall_only)} revision={config.revision} reload={reload}
-      locked={!!pending || cloudBusy || skillBusy || onlineBusy} onBusy={setFinding} saved={revision => saved({ ...config, revision })} />
+      locked={!!pending || cloudBusy || skillBusy} onBusy={setFinding} saved={revision => saved({ ...config, revision })} />
     <Setting title="网盘偏好" icon={MonitorPlay}>
       <div className="fw-block">
         <PlayerPicker player={player} preferences={config} receiving={config.receiving_drives ?? []} legacy={config.wall_only === false}
@@ -179,7 +203,7 @@ export function FnosWallSettings({ config, saved, reload, advanced, search }: Pr
       <form className="fs-fields" onChange={() => setResult(undefined)}
         onSubmit={event => save(event, 'proxy', { proxy: proxy.trim() })}>
         <Input field={{ key: 'wall-proxy', label: 'HTTP 代理地址', example: '192.168.1.20:7890', optional: true,
-          hint: '输入服务器能访问的代理 IPv4，默认端口 7890。用于 TMDB、在线片源检索、补充网站和 AI 模型。视频优先直连，必要时由影视墙中转。留空保存恢复直连。', max: 128 }}
+          hint: '输入服务器能访问的代理 IPv4，默认端口 7890。用于 TMDB、补充网站和 AI 模型。留空保存恢复直连。', max: 128 }}
           value={proxy} change={setProxy} />
         {actions('proxy', '保存代理')}
       </form>
@@ -246,7 +270,7 @@ export function FnosWallSettings({ config, saved, reload, advanced, search }: Pr
         <details className="fw-help fw-webdav">
           <summary><FolderSync size={17} />WebDAV 手动整理<ChevronDown size={16} /></summary>
           <FnosCloud revision={config.revision} drives={config.player_drives ?? []}
-            locked={!!pending || finding || skillBusy || onlineBusy} onBusy={setCloudBusy} reload={reload}
+            locked={!!pending || finding || skillBusy} onBusy={setCloudBusy} reload={reload}
             saved={revision => saved({ ...config, revision })} />
         </details>
       </div>

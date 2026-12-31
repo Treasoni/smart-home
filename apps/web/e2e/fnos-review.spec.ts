@@ -28,6 +28,7 @@ async function gateway(page: Page, family = false) {
     const request = route.request()
     const url = new URL(request.url()).pathname
     const json = (data: object) => route.fulfill({ json: data })
+    if (url === '/api/cinema/libretv') return route.fulfill({ json: { url: '' } })
     if (url === '/api/cinema/trending') return json({ source: 'unconfigured', items: [] })
     if (url === '/api/cinema/requests') return json({ items: [item], wall_only: true })
     if (url === '/api/cinema/fnos/availability') return json({ mode: 'wall', configured: true,

@@ -147,7 +147,8 @@ class Deploy(unittest.TestCase):
         # Development images use explicit allowlists, unlike the product image.
         for app, files in {
             "api": ("app/fnos_drive_library.py", "app/fnos_relay.py"),
-            "web": ("src/FnosDriveLibrary.tsx", "src/DriveShelf.tsx", "src/FnosMatch.tsx", "src/fnos-match.css"),
+            "web": ("src/FnosDriveLibrary.tsx", "src/DriveShelf.tsx", "src/FnosMatch.tsx", "src/fnos-match.css",
+                    "src/LibreTvLink.tsx"),
         }.items():
             folder = ROOT.parent / "apps" / app
             rules = (folder / ".dockerignore").read_text().splitlines()

@@ -246,6 +246,53 @@ def test_wall_only_family_and_proxy_are_independent_of_library(admin, monkeypatc
     assert admin.get("/internal/cinema-access", auth=FAMILY).status_code == 403
 
 
+def test_libretv_address_uses_existing_wall_permissions_and_revision(home, monkeypatch):
+    config = "/api/admin/fnos/wall"
+    playback = "/api/cinema/libretv"
+    default = "http://192.168.1.40:28622"
+    address = "https://[fd12:3456::1]:8443/view"
+    monkeypatch.setenv("FNOS_LIBRETV_URL", default)
+    with client() as owner:
+        assert owner.get(playback).status_code == 403
+        owner.post("/api/admin/claim", json={"code": CODE, **LOGIN}).raise_for_status()
+        assert owner.get(CONFIG).json()["libretv_url"] == default
+        assert owner.get(playback).json() == {"url": default}
+        for invalid in ("/cinema", "//libre.test", "javascript:alert(1)", "ftp://libre.test",
+                        "https://private-secret@libre.test", "https://libre.test?", "https://libre.test#",
+                        "https://libre.test?token=private-secret", "https://libre.test/#private-secret",
+                        "https://libre.test:0", "https://libre.test:65536", "https://libre.test:",
+                        "https://[fd12:3456::1]bad:8443", "https://libre.test\\@other.test",
+                        " https://libre.test", "https://libre.test/a b", "https://libre.test/\n",
+                        "https://libre.test/" + "影" * 230):
+            failed = owner.post(config, json={"revision": 0, "libretv_url": invalid})
+            assert failed.status_code == 422
+            assert "private-secret" not in failed.text
+        changed = owner.post(config, json={"revision": 0, "libretv_url": address,
+                             "family_enabled": True, "family_password": FAMILY[1]})
+        assert changed.status_code == 200
+        assert changed.json()["revision"] == 1 and changed.json()["libretv_url"] == address
+        stale = owner.post(config, json={"revision": 0, "libretv_url": ""})
+        assert stale.status_code == 409
+        viewer = client()
+        try:
+            assert viewer.get(playback).status_code == 401
+            result = viewer.get(playback, auth=FAMILY)
+            assert result.json() == {"url": address}
+            assert result.headers["cache-control"] == "private, no-store"
+            assert viewer.post(config, auth=FAMILY, json={"revision": 1, "libretv_url": ""}).status_code == 401
+        finally:
+            viewer.close()
+
+    with client() as restored:
+        restored.post("/api/admin/login", json=LOGIN).raise_for_status()
+        assert restored.get(CONFIG).json()["libretv_url"] == address
+        assert restored.post(config, json={"revision": 1, "libretv_url": ""}).json()["libretv_url"] == default
+        monkeypatch.setenv("FNOS_LIBRETV_URL", "https://private-secret@libre.test")
+        assert restored.get(playback).json() == {"url": ""}
+        monkeypatch.delenv("FNOS_LIBRETV_URL")
+        assert restored.get(CONFIG).json()["libretv_url"] == ""
+
+
 def test_wall_key_and_separate_daily_weekly_cache(admin, monkeypatch):
     from app import fnos_proxy
     calls = []

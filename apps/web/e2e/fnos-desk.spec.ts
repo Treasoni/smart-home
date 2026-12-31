@@ -31,6 +31,7 @@ async function visit(page: Page, family = false) {
     const url = new URL(request.url())
     const path = url.pathname
     const send = (json: object) => route.fulfill({ json })
+    if (path === '/api/cinema/libretv') return route.fulfill({ json: { url: '' } })
     if (path === '/api/cinema/trending') return send({ source: 'unconfigured', items: [] })
     if (path === '/api/cinema/requests') return send({ items: [item], wall_only: true })
     if (path === '/api/cinema/fnos/availability') return send({ mode: 'wall', configured: true,

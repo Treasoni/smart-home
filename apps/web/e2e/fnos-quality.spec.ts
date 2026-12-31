@@ -18,6 +18,7 @@ test('选片墙保留 4K 订阅，只有家人明确选择才接受较低画质'
   await page.route('**/api/**', async route => {
     const request = route.request()
     const path = new URL(request.url()).pathname
+    if (path === '/api/cinema/libretv') return route.fulfill({ json: { url: '' } })
     if (path === '/api/cinema/trending') return route.fulfill({ json: { source: 'tmdb', items: [film] } })
     if (path === '/api/cinema/fnos/availability') {
       const results = request.postDataJSON().targets.map(() => ({
@@ -78,6 +79,7 @@ test('家庭端提示备选网盘，分清所选网盘和备选画质，首选�
   await page.route('**/api/**', async route => {
     const request = route.request()
     const path = new URL(request.url()).pathname
+    if (path === '/api/cinema/libretv') return route.fulfill({ json: { url: '' } })
     if (path === '/api/cinema/trending') return route.fulfill({ json: { source: 'tmdb', items: [film] } })
     if (path === '/api/cinema/fnos/availability') {
       const results = request.postDataJSON().targets.map(() => ({ status: 'missing', entry: 'none', episodes: [] }))
@@ -129,6 +131,7 @@ test('无候选时在详情下调最低画质，家庭订阅可取消限制并�
   await page.route('**/api/**', async route => {
     const request = route.request()
     const path = new URL(request.url()).pathname
+    if (path === '/api/cinema/libretv') return route.fulfill({ json: { url: '' } })
     if (path === '/api/cinema/trending') return route.fulfill({ json: { source: 'tmdb', items: [film] } })
     if (path === '/api/cinema/fnos/availability') {
       const results = request.postDataJSON().targets.map(() => ({ status: 'missing', entry: 'none', episodes: [] }))

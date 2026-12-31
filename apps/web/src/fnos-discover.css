@@ -25,8 +25,16 @@
 .fn-wall .bar nav button { color: #dddde1; font-size: 16px; font-weight: 520 }
 .fn-wall .bar nav button[aria-current] { color: white; font-weight: 700 }
 .fn-wall .bar nav button[aria-current]::after { left: 21%; right: 21%; bottom: 2px; height: 3px; border-radius: 3px }
-.fn-wall .bar .fo-mode { margin-left: auto; background: #151619ab; backdrop-filter: blur(16px) }
-.fn-wall .bar .fo-mode button { padding: 7px 13px; font-size: 14px }
+.fn-online {
+  display: inline-flex; justify-content: center; align-items: center; gap: 6px; padding: 7px 13px;
+  font-size: 14px; font-weight: 600; line-height: 1.4; white-space: nowrap; text-decoration: none;
+  color: #f5f3eb; border: 1px solid #ffffff32; border-radius: 999px; background: #ffffff12;
+}
+a.fn-online:hover { color: #fff; background: #ffffff26 }
+a.fn-online:focus-visible { outline: 2px solid var(--gold, #ffd069); outline-offset: 2px }
+span.fn-online { color: #bdbdc5 }
+.fn-wall .bar .fn-online { margin-left: auto; background: #151619ab; backdrop-filter: blur(16px) }
+.fn-detail-online { margin-bottom: 14px }
 .fn-wall .bar .film-search { width: clamp(176px, 16vw, 285px); height: 38px; margin: 0; background: #13151991; border-color: #ffffff42; box-shadow: none }
 .fn-wall .bar .film-search input { color: white }
 .fn-wall .bar .film-search input::placeholder { color: #e0e3e5bf }
@@ -139,8 +147,8 @@
 @media (max-width: 1060px) {
   .fn-wall .bar nav { margin-left: 0; gap: 2vw }
   .fn-wall .bar .brand { font-size: 19px }
-  .fn-wall .bar .fo-mode button { padding-inline: 9px }
-  .fn-wall .bar .fo-mode svg { display: none }
+  .fn-wall .bar .fn-online { padding-inline: 9px }
+  .fn-wall .bar .fn-online svg { display: none }
   .fn-wall .bar .film-search { width: 17vw }
   .fn-wall .bar .home { width: 23px }
   .fn-wall .fn-focus-actions button:not(.fn-save) { padding-inline: 16px }
@@ -158,9 +166,8 @@
   [data-cinema-lan] .fn-wall .bar .film-search { grid-column: 2 / -1 }
   .fn-wall .bar nav { grid-column: 1; grid-row: 2; justify-self: start; gap: 4vw }
   .fn-wall .bar nav button { font-size: 15px }
-  .fn-wall .bar .fo-mode { grid-column: 2 / -1; grid-row: 2; justify-self: end }
-  .fn-wall .bar .fo-mode button { padding: 7px 15px }
-  .fn-wall .bar .fo-mode svg { display: block }
+  .fn-wall .bar .fn-online { grid-column: 2 / -1; grid-row: 2; justify-self: end; padding: 7px 15px }
+  .fn-wall .bar .fn-online svg { display: block }
   .fn-focus .fn-stills { gap: 7px }
   .fn-wall .fn-stills button { width: 48px; height: 35px; border-radius: 6px }
   .fn-focus-actions { gap: 8px }
@@ -173,9 +180,8 @@
   .fn-wall .bar .film-search { width: min(48vw,240px) }
   [data-cinema-lan] .fn-wall .bar .film-search { width: min(55vw,240px) }
   .fn-wall .bar nav { gap: clamp(14px,4vw,26px); grid-column: 1 / -1 }
-  .fn-wall .bar .fo-mode { grid-column: 1 / -1; padding: 2px }
-  .fn-wall .bar .fo-mode button { padding: 7px 10px; font-size: 12px; gap: 4px }
-  .fn-wall .bar .fo-mode svg { width: 14px; height: 14px }
+  .fn-wall .bar .fn-online { grid-column: 1 / -1; padding: 7px 10px; font-size: 12px; gap: 4px }
+  .fn-wall .bar .fn-online svg { width: 14px; height: 14px }
   .fn-scene { top: 46px }
   .fn-scene .art { width: 100%; object-position: 59% center; mask-image: linear-gradient(transparent, #000 13%) }
   .fn-scene::after { background: linear-gradient(0deg, var(--cinema-bg),#0d0e11aa 34%,#0d0e1100 70%,#0d0e11ad),
@@ -209,14 +215,14 @@
   .fn-detail .detail-top .poster { width: 28% }
 }
 @media (max-width: 480px) {
-  .fn-wall .bar .fo-mode svg { display: none }
+  .fn-wall .bar .fn-online svg { display: none }
   .fn-wall .bar nav { gap: 3.7vw }
   .fn-wall .bar .brand { font-size: 17px; gap: 6px }
 }
 @media (max-width: 380px) {
   .fn-wall .bar nav button { font-size: 13px }
   .fn-wall .bar nav { gap: 3vw }
-  .fn-wall .bar .fo-mode button { padding-inline: 7px }
+  .fn-wall .bar .fn-online { padding-inline: 7px }
   .fn-wall .fn-focus-actions button:not(.fn-save) { padding-inline: 12px }
   .fn-wall .bar .film-search { width: 42vw }
 }
@@ -224,6 +230,5 @@
 @media (max-width: 560px) {
   .fn-wall.cinema { --bar: 139px }
   .fn-wall .bar nav { grid-column: 1 / -1; width: 100%; max-width: none; justify-content: space-between }
-  .fn-wall .bar .fo-mode { grid-row: 3; grid-column: 1 / -1; justify-self: stretch; width: auto; margin: 0 0 5px }
-  .fn-wall .bar .fo-mode button { flex: 1 }
+  .fn-wall .bar .fn-online { grid-row: 3; grid-column: 1 / -1; justify-self: stretch; margin: 0 0 5px }
 }

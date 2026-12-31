@@ -21,6 +21,7 @@ async function wall(page: Page, family = false) {
     const req = route.request()
     const url = new URL(req.url()).pathname
     const json = (payload: object) => route.fulfill({ json: payload })
+    if (url === '/api/cinema/libretv') return json({ url: '' })
     if (url === '/api/cinema/trending') return json({ source: 'unconfigured', items: [] })
     if (url === '/api/cinema/fnos/availability') return json({ mode: 'wall', configured: true,
       results: req.postDataJSON().targets.map(() => ({ status: 'missing', entry: 'none', reason: '', episodes: [] })) })
