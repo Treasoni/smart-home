@@ -1,4 +1,4 @@
-"""Snapshots of the four persistent volumes in a managed installation.
+"""Snapshots of the persistent volumes in a managed installation.
 
 The engine verifies ownership and stops all writers before capture. Only the
 isolated cinema worker mounts these volumes. Backups are private to the updater.
@@ -17,7 +17,7 @@ else:
 
 
 def _check(manifest: dict) -> None:
-    if not (type(manifest) is dict and manifest.get("schema") == 1
+    if not (type(manifest) is dict and type(manifest.get("schema")) is int and manifest["schema"] in (1, 2)
             and type(manifest.get("claimed")) is bool
             and type(manifest.get("size")) is int and manifest["size"] > 0
             and all(isinstance(manifest.get(k), str) and re.fullmatch("[0-9a-f]{64}", manifest[k])
@@ -47,6 +47,8 @@ def capture(volumes: dict[str, str], image: str, destination: Path, *, claimed: 
 def restore(volumes: dict[str, str], image: str, destination: Path, manifest: dict) -> None:
     """Recover only into pre-created empty volumes. Never touch the failed installation."""
     _check(manifest)
+    if (guard._LIBRETV_AUTH in volumes) != (manifest["schema"] == 2):
+        raise RuntimeError("恢复目标与升级备份的卷清单不匹配。")
     archive = destination / "volumes.tar"
     if destination.is_symlink() or archive.is_symlink() or not archive.is_file():
         raise RuntimeError("升级备份缺失或路径无效。")
@@ -64,7 +66,12 @@ def restore(volumes: dict[str, str], image: str, destination: Path, manifest: di
 def verify(volumes: dict[str, str], image: str, manifest: dict) -> None:
     """Compare protected state after startup in maintenance mode or after restore."""
     _check(manifest)
-    args = guard._worker_args(image, volumes, "verify", manifest["claimed"])
+    libretv = guard._LIBRETV_AUTH in volumes
+    if manifest["schema"] == 2 and not libretv:
+        raise RuntimeError("缺少升级备份中的 LibreTV 密码卷。")
+    # A four-volume installation can add LibreTV while retaining its previous fingerprint.
+    action = "verify-legacy" if libretv and manifest["schema"] == 1 else "verify"
+    args = guard._worker_args(image, volumes, action, manifest["claimed"])
     current = json.loads(guard._docker(*args, timeout=1800))
     if current != {"claimed": manifest["claimed"], "fingerprint": manifest["fingerprint"]}:
-        raise RuntimeError("账号、设备关联、影视设置或证书与升级前不一致。")
+        raise RuntimeError("账号、设备关联、影视设置、LibreTV 密码或证书与升级前不一致。")

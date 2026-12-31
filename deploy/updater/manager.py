@@ -1,4 +1,4 @@
-"""One durable transaction per installation. Only the committed pair may accept traffic."""
+"""One durable transaction per installation. Only committed services may accept traffic."""
 from datetime import datetime, timezone
 import json
 import os
@@ -12,7 +12,7 @@ import traceback
 from uuid import uuid4
 
 from . import channel, snapshot
-from .engine import PRODUCTS, require
+from .engine import LIBRETV_DATA, PRODUCTS, require
 
 BUSY = {"downloading", "backup", "installing", "verifying", "rollback"}
 ATTENTION = "自动恢复未完成。请保留数据卷和备份，联系维护人员。"
@@ -110,7 +110,7 @@ class Manager:
             initializing.touch()
             volumes = self.engine.volume_names(self.state["owner"])
             active = self.engine.prepare(self.state["highest"], volumes)
-            self.engine.provision(volumes, first=True)
+            self.engine.provision(active["volumes"], first=True)
             self.engine.boot(active)
             initializing.unlink()
             sync_dir(self.ready.parent)
@@ -216,11 +216,17 @@ class Manager:
             save(directory / "backup.json", {"project": self.engine.project, "owner": self.state["owner"],
                                               "active": old, "manifest": manifest})
             self._save(phase="installing", job={**job, "manifest": manifest}, claimed=manifest["claimed"])
+            if LIBRETV_DATA in target["volumes"] and LIBRETV_DATA not in old["volumes"]:
+                self.engine.provision_companion(target, old)
             self.engine.boot(target, old)
             self._save(phase="verifying")
             snapshot.verify(target["volumes"], target["ids"]["cinema"], manifest)
             self.engine.audit(target)
-            self._commit(target, "success", "两个服务与家庭数据均已通过检查。")
+            if LIBRETV_DATA in target["volumes"]:
+                message = "中枢、影视墙、LibreTV 与家庭数据均已通过检查。"
+            else:
+                message = "两个服务与家庭数据均已通过检查。"
+            self._commit(target, "success", message)
         except Exception:
             diagnose("升级中断")
             self._recover()
@@ -242,7 +248,7 @@ class Manager:
         old, job = self.state["active"], self.state["job"]
         try:
             if phase == "downloading":
-                # No writes or replacements yet. A host reboot may have stopped both.
+                # No writes or replacements yet. A host reboot may have stopped the services.
                 self.engine.boot(old)
                 self._save(phase="failed", job=None, offer=None,
                            message="未切换版本，请检查网络、镜像与剩余空间后重新检查。")
@@ -262,7 +268,9 @@ class Manager:
                 previous = [old, job["target"]]
                 if "recovery" in job:
                     previous.append(job["recovery"])
-                volumes = self.engine.volume_names(uuid4().hex, old["volumes"]["hub_bridge"])
+                volumes = self.engine.volume_names(
+                    uuid4().hex, old["volumes"]["hub_bridge"], libretv=LIBRETV_DATA in old["volumes"],
+                )
                 recovery = {**old, "volumes": volumes}
                 self._save(phase="rollback", job={**job, "recovery": recovery, "attempts": attempts + 1})
                 self.engine.stop(*previous)

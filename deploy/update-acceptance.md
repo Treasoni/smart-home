@@ -1,8 +1,20 @@
 # 合装升级验收记录
 
-2026-12-30 · T-DIST-18 · 本地开发验证。下列版本均是演练编号。未连接客户设备、写入 Docker Hub 或替换当前公开安装文件。交付步骤见[安装与使用](updates.md)，通道操作见[签名发布](update-publishing.md)。
+2026-12-30 · T-DIST-18 · 本地开发验证。下列历史结果适用于仅托管中枢和影视墙的版本。下列版本均是演练编号。未连接客户设备、写入 Docker Hub 或替换当前公开安装文件。交付步骤见[安装与使用](updates.md)，通道操作见[签名发布](update-publishing.md)。
 
-## 实测范围
+## LibreTV 随附安装与升级验收项
+
+在隔离项目中用同一份安装文件验证首次启动和重复导入。以空白浏览器创建测试管理员，在影视墙网页设置独立观看密码并登录 LibreTV。核对 HTTPS 入口、证书、密码设置前的入口状态和模拟片源播放。
+
+| 场景 | 验收条件 |
+| --- | --- |
+| 早期托管环境过渡 | 仅换兼容升级服务，原项目、版本和数据仍可用。下一次业务升级初始化 LibreTV。故障回退到旧版本时，两款原业务仍可用。 |
+| 正常升级 | 下载期间原服务可用。维护期间 LibreTV HTTPS 入口随影视墙暂停。验证成功后用原地址和原观看密码登录，原浏览器的片源仍可用。 |
+| 自动回退 | 在 LibreTV 或 HTTPS 网关健康检查失败时，恢复原业务和配套版本。回退使用专用恢复卷恢复原观看密码，由同一浏览器核对原片源。 |
+| 错误及中断 | 验证配套端口被占用、密码卷缺失或不匹配、升级或回退过程中断，以及已完成更新后重启升级服务。 |
+| 换设备或地址 | 用 LibreTV 配置导出与导入验证片源迁移。托管服务端恢复保留原地址及密码，浏览器数据由各浏览器保存。 |
+
+## T-DIST-18 实测范围
 
 本机 macOS 上的 Colima，Linux ARM64 容器，Docker Engine 29.5.2、Compose 5.8.1、Chrome 159.0.8154.113。项目、端口、密钥、账号和卷全部临时生成。使用实际构建的中枢、影视墙和升级服务镜像。演练镜像用标签改变 ID，用故障健康检查触发恢复。没有跨业务数据库格式迁移。发布清单使用临时签名，在测试进程内替换远端读取和镜像解析。浏览器通过回环代理连接，核对证书公钥。未改变正式通道。
 
@@ -48,14 +60,25 @@
 
 ```sh
 apps/api/.venv/bin/python -m pytest -q apps/api/tests/test_update*.py deploy/test_media_guard.py
+```
+
+复验 LibreTV 过渡时，准备两产品托管基线的影视镜像 `smart-cinema:tdist18-local`，该镜像尚未随附 LibreTV。再从当前工作树构建和运行以下镜像。命令会使用本地测试频道；LibreTV 官方镜像按影视墙镜像中的固定摘要拉取。
+
+```sh
 docker build -f deploy/product/Dockerfile --target smart-home -t smart-home:tdist18-local .
-docker build -f deploy/product/Dockerfile --target smart-cinema -t smart-cinema:tdist18-local .
+docker build -f deploy/product/Dockerfile --target smart-cinema -t smart-cinema:tdist20-local .
 docker build -f deploy/updater/Dockerfile -t smart-home-updater:tdist18-local .
+apps/api/.venv/bin/python tests/upgrade_smoke.py --libretv
+```
+
+两产品基线也可单独复验。
+
+```sh
 apps/api/.venv/bin/python tests/upgrade_smoke.py --browser
 apps/api/.venv/bin/python tests/upgrade_smoke.py --interrupt
 ```
 
-不带参数时由登录后的管理员 API 发起，用于区分页面问题和后台故障。`--interrupt` 单独验证切换中断和成功后重启。测试均限制业务端口在回环地址。测试结束清理本次随机项目和候选标签，保留三个本地构建标签。默认项目验证中的源码 Compose 测试不能取代这里的发行镜像测试。
+不带参数时由登录后的管理员 API 发起，用于区分页面问题和后台故障。`--interrupt` 单独验证切换中断和成功后重启。测试均限制业务端口在回环地址。测试结束清理本次随机项目和候选标签，保留预先构建的本地镜像。默认项目验证中的源码 Compose 测试不能取代这里的发行镜像测试。
 
 ## 正式交付前逐项记录
 

@@ -25,5 +25,10 @@
 !deploy/init.py
 !deploy/init_fnos.py
 !deploy/nginx.fnos.conf
+!deploy/nginx.libretv.conf
+!deploy/libretv-gateway/nginx.conf
+!deploy/libretv-gateway/maintenance.conf
+!deploy/libretv-gateway/start.sh
+!deploy/libretv-gateway/health.py
 !THIRD_PARTY_NOTICES.md
 !deploy/companion/controller.py

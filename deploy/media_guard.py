@@ -24,6 +24,10 @@ _MOUNTS = {
                "/certs": ("hub_tls", False), "/run/bridge": ("hub_bridge", False)},
 }
 _DATA = ("hub_data", "hub_tls", "cinema_data", "cinema_setup")
+_LIBRETV_AUTH = "libretv_auth"
+_LIBRETV_OWNER = (10001, 10001)
+_LIBRETV_PASSWORD = "password.json"
+_LIBRETV_MAX_BYTES = 4096
 _REQUIRED = {"hub_data/smart-home.sqlite3", "hub_tls/server.crt", "hub_tls/server.key",
              "cinema_data/fnos.sqlite3", "cinema_setup/settings.key"}
 _COMPOSE = "com.docker.compose."
@@ -123,6 +127,39 @@ def _entries(root, key):
             yield file
 
 
+def _libretv_permissions(uid, gid, mode, expected):
+    _require((uid, gid) == _LIBRETV_OWNER and mode == expected, "LibreTV 密码卷权限异常。")
+
+
+def _libretv_contents(stream):
+    content = stream.read(_LIBRETV_MAX_BYTES + 1)
+    _require(0 < len(content) <= _LIBRETV_MAX_BYTES, "LibreTV 密码文件无效。")
+    try:
+        data = json.loads(content.decode("utf-8"))
+    except (ValueError, RecursionError):
+        raise RuntimeError("LibreTV 密码文件无效。") from None
+    password = data.get("password") if isinstance(data, dict) and set(data) == {"password"} else None
+    _require(isinstance(password, str) and 12 <= len(password) <= 128
+             and password.isprintable() and bool(password.strip()), "LibreTV 密码文件无效。")
+    return content
+
+
+def _libretv_password(root, *, empty=False):
+    info = root.lstat()
+    _require(stat.S_ISDIR(info.st_mode), "LibreTV 密码卷路径无效。")
+    _libretv_permissions(info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode), 0o750)
+    files = {path.name for path in root.iterdir()}
+    _require(not files if empty else files <= {_LIBRETV_PASSWORD}, "LibreTV 密码卷包含意外文件。")
+    if not files:
+        return None
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    with os.fdopen(os.open(root / _LIBRETV_PASSWORD, flags), "rb") as stream:
+        info = os.fstat(stream.fileno())
+        _require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1, "LibreTV 密码文件无效。")
+        _libretv_permissions(info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode), 0o640)
+        return _libretv_contents(stream)
+
+
 @contextmanager
 def _database(file):
     # A clean, checkpointed WAL database without sidecars needs immutable mode
@@ -161,7 +198,7 @@ def _hash_rows(digest, db, queries):
                 digest.update(data)
 
 
-def _validate(roots, *, claimed=True, inventory=False):
+def _validate(roots, *, claimed=True, inventory=False, empty_libretv=False):
     # These imports run only inside the pinned application image.
     from cryptography import x509
     from cryptography.fernet import Fernet
@@ -235,6 +272,11 @@ def _validate(roots, *, claimed=True, inventory=False):
         pem = serialization.load_pem_private_key((setup / "server.key").read_bytes(), password=None)
         _require(copy == cert and pem.public_key() == cert.public_key(), "影视墙证书与中枢不匹配。")
     digest.update(thumbprint.encode())
+    if _LIBRETV_AUTH in roots:
+        password = _libretv_password(roots[_LIBRETV_AUTH], empty=empty_libretv)
+        if inventory and not empty_libretv:
+            digest.update(b"\x00libretv_auth\x00")
+            digest.update(password or b"")
     return {"claimed": bool(record), "fingerprint": digest.hexdigest()}
 
 
@@ -242,12 +284,15 @@ def _archive(roots, stream, *, claimed=None):
     files = {key: sorted(_entries(roots[key], key)) for key in _DATA}
     # The original maintenance command always requires a configured cinema.
     state = _validate(roots, claimed=claimed is not False, inventory=claimed is not None)
+    if _LIBRETV_AUTH in roots:
+        credential = roots[_LIBRETV_AUTH] / _LIBRETV_PASSWORD
+        files[_LIBRETV_AUTH] = [credential] if credential.exists() else []
     headers = {"smart-home.snapshot": json.dumps(state)} if claimed is not None else {}
     with tarfile.open(fileobj=stream, mode="w|", dereference=False, pax_headers=headers) as archive:
-        for key in _DATA:
+        for key, entries in files.items():
             root = roots[key]
             archive.add(root, arcname=key, recursive=False)
-            for file in files[key]:
+            for file in entries:
                 archive.add(file, arcname=key + "/" + file.relative_to(root).as_posix(), recursive=False)
 
 
@@ -270,15 +315,24 @@ def _restore(roots, stream):
             path = roots[key].joinpath(*tail)
             _require(path not in directories and (path.parent in directories if tail else member.isdir()),
                      "备份目录结构错误。")
+            if key == _LIBRETV_AUTH:
+                _require(not tail or (tail == [_LIBRETV_PASSWORD] and member.type == tarfile.REGTYPE
+                                      and 0 < member.size <= _LIBRETV_MAX_BYTES), "LibreTV 备份条目无效。")
+                _libretv_permissions(member.uid, member.gid, member.mode, 0o640 if tail else 0o750)
             if member.isdir():
                 if tail:
                     path.mkdir(mode=0o700)
                 directories[path] = member
             elif member.type == tarfile.REGTYPE:
-                with archive.extractfile(member) as src, path.open("xb") as dst:
-                    shutil.copyfileobj(src, dst)
-                    dst.flush()
-                    os.fsync(dst.fileno())
+                with archive.extractfile(member) as src:
+                    password = _libretv_contents(src) if key == _LIBRETV_AUTH else None
+                    with path.open("xb") as dst:
+                        if password is None:
+                            shutil.copyfileobj(src, dst)
+                        else:
+                            dst.write(password)
+                        dst.flush()
+                        os.fsync(dst.fileno())
                 metadata(path, member)
             elif member.issym():
                 _check_alias(key, "/".join(tail), member.linkname)
@@ -293,14 +347,16 @@ def _restore(roots, stream):
 
 def _worker_args(image_id, volumes, action, claimed=None):
     _require(re.fullmatch(r"sha256:[0-9a-f]{64}", image_id), "需要已核验的本地影视镜像。")
-    _require(action in {"snapshot", "verify", "restore"}, "备份操作无效。")
+    _require(action in {"snapshot", "verify", "verify-legacy", "restore"}, "备份操作无效。")
+    libretv = _LIBRETV_AUTH in volumes
+    _require(action != "verify-legacy" or libretv, "缺少待验证的 LibreTV 密码卷。")
     args = ["run", "--rm", "--pull=never", "--network=none", "--user=0:0", "--read-only",
             "--log-driver=none", "--security-opt=no-new-privileges", "--cap-drop=ALL",
             "--cap-add=DAC_OVERRIDE", "--tmpfs=/tmp:rw,nosuid,nodev,noexec,mode=0700", "--entrypoint=python"]
     if action == "restore":
         args.extend(["-i", "--cap-add=CHOWN", "--cap-add=FOWNER"])
     names = set()
-    for key in _DATA:
+    for key in (*_DATA, _LIBRETV_AUTH) if libretv else _DATA:
         name = volumes.get(key)
         _require(isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]+", name)
                  and name not in names, "无效或重复的数据卷。")
@@ -311,6 +367,8 @@ def _worker_args(image_id, volumes, action, claimed=None):
     if claimed is not None:
         _require(type(claimed) is bool, "影视墙状态无效。")
         args.append("1" if claimed else "0")
+    if libretv:
+        args.append("--libretv-auth")
     return args
 
 
@@ -326,16 +384,21 @@ def _capture(image_id, volumes, destination, *, claimed=None):
         _require(stream.read(1024) == bytes(1024), "备份未完整写入。")
         stream.seek(0)
         with tarfile.open(fileobj=stream, mode="r:") as archive:
-            _require(_REQUIRED.issubset(archive.getnames()), "未收到完整备份。")
+            names = set(archive.getnames())
+            _require(_REQUIRED.issubset(names) and (_LIBRETV_AUTH in names) == (_LIBRETV_AUTH in volumes),
+                     "未收到完整备份。")
             if claimed is not None:
                 state = json.loads(archive.pax_headers["smart-home.snapshot"])
+                _require(isinstance(state, dict) and set(state) == {"claimed", "fingerprint"}
+                         and type(state["claimed"]) is bool and isinstance(state["fingerprint"], str)
+                         and re.fullmatch(r"[0-9a-f]{64}", state["fingerprint"]), "备份状态无效。")
         stream.seek(0)
         digest = hashlib.sha256()
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(chunk)
         os.link(stream.name, destination / "volumes.tar")
     if claimed is not None:
-        return {"schema": 1, "sha256": digest.hexdigest(), "size": size, **state}
+        return {"schema": 2 if _LIBRETV_AUTH in volumes else 1, "sha256": digest.hexdigest(), "size": size, **state}
     return digest.hexdigest()
 
 
@@ -396,20 +459,27 @@ if __name__ == "__main__" and sys.argv[0] == "-c":
     try:
         os.umask(0o077)
         _require(Path("/opt/product/product").read_text().strip() == "wall", "镜像类型不匹配。")
-        roots = {k: Path("/snapshot") / k for k in _DATA}
-        if sys.argv[1:] == ["restore"]:
+        options = sys.argv[1:]
+        mounted = (*_DATA, _LIBRETV_AUTH) if options[-1:] == ["--libretv-auth"] else _DATA
+        if _LIBRETV_AUTH in mounted:
+            options.pop()
+        roots = {k: Path("/snapshot") / k for k in mounted}
+        if options == ["restore"]:
             _restore(roots, sys.stdin.buffer)
-        elif sys.argv[1:] == ["snapshot"]:
+        elif options == ["snapshot"]:
             _archive(roots, sys.stdout.buffer)
         else:
-            action, flag = sys.argv[1:]
-            _require(flag in {"0", "1"} and action in {"snapshot", "verify"}, "备份参数无效。")
+            action, flag = options
+            _require(flag in {"0", "1"} and action in {"snapshot", "verify", "verify-legacy"}, "备份参数无效。")
             if action == "snapshot":
                 _archive(roots, sys.stdout.buffer, claimed=flag == "1")
             else:
                 for key, root in roots.items():
+                    if key == _LIBRETV_AUTH:
+                        continue
                     for _ in _entries(root, key):
                         pass
-                print(json.dumps(_validate(roots, claimed=flag == "1", inventory=True)))
+                print(json.dumps(_validate(roots, claimed=flag == "1", inventory=True,
+                                           empty_libretv=action == "verify-legacy")))
     except Exception:
         sys.exit(42)

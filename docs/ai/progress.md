@@ -54,6 +54,18 @@ T-DIST-13 · development P5 本地开发交接完成。阶段 1～6 代码由独
 
 ## 已完成
 
+T-DIST-21 · Codex，release P3。用户批准后将 T-DIST-20 提交为 `cde0bab`，推送到 `feat/managed-libretv`，发布 [GitHub 源码预览 `libretv-preview-3`](https://github.com/Treasoni/smart-home/releases/tag/libretv-preview-3)。核对远端标签及公开源码压缩包，升级服务、网关和浏览器测试文件均与提交一致。现有正式镜像和稳定更新通道未变更。
+
+- `python3.12 -B .ai/agent.py verify --run release T-DIST-21` 四项通过。后端 2,515 项通过、1 项因宿主缺 FFmpeg 跳过；前端构建、Chrome 302 项、隔离 Compose 均通过。托管更新与回退的 ARM64 实测见 T-DIST-20。
+- 已有双服务托管环境按[升级服务过渡说明](../../deploy/updates.md#更新早期托管环境的升级服务)保留控制卷后再升级。正式设备交付仍需目标 NAS 和 AMD64 验收。上一源码预览标签 `libretv-preview-2` 保留，旧源码部署可沿用原配置和升级前备份。
+
+T-DIST-20 · Codex，development P5。托管合装的签名影视墙镜像固定官方 LibreTV 摘要并包含 HTTPS 网关。升级服务调用固定容器布局，18623 入口随事务维护，保护原证书、观看密码专用卷和同一 HTTPS 地址下的浏览器片源。旧四卷备份可恢复。早期托管服务须先按[交付说明](../../deploy/updates.md)更换升级服务镜像并保留控制卷。
+
+- 隔离 ARM64 实测旧升级服务换镜像后业务容器、控制记录和原持久卷保留。全新托管版首次启动、独立观看密码设置和真实 LibreTV 浏览器登录通过。使用官方 ARM64 子清单触发实际 LibreTV 镜像切换，既有密码与浏览器测试源通过复查。
+- 独立回归演练确认在网关启动失败及升级途中重启升级服务后恢复原观看密码和原浏览器片源。重复演练发现 Docker 重启期间可能暴露临时网络端点，已调整为先停已核验归属的容器，再检查网络，新增定向回归。最终镜像 `smart-home-updater:tdist20-final` 配合 `apps/api/.venv/bin/python -u tests/upgrade_smoke.py --libretv` 通过跳版、首次加入配套服务失败、网关启动失败、任务中断以及按原配置重建升级服务。两次已配置后的回退均恢复至不同的密码卷，Chrome 用原密码及测试片源验证通过。
+- `SMART_HOME_TLS_TEST_ROOT=<Docker 可挂载的独立临时目录> python3.12 -B .ai/agent.py verify --run development T-DIST-20` 同轮通过。API 2,515 项通过，1 项因宿主缺 FFmpeg 跳过。前端编译、Chrome 302 项、隔离 Compose 全部通过。另有托管更新、备份与回退相关测试 176 项和部署检查 13 项通过。
+- 现有本机试用影视墙、LibreTV 和 HTTPS 网关保持健康。当前未提交、推送、发布或切换试用。不同浏览器或访问地址通过 LibreTV 导出与导入迁移。目标 NAS、AMD64 和正式发布通道待单独验收。
+
 T-GIT-06 · Codex，development P5。合并主线 `27383cc` 和影视墙分支 `8063fe2`。保留主线的一键升级、维护模式及回退，合入本地与网盘片库、追剧审核和 LibreTV 源码部署。五处冲突涉及 Git 白名单和协作记录，保留双方内容。
 
 - `python3.12 -B .ai/agent.py verify --run development T-GIT-06` 四项通过。API 2,495 项通过、1 项跳过，前端构建、Chrome 302 项和 Compose 回归通过。另验证 13 项部署检查、33 项媒体发布守卫和根 Compose v1.3.0 镜像。

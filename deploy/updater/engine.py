@@ -10,9 +10,27 @@ import time
 from . import channel
 from .install import validate_project
 
-PORTS = {"hub": ["0.0.0.0:8443:8443"], "cinema": ["0.0.0.0:18621:8443", "0.0.0.0:18622:8444"]}
+PORTS = {
+    "hub": ["0.0.0.0:8443:8443"],
+    "cinema": ["0.0.0.0:18621:8443", "0.0.0.0:18622:8444"],
+    "libretv": [],
+    "libretv-gateway": ["0.0.0.0:18623:8443"],
+}
 PRODUCTS = ("hub", "cinema")
+LIBRETV = ("libretv", "libretv-gateway")
 DATA = ("hub_data", "hub_tls", "cinema_data", "cinema_setup")
+LIBRETV_DATA = "libretv_auth"
+LIBRETV_AUTH = "/run/libretv-auth"
+LIBRETV_IMAGE = "io.smart-home.libretv"
+LIBRETV_REFERENCE = re.compile(r"ghcr[.]io/librespark/libretv@sha256:[0-9a-f]{64}")
+GATEWAY_PATH = "/opt/libretv-gateway"
+GATEWAY_ENTRYPOINT = "/usr/bin/tini"
+GATEWAY_COMMAND = ["--", "/bin/sh", GATEWAY_PATH + "/start.sh"]
+GATEWAY_HEALTH = "python " + GATEWAY_PATH + "/health.py"
+LIBRETV_HEALTH = (
+    """node -e "fetch('http://127.0.0.1:8080/api/status').then(r=>r.json()).then("""
+    """s=>process.exit(s.passwordRequired===true&&s.verified===false?0:1)).catch(()=>process.exit(1))" """
+).strip()
 OWNER = "io.smart-home.owner"
 ROLE = "io.smart-home.role"
 MANAGED = "io.smart-home.managed"
@@ -40,15 +58,55 @@ def healthy(item):
     return item["State"]["Running"] and item["State"].get("Health", {}).get("Status") == "healthy"
 
 
-def environment(service):
+def environment(service, bundled=False):
+    if service == "libretv":
+        return {"COOKIE_SECURE": "true", "PASSWORD": "", "PROXY_SECRET": ""}
+    if service == "libretv-gateway":
+        return {}
     values = {"SMART_HOME_AUTO_LAN": "1", "SMART_HOME_COMBINED": "1", "SMART_HOME_BOX": "1",
               "SMART_HOME_UPDATES": "1", "EXPECTED_PRODUCT": "home" if service == "hub" else "wall"}
     if service == "cinema":
         values.update(CINEMA_LAN_PORT="18622", SMART_HOME_DB="/data/fnos.sqlite3",
                       CINEMA_SETUP="1", CINEMA_SETUP_DIR="/setup-data")
+        if bundled:
+            values.update(FNOS_LIBRETV_PORT="18623", FNOS_LIBRETV_PASSWORD_DIR=LIBRETV_AUTH)
     else:
         values["SMART_HOME_DB"] = "/data/smart-home.sqlite3"
     return values
+
+
+def _data_roles(volumes):
+    return (*DATA, LIBRETV_DATA) if LIBRETV_DATA in volumes else DATA
+
+
+def _services(deployment):
+    return (*PRODUCTS, *LIBRETV) if LIBRETV_DATA in deployment["volumes"] else PRODUCTS
+
+
+def _check_platform(item):
+    machine = docker("info", "--format", "{{.Architecture}}")
+    arch = {"x86_64": "amd64", "aarch64": "arm64"}.get(machine, machine)
+    require(item["Os"] == "linux" and arch in {"amd64", "arm64"} and item["Architecture"] == arch)
+
+
+def _libretv_reference(cinema_image):
+    image = inspect("image", cinema_image)
+    reference = (image["Config"].get("Labels") or {}).get(LIBRETV_IMAGE)
+    require(reference is None or isinstance(reference, str) and LIBRETV_REFERENCE.fullmatch(reference))
+    return reference
+
+
+def _libretv_command():
+    preload = Path(__file__).with_name("libretv-password.cjs")
+    if not preload.exists():
+        preload = preload.parent.parent / preload.name  # Development checkout
+    return ["-e", preload.read_text(encoding="utf-8") + "\nrequire('./server.js');"]
+
+
+def _companion_command(service):
+    if service == "libretv":
+        return "node", _libretv_command(), LIBRETV_HEALTH
+    return GATEWAY_ENTRYPOINT, GATEWAY_COMMAND, GATEWAY_HEALTH
 
 
 class Engine:
@@ -56,6 +114,7 @@ class Engine:
         validate_project(project)
         self.project, self.repository = project, repository
         self.network = project + "-lan"
+        self.libretv_network = project + "-libretv"
 
     def controls(self):
         # Inspect our *actual* mounts, including when a NAS changes the outer project name.
@@ -74,17 +133,19 @@ class Engine:
         require(not any(n.startswith(self.project + "_") and n not in {
             self.project + "_" + key for key in ("state", "gate", "socket")
         } for n in names))
-        require(self.network not in docker("network", "ls", "--format", "{{.Name}}").split())
-        require(not any(self.container(s) for s in PRODUCTS))
+        require(not {self.network, self.libretv_network}.intersection(
+            docker("network", "ls", "--format", "{{.Name}}").split()))
+        require(not any(self.container(s) for s in (*PRODUCTS, *LIBRETV)))
 
     def bind(self, owner):
         require(re.fullmatch("[0-9a-f]{32}", owner))
         self.owner = owner
 
-    def volume_names(self, generation, bridge=None):
+    def volume_names(self, generation, bridge=None, *, libretv=False):
         require(re.fullmatch("[0-9a-f]{32}", generation))
         prefix = self.project + "_" + generation + "_"
-        return {**{key: prefix + key for key in DATA}, "hub_bridge": bridge or prefix + "hub_bridge"}
+        roles = (*DATA, LIBRETV_DATA) if libretv else DATA
+        return {**{key: prefix + key for key in roles}, "hub_bridge": bridge or prefix + "hub_bridge"}
 
     def _volume(self, name, key):
         require(re.fullmatch(self.project + "_[0-9a-f]{32}_" + key, name))
@@ -95,16 +156,50 @@ class Engine:
     def provision(self, volumes, *, first):
         if first and self.network not in docker("network", "ls", "--format", "{{.Name}}").split():
             docker("network", "create", "--label", OWNER + "=" + self.owner, self.network)
-        for key in (*DATA, "hub_bridge") if first else DATA:
-            docker("volume", "create", "--label", OWNER + "=" + self.owner, "--label", ROLE + "=" + key,
-                   volumes[key])
+        roles = _data_roles(volumes)
+        for key in (*roles, "hub_bridge") if first else roles:
+            self._create_volume(key, volumes[key])
+        if LIBRETV_DATA in volumes:
+            self._provision_libretv_network()
+        self.validate(volumes)
+
+    def _create_volume(self, role, name):
+        require(re.fullmatch(self.project + "_[0-9a-f]{32}_" + role, name))
+        docker("volume", "create", "--label", OWNER + "=" + self.owner, "--label", ROLE + "=" + role, name)
+        self._volume(name, role)
+
+    def _provision_libretv_network(self):
+        if self.libretv_network not in docker("network", "ls", "--format", "{{.Name}}").split():
+            docker("network", "create", "--label", OWNER + "=" + self.owner,
+                   "--label", ROLE + "=libretv", self.libretv_network)
+        self._validate_libretv_network()
+
+    def _validate_libretv_network(self):
+        entry = inspect("network", self.libretv_network)
+        labels = entry.get("Labels") or {}
+        require(entry["Name"] == self.libretv_network and entry["Driver"] == "bridge"
+                and not entry.get("Internal") and not entry.get("Options")
+                and labels.get(OWNER) == self.owner and labels.get(ROLE) == "libretv")
+        return entry
+
+    def provision_companion(self, target, old):
+        original, volumes = old["volumes"], target["volumes"]
+        if LIBRETV_DATA in original or LIBRETV_DATA not in volumes:
+            require(original == volumes)
+            return
+        require({key: value for key, value in volumes.items() if key != LIBRETV_DATA} == original)
+        self._provision_libretv_network()
+        self._create_volume(LIBRETV_DATA, volumes[LIBRETV_DATA])
         self.validate(volumes)
 
     def validate(self, volumes):
-        require(set(volumes) == {*DATA, "hub_bridge"})
-        require(len({volumes[key].removesuffix("_" + key) for key in DATA}) == 1)
+        roles = _data_roles(volumes)
+        require(set(volumes) == {*roles, "hub_bridge"})
+        require(len({volumes[key].removesuffix("_" + key) for key in roles}) == 1)
         network = inspect("network", self.network)
         require(network["Labels"][OWNER] == self.owner and network["Driver"] == "bridge")
+        if LIBRETV_DATA in volumes:
+            self._validate_libretv_network()
         for key, name in volumes.items():
             self._volume(name, key)
 
@@ -114,11 +209,18 @@ class Engine:
         if pull:
             docker("pull", "--quiet", ref, timeout=1800)
         item = inspect("image", ref)
-        machine = docker("info", "--format", "{{.Architecture}}")
-        arch = {"x86_64": "amd64", "aarch64": "arm64"}.get(machine, machine)
-        require(item["Os"] == "linux" and arch in {"amd64", "arm64"} and item["Architecture"] == arch)
+        _check_platform(item)
         require(item["Config"]["Labels"][MANAGED] == service + "-v1" and channel.DIGEST.fullmatch(item["Id"]))
         return item["Id"]
+
+    def resolve_libretv(self, reference, pull=True):
+        require(LIBRETV_REFERENCE.fullmatch(reference))
+        if pull:
+            docker("pull", "--quiet", reference, timeout=1800)
+        image = inspect("image", reference)
+        _check_platform(image)
+        require(reference in (image.get("RepoDigests") or []) and channel.DIGEST.fullmatch(image["Id"]))
+        return image["Id"]
 
     def prepare(self, release, volumes, old=None):
         images = release["images"]
@@ -128,15 +230,34 @@ class Engine:
             ids[s] = self.resolve(s, images[s], pull=changed)
             if not changed:
                 require(ids[s] == old["ids"][s])
+        reference = _libretv_reference(ids["cinema"])
+        if reference:
+            previous = old and old["ids"].get("libretv")
+            unchanged = previous and _libretv_reference(old["ids"]["cinema"]) == reference
+            ids["libretv"] = self.resolve_libretv(reference, pull=not unchanged)
+            ids["libretv-gateway"] = ids["cinema"]
+            if unchanged:
+                require(ids["libretv"] == previous)
+            if LIBRETV_DATA not in volumes:
+                volumes = {**volumes, LIBRETV_DATA: volumes["cinema_data"].removesuffix("cinema_data") + LIBRETV_DATA}
+        else:
+            require(LIBRETV_DATA not in volumes and not (old and "libretv" in old["ids"]))
         return {"release": release, "volumes": volumes, "ids": ids}
 
     def mounts(self, service, volumes):
         common = {"/run/upgrade-gate": (self.project + "_gate", False)}
+        if service == "libretv":
+            return {LIBRETV_AUTH: (volumes[LIBRETV_DATA], False)}
+        if service == "libretv-gateway":
+            return {**common, "/tls": (volumes["hub_tls"], False)}
         if service == "hub":
             return {**common, "/data": (volumes["hub_data"], True), "/tls": (volumes["hub_tls"], True),
                     "/run/bridge": (volumes["hub_bridge"], True), "/run/updater": (self.project + "_socket", False)}
-        return {**common, "/data": (volumes["cinema_data"], True), "/setup-data": (volumes["cinema_setup"], True),
-                "/certs": (volumes["hub_tls"], False), "/run/bridge": (volumes["hub_bridge"], False)}
+        mounts = {**common, "/data": (volumes["cinema_data"], True), "/setup-data": (volumes["cinema_setup"], True),
+                  "/certs": (volumes["hub_tls"], False), "/run/bridge": (volumes["hub_bridge"], False)}
+        if LIBRETV_DATA in volumes:
+            mounts[LIBRETV_AUTH] = (volumes[LIBRETV_DATA], True)
+        return mounts
 
     def container(self, service):
         name = self.project + "-" + service
@@ -148,41 +269,75 @@ class Engine:
         return item
 
     def matches(self, item, service, deployment):
+        if service not in deployment["ids"]:
+            return False
         config = item["Config"]
         host = item["HostConfig"]
         mounts = {m["Destination"]: (m.get("Name"), m["RW"]) for m in item["Mounts"]}
         expected = self.mounts(service, deployment["volumes"])
         ports = {target + "/tcp": [{"HostIp": ip, "HostPort": port}]
                  for ip, port, target in (p.split(":") for p in PORTS[service])}
-        return (config["Labels"].get(OWNER) == self.owner and config["Labels"].get(ROLE) == service
+        network = self.libretv_network if service in LIBRETV else self.network
+        bundled = LIBRETV_DATA in deployment["volumes"]
+        labels = config.get("Labels") or {}
+        matches = (labels.get(OWNER) == self.owner and labels.get(ROLE) == service
                 and item["Image"] == deployment["ids"][service] and mounts == expected
                 and len(mounts) == len(item["Mounts"]) and all(m["Type"] == "volume" for m in item["Mounts"])
-                and host["NetworkMode"] == self.network and not host["Privileged"]
+                and host["NetworkMode"] == network and not host["Privileged"]
                 and "no-new-privileges:true" in (host.get("SecurityOpt") or [])
-                and host.get("PortBindings") == ports
-                and all(f"{k}={v}" in config["Env"] for k, v in environment(service).items()))
+                and (host.get("PortBindings") or {}) == ports
+                and all(f"{k}={v}" in config["Env"] for k, v in environment(service, bundled).items()))
+        if not matches or service not in LIBRETV:
+            return matches
+        entrypoint, command, health = _companion_command(service)
+        networks = item.get("NetworkSettings", {}).get("Networks") or {}
+        return (set(networks) == {network} and config.get("Entrypoint") == [entrypoint]
+                and config.get("Cmd") == command
+                and (config.get("Healthcheck") or {}).get("Test") == ["CMD-SHELL", health]
+                and (service != "libretv" or (
+                    config.get("User") == "100:101" and config.get("WorkingDir") == "/app"
+                    and host.get("GroupAdd") == ["10001"] and host.get("CapDrop") == ["ALL"]
+                    and "libretv" in (networks[network].get("Aliases") or []))))
 
     def _create(self, service, deployment):
+        network = self.libretv_network if service in LIBRETV else self.network
         args = ["create", "--pull=never", "--name", self.project + "-" + service,
                 "--label", OWNER + "=" + self.owner, "--label", ROLE + "=" + service,
-                "--network", self.network, "--security-opt", "no-new-privileges:true",
+                "--network", network, "--security-opt", "no-new-privileges:true",
                 "--restart", "on-failure:5"]
+        command = []
+        if service == "libretv":
+            args.extend(["--network-alias", "libretv", "--user", "100:101", "--workdir", "/app",
+                         "--group-add", "10001", "--cap-drop", "ALL"])
+        if service in LIBRETV:
+            entrypoint, command, health = _companion_command(service)
+            args.extend(["--entrypoint", entrypoint, "--health-cmd", health, "--health-interval", "5s",
+                         "--health-timeout", "4s", "--health-start-period", "5s", "--health-retries", "8"])
         for port in PORTS[service]:
             args.extend(["--publish", port])
-        for key, value in environment(service).items():
+        bundled = LIBRETV_DATA in deployment["volumes"]
+        for key, value in environment(service, bundled).items():
             args.extend(["--env", key + "=" + value])
         for target, (name, writable) in self.mounts(service, deployment["volumes"]).items():
-            args.extend(["--mount", f"type=volume,source={name},target={target}" + ("" if writable else ",readonly")])
-        docker(*args, deployment["ids"][service])
+            mount = f"type=volume,source={name},target={target}" + ("" if writable else ",readonly")
+            args.extend(["--mount", mount + (",volume-nocopy" if target == LIBRETV_AUTH else "")])
+        docker(*args, deployment["ids"][service], *command)
         item = self.container(service)
         require(self.matches(item, service, deployment))
         return item
 
     def boot(self, deployment, *allowed):
         self.validate(deployment["volumes"])
-        self.exclusive(deployment, *allowed)
-        for service in PRODUCTS:
-            item = self.container(service)
+        services = _services(deployment)
+        require(set(deployment["ids"]) == set(services))
+        items = self.exclusive(deployment, *allowed, check_network=False)
+        self._exclusive_libretv_network(items, required=LIBRETV_DATA in deployment["volumes"])
+        for service, item in items.items():
+            if item and service not in services:
+                require(not item["State"]["Running"] and not item["State"].get("Restarting"))
+                docker("container", "rm", item["Id"])
+        for service in services:
+            item = items[service]
             if item and not self.matches(item, service, deployment):
                 require(not item["State"]["Running"] and any(self.matches(item, service, d) for d in allowed))
                 docker("container", "rm", item["Id"])
@@ -202,9 +357,16 @@ class Engine:
 
     def audit(self, deployment):
         self.validate(deployment["volumes"])
-        self.exclusive(deployment)
-        for service in PRODUCTS:
-            item = self.container(service)
+        items = self.exclusive(deployment)
+        services = _services(deployment)
+        require(set(deployment["ids"]) == set(services))
+        if LIBRETV_DATA in deployment["volumes"]:
+            ids = deployment["ids"]
+            require(ids["libretv-gateway"] == ids["cinema"])
+            reference = _libretv_reference(ids["cinema"])
+            require(reference and self.resolve_libretv(reference, pull=False) == ids["libretv"])
+        for service in services:
+            item = items[service]
             require(item and self.matches(item, service, deployment) and healthy(item))
             ident = deployment["ids"][service]
             require(channel.DIGEST.fullmatch(ident) and inspect("image", ident)["Id"] == ident)
@@ -213,7 +375,10 @@ class Engine:
         # Data live on the local Docker store alongside the state volume. Allow
         # for both the archive and separate recovery volumes after downloading.
         used = 0
-        for service, roots in (("hub", ["/data", "/tls"]), ("cinema", ["/data", "/setup-data"])):
+        cinema_roots = ["/data", "/setup-data"]
+        if LIBRETV_DATA in deployment["volumes"]:
+            cinema_roots.append(LIBRETV_AUTH)
+        for service, roots in (("hub", ["/data", "/tls"]), ("cinema", cinema_roots)):
             item = self.container(service)
             require(self.matches(item, service, deployment))
             if service == "hub":
@@ -226,21 +391,32 @@ class Engine:
             used += sum(int(line.split()[0]) for line in usage.splitlines())
         require(shutil.disk_usage(directory).free >= 3 * used + 256 * 1024 * 1024)
 
-    def exclusive(self, *allowed):
-        items = {s: self.container(s) for s in reversed(PRODUCTS)}
+    def _exclusive_libretv_network(self, items, *, required=False):
+        companion_ids = {items[s]["Id"] for s in LIBRETV if items[s]}
+        if required or companion_ids:
+            attached = self._validate_libretv_network().get("Containers") or {}
+            require(set(attached) <= companion_ids)
+
+    def exclusive(self, *allowed, check_network=True):
+        items = {s: self.container(s) for s in reversed((*PRODUCTS, *LIBRETV))}
         for service, item in items.items():
             if item:
                 require(any(self.matches(item, service, d) for d in allowed))
+        if check_network:
+            self._exclusive_libretv_network(items)
         ids = {item["Id"] for item in items.values() if item}
-        for name in {d["volumes"][key] for d in allowed for key in DATA}:
+        for name in {d["volumes"][key] for d in allowed for key in _data_roles(d["volumes"])}:
             users = docker("ps", "-q", "--no-trunc", "--filter", "volume=" + name)
             require(set(users.split()) <= ids)
         return items
 
     def stop(self, *allowed):
-        items = self.exclusive(*allowed)
+        # A failing companion can be between Docker network attachment and
+        # restart. Quiesce the verified containers before checking endpoints.
+        items = self.exclusive(*allowed, check_network=False)
         for item in items.values():
             if item and (item["State"]["Running"] or item["State"]["Restarting"]):
                 docker("stop", "--time", "40", item["Id"], timeout=60)
-        for name in {d["volumes"][key] for d in allowed for key in DATA}:
+        self._exclusive_libretv_network(items)
+        for name in {d["volumes"][key] for d in allowed for key in _data_roles(d["volumes"])}:
             require(not docker("ps", "-q", "--filter", "volume=" + name))

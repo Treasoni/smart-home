@@ -6,6 +6,7 @@ COPY --from=client /usr/local/bin/docker /usr/local/bin/docker
 RUN pip install --no-cache-dir --disable-pip-version-check cryptography==51.0.1
 WORKDIR /srv
 COPY deploy/media_guard.py deploy/
+COPY deploy/libretv-password.cjs deploy/updater/
 COPY deploy/updater/*.py deploy/updater/
 HEALTHCHECK --interval=15s --timeout=5s --start-period=3m --retries=3 CMD ["python", "-m", "deploy.updater.service", "status"]
 ENTRYPOINT ["python", "-m", "deploy.updater.service"]
