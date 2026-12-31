@@ -7,6 +7,7 @@ import { admin, RequestError } from './setup-client'
 
 type Candidate = {
   ticket: string; name: string; provider: string; label: string; reason: string
+  subtitle?: string; score?: number; clues?: string[]; duplicate?: boolean; upgrade?: boolean
   blocked?: boolean; matched: boolean; can_save: boolean; destination: string; quality: Quality | null; size: number
 }
 type List = { items: Candidate[]; original: string; ai_enabled: boolean; expires_in: number }
@@ -14,6 +15,9 @@ type Advice = { status: 'likely' | 'unsure' | 'different' | 'unavailable'; reaso
 type Probe = {
   status: 'ok' | 'unavailable' | 'invalid'; width?: number; height?: number; duration?: number
   frames?: string[]; warning?: string
+  video_codec?: string; hdr?: string; bitrate_kbps?: number
+  audio_tracks?: number; audio_codecs?: string[]; chinese_audio?: number
+  subtitle_tracks?: number; chinese_subtitles?: number
 }
 type Action = 'list' | 'probe' | 'sample' | 'identify' | 'dismiss' | 'save'
 type Confirm = 'save' | 'identify' | 'dismiss'
@@ -52,6 +56,33 @@ function duration(seconds: number) {
     .map(n => String(n).padStart(2, '0')).join(':')
 }
 
+function TechnicalInfo({ video }: { video: Probe }) {
+  const count = (n?: number) => typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= 32 ? n : undefined
+  const subtitles = count(video.subtitle_tracks)
+  const audio = count(video.audio_tracks)
+  const codecs = Array.isArray(video.audio_codecs) ? video.audio_codecs.slice(0, 4)
+    .filter(name => ['AC-3', 'E-AC-3', 'AAC', 'DTS', 'TrueHD', 'Opus', 'FLAC', 'MP3', 'ALAC', 'Vorbis'].includes(name))
+    : []
+  const rate = video.bitrate_kbps
+  const format = [
+    video.video_codec && ['H.264', 'H.265', 'H.266', 'AV1', 'VP9', 'VP8', 'MPEG-2', 'MPEG-4', 'VC-1'].includes(video.video_codec)
+      && video.video_codec,
+    (video.hdr === 'PQ' || video.hdr === 'HLG') && 'HDR 标记 ' + video.hdr,
+    typeof rate === 'number' && Number.isInteger(rate) && rate > 0 && rate <= 10000000 &&
+      '总码率约 ' + (rate < 1000 ? rate + ' kb/s' : (rate / 1000).toFixed(1) + ' Mb/s'),
+  ].filter(Boolean).join(' · ')
+  return <>
+    {format && <small>{format}</small>}
+    {audio !== undefined && audio > 0 && <small>音轨 {audio} 条
+      {!!count(video.chinese_audio) && ' · 中文标记 ' + video.chinese_audio + ' 条'}
+      {codecs.length > 0 && ' · ' + codecs.join(' / ')}</small>}
+    {subtitles !== undefined && <small>{subtitles > 0
+      ? '内封字幕 ' + subtitles + ' 条 · ' + (count(video.chinese_subtitles)
+        ? '中文标记 ' + video.chinese_subtitles + ' 条' : '中文未确认')
+      : '样本未识别到内封字幕，可能有画面字幕或外挂字幕。'}</small>}
+  </>
+}
+
 function Preview({ video, local }: { video: Probe; local: boolean }) {
   const [selected, select] = useState(0)
   const frames = (video.frames ?? []).slice(0, 3).filter(frame => typeof frame === 'string'
@@ -62,6 +93,7 @@ function Preview({ video, local }: { video: Probe; local: boolean }) {
   return <div className="fr-preview">
     <span>{local ? '本机样本' : '网盘抽样'} · {video.status === 'ok' ? size + ' · ' + length :
       video.status === 'invalid' ? '未识别到有效视频' : '暂时无法读取视频'}</span>
+    {video.status === 'ok' && <TechnicalInfo video={video} />}
     {local && <small>本机样本仅供对照，无法证明网盘中是同一文件。</small>}
     {video.status === 'ok' && (frames.length ? <>
       <img src={frames[index]} alt={'视频画面 ' + (index + 1)} draggable={false} />
@@ -93,6 +125,8 @@ export function ResourceReview({ item, count, busy, formatSize, onDone }: Props)
   const [local, setLocal] = useState(false)
   const [error, fail] = useState('')
   const [message, done] = useState('')
+  const [alias, setAlias] = useState('')
+  const [duplicate, allowDuplicate] = useState(false)
   const current = list?.items[index]
   const loading = !!action || busy
   const saving = action === 'save' || action === 'dismiss'
@@ -113,6 +147,8 @@ export function ResourceReview({ item, count, busy, formatSize, onDone }: Props)
 
   function choose(next: number) {
     select(next)
+    allowDuplicate(false)
+    setAlias('')
     ask(undefined)
     setAdvice(undefined)
     setVideo(undefined)
@@ -139,7 +175,7 @@ export function ResourceReview({ item, count, busy, formatSize, onDone }: Props)
 
   async function perform(op: Action, file?: File) {
     if (flight.current || busy || (op !== 'list' && !current)) return
-    if ((op === 'save' && !allowed) || (op !== 'list' && op !== 'dismiss' && blocked)) return
+    if ((op === 'save' && (!allowed || current?.duplicate && !duplicate)) || (op !== 'list' && op !== 'dismiss' && blocked)) return
     if (op !== 'list' && Date.now() >= deadline.current) { clear(); fail(expired); return }
     if (file && file.size !== current!.size) { fail('文件大小与分享不符，请选择同一视频。'); return }
     const writing = op === 'save' || op === 'dismiss'
@@ -185,7 +221,9 @@ export function ResourceReview({ item, count, busy, formatSize, onDone }: Props)
           || !result.reasons.every(reason => typeof reason === 'string')) throw new Error()
         setAdvice(result)
       } else {
-        const result = await admin<{ ok: boolean }>(path + '/review', { action: op, ticket, confirmed: true })
+        const result = await admin<{ ok: boolean }>(path + '/review', { action: op, ticket, confirmed: true,
+          ...(op === 'save' && alias.trim() ? { alias: alias.trim() } : {}),
+          ...(op === 'save' && current?.duplicate && duplicate ? { duplicate: true } : {}) })
         if (request !== serial.current) return
         if (result?.ok !== true) throw new Error()
         clear()
@@ -194,6 +232,11 @@ export function ResourceReview({ item, count, busy, formatSize, onDone }: Props)
     } catch (e) {
       if (request !== serial.current) return
       const status = e instanceof RequestError ? e.status : 0
+      if (status === 422 && op === 'save' && e instanceof RequestError) {
+        fail(e.message)
+        timer.current = window.setTimeout(() => { clear(); fail(expired) }, Math.max(0, deadline.current - Date.now()))
+        return
+      }
       if (writing || [401, 403, 404, 409, 410].includes(status)) clear()
       if (status === 401 || status === 403) fail('请重新登录管理页面。')
       else if (status === 429) fail('正在处理其他文件，请稍后再试。')
@@ -238,6 +281,11 @@ export function ResourceReview({ item, count, busy, formatSize, onDone }: Props)
           <bdi>{current.name}</bdi>
           <span>{current.provider} · {formatSize(current.size)} · {current.quality ? '标注 ' + qualityName(current.quality) : '画质未标明'}</span>
           {current.label && <small>分享描述 <bdi>{current.label}</bdi></small>}
+          {typeof current.score === 'number' && <small>排序分 {current.score} / 100 · 仅供比较
+            {!!current.clues?.length && <br />}{current.clues?.join(' · ')}</small>}
+          {current.subtitle && <small>{current.subtitle}。转存仅包含视频本身。</small>}
+          {current.upgrade && <strong>升级版将单独保存，原版保留。</strong>}
+          {current.duplicate && <strong>片库中已找到相同影片或集数，请避免重复转存。</strong>}
           {!video?.warning && <span className={current.matched && allowed ? 'fr-ok' : 'fr-alert'}>{current.reason}</span>}
           {!allowed && !blocked && <small>当前只能核对文件，暂时无法转存。</small>}
         </div>
@@ -272,9 +320,17 @@ export function ResourceReview({ item, count, busy, formatSize, onDone }: Props)
           {confirm === 'identify' ? <span>仅本次将脱敏后的片名、原片名、年份季集、分享描述、文件名及匹配和技术信息发给你配置的 AI。文件名和描述仍可能含有私人信息，请先检查。不会发送视频或画面，可能产生模型费用。</span>
             : confirm === 'save' ? <span>我确认 <bdi>{current.name}</bdi> 是《{target}》且有权保存。仅将这个文件转存至{current.provider} <bdi>{current.destination}</bdi>，不会开启持续转存。</span>
             : <span>全家在这条订阅中将忽略此分享下的所有文件 24 小时。已有的网盘文件不会被删除。</span>}
+          {confirm === 'save' && <>
+            {current.duplicate && <label><input type="checkbox" checked={duplicate}
+              onChange={event => allowDuplicate(event.target.checked)} /> 已检查库存，仍要额外保存一份</label>}
+            <label className="fd-alias">记住该片的别名（选填）
+              <input value={alias} maxLength={64} placeholder="仅填写别名，不填链接或提取码" onChange={e => setAlias(e.target.value)} />
+              <small>填写后将用于 PanSou 补搜，结果仍需核对。</small>
+            </label>
+          </>}
           <div className="fr-actions">
             <Button variant="soft" radius="full" color="gray" disabled={loading} onClick={() => ask(undefined)}>返回核对</Button>
-            <Button radius="full" disabled={loading || confirm === 'save' && !allowed} onClick={() => void perform(confirm)}>
+            <Button radius="full" disabled={loading || confirm === 'save' && (!allowed || !!current.duplicate && !duplicate)} onClick={() => void perform(confirm)}>
               {confirm === 'identify' ? '仅本次同意并识别' : confirm === 'save' ? '确认转存这一个文件' : '确认忽略 24 小时'}
             </Button>
           </div>

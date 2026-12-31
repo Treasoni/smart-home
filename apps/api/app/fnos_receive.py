@@ -12,7 +12,7 @@ from pathlib import PurePosixPath
 
 from . import fnos_acquire as acquire, fnos_discovery as discovery, fnos_drive as drive, fnos_quality as quality
 from . import fnos_skill_plan as plan, fnos_skill_worker as native, providers
-from . import cinema, fnos_extract, fnos_schedule, settings
+from . import cinema, fnos_extract, fnos_schedule, settings, fnos_steward as steward, fnos_series, fnos_inventory
 from .database import connect
 from .fnos_catalog import Card
 from .fnos_skill_types import Entry, SkillError
@@ -55,7 +55,7 @@ def _grant(store, provider):
 
 def register(db, store, job, card):
     # Do not pick up the household's backlog when an administrator enables a drive.
-    if not card.year or card.kind == "tv" and not (card.season and card.episode):
+    if steward.mode(store) == "cautious" or not card.year or card.kind == "tv" and not (card.season and card.episode):
         return
     grants = {d: value for d in native.DRIVES if (value := _grant(store, d))}
     if grants:
@@ -109,7 +109,7 @@ async def original_title(jobs, card):
     return jobs.original_titles[key][1]
 
 
-def matching_files(card, files, original=""):
+def matching_files(card, files, original="", *, absolute=None):
     titles = [card]
     if original and original != card.title:
         titles.append(card.model_copy(update={"title": original}))
@@ -120,10 +120,20 @@ def matching_files(card, files, original=""):
             if file not in seen:
                 seen.add(file)
                 yield grade, file
+    if absolute:
+        for file in files:
+            path = file.path or file.name
+            if (file not in seen and plan.eligible(Entry(file.id, file.name, False, file.size))
+                    and PurePosixPath(path).name == file.name
+                    and fnos_series.matches(card, path, absolute, original)):
+                seen.add(file)
+                yield quality.resolution(file.name.replace(card.title, "")), file
 
 
 def _conflicting_metadata(card, path):
     """Folder names can contradict a match, never establish it on their own."""
+    if card.episode and fnos_series.ambiguous(path, card.title):
+        return True
     title = fnos_extract._tokens(card.title)
     for part in path.split("/"):
         text = fnos_extract._tokens(part)
@@ -158,14 +168,18 @@ def _matching_title(card, files):
         yield grade, file
 
 
-def _choose(card, files, original=""):
-    choices = [(quality.rank(grade), file) for grade, file in matching_files(card, files, original)
+def _choose(card, files, original="", *, absolute=None, strategy="smart"):
+    choices = [(quality.rank(grade), file) for grade, file in matching_files(card, files, original, absolute=absolute)
                if quality.accepts(card.quality, grade)]
     if choices:
         best = min(rank for rank, _ in choices)
         same = [f for rank, f in choices if rank == best]
         if len(same) == 1:
             return same[0]
+        # A strong digest plus size proves these are byte-identical versions.
+        # Auto mode can select one without acting on two copies.
+        if (strategy == "auto" and same[0].digest and len({(f.digest, f.size) for f in same}) == 1):
+            return max(same, key=lambda f: bool(f.subtitles))
     return None
 
 
@@ -191,8 +205,10 @@ class Receiver:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute("""SELECT j.*, r.grants,r.receipt,r.checks FROM fn_receive r
                 JOIN fn_jobs j ON j.id=r.job WHERE j.library='wall' AND r.due<=? AND j.lease_until<=?
-                AND ((j.status='review' AND r.receipt IS NULL) OR (j.status='verifying' AND r.receipt IS NOT NULL))
-                ORDER BY r.due, r.rowid LIMIT 1""", (now, now)).fetchone()
+                AND ((j.status='review' AND r.receipt IS NULL AND ?
+                      AND NOT EXISTS (SELECT 1 FROM fn_upgrades u WHERE u.job=j.id))
+                     OR (j.status='verifying' AND r.receipt IS NOT NULL))
+                ORDER BY r.due, r.rowid LIMIT 1""", (now, now, steward.mode(self.store) != "cautious")).fetchone()
             if not row:
                 return
             row = dict(row)
@@ -209,7 +225,15 @@ class Receiver:
                                    ORDER BY origin='manual' DESC, rowid""", (row["id"], time.time()))
             excluded = {self.store.box.decrypt(x[0]).decode() for x in db.execute(
                 "SELECT evidence FROM fn_search_exclusions WHERE job=? AND until>?", (row["id"], time.time()))}
-            for offer in offers:
+            card = Card.model_validate_json(row["target"])
+            coverage = fnos_series.coverage(db, self.jobs, card)
+            def order(offer):
+                item = self.jobs._evidence(offer)
+                grade = item.qualities[0] if item.qualities else None
+                score = steward.offer_score(card, item, coverage.get(item.key, 0))
+                return (offer["origin"] != "manual", not quality.accepts(card.quality, grade),
+                        not item.recommendation, -score, -coverage.get(item.key, 0))
+            for offer in sorted(offers, key=order):
                 if offer["origin"] != "manual" and discovery.paused(self.store):
                     continue
                 item = self.jobs._evidence(offer)
@@ -224,13 +248,25 @@ class Receiver:
         data["receipt"] = dict(message=message, at=int(time.time()))
         self.center.journal.put(p["slot"], data)
 
-    async def _try(self, row, card, provider, share, offer, grant, *, selected=None, authorized=None, reauthorize=None):
+    async def _try(self, row, card, provider, share, offer, grant, *, selected=None, authorized=None, reauthorize=None, duplicate=False):
         p = native.profile(self.store, provider)
         revision = self.store.revision
 
         file = None
+        with connect(self.store.database) as db:
+            absolute = fnos_series.absolute(db, self.jobs.scope, card)
+            upgrade = steward.upgrading(db, row["id"])
 
         def current(db):
+            if selected is None and (steward.mode(self.store) == "cautious" or upgrade):
+                return False
+            existing = fnos_inventory.lookup(db, self.store, card, private=True)
+            if existing and upgrade and quality.accepts(card.quality, existing["quality"]):
+                return False
+            if existing and not upgrade and not duplicate:
+                return False
+            if absolute != fnos_series.absolute(db, self.jobs.scope, card):
+                return False
             if file:
                 reason = hold(db, row["id"], provider + ":" + share.share_id, file, card.quality)
                 if reason and (selected is None or reason != "manual"):
@@ -269,7 +305,8 @@ class Receiver:
                 raise SkillError("分享文件已改变，请重新核验。")
             file = selected
         else:
-            file = _choose(card, files, await original_title(self.jobs, card))
+            file = _choose(card, files, await original_title(self.jobs, card), absolute=absolute,
+                           strategy=steward.mode(self.store))
         if not file:
             self._note(p, "暂未找到唯一符合片名、年份、季集和画质要求的视频，继续寻找。")
             return False
@@ -281,12 +318,18 @@ class Receiver:
         await native.verify_path(provider, auth, base)
         if selected is not None:
             await reauthorize()
-        path = await native.prepare_folder(provider, auth, base, _folders(card), check)
+        folders = _folders(card)
+        grade = quality.resolution(file.name.replace(card.title, ""))
+        if upgrade:
+            if not grade or not quality.accepts(card.quality, grade):
+                raise SkillError("升级版必须标明符合目标的画质。")
+            folders = (*folders[:-1], f"{folders[-1]} - {grade.upper()}")
+        path = await native.prepare_folder(provider, auth, base, folders, check)
         if not path:
             self._note(p, "影片目录已存在，未覆盖或重复转存。请在网盘核对。")
             return False
         receipt = self.store.box.encrypt(json.dumps(dict(provider=provider, grant=grant, path=path,
-            name=file.name, size=file.size, digest=file.digest)).encode())
+            name=file.name, size=file.size, digest=file.digest, grade=grade)).encode())
         submitted = False
 
         def before_write():
@@ -300,6 +343,9 @@ class Receiver:
                     # A one-file approval authorizes verification of this receipt only.
                     db.execute("INSERT OR IGNORE INTO fn_receive(job,grants,due) VALUES(?, '{}',NULL)", (row["id"],))
                 db.execute("UPDATE fn_receive SET receipt=?,due=? WHERE job=?", (receipt, now + 8, row["id"]))
+                steward.log(db, self.store, row["id"], "submit",
+                            "已手动确认单文件转存" if selected else "规则匹配，已提交单文件转存",
+                            quality=grade, provider=provider, size=file.size)
                 db.execute("""UPDATE fn_jobs SET status='verifying',message='正在核对网盘转存结果',
                     updated_at=?,generation=generation+1,lease_until=0,next_run=NULL WHERE id=?""", (now, row["id"]))
             submitted = True
@@ -368,7 +414,17 @@ class Receiver:
                 due = None if ok or checks >= 12 else now + min(900, 5 * 2 ** checks)
                 db.execute("UPDATE fn_receive SET checks=?,due=? WHERE job=?", (checks, due, row["id"]))
                 if ok:
+                    from . import fnos_drive_library
+                    fnos_drive_library.received(self.store, db, provider, path)
                     db.execute("DELETE FROM fn_candidates WHERE job=?", (row["id"],))
+                    upgrade = db.execute("SELECT previous FROM fn_upgrades WHERE job=?", (row["id"],)).fetchone()
+                    if upgrade and steward.unpack(self.store, upgrade[0])["managed"] and self.jobs.follows.covered(db, row):
+                        db.execute("INSERT OR IGNORE INTO fn_managed(job) VALUES(?)", (row["id"],))
+                    db.execute("DELETE FROM fn_upgrades WHERE job=?", (row["id"],))
+                    steward.log(db, self.store, row["id"], "verified", "已在网盘回读并确认文件",
+                                quality=saved.get("grade"), provider=provider, size=file.size)
+                elif status == "cloud_check":
+                    steward.log(db, self.store, row["id"], "receipt", "到达状态不明，停止自动重试")
             self._note(p, message)
 
     async def tick(self):
@@ -394,6 +450,10 @@ class Receiver:
                 db.execute("DELETE FROM fn_receive WHERE job=? AND receipt IS NULL AND grants=?",
                            (row["id"], row["grants"]))
             return
+        with connect(self.store.database) as db:
+            if fnos_inventory.lookup(db, self.store, card, private=True):
+                steward.log(db, self.store, row["id"], "duplicate", "已有库存，已阻止自动转存")
+                return
         candidates = list(self._candidates(row, grants))
         for provider, share, offer in candidates:
             if self.center.busy[provider].locked() or self.center.running.get(provider):

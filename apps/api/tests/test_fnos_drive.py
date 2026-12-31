@@ -260,7 +260,7 @@ def test_invalid_input_never_reaches_network(api):
 
 
 def test_incomplete_collection_does_not_produce_partial_offer(api, monkeypatch):
-    monkeypatch.setattr(drive, "MAX_ITEMS", 2)
+    monkeypatch.setattr(drive, "SHARE_MAX_ITEMS", 2)
     with pytest.raises(drive.DriveError, match="limit"):
         asyncio.run(drive.inspect(api.key, SHARE, api.account))
     assert asyncio.run(drive.save(api.key, SHARE, api.account, TARGET)) == Outcome("failed", "limit")

@@ -15,7 +15,7 @@ type Props = {
 }
 type Profile = {
   drive: Drive; connected: boolean; app_ready: boolean; installed: boolean; inbox: string; library: string
-  web_session: boolean; ai_supported: boolean; destination: string; receiving: boolean
+  web_session: boolean; ai_supported: boolean; destination: string; receiving: boolean; cautious?: boolean
   automatic: boolean; running: boolean; collection?: DriveLibrary
   report?: { message: string; at: number; copied: number; skipped: number }
   receipt?: { message: string; at: number }
@@ -24,7 +24,7 @@ export type State = { revision: number; ai_enabled: boolean; drives: Profile[] }
 type Challenge = { ticket: string; image: string; expires_in: number; interval: number; user_code?: string }
 type Poll = { status: 'waiting' | 'scanned' | 'connected'; state?: State; interval: number }
 export type Entry = { label: string; ticket: string }
-type Listing = { current: Entry; parent: string | null; folders: Entry[] }
+type Listing = { current: Entry; parent: string | null; folders: Entry[]; total?: number; offset?: number; entries?: number }
 type Slot = 'inbox' | 'library'
 type Action = 'connect' | 'install' | 'cancel' | 'folders' | 'run' | 'save' | 'receive' | 'disconnect'
   | 'collection' | 'collection/correct' | 'collection/group'
@@ -38,14 +38,14 @@ function Consent() {
   return <p>仅为开启后新增的想看自动转存电影和指定季集，包括追剧新增的集数。系统也会核对手动提供的分享。匹配成功后按片目建文件夹，保留文件名。请确认有权保存这些内容。已有想看和目录里的文件不会批量处理。</p>
 }
 
-function FolderBrowser({ profile, slot, other, request, choose, cancel }: {
+function FolderBrowser({ profile, slot, other, request, choose, cancel, create }: {
   profile: Profile; slot: Slot | 'destination' | 'source' | 'target'; other?: string; request: Request
-  choose: (entry: Entry) => void; cancel: () => void
+  choose: (entry: Entry) => void; cancel: () => void; create?: () => void
 }) {
   const [page, setPage] = useState<Listing>()
   const opened = useRef(false)
-  async function browse(ticket?: string) {
-    const data = await request<Listing>('folders', ticket ? { ticket } : {})
+  async function browse(ticket?: string, offset = 0) {
+    const data = await request<Listing>('folders', { ...(ticket ? { ticket } : {}), ...(offset ? { offset } : {}) })
     if (data) setPage(data)
   }
   useEffect(() => {
@@ -55,8 +55,9 @@ function FolderBrowser({ profile, slot, other, request, choose, cancel }: {
   }, [])
   const receiving = slot === 'destination'
   const output = profile.collection?.target
-  const conflicts = slot === 'source' ? [] : slot === 'target'
-    ? [profile.collection?.source, profile.destination, profile.inbox, profile.library]
+  const sources = profile.collection?.sources?.map(row => row.label) ?? [profile.collection?.source]
+  const conflicts = slot === 'source' ? [...sources, output] : slot === 'target'
+    ? [...sources, profile.destination, profile.inbox, profile.library]
     : receiving ? [profile.inbox, profile.library, output] : [other, profile.destination, output]
   const path = page?.current.label
   const repeated = path && !!page.current.ticket && conflicts.some(name =>
@@ -67,6 +68,13 @@ function FolderBrowser({ profile, slot, other, request, choose, cancel }: {
     </div>
     {page && <>
       <div className="ns-path"><FolderOpen size={18} /><bdi>{page.current.label || providers[profile.drive]}</bdi></div>
+      {create && !page.current.ticket && <div className="ns-dedicated">
+        <strong>推荐使用独立的新片目录</strong>
+        <p>在网盘根目录新建「影视墙新片」。同名目录已存在时会停止，旧片不动。</p>
+        <Consent />
+        <Button radius="full" className="commit" onClick={create}>创建「影视墙新片」并开启转存</Button>
+        <small>也可在下方选择已有片库。</small>
+      </div>}
       <div className="ns-list" key={page.current.ticket}>
         {page.parent !== null && <button onClick={() => void browse(page.parent ?? undefined)}>
           <ArrowUp size={17} />返回上级
@@ -76,9 +84,18 @@ function FolderBrowser({ profile, slot, other, request, choose, cancel }: {
         </button>)}
         {!page.folders.length && <p>没有子文件夹。</p>}
       </div>
+      {(page.total ?? 0) > 100 && <div className="ns-line">
+        <Button radius="full" disabled={!page.offset} onClick={() => void browse(page.current.ticket, (page.offset ?? 0) - 100)}>上一页</Button>
+        <small>{(page.offset ?? 0) + 1}–{(page.offset ?? 0) + page.folders.length} / {page.total}</small>
+        <Button radius="full" disabled={(page.offset ?? 0) + 100 >= (page.total ?? 0)}
+          onClick={() => void browse(page.current.ticket, (page.offset ?? 0) + 100)}>下一页</Button>
+      </div>}
       {repeated ? <p>此目录与另一项整理目录相同或互相包含。请选择独立的文件夹。</p>
-        : !page.current.ticket ? <p>请打开一个专用文件夹，不能使用整个网盘。没有合适的文件夹时，请先在网盘 App 创建。</p>
-          : receiving && <Consent />}
+        : !page.current.ticket ? <p>请打开一个文件夹，不能使用整个网盘。</p>
+          : receiving && <>
+            {!!page.entries && <p>当前目录已有 {page.entries} 项，可以继续存入。遇到同名影片目录会跳过，其他位置的旧片可能重复。</p>}
+            <Consent />
+          </>}
       <Button radius="full" className="commit" disabled={!page.current.ticket || !!repeated}
         onClick={() => choose(page.current)}>
         {receiving ? '确认并开启自动转存' : slot === 'source' ? '只读扫描并预览' : '用作' + names[slot]}
@@ -90,17 +107,18 @@ function FolderBrowser({ profile, slot, other, request, choose, cancel }: {
 function Receive({ profile, request, update, initial }: Omit<Controls, 'ai'> & { initial: boolean }) {
   const [choosing, setChoosing] = useState(initial)
   const { destination, receiving, receipt } = profile
-  async function receive(enabled: boolean, library = '') {
-    const result = await request<State>('receive', { enabled, library })
+  async function receive(enabled: boolean, library = '', dedicated = false) {
+    const result = await request<State>('receive', { enabled, library, ...(dedicated ? { dedicated } : {}) })
     if (result) { setChoosing(false); update(result) }
   }
   if (choosing) return <FolderBrowser profile={profile} slot="destination" request={request}
+    create={() => void receive(true, '', true)}
     choose={entry => void receive(true, entry.ticket)} cancel={() => setChoosing(false)} />
   return <>
     {receiving ? <div className="ns-line">
-      <p className="fw-ok"><CircleCheck size={16} />已开启自动转存</p>
+      <p className="fw-ok"><CircleCheck size={16} />{profile.cautious ? '已设置保存目录，谨慎模式暂停自动转存。' : '已开启自动转存'}</p>
       <Button radius="full" disabled={profile.running} onClick={() => void receive(false)}>暂停自动转存</Button>
-    </div> : <p>选一个专用文件夹，开启后自动转存并归类到此网盘，无需配置 AI。</p>}
+    </div> : <p>选择保存目录时可一键创建「影视墙新片」，也可沿用已有片库，无需配置 AI。</p>}
     <div className="ns-paths">
       <button className="ns-path" aria-label="选择保存目录" disabled={receiving || profile.running}
         onClick={() => setChoosing(true)}>
@@ -109,7 +127,7 @@ function Receive({ profile, request, update, initial }: Omit<Controls, 'ai'> & {
         {!receiving && <ChevronRight size={17} />}
       </button>
     </div>
-    {receiving && <p>暂停后可以换目录。自动转存只负责保存文件，片库需要另行扫描和共享。</p>}
+    {receiving && <p>暂停后可以换目录。更换后旧订阅需重新授权，新片库目录需另行扫描和共享。</p>}
     {!receiving && destination && <>
       <Consent />
       <Button radius="full" className="commit" disabled={profile.running} onClick={() => void receive(true)}>重新开启自动转存</Button>
@@ -162,18 +180,18 @@ function Folders({ profile, ai, request, update }: Controls) {
     {configured && !dirty && <>
       {running ? <p role="status" className="fw-ok"><Spinner />{profile.collection?.running ? '请等待网盘扫描完成。' : '正在整理，离开页面后仍会继续。'}</p> :
         automatic ? <div className="ns-line">
-          <p className="fw-ok"><CircleCheck size={16} />每 30 分钟自动整理，暂停后可换目录。</p>
+          <p className="fw-ok"><CircleCheck size={16} />{profile.cautious ? '谨慎模式下，后台 AI 整理已暂停。' : '每 30 分钟自动整理，暂停后可换目录。'}</p>
           <Button radius="full" onClick={() => void act('save')}>暂停自动整理</Button>
         </div> : ai && <>
           {profile.drive === 'quark' && <p>夸克复制为实验功能。请先用一段测试视频试用，整理期间不要让其他工具同时写入新目录。</p>}
           <label className="fs-check"><input type="checkbox" checked={consent} onChange={e => setConsent(e.target.checked)} />
-            <span>同意将「待整理」第一层的视频文件名发给个人 AI，并在同一网盘复制到「影视库」。每次最多处理 20 个视频，可能产生模型费用并占用网盘空间。开启自动整理会立即运行首批。</span>
+            <span>{profile.cautious && '谨慎模式仅允许手动整理。 '}同意将「待整理」第一层的视频文件名发给个人 AI，并在同一网盘复制到「影视库」。每次最多处理 20 个视频，可能产生模型费用并占用网盘空间。开启自动整理会立即运行首批。</span>
           </label>
           <div className="fs-row">
             <Button className="commit" radius="full" disabled={!consent} onClick={() => void act('run')}>
               <WandSparkles size={16} />立即整理一次
             </Button>
-            <Button radius="full" disabled={!consent} onClick={() => void act('save', true)}>开启每 30 分钟自动整理</Button>
+            <Button radius="full" disabled={!consent || profile.cautious} onClick={() => void act('save', true)}>开启每 30 分钟自动整理</Button>
           </div>
         </>}
       {!running && report && <div role="status" className="ns-report">
@@ -440,12 +458,17 @@ function Panel({ drives, receiving, legacy, revision, saved, reload, locked, onB
 export function FnosSkills(props: Props) {
   const [open, setOpen] = useState(false)
   useEffect(() => {
-    if (location.hash !== '#drive-library') return
-    const section = document.getElementById('drive-library')
-    if (section instanceof HTMLDetailsElement) {
-      section.open = true
-      section.scrollIntoView({ block: 'start' })
+    const jump = () => {
+      if (location.hash !== '#drive-library') return
+      const section = document.getElementById('drive-library')
+      if (section instanceof HTMLDetailsElement) {
+        section.open = true
+        section.scrollIntoView({ block: 'start' })
+      }
     }
+    jump()
+    window.addEventListener('hashchange', jump)
+    return () => window.removeEventListener('hashchange', jump)
   }, [])
   return <details id="drive-library" className="fw-setting" onToggle={event => setOpen(event.currentTarget.open)}>
     <summary><Cloud size={21} />连接网盘<small>{props.receiving.length

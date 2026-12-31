@@ -43,6 +43,8 @@ T-DIST-08 · `verify` 验证应用和部署工具。分支及手动演练时，`
 
 ### 家庭影视墙与投屏
 
+T-FNOS-34 · `fnos_model` 统一对话路径、模型列表和失败诊断。`fnos_drive_index` 维护加密目录快照、扫描断点和转存到达队列，`fnos_inventory` 依据快照版本及共享范围合并网盘与本机或 NAS 库存。`fnos_series` 和 `fnos_follows` 对账已播缺集，处理管理员确认的连续编号、来源覆盖和长剧排队。`fnos_steward` 保存模式、别名和处理记录。`fnos_desk` 只向管理员的 `ReviewDesk` 提供审核与升级操作，文件核对和回执仍走原有转存流程。
+
 T-FNOS-25 · 网盘、本机和 NAS 共用 `fnos_library_scan.Film`、识别规则和 `FnosMatch`。管理员对本地目录预览、复核、确认时绑定会话、设置版本和文件版本。下载整理把已复制版本保存在 `fn_local_imported`。网盘由 `fnos_drive_library` 调用已授权的适配器，复用 `fnos_skill_worker.Publisher` 完成同盘复制。索引按授权和目录隔离并加密，复制前写入回执。家庭 GET `/api/cinema/local/cloud` 仅返回开启共享的已识别片目信息。文件路径和授权留在管理端。
 
 `fnos_online` 完成来源级过滤后，由 `fnos_relay` 为请求人签发短期路径。两个入口的 `/api/cinema/relay/` 均只允许 GET。服务端按跳限制域名、解析、端口、响应类型、字节范围、时限与并发，改写 HLS 清单、媒体分片和音轨。HTTPS 单文件先直连，失败后按原进度中转一次，再按同集选源。可中转的 HLS 从检测阶段就使用站内路径。DLNA 仅使用获准的 HTTPS 原始地址。

@@ -285,3 +285,33 @@ def test_ignore_and_restore_are_version_bound_and_preserve_reviewed_metadata(med
     path.write_bytes(b"replacement")
     run(sid)
     assert wall.get(LOCAL).json()["items"][0]["title"] == "误名"
+
+
+def test_cautious_copy_requires_fresh_one_time_confirmation(media, wall):
+    from app import fnos_steward
+    folder, inbox = media
+    app.state.setup.save({fnos_steward.MODE: "cautious"})
+    for name in ("蓝海.2025.mp4", "蓝海.2025.chs.srt"):
+        path = inbox / name
+        path.write_bytes(b"complete")
+        os.utime(path, (time.time() - 180, time.time() - 180))
+    sid = add(wall, DOWNLOAD, ROOT)
+    run(sid)
+    with connect(app.state.setup.database) as db:
+        db.execute("UPDATE fn_local_inbox SET observed=0")
+    run(sid)
+    assert not list(folder.rglob("*.mp4"))
+    assert edit(wall, "action", id=sid, action="copy_once").status_code == 409
+    request = dict(id=sid, action="copy_once", confirmed=True)
+    edit(wall, "action", **request).raise_for_status()
+    assert edit(wall, "action", **request).status_code == 409
+    run(sid)
+    assert len(list(folder.rglob("*.mp4"))) == len(list(folder.rglob("*.srt"))) == 1
+    new = inbox / "海风.2025.mp4"
+    new.write_bytes(b"new")
+    os.utime(new, (time.time() - 180, time.time() - 180))
+    run(sid)
+    with connect(app.state.setup.database) as db:
+        db.execute("UPDATE fn_local_inbox SET observed=0")
+    run(sid)
+    assert len(list(folder.rglob("*.mp4"))) == 1 and new.read_bytes() == b"new"

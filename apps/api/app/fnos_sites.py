@@ -4,6 +4,7 @@ import ipaddress
 import json
 import re
 import socket
+import ssl
 from time import monotonic
 from html.parser import HTMLParser
 from urllib.parse import urlencode, urljoin, urlsplit
@@ -133,56 +134,85 @@ class _MissingParameter(ValueError):
     """Some GET APIs reject an unknown search parameter before returning a list."""
 
 
+class ModelTransportError(ValueError):
+    def __init__(self, kind: str, status: int | None = None):
+        super().__init__(kind)
+        self.kind = kind
+        self.status = status
+
+
 async def fetch(url: str, *, payload: dict | None = None, token: str = "", batch: bool = False,
-                tvbox_http: bool = False, public_dns: bool = False) -> bytes:
+                tvbox_http: bool = False, public_dns: bool = False, model_listing: bool = False) -> bytes:
     """Pin the checked IP for TCP while retaining the DNS name for TLS and HTTP."""
+    model = payload is not None or model_listing
     try:
         base, separator, query = url.partition("?")
         # Only TVBox data reads opt into cleartext. In particular a model
         # request must never be able to send POST data or tokens over HTTP.
-        if (tvbox_http or public_dns) and (payload is not None or token or batch):
+        if (tvbox_http or public_dns) and (model or token or batch):
             raise ValueError
         endpoint = public_url(base, allow_http=tvbox_http)
         origin = urlsplit(endpoint)
         host = origin.hostname
-        if (separator and (payload is not None or "#" in query or not providers._link(url))) or (
-            token and (payload is None or not token.isascii() or not token.isprintable() or len(token) > 4096)
+        # Never attach a token to a search request or a redirected destination.
+        if model_listing and (not token or payload is not None or batch or not origin.path.endswith("/models")):
+            raise ValueError
+        if (separator and (model or "#" in query or not providers._link(url))) or (
+            token and (not model or not token.isascii() or not token.isprintable() or len(token) > 4096)
         ):
             raise ValueError
-        headers = {"Host": origin.netloc, "Accept": "application/json" if payload is not None else "application/json, text/html"}
+        headers = {"Host": origin.netloc, "Accept": "application/json" if model else "application/json, text/html"}
         if token:
             headers["Authorization"] = "Bearer " + token
-        async with asyncio.timeout(45 if batch else 6):
+        deadline = 45 if batch else 12 if model_listing else 30 if model else 6
+        async with asyncio.timeout(deadline):
             address = await _resolve(host, origin.port or (80 if origin.scheme == "http" else 443), public_dns=public_dns)
             target = httpx.URL(endpoint + separator + query).copy_with(host=address)
             proxy = fnos_proxy.proxy()
             transport = httpx.AsyncClient(proxy=proxy, trust_env=False, follow_redirects=False,
                                           headers={"Accept-Encoding": "identity"}) if proxy else providers._client()
-            if batch:
-                transport.timeout = httpx.Timeout(40, connect=4)
+            if model:
+                transport.timeout = httpx.Timeout(deadline - 2, connect=5)
             async with transport as client, client.stream(
                 "POST" if payload is not None else "GET", target, headers=headers, json=payload,
                 extensions={"sni_hostname": host},
             ) as response:
+                if model and response.status_code != 200:
+                    raise ModelTransportError("http", response.status_code)
+                if model and response.headers.get("content-encoding", "identity").lower() != "identity":
+                    raise ModelTransportError("encoding")
                 if payload is None and response.status_code in (301, 302, 303, 307, 308):
                     raise Moved(response.headers.get("location", ""))
                 if payload is None and response.status_code == 404:
                     raise MissingPage("找不到公开地址")
                 if separator and response.status_code in (400, 422):
                     raise _MissingParameter("请核对搜索参数")
-                if response.status_code != 200 or response.headers.get("content-encoding", "identity") != "identity":
+                if response.status_code != 200 or response.headers.get("content-encoding", "identity").lower() != "identity":
                     raise ValueError
                 body = bytearray()
                 async for part in response.aiter_bytes():
                     if len(body) + len(part) > providers.MAX_BYTES:
+                        if model:
+                            raise ModelTransportError("size")
                         raise ValueError
                     body.extend(part)
                 return bytes(body)
     except (TimeoutError, httpx.TimeoutException):
         raise TimeoutError("公开服务请求超时") from None
-    except (_MissingParameter, Moved, NonPublicHost, MissingPage):
+    except (_MissingParameter, Moved, NonPublicHost, MissingPage, ModelTransportError):
         raise
-    except providers._FAILURES:
+    except providers._FAILURES as exc:
+        if model and isinstance(exc, (httpx.HTTPError, OSError)):
+            cause = exc
+            for _ in range(5):
+                if isinstance(cause, socket.gaierror):
+                    raise ModelTransportError("dns") from None
+                if isinstance(cause, ssl.SSLError):
+                    raise ModelTransportError("tls") from None
+                if not cause.__cause__:
+                    break
+                cause = cause.__cause__
+            raise ModelTransportError("connection") from None
         raise ValueError("公开服务连接失败，请检查网址和返回格式") from None
 
 

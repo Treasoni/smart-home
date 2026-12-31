@@ -40,6 +40,12 @@ T-DIST-13 · development P5 本地开发交接完成。阶段 1～6 代码由独
 
 ## 已完成
 
+T-FNOS-34 · Codex，development P5 完成。在影视工作树完成模型兼容、网盘多目录与大库续扫、网盘及本机和 NAS 版本对账、长剧分源补集、连续编号、评分、字幕与升级、别名和审核中心。默认智能，存疑手动核对。仅更新本机试用，未提交或发布。
+
+- `git diff --check`、`python3.12 -B .ai/agent.py check` 通过。`python3.12 -B .ai/agent.py verify --run development T-FNOS-34` 首轮发现旧版整包路径限制和离线整理测试配置问题。分开分享读取与整包边界、补充隔离加密配置后，最终同轮后端 2,359 项、生产构建、浏览器 316 项和隔离 Compose 均通过。
+- `docker buildx build --platform linux/arm64 --target smart-cinema --file deploy/product/Dockerfile --tag smart-home-cinema:media-t34-preview --load .` 成功。通过本地 Compose 更换单个试用服务，核对原挂载、订阅数量、HTTPS 健康状态与实际浏览器中的管理员入口。隔离试验用合成视频检查抽样、容器解码与单文件确认。三份重叠的模拟分享补齐六个已播集数并回读，重复刷新无额外写入。
+- 无开发阻塞。真实账号配额和远程大库仍需持有人试用确认。升级前保存的模型基础地址需核对实际路径并重存才能启用后台模型。未主动使用真实模型计费或对用户网盘执行试验转存。
+
 T-GIT-05 · Codex，已用 `git push origin HEAD:refs/heads/fix/media-tvbox-pansou` 将影视墙提交 `3d91224` 从基点 `cca8e59` 推送到 GitHub。包含 T-FNOS-31 至 33 的程序、测试和使用说明。保留主工作树，未合并或发布镜像。
 
 - `git diff --cached --check`、`python3.12 -B .ai/agent.py check` 通过。业务文件指纹与 T-FNOS-33 四项验收记录一致，本次推送未重复运行全套测试。真实账号、个人模型和网盘远程抽样仍待持有人复测。

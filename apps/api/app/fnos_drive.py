@@ -10,7 +10,7 @@ import re
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import PurePosixPath
 
 import httpx2
@@ -19,9 +19,13 @@ from . import transfer_115 as pan, transfer_baidu as baidu, transfer_quark as qu
 from .fnos_sources import _VIDEO
 from .transfer_types import Account, Drive, Outcome, Reason, Share, name_key, root_names
 
+# Keep the stricter legacy whole-bundle copy and extraction limits independent.
 MAX_ITEMS = 500
 MAX_FOLDERS = 16
 MAX_DEPTH = 4
+SHARE_MAX_ITEMS = 10000
+SHARE_MAX_FOLDERS = 120
+SHARE_MAX_DEPTH = 10
 
 # URL parameters and even response headers can contain private share tokens.
 _private = ContextVar("fnos_drive", default=False)
@@ -42,6 +46,7 @@ class File:
     size: int
     path: str = ""  # Relative to the share, including the base name.
     digest: str = ""
+    subtitles: tuple[str, ...] = field(default=(), compare=False)
 
 
 @dataclass(frozen=True, repr=False)
@@ -53,6 +58,30 @@ class _Entry:
     digest: str
     directory: str = ""
     token: str = ""
+
+
+def _sidecars(rows):
+    """Only associate a subtitle with one same-directory video stem."""
+    from .fnos_library_scan import _SUBTITLE
+    owners, found = {}, {}
+    for r in rows:
+        file = PurePosixPath(r.name)
+        if not r.folder and r.size and file.suffix.lower() in _VIDEO:
+            key = file.stem.casefold()
+            owners[key] = r.name if key not in owners else None
+    for r in rows:
+        if r.folder or not r.size or not _SUBTITLE.fullmatch(PurePosixPath(r.name).suffix):
+            continue
+        stem = PurePosixPath(r.name).stem
+        for _ in range(4):
+            if stem.casefold() in owners:
+                name = owners[stem.casefold()]
+                tail = r.name[len(stem):]
+                if name and _SUBTITLE.fullmatch(tail):
+                    found.setdefault(name, []).append(tail)
+                break
+            stem = re.sub(r"[._-][^._-]+$", "", stem)
+    return {name: tuple(suffixes) for name, suffixes in found.items()}
 
 
 def _path(value: str) -> bool:
@@ -141,7 +170,8 @@ class _Session:
     async def listing(self, parent: str, share: Share | None = None) -> list[_Entry]:
         """Read one entire directory. Only the selected destination is read outside the share."""
         if self.drive == "115":
-            entries = await pan._listing(self.client, self.headers, share=share, cid=parent)
+            entries = await pan._listing(self.client, self.headers, share=share, cid=parent,
+                                         limit=5000 if share else 20000)
             return [_Entry(e.id, e.name, e.folder, _size(e.size), "" if e.folder else _digest(e.sha), e.id)
                     for e in entries]
         result = []
@@ -149,9 +179,9 @@ class _Session:
             params = {"pdir_fid": parent or "0"}
             if share:
                 params.update(pwd_id=share.share_id, stoken=self.token, ver=2, force=0)
-                rows = await quark._listing(self.client, "/share/sharepage/detail", params)
+                rows = await quark._listing(self.client, "/share/sharepage/detail", params, limit=5000)
             else:
-                rows = await quark._listing(self.client, "/file/sort", {**params, "_fetch_sub_dirs": 0})
+                rows = await quark._listing(self.client, "/file/sort", {**params, "_fetch_sub_dirs": 0}, limit=20000)
             for fid, row in rows.items():
                 # A shared root can refer to a folder in the owner's original library.
                 if parent and row.get("pdir_fid", parent) != parent:
@@ -161,7 +191,8 @@ class _Session:
         else:
             if not self.token:
                 self.token = await baidu._token(self.client, self.headers)
-            rows = await baidu._listing(self.client, self.headers, self.token, share=share, directory=parent)
+            rows = await baidu._listing(self.client, self.headers, self.token, share=share, directory=parent,
+                                        limit=5000 if share else 20000)
             for row in rows:
                 name = row.get("server_filename")
                 if row.get("isdir") not in (0, 1, "0", "1") or not isinstance(name, str):
@@ -194,19 +225,20 @@ class _Session:
             rows = await self.listing(parent, share)
             if rows and not root_names(row.name for row in rows):
                 raise DriveError("invalid")
+            sidecars = _sidecars(rows)
             for row in rows:
                 if row.id in seen:
                     raise DriveError("invalid")
                 seen.add(row.id)
                 path = prefix + row.name
-                if len(seen) > MAX_ITEMS or len(path) > 512:
+                if len(seen) > SHARE_MAX_ITEMS or len(path) > 512:
                     raise DriveError("limit")
                 if row.folder:
-                    if len(folders) > MAX_FOLDERS or prefix.count("/") >= MAX_DEPTH:
+                    if len(folders) > SHARE_MAX_FOLDERS or prefix.count("/") >= SHARE_MAX_DEPTH:
                         raise DriveError("limit")
                     folders.append((row.directory, path + "/"))
                 elif row.size and PurePosixPath(row.name).suffix.lower() in _VIDEO:
-                    file = File(row.id, row.name, row.size, path, row.digest)
+                    file = File(row.id, row.name, row.size, path, row.digest, sidecars.get(row.name, ()))
                     token = quark._token(row.token) if for_save and self.drive == "quark" else ""
                     files[file] = (parent or "0", token)
         if not files:

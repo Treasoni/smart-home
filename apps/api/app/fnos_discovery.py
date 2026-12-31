@@ -9,8 +9,9 @@ from pathlib import PurePosixPath
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-from . import fnos_acquire as acquire, fnos_advisor as advisor, fnos_sites as sites, fnos_sources as sources
+from . import fnos_acquire as acquire, fnos_advisor as advisor, fnos_model, fnos_sites as sites, fnos_sources as sources
 from .fnos_catalog import Card
+from . import fnos_steward as steward
 from .fnos_drive import File
 from . import fnos_quality as quality, providers
 
@@ -21,6 +22,7 @@ ADVISOR_SECONDS = 2
 BUNDLED_URL = sources.BUNDLED_URL
 SITES = "FNOS_SOURCES"
 AI = "FNOS_ADVISOR"
+APPROVED_ROUTE = "FNOS_ADVISOR_ROUTE"
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS fn_search_log (
     job TEXT PRIMARY KEY REFERENCES fn_jobs(id), trace BLOB NOT NULL
@@ -52,21 +54,35 @@ def preferred_drives(store):
     return receiving_drives(store)
 
 
+def needs_confirmation(store):
+    """An old root URL may become billable for the first time after an upgrade."""
+    config = personal(store)
+    if not config:
+        return False
+    try:
+        endpoint = fnos_model.endpoint(config["url"])
+    except (KeyError, ValueError):
+        return True
+    return endpoint != config["url"] and endpoint != store.values.get(APPROVED_ROUTE)
+
+
 def settings(store):
     config = personal(store) or {}
     return {"sources": entries(store), "catalog": "",
-            "ai": {"url": config.get("url", ""), "model": config.get("model", ""), "has_key": bool(config)}}
+            "ai": {"url": config.get("url", ""), "model": config.get("model", ""), "has_key": bool(config),
+                   **({"needs_confirmation": True} if needs_confirmation(store) else {})}}
 
 
-def credentials(store, edit):
+def credentials(store, edit, *, listing=False):
     if not edit.enabled:
         return ""
     url = sites.public_url(edit.url.strip())
+    endpoint = fnos_model.endpoint(url)
     saved = personal(store) or {}
     key = edit.key.strip() or (saved.get("key", "") if url == saved.get("url") else "")
-    model = edit.model.strip()
-    if (not key or not re.fullmatch(r"[!-~]+", key) or key in url or key in model or
-            not re.fullmatch(r"[a-zA-Z0-9_.:/-]{1,80}", model)):
+    model = "" if listing else edit.model.strip()
+    if (not key or not re.fullmatch(r"[!-~]+", key) or key in endpoint or key in model or
+            not listing and not fnos_model.MODEL_ID.fullmatch(model)):
         raise ValueError
     return json.dumps({"url": url, "model": model, "key": key})
 
@@ -190,9 +206,9 @@ def _merge(card, items, available):
     return list(best.values())
 
 
-async def find(store, card, batch, expired, unmatched, *, active, original=""):
+async def find(store, card, batch, expired, unmatched, *, active, original="", aliases=(), absolute=None):
     revision = store.revision
-    config = personal(store)
+    config = None if steward.mode(store) == "cautious" or needs_confirmation(store) else personal(store)
     url, token = _pan(store)
     enabled = [r for r in entries(store) if r["enabled"]]
     available = (acquire.configured(store) if acquire.live(store) and store.values.get("FNOS_WALL_ONLY") != "1"
@@ -216,7 +232,7 @@ async def find(store, card, batch, expired, unmatched, *, active, original=""):
     def precise(item):
         return not item.manual_only and item.key not in unmatched and _strong(card, item, available)
 
-    async def one(row=None, *, fallback=False):
+    async def one(row=None, *, fallback=False, alias=""):
         name = label(row) if row else "PanSou"
         if store.revision != revision or ((row or preferred) and not active()):
             return [], "", False
@@ -226,18 +242,21 @@ async def find(store, card, batch, expired, unmatched, *, active, original=""):
             async with asyncio.timeout(SITE_SECONDS if row else primary_seconds):
                 if pan:
                     options = {"plugin": row["plugin"]} if row else ({"batch": batch} if batch else {})
-                    if original:
-                        options["original"] = original
+                    if original or alias:
+                        options["original"] = card.title if alias else original
+                    if absolute:
+                        options["absolute"] = absolute
                     if preferred:
                         options["drives"] = others if fallback else preferred
-                    items = await sources.search(card, url, token, **options)
+                    query = card.model_copy(update={"title": alias}) if alias else card
+                    items = await sources.search(query, url, token, **options)
                 else:
                     items = await sites.search(card, row)
         except TimeoutError:
             return [], f"{name} · {phase}超时", False
         except (ValueError, OSError, RecursionError):
             return [], f"{name} · {phase}连接或解析失败", False
-        if preferred and pan and not fallback:
+        if preferred and pan and not fallback and not alias:
             retry_sources.append(row)
         if isinstance(items, sources.Matches):
             withdrawn.update(items.withdrawn)
@@ -249,6 +268,10 @@ async def find(store, card, batch, expired, unmatched, *, active, original=""):
         valid = [c.model_copy(update={"source": name}) for c in items
                  if c.verdict != "invalid" and c.key not in expired and
                  (c.expires_at is None or c.expires_at > time.time())]
+        if alias:
+            valid = [c.model_copy(update={"manual_only": True,
+                      "reason": "通过已确认的别名找到，请核实影片。"}) for c in valid]
+            phase += "别名补搜 · "
         status = f"{len(valid)} 条待核对" if valid else "无匹配"
         return valid, f"{name} · {phase}{status}", True
 
@@ -303,6 +326,15 @@ async def find(store, card, batch, expired, unmatched, *, active, original=""):
         for task in tasks:
             collect(([], "其他网盘 · 超时", False) if task.cancelled() else task.result())
         items = merged()
+    # An alias is an explicit opt-in for this title, never an automatic write grant.
+    # Do not leak file names, unapproved AI guesses or directory labels to PanSou.
+    if (aliases and store.values.get("FNOS_SEARCH_MODE") == "pansou" and not hit()
+            and not result.failure and store.revision == revision and active()):
+        for alias in aliases:
+            collect(await one(alias=alias))
+            if any(owned(v) and v.key not in unmatched for v in result.candidates):
+                break
+        items = merged()
     if not result.trace:
         result.trace.append("暂无可用网站，请试搜并启用来源")
         result.refreshed = True
@@ -319,7 +351,8 @@ async def find(store, card, batch, expired, unmatched, *, active, original=""):
     items = acquire.prioritize(store, items)
     def priority(item):
         best = item.qualities[0] if item.qualities else None
-        return (item.manual_only, not owned(item), not precise(item), quality.rank(best) if card.quality else 0)
+        return (item.manual_only, not owned(item), not precise(item), quality.rank(best) if card.quality else 0,
+                -steward.offer_score(card, item) if store.values.get("FNOS_WALL_ONLY") == "1" else 0)
 
     items.sort(key=priority)
     eligible = [c for c in items[:12] if precise(c) and owned(c)]

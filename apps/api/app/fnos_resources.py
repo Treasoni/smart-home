@@ -6,7 +6,7 @@ import time
 from fastapi import HTTPException
 
 from . import fnos_acquire, fnos_discovery, fnos_drive, fnos_quality, fnos_receive, fnos_review, providers
-from . import fnos_skill_worker as native
+from . import fnos_skill_worker as native, fnos_steward as steward, fnos_series
 from .database import connect
 from .fnos_catalog import Card
 from .fnos_skill_types import SkillError
@@ -22,7 +22,8 @@ def _grants(db, job):
 
 def _options(jobs, db, row):
     """An existing request must never start writing just because a drive was added."""
-    if (not jobs.wall_only or row["status"] != "review" or fnos_discovery.paused(jobs.store)
+    if (not jobs.wall_only or steward.mode(jobs.store) == "cautious" or row["status"] != "review"
+            or fnos_discovery.paused(jobs.store)
             or not jobs._quality_editable(db, row) or _grants(db, row["id"])):
         return []
     card = Card.model_validate_json(row["target"])
@@ -81,6 +82,7 @@ async def _inspect(jobs, center, job, admin, authorized, session):
         card = Card.model_validate_json(row["target"])
         grants = _grants(db, job)
         offers = jobs.active_offers(db, job)
+        absolute = fnos_series.absolute(db, jobs.scope, card) if jobs.wall_only else None
     accounts = {}
     for _, candidate in offers:
         provider = candidate.key.partition(":")[0]
@@ -116,9 +118,10 @@ async def _inspect(jobs, center, job, admin, authorized, session):
                 return
             # File names supplied by the search index are never evidence of availability.
             if admin and session and jobs.wall_only and (grant := fnos_receive._grant(jobs.store, provider)):
-                choices_by_offer[offer["id"]] = fnos_review.candidates(card, offer, candidate, files, original, grant)
+                choices_by_offer[offer["id"]] = fnos_review.candidates(card, offer, candidate, files, original,
+                                                                         grant, absolute)
             checked[offer["id"]] = ([] if candidate.manual_only else
-                                    list(fnos_receive.matching_files(card, files, original)))
+                                    list(fnos_receive.matching_files(card, files, original, absolute=absolute)))
 
     try:
         async with asyncio.timeout(20):
@@ -160,6 +163,8 @@ async def _inspect(jobs, center, job, admin, authorized, session):
                 else:
                     unmatched += 1
         result = dict(items=visible, unchecked=unchecked, removed=removed, unmatched=unmatched, expires_in=ttl)
+        if jobs.wall_only and removed:
+            steward.log(db, jobs.store, job, "expired", f"已剔除 {removed} 条失效分享")
         if admin and session and jobs.wall_only:
             count = jobs.reviews.put(session, latest, revision, original, review)
             if count:

@@ -70,7 +70,7 @@ async def _checked(response: httpx2.Response) -> dict:
 
 
 async def _listing(
-    client: httpx2.AsyncClient, headers: dict, *, share: Share | None = None, cid: str = "",
+    client: httpx2.AsyncClient, headers: dict, *, share: Share | None = None, cid: str = "", limit: int | None = None,
 ) -> list[_Entry]:
     if share:
         url = f"{API}/share/snap"
@@ -80,7 +80,10 @@ async def _listing(
         params = {"cid": cid, "cur": 1, "show_dir": 1, "fc_mix": 1, "limit": 500}
     entries = {}
     total = None
-    for _ in range(MAX_PAGES):
+    page_size = params["limit"]
+    pages = MAX_PAGES if limit is None else (limit + page_size - 1) // page_size
+    maximum = limit if limit is not None else MAX_SHARE_ITEMS if share else MAX_PAGES * page_size
+    for _ in range(pages):
         offset = len(entries)
         response = await client.get(url, headers=headers, params={**params, "offset": offset})
         result = await _checked(response)
@@ -97,7 +100,7 @@ async def _listing(
         if not count.isascii() or not count.isdigit() or (total is not None and int(count) != total):
             raise ValueError
         total = int(count)
-        if share and total > MAX_SHARE_ITEMS:
+        if total > maximum:
             raise _Refused("limit")
         for row in rows:
             entry = _Entry.parse(row)

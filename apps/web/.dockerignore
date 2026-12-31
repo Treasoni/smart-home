@@ -94,6 +94,8 @@ src/**
 !src/FnosQuality.tsx
 !src/ReceiveExisting.tsx
 !src/ResourceReview.tsx
+!src/ReviewDesk.tsx
+!src/fnos-desk.css
 !src/PlayerGuide.tsx
 !src/fnos-quality.css
 !src/fnos-discover.css

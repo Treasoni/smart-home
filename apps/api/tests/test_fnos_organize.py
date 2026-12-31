@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from xml.etree import ElementTree as XML
 
 import pytest
+from cryptography.fernet import Fernet
 
 from app import fnos_organize as organize
 from app.database import connect
@@ -25,7 +26,8 @@ def wall(tmp_path, monkeypatch):
     media.mkdir()
     monkeypatch.setenv("FNOS_ORGANIZE_INBOX", str(inbox))
     monkeypatch.setenv("FNOS_ORGANIZE_MEDIA", str(media))
-    jobs = Jobs(SimpleNamespace(database=tmp_path / "fn.db", values={}))
+    jobs = Jobs(SimpleNamespace(database=tmp_path / "fn.db", values={}, revision=0,
+                                box=Fernet(Fernet.generate_key())))
     return organize.Organizer(jobs)
 
 

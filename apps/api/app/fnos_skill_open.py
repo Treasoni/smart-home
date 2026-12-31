@@ -20,12 +20,12 @@ _BAIDU = "https://pan.baidu.com/rest/2.0/xpan/file"
 _OPEN = "https://proapi.115.com/open/"
 _REFRESH = "https://passportapi.115.com/open/refreshToken"
 _ACCESS = {"115": "access_token", "baidu": "AccessToken"}
-_PAGE, _LIMIT = 200, 2000
+_PAGE, _LIMIT = 200, 20_000
 _LOGIN = "网盘授权不可用，请检查应用权限并重新扫码。"
 _READ = "未能完整读取网盘目录，请检查目录内容和读取权限。"
 _CREATE = "未能确认新建网盘目录，请核对目录和写入权限。"
 _COPY = "未能确认网盘复制，请先检查副本，避免重复提交。"
-_LARGE = "目录超过 2000 项，请选择较小的子目录。"
+_LARGE = "目录超过 20000 项，请选择较小的子目录。"
 _next_115 = 0.0
 
 

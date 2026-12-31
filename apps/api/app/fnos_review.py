@@ -12,7 +12,7 @@ from fastapi import HTTPException
 
 from . import fnos_discovery as discovery, fnos_drive as drive, fnos_identify, fnos_quality as quality
 from . import fnos_receive as receive, fnos_skill_plan as plan, fnos_skill_worker as native, fnos_sources
-from . import providers, setup
+from . import providers, setup, fnos_inventory, fnos_series, fnos_steward as steward
 from .database import connect
 from .fnos_catalog import Card
 from .fnos_skill_types import Entry, SkillError
@@ -52,9 +52,9 @@ class Review:
     busy: bool = False
 
 
-def candidates(card, offer, candidate, files, original, grant):
+def candidates(card, offer, candidate, files, original, grant, absolute=None):
     """Keep reviewable uncertainties separate from conflicting or unusable files."""
-    matches = {f: q for q, f in receive.matching_files(card, files, original)}
+    matches = {f: q for q, f in receive.matching_files(card, files, original, absolute=absolute)}
     selected = []
     for file in sorted(files, key=lambda f: (f not in matches, -f.size)):
         entry = Entry(file.id, file.name, False, file.size)
@@ -62,8 +62,11 @@ def candidates(card, offer, candidate, files, original, grant):
             continue
         path = file.path or file.name
         dates = set(fnos_sources._YEAR.findall(path.replace(card.title, "").replace(original, "")))
-        if file not in matches and (receive._conflicting_metadata(card, path) or dates - {card.year}):
-            continue
+        if file not in matches:
+            bare = card.episode and fnos_series.possible(card, path, original)
+            if (bare and absolute or not bare and receive._conflicting_metadata(card, path)
+                    or card.year and dates - {card.year}):
+                continue
         grade = matches.get(file, quality.resolution(file.name.replace(card.title, "")))
         if grade and not quality.accepts(card.quality, grade):
             continue
@@ -121,7 +124,10 @@ def _current(jobs, db, key, batch):
 def _can_save(jobs, db, row, card):
     return (not discovery.paused(jobs.store) and bool(card.year)
             and (card.kind == "movie" or bool(card.season and card.episode))
-            and jobs._quality_editable(db, row))
+            and row["status"] == "review" and row["lease_until"] <= time.time()
+            and not db.execute("SELECT 1 FROM fn_receive WHERE job=? AND receipt IS NOT NULL",
+                               (row["id"],)).fetchone()
+            and not jobs._watch(db, row["id"]) and not jobs._save(db, row["id"]))
 
 
 def _source(store, choice, active):
@@ -138,6 +144,10 @@ def _source(store, choice, active):
 def _listing(jobs, db, row, active, card, batch):
     items = []
     allow = _can_save(jobs, db, row, card)
+    upgrade = steward.upgrading(db, row["id"])
+    existing = fnos_inventory.lookup(db, jobs.store, card, private=True)
+    coverage = fnos_series.coverage(db, jobs, card)
+    duplicates = set()
     for ticket, entry in batch.choices.items():
         if entry.offer not in active:
             continue
@@ -145,15 +155,30 @@ def _listing(jobs, db, row, active, card, batch):
         reason = receive.hold(db, row["id"], candidate.key, entry.file, card.quality)
         entry.warning = WARNINGS.get(reason, "")
         directory = native.profile(jobs.store, provider)["destination"]
+        if entry.file.digest:
+            same = (provider, entry.file.digest, entry.file.size, entry.file.name)
+            if same in duplicates:
+                continue
+            duplicates.add(same)
+        score, reasons = steward.score(card, entry.file.name, entry.grade,
+            matched=entry.matched and not reason, size=entry.file.size, subs=entry.file.subtitles,
+            video=entry.video, cover=coverage.get(candidate.key, 0))
+        if upgrade and not entry.grade:
+            entry.warning = "升级版需要明确的画质标记。"
+        if upgrade and existing and quality.accepts(card.quality, existing["quality"]):
+            entry.warning = "已有满足要求的版本，请停止升级并核对库存。"
         items.append(dict(ticket=ticket, provider=providers.DRIVES[provider][0],
                           name=fnos_identify.label(entry.file.name, candidate.code) or "文件名已隐藏",
                           label=fnos_identify.label(candidate.label, candidate.code) or "未提供描述",
                           matched=entry.matched and not reason, size=entry.file.size,
+                          score=score, clues=reasons, subtitle=steward.subtitles(entry.file.subtitles),
+                          upgrade=upgrade, duplicate=bool(existing) and not upgrade,
                           reason=entry.warning or ("已改为人工确认，请核对后再转存。" if reason else entry.reason),
                           quality=entry.grade, can_save=allow and not entry.warning,
                           destination="/" + "/".join(part[1] for part in directory)))
     if not items:
         raise HTTPException(409, STALE)
+    items.sort(key=lambda item: (item["matched"], not item["can_save"], -item["score"]))
     return dict(items=items, ai_enabled=bool(discovery.personal(jobs.store)), original=batch.original,
                 expires_in=max(0, int(batch.until - time.monotonic())))
 
@@ -211,7 +236,7 @@ async def _probe(center, card, provider, share, entry, edit):
     return result
 
 
-async def _save(request, key, batch, entry, card):
+async def _save(request, key, batch, entry, card, edit):
     state = request.app.state
     jobs, center = state.jobs, state.skills
     with jobs.transaction() as db:
@@ -220,6 +245,15 @@ async def _save(request, key, batch, entry, card):
         entry.warning = WARNINGS.get(receive.hold(db, row["id"], candidate.key, entry.file, card.quality), entry.warning)
         if not _can_save(jobs, db, row, card) or entry.warning:
             raise HTTPException(409, entry.warning or STALE)
+        if (not steward.upgrading(db, row["id"]) and fnos_inventory.lookup(db, jobs.store, card, private=True)
+                and not edit.duplicate):
+            raise HTTPException(409, "已发现库存，请再次核对并确认额外保存一份。")
+        if edit.alias:
+            try:
+                steward.add_alias(db, jobs.store, card, edit.alias)
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from None
+            steward.log(db, jobs.store, row["id"], "alias", "已确认搜索别名")
         if center.busy[provider].locked() or center.running.get(provider):
             raise HTTPException(429, BUSY)
         row = dict(row)
@@ -233,7 +267,7 @@ async def _save(request, key, batch, entry, card):
     try:
         async with center.busy[provider], asyncio.timeout(65):
             ok = await state.receiver._try(row, card, provider, share, offer, entry.grant,
-                                           selected=entry.file, authorized=authorized,
+                                           selected=entry.file, authorized=authorized, duplicate=edit.duplicate,
                                            reauthorize=lambda: setup._guard(request))
         if not ok:
             raise HTTPException(409, "未提交转存，请核对目录和文件，已有文件不会被覆盖。")
@@ -265,13 +299,14 @@ async def process(request, job, edit, session):
     batch.busy = True
     try:
         if edit.action == "save":
-            return await _save(request, key, batch, entry, card)
+            return await _save(request, key, batch, entry, card, edit)
         if edit.action == "dismiss":
             with jobs.transaction() as db:
                 row, active = _current(jobs, db, key, batch)
                 if row["lease_until"] > time.time():
                     raise HTTPException(409, BUSY)
                 receive.expire(db, jobs.store, offer, candidate.key)
+                steward.log(db, jobs.store, job, "dismiss", "管理员已忽略此分享 24 小时", provider=provider)
                 if not jobs.active_offers(db, job):
                     db.execute("""UPDATE fn_jobs SET status='waiting',message='已忽略分享，继续寻找',
                         generation=generation+1,updated_at=? WHERE id=?""", (int(time.time()), job))
@@ -295,6 +330,12 @@ async def process(request, job, edit, session):
         with jobs.transaction() as db:
             _, active = _current(jobs, db, key, batch)
             _source(jobs.store, entry, active)
+            if edit.action == "identify":
+                steward.log(db, jobs.store, job, "identify", "已请求单文件识别，等待人工决定",
+                            result=result["status"], provider=provider)
+            elif edit.action == "probe":
+                steward.log(db, jobs.store, job, "probe", "已核对网盘视频" if result["status"] == "ok"
+                            else "视频暂不可核实，等待人工决定", provider=provider, result=result["status"])
             # A refreshed listing or a background search must not silently erase
             # conflicting evidence. Local samples are never evidence about a share.
             if edit.action == "probe" and result["status"] in ("ok", "invalid"):

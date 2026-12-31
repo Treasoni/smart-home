@@ -8,7 +8,9 @@ import type { Controls, State, Entry } from './FnosSkills'
 export type DriveLibrary = {
   source: string; target: string; shared: boolean; running: boolean; automatic: boolean; copy: boolean
   count?: number; review?: number; ignored?: number; scanned?: boolean; at?: number; message?: string
-  copied?: number; pending?: number; conflicts?: number
+  copied?: number; pending?: number; conflicts?: number; resume?: boolean; cautious?: boolean
+  sources?: { key: string; label: string; shared: boolean; scanned: boolean }[]
+  progress?: { folders: number; remaining: number; files: number; resumed: number; reused: number; root: string }
 }
 type Props = Omit<Controls, 'ai'> & {
   revision: number
@@ -19,7 +21,7 @@ type Row = {
   edited?: boolean; ignored?: boolean; receipt?: 'pending' | 'skipped' | 'copied'
 }
 type List = { total: number; items: Row[] }
-type Action = 'preview' | 'preview_saved' | 'share_watch' | 'watch' | 'scan' | 'copy' | 'pause' | 'hide' | 'show' | 'remove'
+type Action = 'preview' | 'preview_saved' | 'share_watch' | 'watch' | 'scan' | 'copy' | 'pause' | 'hide' | 'show' | 'remove' | 'add' | 'add_saved' | 'forget' | 'restart'
 const receipts = { copied: '已复制', pending: '副本待核对，不会重试', skipped: '未复制，已跳过' }
 
 function directory(path: string) {
@@ -175,15 +177,23 @@ export function FnosDriveLibrary({ profile, revision, request, update, picker }:
   const [select, setSelect] = useState<'source' | 'target'>()
   const [copy, setCopy] = useState(false)
   const [remove, setRemove] = useState(false)
+  const [forget, setForget] = useState('')
   const [target, setTarget] = useState<Entry>()
   const library = profile.collection
   const choosing = !profile.running && !library?.automatic
   const destination = target?.label || library?.target
+  const sources = library?.sources ?? []
+  const allScanned = sources.every(row => row.scanned)
+  const saved = profile.destination
+  const covered = sources.some(row => saved === row.label || saved?.startsWith(row.label + '/') || row.label.startsWith(saved + '/'))
+  const progress = library?.progress
+  const partial = library?.shared && sources.some(row => !row.shared)
   async function act(action: Action, fields: object = {}) {
     const next = await request<State>('collection', { action, ...fields })
     if (next) {
       setSelect(undefined)
       setRemove(false)
+      setForget('')
       setCopy(false)
       setTarget(undefined)
       update(next)
@@ -191,14 +201,14 @@ export function FnosDriveLibrary({ profile, revision, request, update, picker }:
   }
 
   if (select) return picker(select, entry => {
-    if (select === 'source') void act('preview', { source: entry.ticket })
+    if (select === 'source') void act(library ? 'add' : 'preview', { source: entry.ticket })
     else { setTarget(entry); setSelect(undefined) }
   }, () => setSelect(undefined))
 
   return <div className="ns-collection fw-block">
     <div className="ns-line">
       <strong><Library size={17} />智能整理</strong>
-      <small>{library?.shared ? '家庭可见' : '仅管理员可见'}</small>
+      <small>{partial ? '部分家庭可见' : library?.shared ? '家庭可见' : '仅管理员可见'}</small>
     </div>
     {!library ? <>
       {profile.destination ? <>
@@ -211,9 +221,32 @@ export function FnosDriveLibrary({ profile, revision, request, update, picker }:
         <FolderSearch size={16} />选择影视文件夹
       </Button>
     </> : <>
-      <div className="ns-path"><Folder size={16} /><bdi>{library.source}</bdi></div>
-      {profile.destination && profile.destination !== library.source &&
-        <p>片库扫描的是上方文件夹。更改转存保存目录不会更换已选的片库目录。</p>}
+      {sources.length <= 1 ? <div className="ns-path"><Folder size={16} /><bdi>{library.source}</bdi></div> :
+        sources.map(row => <div key={row.key} className="ns-origin">
+          <div className="ns-path"><Folder size={16} /><bdi>{row.label}</bdi></div>
+          <div className="ns-line">
+            <small>{!row.scanned ? '待完成扫描' : row.shared ? '家庭可见' : '仅管理员可见'}</small>
+            {choosing && forget !== row.key && <button className="fw-text" onClick={() => setForget(row.key)}>移除此目录</button>}
+          </div>
+          {forget === row.key && choosing && <>
+            <p>将清除这个目录的本机索引与纠正记录，网盘文件和其他目录保留。</p>
+            <div className="fs-row">
+              <Button radius="full" color="red" onClick={() => void act('forget', { source: row.key })}>确认移除此目录</Button>
+              <button className="fw-text" onClick={() => setForget('')}>取消</button>
+            </div>
+          </>}
+        </div>)}
+      {profile.destination && profile.destination !== library.source && !covered &&
+        <p>更改保存目录不会替换原片库。你可以将新目录一起加入，之前的纠正会保留。</p>}
+      {choosing && sources.length < 12 && sources.length > 0 && <div className="fs-row">
+        {saved && !covered && <Button radius="full" onClick={() => void act('add_saved')}>加入保存目录并预览</Button>}
+        <Button radius="full" variant="soft" onClick={() => setSelect('source')}>添加片库目录</Button>
+      </div>}
+      {progress && progress.folders > 0 && <div className="ns-progress" aria-live="polite">
+        <small><bdi>{progress.root}</bdi> · 已检查 {progress.folders} 个目录，{progress.files} 个视频</small>
+        <small>{progress.remaining > 0 && '还有 ' + progress.remaining + ' 个已发现目录 · '}
+          {progress.resumed > 0 && '从断点恢复 ' + progress.resumed + ' 个目录 · '}复用 {progress.reused} 条记录</small>
+      </div>}
       {library.running ? <p role="status" className="fw-ok"><Spinner />正在整理，离开页面后仍会继续。</p>
         : library.message && <div className="ns-report" role="status">
           <small>{library.at && new Date(library.at * 1000).toLocaleString('zh-CN')}</small>
@@ -226,12 +259,16 @@ export function FnosDriveLibrary({ profile, revision, request, update, picker }:
           : '尚未识别出影片。可以先开启定时扫描，等文件转存完成后再查看。'}</p>}
         <p>{library.shared ? '家庭共享已开启。' : '目前仅自己可见。'}共享范围包括已识别和后续新增的片名、季集、画质和大小，家人无法通过片库访问网盘文件。</p>
         <div className="fs-row">
-          {!library.shared && choosing && !copy && <Button radius="full" className="commit" onClick={() => void act('share_watch')}>
+          {partial && sources.some(row => row.scanned && !row.shared) &&
+            <Button radius="full" disabled={profile.running} onClick={() => void act('show')}>
+              {allScanned ? '共享全部目录' : '仅共享已扫描目录'}
+            </Button>}
+          {!library.shared && choosing && !copy && allScanned && <Button radius="full" className="commit" onClick={() => void act('share_watch')}>
             共享并每 30 分钟只读更新
           </Button>}
           <Button radius="full" variant="soft" disabled={!library.shared && profile.running}
             onClick={() => void act(library.shared ? 'hide' : 'show')}>
-            {library.shared ? '关闭家庭共享' : '共享到网盘片库'}
+            {library.shared ? '关闭家庭共享' : allScanned ? '共享到网盘片库' : '仅共享已扫描目录'}
           </Button>
           {library.shared && <a className="fw-text" href="/cinema?section=local#drive-library">查看网盘片库</a>}
         </div>
@@ -242,12 +279,12 @@ export function FnosDriveLibrary({ profile, revision, request, update, picker }:
         <Index profile={profile} request={request} revision={revision} update={update} />
       </details>}
       {(library.automatic || library.running) && <div className="ns-line">
-        {library.automatic && <p>{library.copy ? '每 30 分钟整理并复制到 ' : '每 30 分钟只读扫描'}
-          {library.copy && <bdi>{library.target}</bdi>}</p>}
+        {library.automatic && <p>{library.copy && library.cautious ? '谨慎模式仅进行只读更新，暂停自动复制。'
+          : library.copy ? <>每 30 分钟整理并复制到 <bdi>{library.target}</bdi></> : '每 30 分钟只读扫描'}</p>}
         <Button radius="full" onClick={() => void act('pause')}>{library.running ? '停止后续整理' : '暂停定时整理'}</Button>
       </div>}
       {choosing && <>
-        {library.scanned && profile.ai_supported !== false && <>
+        {library.scanned && allScanned && profile.ai_supported !== false && <>
           <label className="fs-check"><input type="checkbox" checked={copy}
             onChange={e => setCopy(e.target.checked)} />同时在本盘按电影和剧集整理副本，保留原件</label>
           {copy && <>
@@ -263,9 +300,10 @@ export function FnosDriveLibrary({ profile, revision, request, update, picker }:
         <div className="fs-row">
           <Button radius="full" disabled={copy && !destination}
             onClick={() => void act(copy ? 'copy' : 'scan', copy ? { copy, target: target?.ticket } : {})}>
-            {copy ? '确认复制一批' : '重新扫描'}
+            {copy ? '确认复制一批' : library.resume ? '继续上次扫描' : '重新扫描'}
           </Button>
-          {library.scanned && <Button radius="full" className="commit" disabled={copy && !destination}
+          {library.resume && !copy && <Button radius="full" variant="soft" onClick={() => void act('restart')}>从头重新扫描</Button>}
+          {library.scanned && allScanned && <Button radius="full" className="commit" disabled={copy && (!destination || library.cautious)}
             onClick={() => void act('watch', copy ? { copy, target: target?.ticket } : {})}>
             {copy ? '每 30 分钟整理并复制' : '每 30 分钟只读扫描'}
           </Button>}

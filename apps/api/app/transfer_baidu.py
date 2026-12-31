@@ -110,7 +110,7 @@ async def _metadata(client: httpx2.AsyncClient, share: Share, headers: dict) -> 
 
 
 async def _listing(client: httpx2.AsyncClient, headers: dict, token: str, *,
-                   share: Share | None = None, directory: str = "") -> list[dict]:
+                   share: Share | None = None, directory: str = "", limit: int = _MAX_ROOTS) -> list[dict]:
     """Read one complete share folder or destination, checking pagination and IDs."""
     params = {**_WEB, "bdstoken": token, "num": _PAGE_SIZE}
     if share:
@@ -120,7 +120,7 @@ async def _listing(client: httpx2.AsyncClient, headers: dict, token: str, *,
     entries = {}
     expected = None
     required = False
-    for page in range(1, _MAX_ROOTS // _PAGE_SIZE + 2):
+    for page in range(1, limit // _PAGE_SIZE + 2):
         listing = await _data(await client.get(
             _ORIGIN + ("/share/list" if share else "/api/list"), headers=headers,
             params={**params, "page": page},
@@ -134,7 +134,7 @@ async def _listing(client: httpx2.AsyncClient, headers: dict, token: str, *,
             total = listing["total"]
             if type(total) is not int or total < 0 or (expected is not None and expected != total):
                 raise ValueError
-            if total > _MAX_ROOTS:
+            if total > limit:
                 raise _Refused("limit")
             expected = total
         if len(rows) > _PAGE_SIZE:
@@ -144,7 +144,7 @@ async def _listing(client: httpx2.AsyncClient, headers: dict, token: str, *,
             if fid in entries:
                 raise ValueError
             entries[fid] = row
-        if len(entries) > _MAX_ROOTS:
+        if len(entries) > limit:
             raise _Refused("limit")
         more = listing.get("has_more", listing.get("hasmore"))
         if more not in (None, 0, 1, "0", "1"):

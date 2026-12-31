@@ -67,6 +67,41 @@ def _frames(path):
     return frames
 
 
+_VIDEO = {"h264": "H.264", "hevc": "H.265", "av1": "AV1", "vp9": "VP9", "vp8": "VP8",
+          "mpeg2video": "MPEG-2", "mpeg4": "MPEG-4", "vc1": "VC-1", "vvc": "H.266"}
+_AUDIO = {"ac3": "AC-3", "eac3": "E-AC-3", "aac": "AAC", "dts": "DTS", "truehd": "TrueHD",
+          "opus": "Opus", "flac": "FLAC", "mp3": "MP3", "alac": "ALAC", "vorbis": "Vorbis"}
+_HDR = {"smpte2084": "PQ", "arib-std-b67": "HLG"}
+
+
+def _chinese_tag(stream):
+    # Only use language identifiers, never track titles, attachment names or dialogue.
+    tag = (stream.get("tags") or {}).get("language")
+    return isinstance(tag, str) and bool(re.fullmatch(
+        r"(?:chi|zho|zh|cmn|yue|chs|cht)(?:[-_](?:hans|hant|cn|tw|hk|sg|mo)){0,2}", tag, re.I))
+
+
+def _technical(streams, video, duration, size):
+    """Expose only counts, known labels and estimates. Missing tags prove nothing."""
+    audio = [s for s in streams if s.get("codec_type") == "audio"]
+    subs = [s for s in streams if s.get("codec_type") == "subtitle"]
+    result = dict(audio_tracks=len(audio), subtitle_tracks=len(subs),
+                  chinese_audio=sum(map(_chinese_tag, audio)), chinese_subtitles=sum(map(_chinese_tag, subs)),
+                  audio_codecs=list(dict.fromkeys(_AUDIO[s["codec_name"]] for s in audio
+                                                  if s.get("codec_name") in _AUDIO)))
+    if codec := _VIDEO.get(video.get("codec_name")):
+        result["video_codec"] = codec
+    if hdr := _HDR.get(video.get("color_transfer")):
+        result["hdr"] = hdr
+    if duration:
+        # Includes the other streams and container overhead. Do not use the
+        # apparent data rate of the partial/sparse sample.
+        rate = round(size * 8 / duration / 1000)
+        if 0 < rate <= 10_000_000:
+            result["bitrate_kbps"] = rate
+    return result
+
+
 def _analyze(header, tail, size):
     if not _decoder.acquire(blocking=False):
         return {"status": "unavailable"}
@@ -81,9 +116,12 @@ def _analyze(header, tail, size):
                     stream.seek(size - len(tail))
                     stream.write(tail)
             data = json.loads(_run("ffprobe", *_FLAGS, "-show_entries",
-                                   "stream=codec_type,width,height,duration:stream_disposition=attached_pic:"
+                                   "stream=codec_type,codec_name,color_transfer,width,height,duration:"
+                                   "stream_disposition=attached_pic:stream_tags=language:"
                                    "format=format_name,duration", "-of", "json", str(path)))
             streams = data.get("streams", [])
+            if not isinstance(streams, list) or len(streams) > 32:
+                return {"status": "unavailable"}
             video = next((s for s in streams if s.get("codec_type") == "video"
                           and not s.get("disposition", {}).get("attached_pic")), None)
             complete = len(header) + len(tail) == size
@@ -107,6 +145,7 @@ def _analyze(header, tail, size):
                     if math.isfinite(duration) and 0.01 <= duration <= 7 * 86400:
                         result["duration"] = round(duration, 2)
                         break
+            result.update(_technical(streams, video, result.get("duration"), size))
             return result
     except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError, subprocess.SubprocessError):
         return {"status": "unavailable"}

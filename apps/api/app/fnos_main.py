@@ -16,7 +16,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from . import cinema, fnos_catalog, fnos_jobs, fnos_requests, lan, setup, setup_checks, setup_fnos
-from . import fnos_companion, fnos_drive_library, fnos_library, fnos_playback
+from . import fnos_companion, fnos_desk, fnos_drive_library, fnos_library, fnos_playback
 from .database import connect
 from .fnos_jobs import selection as _selection
 from .lan_authority import auto_lan_enabled
@@ -98,6 +98,7 @@ app.include_router(setup.internal)
 admin = APIRouter(prefix="/api/admin", dependencies=[Depends(setup._guard)])
 admin.include_router(setup.auth)
 admin.include_router(fnos_requests.admin)
+admin.include_router(fnos_desk.router)
 admin.include_router(fnos_official.router)
 admin.include_router(fnos_cloud.router)
 admin.include_router(fnos_skills.router)

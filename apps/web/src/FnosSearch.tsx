@@ -464,6 +464,11 @@ export function FnosSearch({ revision, saved, reload, back, onBusy, locked = fal
   const [error, setError] = useState('')
   const [offline, setOffline] = useState('')
   const [modelFeedback, setModelFeedback] = useState(false)
+  useEffect(() => {
+    const changed = () => openModelSettings(document.querySelector<HTMLDetailsElement>('#fnos-model'))
+    window.addEventListener('hashchange', changed)
+    return () => window.removeEventListener('hashchange', changed)
+  }, [])
   const feedback = useRef<HTMLDivElement>(null)
   useEffect(() => { if (error) feedback.current?.scrollIntoView({ block: 'nearest' }) }, [error])
   const sequence = useRef(0)

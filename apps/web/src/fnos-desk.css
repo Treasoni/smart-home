@@ -1,0 +1,40 @@
+.fd-desk {
+  border-radius: 16px; margin: 12px 0 18px; background: var(--gray-2);
+  border: 1px solid var(--gray-6); padding: 12px 16px; font-size: 14px; line-height: 1.55; overflow-wrap: anywhere;
+}
+.fd-panel, .fd-tools, .fd-entry, .fd-log, .fd-alias {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; min-width: 0;
+}
+.fd-panel, .fd-tools, .fd-log { margin-top: 10px }
+.fd-open, .fd-line { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; min-width: 0 }
+.fd-line:empty { display: none }
+.fd-line .rt-Button { min-height: 34px; max-width: 100%; white-space: normal; height: auto; padding-block: 6px }
+.fd-desk .fd-open {
+  color: inherit; font: inherit; text-align: left; width: 100%; padding: 5px 0; border: none; background: transparent;
+  cursor: pointer; flex-wrap: nowrap;
+}
+.fd-open:hover, .fd-desk summary:hover, .fd-desk a { color: var(--accent-11) }
+.fd-open svg { flex: none }
+.fd-open svg:last-child { margin-left: auto }
+.fd-open[aria-expanded=true] svg:last-child { transform: rotate(180deg) }
+.fd-open strong { min-width: 4em }
+.fd-open span small { display: block; margin-top: 3px }
+.fd-desk small { color: var(--gray-11); font-size: 13px }
+.fd-entry { border-top: 1px solid var(--gray-6); padding: 10px 0 0 }
+.fd-entry summary { cursor: pointer; font-weight: 550; padding-block: 4px }
+.fd-log > div { display: flex; gap: 6px 14px; flex-wrap: wrap; font-size: 13px }
+.fd-log time { font-variant-numeric: tabular-nums; color: var(--gray-11) }
+.fd-desk [role=alert] { color: var(--red-11) }
+.fd-desk [role=status] { color: var(--accent-11) }
+.fd-line > input, .fd-line select, .fd-alias input {
+  flex: 1 1 170px; min-width: 0; max-width: 100%; border-radius: 10px; padding: 8px 10px;
+  border: 1px solid var(--gray-7); background: var(--color-panel-solid); color: inherit; font: inherit;
+}
+.fd-line option { background: Canvas; color: CanvasText }
+.fd-alias { font-size: 14px; gap: 5px }
+@media (max-width: 500px) {
+  .fd-desk { padding: 10px }
+  .fd-open, .fd-line { gap: 6px }
+  .fd-desk .fd-open small { font-size: 12px }
+  .fd-open > strong { flex: none }
+}

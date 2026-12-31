@@ -48,7 +48,7 @@ function QualityPanel({ item, requests }: ResultProps) {
   const desired = qualityName(minimum)
   const found = item.qualities ?? []
   const summary = found.map(qualityName).join('、')
-  const choice = minimum && found.length && found.every(q => options.indexOf(q) > options.indexOf(minimum))
+  const choice = !item.upgrading && minimum && found.length && found.every(q => options.indexOf(q) > options.indexOf(minimum))
   const scope = item.quality_scope === 'preferred' ? '所选网盘' : item.quality_scope === 'alternative' ? '其他网盘' : ''
   const others = item.other_providers?.join('、')
   const state = item.id + desired + summary + scope

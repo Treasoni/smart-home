@@ -215,3 +215,22 @@ test('关闭后迟到的清单不覆盖下一次核对，转存结果不明时�
   expect(saves).toBe(1)
   expect(state.calls).toEqual([{ action: 'list' }])
 })
+
+test('抽样区显示编码与轨道标记，不把缺失的字幕信息说成无字幕', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 720 })
+  const state = await gateway(page)
+  state.probe = { ...video, video_codec: 'H.265', hdr: 'PQ', bitrate_kbps: 9230, audio_tracks: 3,
+    audio_codecs: ['AAC', 'private'], chinese_audio: 1, subtitle_tracks: 2, chinese_subtitles: 1 }
+  await button(page, '核对文件（2）').click()
+  const panel = page.getByRole('dialog')
+  await button(page, '核验视频').click()
+  await expect(panel).toContainText('H.265 · HDR 标记 PQ · 总码率约 9.2 Mb/s')
+  await expect(panel).toContainText('音轨 3 条 · 中文标记 1 条 · AAC')
+  await expect(panel).toContainText('内封字幕 2 条 · 中文标记 1 条')
+  await expect(panel).not.toContainText('private')
+  state.probe = { ...video, subtitle_tracks: 0 }
+  await button(page, '核验视频').click()
+  await expect(panel).toContainText('样本未识别到内封字幕')
+  await expect(panel).not.toContainText('无字幕')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
+})

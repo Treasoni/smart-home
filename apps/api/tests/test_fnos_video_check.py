@@ -187,3 +187,47 @@ def test_real_synthetic_movie_when_tools_installed(tmp_path, monkeypatch):
     result = asyncio.run(video.analyze(data, b"", len(data)))
     assert (result["width"], result["height"], result["duration"]) == (320, 180, 3)
     assert 1 <= len(result["frames"]) <= 3 and result["frames"][0].startswith("data:image/jpeg;base64,/9j/")
+
+
+@pytest.mark.parametrize("tag", ["chi", "zho", "cmn", "zh-CN", "zh-Hant-TW", "YUE", "chs"])
+def test_technical_fields_are_derived_without_track_names_or_external_links(monkeypatch, tag):
+    def run(binary, *args):
+        if binary == "ffmpeg":
+            return b""
+        entries = args[args.index("-show_entries") + 1]
+        assert "stream_tags=language" in entries and "title" not in entries and "filename" not in entries
+        return json.dumps({"format": {"format_name": "matroska", "duration": "10"}, "streams": [
+            {"codec_type": "video", "codec_name": "hevc", "width": 3840, "height": 1600,
+             "color_transfer": "smpte2084", "tags": {"title": "private"}},
+            {"codec_type": "audio", "codec_name": "aac", "tags": {"language": tag}},
+            {"codec_type": "audio", "codec_name": "aac", "tags": {"language": "eng"}},
+            {"codec_type": "audio", "codec_name": "private", "tags": {"language": "secret"}},
+            {"codec_type": "subtitle", "tags": {"language": tag, "title": "private"}},
+            {"codec_type": "subtitle", "tags": {"language": "zh-private", "title": "中文"}},
+        ]}).encode()
+
+    monkeypatch.setattr(video, "_run", run)
+    result = asyncio.run(video.analyze(b"head", b"tail", 12345000))
+    assert result["video_codec"] == "H.265" and result["hdr"] == "PQ"
+    assert result["audio_codecs"] == ["AAC"] and result["audio_tracks"] == 3
+    assert result["chinese_audio"] == result["chinese_subtitles"] == 1
+    assert result["subtitle_tracks"] == 2 and result["bitrate_kbps"] == 9876
+    assert all(secret not in json.dumps(result) for secret in ["private", "secret", '"title"', '"language"'])
+
+
+def test_partial_transport_stream_no_invented_estimates_or_languages(monkeypatch):
+    def run(binary, *args):
+        if binary == "ffmpeg":
+            return b""
+        return json.dumps({"format": {"format_name": "mpegts", "duration": "2"}, "streams": [
+            {"codec_type": "video", "codec_name": "private", "width": 1920, "height": 1080,
+             "color_transfer": "arib-std-b67"},
+            {"codec_type": "audio", "codec_name": "opus"},
+        ]}).encode()
+
+    monkeypatch.setattr(video, "_run", run)
+    result = asyncio.run(video.analyze(b"head", b"tail", 12345000))
+    assert result["status"] == "ok" and result["hdr"] == "HLG"
+    assert result["audio_codecs"] == ["Opus"] and result["chinese_audio"] == 0
+    assert result["subtitle_tracks"] == 0 and "video_codec" not in result
+    assert "duration" not in result and "bitrate_kbps" not in result

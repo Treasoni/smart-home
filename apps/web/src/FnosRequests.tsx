@@ -3,6 +3,7 @@ import { AlertDialog, Button, IconButton, Spinner } from '@radix-ui/themes'
 import { BellPlus, BellRing, Check, ChevronDown, CircleCheck, Clapperboard, RefreshCw, Tv, X } from 'lucide-react'
 import { type Film, offlinePreview } from './catalog'
 import { Art } from './shelf'
+import { ReviewDesk } from './ReviewDesk'
 import { ResourceReview } from './ResourceReview'
 import { ReceiveExisting } from './ReceiveExisting'
 import { FollowProgress, type Follow, validFollow } from './FnosFollows'
@@ -18,6 +19,7 @@ export type Subscription = {
   id: string; target: Target; status: keyof typeof labels; message: string
   attempts: number; next_run: number | null; updated_at: number; managed?: boolean
   candidate_count?: number
+  upgrading?: boolean
   quality_editable?: boolean
   qualities?: Quality[]
   other_providers?: string[]
@@ -254,7 +256,7 @@ function resourceSize(bytes: number) {
   return bytes >= 1024 ** 3 ? (bytes / 1024 ** 3).toFixed(2) + ' GB' : Math.ceil(bytes / 1024 ** 2) + ' MB'
 }
 
-function Resources({ item, requests }: { item: Subscription; requests: Requests }) {
+export function Resources({ item, requests }: { item: Subscription; requests: Requests }) {
   const { busy, refresh } = requests
   const owner = document.documentElement.hasAttribute('data-fnos') && !document.documentElement.hasAttribute('data-cinema-lan')
   const [reviewCount, setReviewCount] = useState(0)
@@ -384,6 +386,7 @@ export function Want({ requests, target }: { requests: Requests; target: Target 
 
 function Cancel({ item, requests }: { item: Subscription; requests: Requests }) {
   const { title, season, episode } = item.target
+  if (item.upgrading) return <small>升级中 · 管理员可在审核中心停止升级</small>
   return <AlertDialog.Root>
     <AlertDialog.Trigger>
       <Button radius="full" color="gray" variant="soft" disabled={requests.busy}>取消订阅</Button>
@@ -417,6 +420,7 @@ export function FamilyList({ requests, films, term, preview }: {
         <RefreshCw size={16} />
       </IconButton>
     </div>
+    {requests.wallOnly && items && <ReviewDesk requests={requests} />}
     {error ? <p role="alert">{error}</p> : !rows ? <p role="status"><Spinner /> 正在读取订阅</p>
       : !rows.length && !follows.length ? <p>{term ? '家庭订阅中没有匹配的影片。' : requests.follows
         ? '在影片详情里点「想看」或「智能追剧」，就能在这里查看进度。'

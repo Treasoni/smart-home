@@ -303,7 +303,7 @@ async def _session(drive, auth, error):
             yield client, headers, await pan._token(client, headers)
     except pan._Refused as exc:
         raise SkillError({"auth": _LOGIN, "blocked": _LIMITED, "conflict": _CONFLICT,
-                          "limit": "请检查百度网盘空间及目录大小，每个目录最多读取 1000 项。"}
+                          "limit": "请检查百度网盘空间及目录大小，每个目录最多读取 20000 项。"}
                          .get(exc.reason, error)) from None
     except _ERRORS + (OSError, httpx2.HTTPError):
         raise SkillError(error) from None
@@ -314,7 +314,7 @@ async def _session(drive, auth, error):
 async def _read(session, parent):
     if parent != "/":
         fnos_skill_open._path(parent)
-    rows = await pan._listing(*session, directory=parent)
+    rows = await pan._listing(*session, directory=parent, limit=20_000)
     entries = [fnos_skill_open._row("baidu", parent, row) for row in rows]
     if entries and not root_names(entry.name for entry in entries):
         raise ValueError
@@ -329,7 +329,8 @@ async def listing(drive: str, auth: dict, parent: str) -> list[Entry]:
 async def mkdir(drive: str, auth: dict, parent: str, name: str) -> str:
     async with _session(drive, auth, _CREATE) as session:
         client, headers, token = session
-        path = fnos_skill_open._path(fnos_skill_open._path(parent) + "/" + fnos_skill_open._name(name))
+        base = "" if parent == "/" and name == "影视墙新片" else fnos_skill_open._path(parent)
+        path = fnos_skill_open._path(base + "/" + fnos_skill_open._name(name))
         before = await _read(session, parent)
         if any(name_key(row.name) == name_key(name) for row in before):
             raise SkillError(_CONFLICT)

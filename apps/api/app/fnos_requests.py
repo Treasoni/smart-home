@@ -9,9 +9,10 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from . import fnos_acquire as acquire, fnos_catalog as catalog, fnos_live, fnos_sources, providers, setup
+from . import fnos_model
 from . import fnos_companion as companion, fnos_discovery as discovery, fnos_quality, fnos_resources, fnos_review, settings
 from .transfer_types import Drive
-from .fnos_follows import Preview, Rule
+from .fnos_follows import Numbering, Preview, Rule
 
 admin = APIRouter(prefix="/fnos")
 family = APIRouter(prefix="/api/cinema/requests")
@@ -145,6 +146,8 @@ class ReviewEdit(Body):
     action: Literal["list", "identify", "probe", "save", "dismiss"]
     ticket: str = Field(default="", pattern=r"^[0-9a-f]{32}$", repr=False)
     confirmed: bool = False
+    duplicate: bool = False
+    alias: str = Field(default="", max_length=64, repr=False)
 
 
 class VideoSample(Body):
@@ -157,7 +160,8 @@ class VideoSample(Body):
 
 @admin.post("/requests/{job}/review")
 async def review_file(job: str, edit: ReviewEdit, request: Request):
-    if ((edit.action == "list") == bool(edit.ticket)
+    if ((edit.action != "save" and (edit.duplicate or edit.alias))
+            or (edit.action == "list") == bool(edit.ticket)
             or edit.confirmed and edit.action in ("list", "probe")):
         raise HTTPException(422, "请重新选择要核对的文件。")
     return await fnos_review.process(request, job, edit, _session(request))
@@ -351,11 +355,28 @@ async def change_source(request: Request, edit: Change):
         return await search_settings(request)
 
 
-def _ai_config(store, edit: AISettings):
+def _ai_config(store, edit: AISettings, *, listing=False):
     try:
-        return discovery.credentials(store, edit)
+        return discovery.credentials(store, edit, listing=listing)
     except ValueError:
-        raise HTTPException(422, "请核对 HTTPS 地址、模型和密钥，更换地址需重新输入密钥") from None
+        raise HTTPException(422, "请核对公网 HTTPS 地址和密钥。更换地址需重新输入密钥，测试或保存还需模型 ID。") from None
+
+
+@admin.post("/sources/ai/models")
+async def available_models(request: Request, edit: AISettings):
+    _current(request, edit)
+    store = request.app.state.setup
+    config = _ai_config(store, edit, listing=True)
+    if not config:
+        raise HTTPException(422, "请先填写模型服务地址和密钥。")
+    try:
+        with settings.using(store.values):
+            models = await fnos_model.models(json.loads(config))
+    except (ValueError, OSError, RecursionError) as exc:
+        raise HTTPException(422, fnos_model.diagnostic(exc, listing=True)) from None
+    finally:
+        _current(request, edit)
+    return {"models": models}
 
 
 @admin.post("/sources/ai/test")
@@ -368,12 +389,10 @@ async def test_ai_connection(request: Request, edit: AISettings):
     try:
         with settings.using(store.values):
             await discovery.advisor.check_connection(json.loads(config))
-    except discovery.advisor.DiscoveryError:
-        raise HTTPException(422, "服务已响应，但格式不兼容。请使用能按要求返回 JSON 的 Chat Completions 模型") from None
-    except TimeoutError:
-        raise HTTPException(422, "模型响应超时，请稍后重试或选择响应更快的模型") from None
-    except (ValueError, OSError, RecursionError):
-        raise HTTPException(422, "无法连接或服务拒绝请求，请检查地址、密钥、模型权限和额度") from None
+    except discovery.advisor.DiscoveryError as exc:
+        raise HTTPException(422, str(exc)) from None
+    except (ValueError, OSError, RecursionError) as exc:
+        raise HTTPException(422, fnos_model.diagnostic(exc, listing=False)) from None
     finally:
         _current(request, edit)
     return {"ok": True}
@@ -386,7 +405,8 @@ async def ai_settings(request: Request, edit: AISettings):
         _current(request, edit)
         from . import fnos_skill_worker as native
         model = _ai_config(store, edit)
-        changes = {discovery.AI: model}
+        changes = {discovery.AI: model,
+                   discovery.APPROVED_ROUTE: fnos_model.endpoint(json.loads(model)["url"]) if model else ""}
         # Approval to send file names belongs to one model configuration only.
         if model != store.values.get(discovery.AI):
             for drive in native.DRIVES:
@@ -541,6 +561,11 @@ async def manual(job: str, body: Manual, request: Request):
 async def retry(job: str, body: Body, request: Request):
     request.app.state.jobs.retry(job)
     return {"ok": True}
+
+
+@admin.post("/follows/{follow}/numbering")
+async def numbering(follow: str, edit: Numbering, request: Request):
+    return request.app.state.jobs.follows.numbering(follow, edit, _session(request))
 
 
 @admin.post("/follows/{follow}/release")

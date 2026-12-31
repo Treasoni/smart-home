@@ -10,7 +10,7 @@ type Entry = Draft & { id: string; enabled: boolean; status: string }
 type Preview = { ticket: string; source: Entry; count: number; examples: string[] }
 type Suggestion = Draft & { reason: string; preview?: Preview; error?: string }
 export type Discovery = {
-  sources: Entry[]; ai: { url: string; model: string; has_key: boolean }; catalog?: string
+  sources: Entry[]; ai: { url: string; model: string; has_key: boolean; needs_confirmation?: boolean }; catalog?: string
 }
 type Controls = { revision: number; run: Run }
 type Props = Controls & {
@@ -58,58 +58,137 @@ function Results({ result, run, revision, active }: Controls & { result: Preview
   </div>
 }
 
+const services = {
+  deepseek: { name: 'DeepSeek', url: 'https://api.deepseek.com', model: 'deepseek-flash' },
+  openai: { name: 'OpenAI', url: 'https://api.openai.com/v1', model: '' },
+  silicon: { name: '硅基流动', url: 'https://api.siliconflow.cn/v1', model: '' },
+  custom: { name: '自定义（兼容 OpenAI）', url: '', model: '' },
+}
+type Service = keyof typeof services
+
+function providerFor(url: string): Service {
+  try {
+    const origin = new URL(url).origin
+    for (const id of Object.keys(services) as Service[]) {
+      if (services[id].url && new URL(services[id].url).origin === origin) return id
+    }
+  } catch { /* a partial input may not be a URL yet */ }
+  return 'custom'
+}
+
+function chatAddress(value: string) {
+  if (!/^https:\/\/[^/?#@\\\s]+(?:\/[^?#\\\s]*)?$/i.test(value)) return ''
+  try {
+    const { origin, pathname } = new URL(value)
+    const base = pathname.replace(/\/$/, '')
+    if (!base) return origin + (providerFor(value) === 'deepseek' ? '' : '/v1') + '/chat/completions'
+    return base.endsWith('/v1') ? origin + base + '/chat/completions' : value
+  } catch { return '' }
+}
+
 export function Assistant({ ai, revision, run, request }: Controls & {
   ai: Discovery['ai']; request: Props['request']
 }) {
+  const [provider, setProvider] = useState<Service>(() => providerFor(ai.url))
   const [url, setUrl] = useState(ai.url)
   const [model, setModel] = useState(ai.model)
   const [key, setKey] = useState('')
   const [disable, setDisable] = useState(false)
-  const [testing, setTesting] = useState(false)
-  const [result, setResult] = useState<{ error?: string }>()
+  const [pending, setPending] = useState<'test' | 'list'>()
+  const [models, setModels] = useState<string[]>([])
+  const [result, setResult] = useState<{ error?: string; operation: 'list' | 'test' }>()
   const retained = ai.has_key && ai.url === url.trim()
   const body = {
     revision, enabled: !disable, url: disable ? '' : url.trim(), model: disable ? '' : model.trim(),
     key: disable ? '' : key.trim(),
   }
+  const address = chatAddress(body.url)
+  const canConnect = !!address && (!!body.key || retained) && !pending
+
+  function changeAddress(value: string) {
+    setUrl(value)
+    setProvider(providerFor(value))
+    setKey('')
+    setModels([])
+  }
+
+  async function list() {
+    setResult(undefined)
+    setPending('list')
+    setModels([])
+    await request<{ models: string[] }>('sources/ai/models', { ...body, model: '' }, data => {
+      if (Array.isArray(data.models) && data.models.length && data.models.every(m => typeof m === 'string')) {
+        setModels(data.models)
+        setResult({ operation: 'list' })
+      } else setResult({ operation: 'list', error: '没有可选模型，请直接填写模型 ID。' })
+    }, error => setResult({ operation: 'list', error }))
+    setPending(undefined)
+  }
+
   async function test() {
     setResult(undefined)
-    setTesting(true)
+    setPending('test')
     await request<{ ok: boolean }>('sources/ai/test', body,
-      data => setResult(data.ok === true ? {} : { error: '无法确认连接，请稍后重试。' }),
-      error => setResult({ error }))
-    setTesting(false)
+      data => setResult(data.ok === true ? { operation: 'test' } : { operation: 'test', error: '无法确认连接，请稍后重试。' }),
+      error => setResult({ operation: 'test', error }))
+    setPending(undefined)
   }
   function submit(event: FormEvent) {
     event.preventDefault()
+    if (pending || (!disable && (!canConnect || !body.model))) return
     setResult(undefined)
     void run('sources/ai', body, disable ? '已停用个人 AI 并清除设置' : '已保存个人 AI 设置，使用时会尝试连接')
   }
   return <form className="fs-fields" onSubmit={submit} onChange={() => setResult(undefined)}>
-    <p>自动找片和新片归档无需 AI。接入 PanSou 或其他来源后，系统会按片名、年份、季集和画质筛选。开启网盘自动转存后，匹配的影片会按片目归档。</p>
-    <p>配置模型后可辅助推荐来源和候选。找片时只发送表单结构和候选特征，片名、分享链接、提取码和网盘账号不会发给模型。模型不可用时仍按规则找片。</p>
-    <p>「用 AI 整理已有影片」需要模型。单独同意后，模型会收到待整理视频的文件名。</p>
+    <p>不接 AI 也能找片和归档。AI 可辅助排序，只有单独同意后才会发送待识别的片名、文件名或描述。视频、画面和网盘登录信息不会发送给模型。</p>
     {!disable && <>
-      <Input field={{ key: 'ai-url', label: 'AI 接口地址', max: 1024, example: 'https://example.com/v1/chat/completions',
-        hint: '请填写可信服务的完整公网 HTTPS 地址，需兼容 Chat Completions。' }}
-        value={url} change={value => { setUrl(value); setKey('') }} />
-      <Input field={{ key: 'ai-model', label: '模型名称', max: 80, hint: '填写服务商控制台提供的模型 ID。' }}
-        value={model} change={setModel} />
+      {ai.needs_confirmation && <p role="status">旧配置的接口路径已补全，后台 AI 已暂停。请核对下方实际对话地址，可先测试，再点「保存个人 AI」启用。</p>}
+      <label className="input-group">模型服务商
+        <select aria-label="模型服务商" value={provider} onChange={event => {
+          const choice = services[event.target.value as Service]
+          changeAddress(choice.url)
+          setModel(choice.model)
+        }}>
+          {Object.entries(services).map(([id, row]) => <option key={id} value={id}>{row.name}</option>)}
+        </select>
+      </label>
+      <Input field={{ key: 'ai-url', label: 'AI 接口地址', max: 1024, example: 'https://example.com/v1',
+        hint: '支持公网 HTTPS 根地址、以 /v1 结尾的地址或完整 Chat Completions 接口。' }}
+        value={url} change={changeAddress} />
+      {address && address !== body.url && <p className="fs-address">实际对话地址 <bdi dir="ltr">{address}</bdi></p>}
       <Input field={{ key: 'ai-key', label: 'API 密钥', max: 4096, secret: true,
         hint: ai.has_key && !retained ? '服务地址已更改，请重新填写密钥。' : '直接填写密钥，无需 Bearer 前缀。' }}
-        value={key} change={setKey} saved={retained} />
-      <p>测试会向当前地址发送一次固定样例，不保存设置。测试和后续使用可能产生费用。</p>
+        value={key} change={v => { setKey(v); setModels([]) }} saved={retained} />
+      <div className="fs-row">
+        <Button type="button" radius="full" variant="soft" onClick={list} disabled={!canConnect}>
+          {pending === 'list' ? <Spinner /> : <Layers size={16} />}{pending === 'list' ? '正在获取…' : '获取模型列表'}
+        </Button>
+        <small>可选，仅向服务商查询模型，不发起对话。</small>
+      </div>
+      {result?.operation === 'list' && (result.error ? <Alert message={result.error} />
+        : <p role="status">已连接模型列表接口，获取到 {models.length} 个模型。请选择支持对话的模型再测试。</p>)}
+      {models.length > 0 && <label className="input-group">可选模型
+        <select aria-label="可选模型" value={models.includes(model) ? model : ''}
+          onChange={event => setModel(event.target.value)}>
+          <option value="">选择模型或在下方直接填写</option>
+          {models.map(id => <option key={id} value={id}>{id}</option>)}
+        </select>
+      </label>}
+      <Input field={{ key: 'ai-model', label: '模型名称', max: 80, hint: '填写服务商控制台提供的模型 ID。' }}
+        value={model} change={setModel} />
+      <p>测试只发送一次固定样例，检查对话和 JSON 输出，不自动重试或保存。测试和使用可能产生费用。</p>
     </>}
     {ai.url && <label className="fs-check"><input type="checkbox" checked={disable}
-      onChange={event => { setKey(''); setDisable(event.target.checked) }} />停用并清除个人 AI 设置</label>}
-    {result && (result.error ? <Alert message={result.error} />
-      : <div role="status" className="setup-alert positive"><CircleCheck size={16} />连接成功，模型能按要求返回结果。测试不会保存更改。</div>)}
+      onChange={event => { setKey(''); setModels([]); setDisable(event.target.checked) }} />停用并清除个人 AI 设置</label>}
+    {result?.operation === 'test' && (result.error ? <Alert message={result.error} />
+      : <div role="status" className="setup-alert positive"><CircleCheck size={16} />连接成功，对话和 JSON 输出均已通过。测试不会保存更改。</div>)}
     <div className="fs-row">
-      <Button radius="full" className="commit" type="submit">{disable ? '确认停用个人 AI' : '保存个人 AI'}</Button>
       {!disable && <Button type="button" radius="full" variant="soft" onClick={test}
-        disabled={testing || !body.url || !body.model || (!body.key && !retained)}>
-        {testing ? <Spinner /> : <Sparkles size={16} />}{testing ? '正在测试…' : '测试连接'}
+        disabled={!canConnect || !body.model}>
+        {pending === 'test' ? <Spinner /> : <Sparkles size={16} />}{pending === 'test' ? '正在测试…' : '测试连接'}
       </Button>}
+      <Button radius="full" className="commit" type="submit" disabled={!disable && (!canConnect || !body.model)}>
+        {disable ? '确认停用个人 AI' : '保存个人 AI'}</Button>
     </div>
   </form>
 }

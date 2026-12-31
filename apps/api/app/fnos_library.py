@@ -11,7 +11,7 @@ from uuid import uuid4
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import Field
 
-from . import catalog, fnos_library_scan as scan, fnos_quality, fnos_storage as storage
+from . import catalog, fnos_library_scan as scan, fnos_quality, fnos_storage as storage, fnos_steward
 from .database import connect
 from .fnos_requests import Body, Revision, _current, _session
 
@@ -62,7 +62,8 @@ class Confirm(Revision):
 
 class Action(Revision):
     id: str = Field(pattern=r"^[a-f0-9]{32}$")
-    action: str = Field(pattern="^(pause|resume|scan|remove)$")
+    action: str = Field(pattern="^(pause|resume|scan|remove|copy_once)$")
+    confirmed: bool = False
 
 
 def label(folder):
@@ -116,6 +117,7 @@ class Library:
         scan.initialize(self.store)
         self.status = {}
         self.pending = set()
+        self.once = {}
         self.previews = {}
         self.wake = asyncio.Event()
         self.closed = False
@@ -179,7 +181,9 @@ class Library:
         message = ""
         if cfg.get("target"):
             try:
-                message = scan.organize(self.store, sid, cfg, cancelled, update)
+                observe = (self.once.pop(sid, None) != self.store.revision
+                           and fnos_steward.mode(self.store) == "cautious")
+                message = scan.organize(self.store, sid, cfg, cancelled, update, observe_only=observe)
             except storage.StorageError as exc:
                 message = str(exc)
             except OSError:
@@ -205,7 +209,8 @@ class Library:
             entries.append(dict(id=sid, name=label(config["folder"]), paused=config["paused"],
                                 target=label(config["target"]) if config.get("target") else "",
                                 status=self.status.get(sid, "等待扫描"), busy=sid in self.busy))
-        return dict(roots=storage.local_roots(), devices=devices, entries=entries, revision=self.store.revision)
+        return dict(roots=storage.local_roots(), devices=devices, entries=entries, revision=self.store.revision,
+                    cautious=fnos_steward.mode(self.store) == "cautious")
 
     def media(self, key=None):
         records = self.records()
@@ -341,6 +346,14 @@ async def change(request: Request, edit: Action):
         records = lib.records()
         if edit.id not in records:
             raise HTTPException(404, "文件夹连接已移除")
+        if edit.action == "copy_once":
+            record = records[edit.id]
+            if (not edit.confirmed or not record.get("target") or record["paused"]
+                    or edit.id in lib.busy or edit.id in lib.once or fnos_steward.mode(lib.store) != "cautious"):
+                raise HTTPException(409, "请核对模式与目录状态，确认本次整理。")
+            lib.once[edit.id] = lib.store.revision
+            lib.trigger(edit.id)
+            return lib.describe()
         if edit.action == "remove":
             if edit.id in lib.busy:
                 raise HTTPException(409, "请先暂停，等待当前文件处理结束后再移除")
@@ -348,10 +361,11 @@ async def change(request: Request, edit: Action):
         elif edit.action != "scan":
             records[edit.id]["paused"] = edit.action == "pause"
         if edit.action != "scan":
+            lib.once.pop(edit.id, None)
             lib.store.save({scan.KEY: json.dumps(records)})
         if edit.action == "remove":
             with connect(lib.store.database) as db:
-                for table in ("fn_local_media", "fn_local_inbox", "fn_local_imported"):
+                for table in ("fn_local_media", "fn_local_series", "fn_local_inbox", "fn_local_imported"):
                     db.execute(f"DELETE FROM {table} WHERE source=?", (edit.id,))
         elif not records[edit.id]["paused"]:
             lib.trigger(edit.id)

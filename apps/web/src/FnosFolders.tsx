@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Button, Spinner } from '@radix-ui/themes'
 import { ArrowLeft, ChevronDown, ChevronRight, Folder, FolderInput, HardDrive, Library, RefreshCw, Server } from 'lucide-react'
 import { admin, Alert, Input, RequestError } from './setup-client'
@@ -7,7 +7,7 @@ import './fnos-library.css'
 
 type Place = { kind?: string; root?: string; url?: string; user?: string; password?: string; path?: string; reuse?: string }
 type Info = {
-  revision: number; roots: Record<string, string>; devices: { id: string; name: string; kind: string }[]
+  revision: number; cautious?: boolean; roots: Record<string, string>; devices: { id: string; name: string; kind: string }[]
   entries: { id: string; name: string; paused: boolean; target: string; busy: boolean; status: string }[]
 }
 type Preview = {
@@ -176,6 +176,10 @@ export function FnosFolders({ revision, locked, reload, saved, children }: {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [remove, setRemove] = useState('')
+  const [once, setOnce] = useState('')
+  useEffect(() => {
+    if (location.hash === '#folder-library') document.getElementById('folder-library')?.scrollIntoView({ block: 'start' })
+  }, [])
   const [notice, setNotice] = useState('')
 
   async function run<T>(route: string, body: object | undefined, use: (value: T) => void) {
@@ -198,6 +202,7 @@ export function FnosFolders({ revision, locked, reload, saved, children }: {
     setDirectory(undefined)
     setPreview(undefined)
     setRemove('')
+    setOnce('')
     setTitles({})
     setEdits({})
     setIgnored({})
@@ -256,11 +261,11 @@ export function FnosFolders({ revision, locked, reload, saved, children }: {
     void run<Info>(adding ? '/confirm' : '/action',
       adding ? { revision, ticket: preview!.ticket, titles, ...(Object.keys(edits).length ? { edits } : {}),
         ...(Object.keys(ignored).length ? { ignored } : {}) }
-        : { revision, id, action }, value => {
+        : { revision, id, action, ...(action === 'copy_once' ? { confirmed: true } : {}) }, value => {
         reset()
         saved(value.revision)
         setInfo(value)
-        setNotice(adding ? review ? '已保存更正，扫描后会更新片库。' : '已连接，可在影视墙的「本地片库」查看收录结果。' : '已更新文件夹设置')
+        setNotice(action === 'copy_once' ? '已安排一次整理，稍后刷新查看结果。' : adding ? review ? '已保存更正，扫描后会更新片库。' : '已连接，可在影视墙的「本地片库」查看收录结果。' : '已更新文件夹设置')
       })
   }
 
@@ -282,6 +287,11 @@ export function FnosFolders({ revision, locked, reload, saved, children }: {
           <Button size="1" variant="soft" onClick={() => inspect({ id: item.id, target: false })}>
             {item.target ? '核对来源' : '核对影片'}</Button>
           {item.target && <Button size="1" variant="soft" onClick={() => inspect({ id: item.id, target: true })}>核对片库</Button>}
+          {info.cautious && item.target && !item.paused && !item.busy && (once === item.id ? <>
+            <p>仅本次复制该来源中已稳定且能识别的影片和配套字幕，保留原件。可先核对来源，排除不希望复制的文件。</p>
+            <Button size="1" onClick={() => update('copy_once', item.id)}>确认本次整理</Button>
+            <Button size="1" variant="soft" onClick={() => setOnce('')}>取消整理</Button>
+          </> : <Button size="1" variant="soft" onClick={() => setOnce(item.id)}>仅整理一次</Button>)}
           {!item.paused && <Button size="1" variant="soft" onClick={() => update('scan', item.id)}>重新扫描</Button>}
           <Button size="1" variant="soft" onClick={() => update(item.paused ? 'resume' : 'pause', item.id)}>
             {item.paused ? '恢复' : '暂停'}</Button>

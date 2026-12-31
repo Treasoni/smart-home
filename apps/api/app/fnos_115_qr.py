@@ -147,7 +147,7 @@ def _name(value):
 async def _read(client, parent):
     if parent != "0":
         _id(parent)
-    rows = await pan._listing(client, {}, cid=parent)
+    rows = await pan._listing(client, {}, cid=parent, limit=20_000)
     if rows and not root_names(row.name for row in rows):
         raise ValueError
     entries = []
@@ -167,7 +167,7 @@ async def listing(drive: str, auth: dict, parent: str) -> list[Entry]:
 async def mkdir(drive: str, auth: dict, parent: str, name: str) -> str:
     async with _session(drive, auth, _CREATE) as client:
         _name(name)
-        before = await _read(client, _id(parent))
+        before = await _read(client, parent if parent == "0" and name == "影视墙新片" else _id(parent))
         if any(name_key(row.name) == name_key(name) for row in before):
             raise SkillError(_CONFLICT)
         reply = await pan._checked(await client.post(pan.API + "/files/add", data={"pid": parent, "cname": name}))

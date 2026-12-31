@@ -91,3 +91,11 @@
 .ns-group li { margin: 6px 0; overflow-wrap: anywhere }
 .ns-entry > strong { font-size: 14px }
 .ns-entry > .ns-line { gap: 5px }
+
+.ns-dedicated, .ns-origin, .ns-progress {
+  display: grid; min-width: 0; gap: 8px; padding: 12px;
+  background: #eef8fa; border-radius: 12px; overflow-wrap: anywhere;
+}
+.ns-dedicated .rt-Button { white-space: normal; height: auto; min-height: 44px; padding-block: 9px }
+.ns-origin .ns-path { background: transparent; padding: 0 }
+.ns-progress { gap: 3px }

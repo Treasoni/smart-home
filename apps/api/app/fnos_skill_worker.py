@@ -8,6 +8,7 @@ from pathlib import PurePosixPath
 from . import fnos_discovery, fnos_skill_open, fnos_skill_quark, settings
 from . import fnos_skill_plan as plan
 from .database import connect
+from . import fnos_steward
 from .fnos_skill_types import Entry, SkillError
 from .transfer_types import name_key
 
@@ -219,6 +220,8 @@ class Batch(Publisher):
         self.copied = self.skipped = 0
 
     def check(self):
+        if not self.manual and fnos_steward.mode(self.store) == "cautious":
+            raise SkillError("谨慎模式已暂停后台 AI 整理。")
         if (not self.model or self.model != fnos_discovery.personal(self.store)
                 or profile(self.store, self.drive) != self.profile):
             raise SkillError(CHANGED)
@@ -337,6 +340,8 @@ class Worker:
         self.running[drive] = asyncio.create_task(run(), name="organize-" + drive)
 
     def tick(self):
+        if fnos_steward.mode(self.store) == "cautious" or fnos_discovery.needs_confirmation(self.store):
+            return
         for drive in DRIVES:
             p = profile(self.store, drive)
             if (drive in self.running or self.busy[drive].locked() or not p.get("auto")

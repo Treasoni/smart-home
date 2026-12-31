@@ -39,7 +39,7 @@ async def _session(drive, auth, error):
             yield client
     except quark._Rejected as exc:
         message = {"auth": _AUTH, "conflict": _CONFLICT, "blocked": "夸克暂时限制了访问，请在 App 内核对。",
-                   "limit": "请检查夸克网盘容量和权限，每个目录最多读取 500 项。"}
+                   "limit": "请检查夸克网盘容量和权限，每个目录最多读取 20000 项。"}
         raise SkillError(message.get(exc.reason, error)) from None
     except (OSError, ValueError, RecursionError, httpx2.HTTPError, httpx2.InvalidURL, httpx2.CookieConflict):
         raise SkillError(error) from None
@@ -60,7 +60,8 @@ def _name(value):
 
 
 async def _read(client, parent):
-    records = await quark._listing(client, "/file/sort", {"pdir_fid": _id(parent, root=True), "_fetch_sub_dirs": 0})
+    records = await quark._listing(client, "/file/sort", {"pdir_fid": _id(parent, root=True), "_fetch_sub_dirs": 0},
+                                   limit=20_000)
     entries = []
     for fid, row in records.items():
         if row.get("pdir_fid") != parent or _id(fid) == parent:
@@ -83,7 +84,7 @@ async def listing(drive: str, auth: dict, parent: str) -> list[Entry]:
 async def mkdir(drive: str, auth: dict, parent: str, name: str) -> str:
     async with _session(drive, auth, _CREATE) as client:
         _name(name)
-        before = await _read(client, _id(parent))
+        before = await _read(client, _id(parent, root=name == "影视墙新片"))
         if any(name_key(row.name) == name_key(name) for row in before):
             raise SkillError(_CONFLICT)
         result = await quark._request(client, "/file", body={

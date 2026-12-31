@@ -40,6 +40,7 @@ class Candidate(fnos.Record):
     source: str = ""
     recommendation: str = ""
     manual_only: bool = False
+    mapped: int | None = None
     qualities: list[quality.Quality] = Field(default_factory=list)
 
 
@@ -214,7 +215,48 @@ def _review_lead(card, item, alternate):
     return False
 
 
-def _collect(card: Card, groups: dict, token: str, *, original: str = "") -> Matches:
+def _manifest(card, names, original, absolute):
+    """Inspect the whole index manifest, but keep only a bounded per-target view.
+
+    In particular, never equate the first 100 entries of a long season with
+    its full contents. The drive is enumerated again before a write.
+    """
+    from . import fnos_series
+    if any(not isinstance(n, str) or not n.strip() or len(n) > 512 for n in names):
+        raise ValueError
+    if len(names) > 100 and len(set(names)) == 1:
+        # A repeated page of the very same entry is not a long series.
+        raise ValueError
+    if not card.episode:
+        if len(names) <= 100:
+            return names, None
+        keys = [catalog._text(t) for t in (card.title, original) if t]
+        relevant = [n for n in names if PurePosixPath(n).suffix.lower() in _VIDEO
+                    and any(f" {k} " in f" {catalog._text(n)} " for k in keys) and not catalog.EXTRA.search(n)]
+        return (relevant or names)[:100], None
+    explicit, mapped, loose = [], [], []
+    for name in names:
+        if PurePosixPath(name).suffix.lower() not in _VIDEO:
+            continue
+        pairs = catalog.EPISODE.findall(name) + catalog.CHINESE_EPISODE.findall(name)
+        if pairs:
+            if (card.season, card.episode) in {tuple(map(int, p)) for p in pairs}:
+                explicit.append(name)
+        elif absolute and fnos_series.matches(card, name, absolute, original):
+            mapped.append(name)
+        elif not absolute or not fnos_series.possible(card, name, original):
+            loose.append(name)
+    if mapped and not explicit:
+        return mapped[:100], absolute
+    if len(names) <= 100 and not absolute:
+        return names, None
+    if names and not explicit and not loose:
+        raise ValueError
+    return (explicit + loose)[:100], None
+
+
+def _collect(card: Card, groups: dict, token: str, *, original: str = "", absolute=None) -> Matches:
+    from . import fnos_series
     results = Matches()
     # Only a server-side TMDB title can be used as a second exact title.
     # Keep the localized title for the query and never use aliases from an index.
@@ -243,19 +285,37 @@ def _collect(card: Card, groups: dict, token: str, *, original: str = "") -> Mat
             if key in results.withdrawn:
                 continue
             files = row.get("files", [])
-            if not isinstance(files, list) or len(files) > 100:
+            if not isinstance(files, list) or len(files) > 20000:
                 continue
             names = [f.get("path") or f.get("name") if isinstance(f, dict) else f for f in files]
             try:
+                names, mapped = _manifest(card, names, original, absolute)
                 code = providers._text(row.get("password"))
                 item = manual(card, url, note, names, code)
                 if item.verdict == "invalid" and alternate:
                     item = manual(alternate, url, note, names, code)
             except ValueError:
                 continue
+            if mapped and not _EXPIRED.search(item.label):
+                # An approved translation is still checked against the real drive manifest.
+                label = _display(note[:512], code)
+                from . import fnos_extract
+                cleaned = label.replace(card.title, "")
+                tokens = fnos_extract._tokens(cleaned)
+                if (catalog.EXTRA.search(cleaned) or fnos_series.ambiguous(cleaned or " ") or
+                        any(n != card.season for n in fnos_extract._numbers(fnos_extract._SEASON, tokens)) or
+                        any(n not in (card.episode, mapped) for n in fnos_extract._numbers(fnos_extract._EPISODE, tokens)) or
+                        set(_YEAR.findall(label.replace(card.title, ""))) - {card.year}):
+                    continue
+                grades = {quality.resolution(PurePosixPath(n).name) for n in item.files}
+                item = item.model_copy(update={"verdict": "review", "mapped": mapped,
+                    "reason": f"按已确认的连续编号匹配第 {mapped} 集，待核验分享。",
+                    "qualities": [q for q in quality.LEVELS if q in grades]})
             if item.verdict == "invalid":
                 if (sum(c.key.startswith(drive + ":") for c in results.uncertain) < 3
-                        and _review_lead(card, item, alternate)):
+                        and (_review_lead(card, item, alternate) or
+                             (card.episode and not absolute and not _EXPIRED.search(item.label)
+                              and any(fnos_series.possible(card, n, original) for n in names)))):
                     results.uncertain.append(item.model_copy(update={
                         "verdict": "review", "manual_only": True, "expires_at": expires,
                         "files": [], "qualities": [], "reason": "名称线索不足，需人工核对。",
@@ -303,7 +363,7 @@ class SeriesBatch:
 
 
 async def search(card: Card, url: str, token: str, *, batch: SeriesBatch | None = None,
-                 plugin: str = "", drives: tuple[str, ...] | None = None, original: str = "") -> list[Candidate]:
+                 plugin: str = "", drives: tuple[str, ...] | None = None, original: str = "", absolute=None) -> list[Candidate]:
     """Use the existing bounded, no-redirect client. Empty results differ from service failure."""
     base = providers._link(url.strip().rstrip("/"))
     if not base or base.query or base.fragment or "?" in url or "#" in url:
@@ -332,7 +392,7 @@ async def search(card: Card, url: str, token: str, *, batch: SeriesBatch | None 
         batch = None  # A result from the combined index cannot certify a specific plugin.
     try:
         if batch and (cached := batch.lookup(card, drives)) is not None:
-            return _collect(card, cached, token, original=original)
+            return _collect(card, cached, token, original=original, absolute=absolute)
         endpoint = providers._endpoint(base.geturl() + "/api/search")
         bundled = url == BUNDLED_URL == os.getenv("FNOS_BUNDLED_PANSOU_URL") and not token
         async with asyncio.timeout(BUNDLED_SECONDS if bundled else 7), providers._client() as client:
@@ -347,7 +407,7 @@ async def search(card: Card, url: str, token: str, *, batch: SeriesBatch | None 
         if not isinstance(groups, dict):
             raise ValueError
         # Some indexes ignore cloud_types. Discovery needs all revocations before grouping offers.
-        results = _collect(card, groups, token, original=original)
+        results = _collect(card, groups, token, original=original, absolute=absolute)
         if batch:
             batch.store(card, drives, groups)
         return results

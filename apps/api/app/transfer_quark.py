@@ -86,10 +86,11 @@ def _token(value: object) -> str:
     return value
 
 
-async def _listing(client: httpx2.AsyncClient, path: str, params: dict) -> dict:
+async def _listing(client: httpx2.AsyncClient, path: str, params: dict, *,
+                   limit: int = _MAX_PAGES * _PAGE_SIZE) -> dict:
     files: dict[str, dict] = {}
     total = None
-    for page in range(1, _MAX_PAGES + 1):
+    for page in range(1, (limit + _PAGE_SIZE - 1) // _PAGE_SIZE + 1):
         detail = await _request(client, path, params={
             **params, "_page": page, "_size": _PAGE_SIZE, "_fetch_total": 1,
             "_sort": "file_type:asc,updated_at:desc",
@@ -101,10 +102,12 @@ async def _listing(client: httpx2.AsyncClient, path: str, params: dict) -> dict:
         if type(count) is not int or count < 0 or (total is not None and count != total):
             raise ValueError
         total = count
-        if total > _MAX_PAGES * _PAGE_SIZE:
+        if total > limit:
             raise _Rejected("limit")
         if total == 0 and not rows:
             return {}
+        if total > 500 and len(rows) < _PAGE_SIZE and len(files) + len(rows) < total:
+            raise ValueError
         if not rows or len(rows) > _PAGE_SIZE or len(files) + len(rows) > total:
             raise ValueError
         for row in rows:

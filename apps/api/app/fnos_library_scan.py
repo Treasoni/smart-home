@@ -7,7 +7,7 @@ from dataclasses import asdict, dataclass
 from hashlib import sha256
 from pathlib import PurePosixPath as Path
 
-from . import catalog, fnos_quality, fnos_storage as storage
+from . import catalog, fnos_quality, fnos_series, fnos_storage as storage
 from .database import connect
 from .fnos_sources import _PRIVATE, _VIDEO, _YEAR
 
@@ -18,7 +18,29 @@ PAGE = 100
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS fn_local_media(
  id TEXT PRIMARY KEY, source TEXT NOT NULL, info BLOB NOT NULL, job TEXT);
+CREATE TABLE IF NOT EXISTS fn_local_generation(id INTEGER PRIMARY KEY, seq INTEGER NOT NULL);
+INSERT OR IGNORE INTO fn_local_generation VALUES(1,0);
+CREATE TRIGGER IF NOT EXISTS fn_local_replaced AFTER DELETE ON fn_local_media
+BEGIN UPDATE fn_local_generation SET seq=seq+1 WHERE id=1; END;
+CREATE TRIGGER IF NOT EXISTS fn_local_added AFTER INSERT ON fn_local_media
+BEGIN UPDATE fn_local_generation SET seq=seq+1 WHERE id=1; END;
+CREATE TRIGGER IF NOT EXISTS fn_local_edited AFTER UPDATE OF info, source ON fn_local_media
+BEGIN UPDATE fn_local_generation SET seq=seq+1 WHERE id=1; END;
 CREATE INDEX IF NOT EXISTS fn_local_source ON fn_local_media(source);
+CREATE TABLE IF NOT EXISTS fn_local_series(
+ id TEXT PRIMARY KEY, source TEXT NOT NULL, info BLOB NOT NULL);
+CREATE INDEX IF NOT EXISTS fn_local_series_source ON fn_local_series(source);
+CREATE TRIGGER IF NOT EXISTS fn_local_series_replaced AFTER DELETE ON fn_local_series
+BEGIN UPDATE fn_local_generation SET seq=seq+1 WHERE id=1; END;
+CREATE TRIGGER IF NOT EXISTS fn_local_series_added AFTER INSERT ON fn_local_series
+BEGIN UPDATE fn_local_generation SET seq=seq+1 WHERE id=1; END;
+CREATE TRIGGER IF NOT EXISTS fn_local_series_edited AFTER UPDATE ON fn_local_series
+BEGIN UPDATE fn_local_generation SET seq=seq+1 WHERE id=1; END;
+-- A rolled-back sequence can be reused by another writer. This nonce cannot.
+CREATE TABLE IF NOT EXISTS fn_local_stamp(id INTEGER PRIMARY KEY, version BLOB NOT NULL);
+INSERT OR IGNORE INTO fn_local_stamp VALUES(1, randomblob(16));
+CREATE TRIGGER IF NOT EXISTS fn_local_changed AFTER UPDATE OF seq ON fn_local_generation
+BEGIN UPDATE fn_local_stamp SET version=randomblob(16) WHERE id=1; END;
 CREATE TABLE IF NOT EXISTS fn_local_inbox(
  source TEXT NOT NULL, item TEXT NOT NULL, version TEXT NOT NULL,
  observed INTEGER NOT NULL, target TEXT, PRIMARY KEY(source, item));
@@ -271,6 +293,12 @@ def _subtitles(parent, files, videos, siblings):
 
 
 def walk(fs, overrides=None, *, unknown=None, subtitles=None, imported=None, include_ignored=False):
+    for rel, entry, film, _ in _walk(fs, overrides, unknown=unknown, subtitles=subtitles, imported=imported,
+                                     include_ignored=include_ignored):
+        yield rel, entry, film
+
+
+def _walk(fs, overrides=None, *, unknown=None, subtitles=None, imported=None, include_ignored=False):
     stack = [("", {})]
     visited = 0
     while stack:
@@ -302,8 +330,10 @@ def walk(fs, overrides=None, *, unknown=None, subtitles=None, imported=None, inc
             if not entry.size or Path(name).suffix.lower() not in _VIDEO or incomplete(name, sidecars):
                 continue
             info = {}
+            sidecar_present = "tvshow.nfo" in sidecars
             for sidecar in [Path(name).stem + ".nfo", "movie.nfo" if len(videos) == 1 else ""]:
                 found = sidecars.get(sidecar.casefold(), "")
+                sidecar_present |= found != ""
                 if found is None:
                     info = {"invalid": True}
                     break
@@ -328,7 +358,11 @@ def walk(fs, overrides=None, *, unknown=None, subtitles=None, imported=None, inc
             if (not film and not override.get("ignored") and unknown is not None and len(unknown) < 20
                     and identify(rel, info, "待确认", single=single)):
                 unknown.append({"path": rel, "version": entry.version})
-            yield rel, entry, film
+            # Never reinterpret corrections, NFOs or previously reviewed imports as
+            # raw episode numbers. Invalid sidecars also require explicit review.
+            protected = bool(sidecar_present or show or "match" in override or override.get("title")
+                             or saved and saved["version"] == entry.version)
+            yield rel, entry, film, protected
 
 
 def show_preview(config, page=0, query="", unresolved=False, imported=None):
@@ -401,24 +435,44 @@ def imports(store, source):
 
 def scan_folder(store, source, config, scope, cancelled):
     """Publish a complete index snapshot in one transaction. Offline folders keep their last snapshot."""
-    docs = []
+    docs, numbered = [], []
     review = 0
+    folder = config.get("target") or config["folder"]
+    root = Path(folder.get("path", "")).name
     imported = imports(store, source) if config.get("target") else None
     overrides = config.get("target_overrides" if config.get("target") else "overrides")
     with storage.connect(config.get("target") or config["folder"]) as fs:
         fs.check()
-        for path, entry, film in walk(fs, overrides, imported=imported):
+        subtitles = {}
+        for path, entry, film, protected in _walk(fs, overrides, imported=imported, subtitles=subtitles):
             if cancelled():
                 return
+            hint = None
+            if not protected and (not film or not film.tmdb) and _eligible(path):
+                hint = fnos_series.index_hint(path)
+                if not hint and root and "/" not in path and _eligible(root + "/" + path):
+                    hint = fnos_series.index_hint(root + "/" + path)
             if not film:
                 review += 1
-                continue
-            record = dict(**asdict(film), path=path, version=entry.version, size=entry.size)
-            docs.append((_key(source, path, entry.version), source, store.box.encrypt(json.dumps(record).encode()), film))
+                if not hint:
+                    continue
+            # Never expose unresolved rows through the public media/playback table.
+            record = dict(path=path, version=entry.version, size=entry.size, edited=protected, numbering=hint,
+                          subtitles=[suffix for _, suffix in subtitles.get(path, [])])
+            if film:
+                record.update(asdict(film))
+            payload = store.box.encrypt(json.dumps(record).encode())
+            row = (_key(source, path, entry.version), source, payload)
+            if film:
+                docs.append((*row, film))
+            else:
+                numbered.append(row)
     if cancelled():
         return
     with connect(store.database) as db:
         jobs = _matches(db, scope)
+        db.execute("DELETE FROM fn_local_series WHERE source=?", (source,))
+        db.executemany("INSERT INTO fn_local_series VALUES(?,?,?)", numbered)
         db.execute("DELETE FROM fn_local_media WHERE source=?", (source,))
         db.executemany("INSERT INTO fn_local_media VALUES(?,?,?,?)",
                        ((key, sid, info, jobs.get(film.identity)) for key, sid, info, film in docs))
@@ -492,7 +546,7 @@ def _remember(store, source, rel, entry, target, imported=None, saved=None):
                    (target, source, _key(rel), entry.version))
 
 
-def organize(store, source, config, cancelled, progress):
+def organize(store, source, config, cancelled, progress, *, observe_only=False):
     now = int(time.time())
     copied = pending = conflicts = review = duplicates = captions = 0
     with connect(store.database) as db:
@@ -523,6 +577,10 @@ def organize(store, source, config, cancelled, progress):
                 pending += 1
                 continue
             target = previous["target"]
+            if observe_only:
+                if not target or paired:
+                    pending += 1
+                continue
             try:
                 if target:
                     duplicate = target.startswith("duplicate:")
@@ -574,5 +632,7 @@ def organize(store, source, config, cancelled, progress):
     if observations and not cancelled():
         with connect(store.database) as db:
             db.executemany("INSERT OR REPLACE INTO fn_local_inbox VALUES(?,?,?,?,NULL)", observations)
+    if observe_only:
+        return f"谨慎模式已暂停自动复制，待整理或仍在下载 {pending} 部，待核对 {review} 部"
     return (f"已复制 {copied} 部、字幕 {captions} 个，等待下载完成 {pending} 部，"
             f"待核对 {review} 部，重复跳过 {duplicates} 部，冲突保留 {conflicts} 个")
