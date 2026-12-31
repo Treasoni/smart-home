@@ -44,6 +44,9 @@ class DriveAPI:
         assert req.url.host == self.host and req.url.scheme == "https"
         assert "private-test" in req.headers["Cookie"] and "old-session" not in req.headers["Cookie"]
         assert "private-test" not in str(req.url)
+        if self.key == "baidu":
+            assert req.headers["User-Agent"].startswith("Mozilla/5.0")
+            assert req.headers["X-Requested-With"] == "XMLHttpRequest"
         self.requests.append(req)
         if req.url.path.endswith(self.endpoint):
             self.writes.append(req)

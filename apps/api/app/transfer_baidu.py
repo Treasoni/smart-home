@@ -8,8 +8,22 @@ from .transfer_types import Outcome, Reason, Share, read_json, root_names
 
 _ORIGIN = "https://pan.baidu.com"
 _WEB = {"app_id": "250528", "channel": "chunlei", "web": "1", "clienttype": "0"}
+_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+       "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+_LANG = "zh-CN,zh;q=0.9,en;q=0.8"
 _PAGE_SIZE = 100
 _MAX_ROOTS = 1000
+
+
+def browser_headers(**extra) -> dict:
+    """Use the same desktop browser fingerprint for the web session and API reads."""
+    return {
+        "User-Agent": _UA, "Accept-Language": _LANG,
+        "Accept": "application/json, text/plain, */*", "X-Requested-With": "XMLHttpRequest",
+        "Origin": _ORIGIN, "Referer": _ORIGIN + "/", **extra,
+    }
+
+
 _REJECTIONS: dict[int, Reason] = {
     -6: "auth", 112: "auth", -9: "code", 200025: "code", -12: "expired",
     -62: "blocked", 8001: "blocked", -30: "conflict", -8: "conflict",

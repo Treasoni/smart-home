@@ -17,7 +17,7 @@ WAIT = {"errno": 1}
 CONFIRM = {"errno": 0, "channel_v": json.dumps({"status": 0, "v": "test-temporary"})}
 TOKEN = {"errno": 0, "result": {"bdstoken": "test-csrf"}}
 EMPTY = {"errno": 0, "list": []}
-SESSION = {"cookie": "BDUSS=test-login"}
+SESSION = {"cookie": "PANWEB=1; BDUSS=test-login"}
 PRIVATE = ("test-challenge", "test-temporary", "test-login", "test-csrf", "test-device", "test-passport")
 FOLDER = Entry("/家庭", "家庭", True, identity="9023456789123456789")
 SOURCE = Entry("/待整理/蓝海 2025.mkv", "蓝海 2025.mkv", False, 315, "14")
@@ -85,7 +85,7 @@ def test_admin_must_approve_and_probe_is_read_only(server, monkeypatch, caplog):
         assert asyncio.run(local.poll(challenge)) == step
         assert all(req.url.host == "passport.baidu.com" for req in calls)
     result = asyncio.run(local.poll(challenge))
-    assert result == {"cookie": "BDUSS=test-login; STOKEN=test-pan"}
+    assert result == {"cookie": "PANWEB=1; BDUSS=test-login; STOKEN=test-pan"}
     assert all(request.method == "GET" for request in calls)
     assert [r.url.path for r in calls] == [
         "/v2/api/getqrcode", *(["/channel/unicast"] * 4), "/v3/login/main/qrbdusslogin",
@@ -93,7 +93,8 @@ def test_admin_must_approve_and_probe_is_read_only(server, monkeypatch, caplog):
     ]
     for req in calls[1:5]:
         assert req.url.params["gid"] == calls[0].url.params["gid"]
-        assert req.headers["Cookie"] == "BAIDUID=test-device"
+        assert set(req.headers["Cookie"].split("; ")) == {"PANWEB=1", "BAIDUID=test-device"}
+    assert all("Mozilla/5.0" in req.headers["User-Agent"] for req in calls)
     assert calls[-1].url.params["num"] == "1" and calls[-1].url.params["dir"] == "/"
     assert calls[-1].headers["Cookie"] == result["cookie"]
     with pytest.raises(HTTPException) as error:
@@ -195,6 +196,10 @@ def test_confirm_escaped_channel_and_first_party_landing(server, callback, caplo
     ([CONFIRM, grant(), {}, httpx2.Response(502)], local._LANDING),
     ([CONFIRM, {"errInfo": {"no": "310004"}}], local._EXPIRED),
     ([CONFIRM, {"code": 310005}], local._EXPIRED),
+    ([CONFIRM, httpx2.Response(200, text='{"errInfo":{"no":"310005"},"code":"310005"}',
+                               headers={"Content-Type": "text/html"})], local._EXPIRED),
+    ([CONFIRM, httpx2.Response(200, text='{"captcha":true}',
+                               headers={"Content-Type": "text/html"})], local._LIMITED),
     ([CONFIRM, grant(), {}, httpx2.Response(200, headers={"Set-Cookie": "BDUSS=other; Path=/; Secure"})],
      local._SESSION),
     ([CONFIRM, {}, {}, {}], local._SESSION),
@@ -216,6 +221,57 @@ def test_confirm_problems_identify_the_stage_without_leaking_or_retrying(server,
         assert not challenge.code and not challenge.cookies
 
 
+@pytest.mark.parametrize("code", [301, 302, 303, 307, 308])
+def test_exchange_accepts_first_party_drive_redirects(server, code):
+    calls, replies = server
+    replies.extend([
+        START, CONFIRM,
+        httpx2.Response(code, headers=[
+            ("Location", "https://pan.baidu.com/disk/home?from=qr#/home"),
+            ("Set-Cookie", "BDUSS=test-login; Domain=.baidu.com; Path=/; HttpOnly; Secure"),
+        ]),
+        httpx2.Response(302, headers={"Location": local._MAIN + "?from=login"}),
+        httpx2.Response(200, text="<html></html>", headers=[
+            ("Content-Type", "text/html"), ("Set-Cookie", "STOKEN=test-pan; Path=/; Secure"),
+        ]),
+        TOKEN, EMPTY,
+    ])
+    challenge = asyncio.run(local.start())
+    assert asyncio.run(local.poll(challenge)) == {"cookie": "PANWEB=1; BDUSS=test-login; STOKEN=test-pan"}
+    assert calls[2].url.path == "/v3/login/main/qrbdusslogin"
+    assert calls[3].url.path == "/v3/login/api/auth/"
+    assert str(calls[4].url) == local._MAIN + "?from=login"
+    assert calls[-1].url.path == "/api/list" and not replies
+
+
+def test_relative_landing_redirect_keeps_first_party_host(server):
+    calls, replies = server
+    replies.extend([
+        START, CONFIRM, grant(),
+        httpx2.Response(302, headers={"Location": "https://pan.baidu.com/disk/home?from=qr"}),
+        httpx2.Response(302, headers={"Location": "/disk/main?from=login"}),
+        httpx2.Response(200, text="<html></html>", headers=[
+            ("Content-Type", "text/html"), ("Set-Cookie", "STOKEN=test-pan; Path=/; Secure"),
+        ]),
+        TOKEN, EMPTY,
+    ])
+    challenge = asyncio.run(local.start())
+    assert asyncio.run(local.poll(challenge)) == {"cookie": "PANWEB=1; BDUSS=test-login; STOKEN=test-pan"}
+    assert str(calls[4].url) == "https://pan.baidu.com/disk/home?from=qr"
+    assert str(calls[5].url) == "https://pan.baidu.com/disk/main?from=login"
+    assert calls[-1].url.path == "/api/list" and not replies
+
+
+@pytest.mark.parametrize("status", [502, 503, 504])
+def test_long_poll_gateway_errors_are_retried(server, status):
+    calls, replies = server
+    replies.extend([START, httpx2.Response(status), WAIT])
+    challenge = asyncio.run(local.start())
+    assert asyncio.run(local.poll(challenge)) == "waiting"
+    assert asyncio.run(local.poll(challenge)) == "waiting"
+    assert len(calls) == 3 and not replies
+
+
 def test_confirm_prefers_drive_scoped_token_and_ignores_empty_optional_cookie(server, caplog):
     calls, replies = server
     caplog.set_level(logging.DEBUG)
@@ -233,7 +289,7 @@ def test_confirm_prefers_drive_scoped_token_and_ignores_empty_optional_cookie(se
     ])
     challenge = asyncio.run(local.start())
     saved = asyncio.run(local.poll(challenge))
-    assert set(saved["cookie"].split("; ")) == {"BDUSS=test-login", "STOKEN=test-drive"}
+    assert set(saved["cookie"].split("; ")) == {"PANWEB=1", "BDUSS=test-login", "STOKEN=test-drive"}
     assert calls[4].url.params["req"] == "test-temporary+="
     assert calls[-1].headers["Cookie"] == saved["cookie"] and not replies
     assert not any(word in caplog.text for word in PRIVATE + ("test-drive",))
@@ -332,7 +388,7 @@ def test_mobile_passport_handoff_then_drive_read(server, caplog):
     qr = asyncio.run(local.start())
     saved = asyncio.run(local.poll(qr))
     assert not replies and not qr.code and not qr.cookies
-    assert saved == {"cookie": "BDUSS=test-login; STOKEN=test-pan"}
+    assert saved == {"cookie": "PANWEB=1; BDUSS=test-login; STOKEN=test-pan"}
     assert calls[2].url.params["u"] == local._MAIN
     assert str(calls[4].url) == MOBILE
     assert "BDUSS=test-login" in calls[4].headers["Cookie"]

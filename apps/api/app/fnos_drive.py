@@ -166,6 +166,7 @@ class _Session:
                                    "Referer": "https://pan.quark.cn/", "Accept": "application/json"})
         else:
             self.headers["Cookie"] = baidu._session(account.credential)
+            self.headers.update(baidu.browser_headers(Referer=baidu._ORIGIN + "/"))
 
     async def listing(self, parent: str, share: Share | None = None) -> list[_Entry]:
         """Read one entire directory. Only the selected destination is read outside the share."""
