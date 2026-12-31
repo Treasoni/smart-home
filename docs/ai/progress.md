@@ -54,6 +54,11 @@ T-DIST-13 · development P5 本地开发交接完成。阶段 1～6 代码由独
 
 ## 已完成
 
+T-GIT-04 · Codex 将 T-DIST-18 和 T-DIST-19 的本地改动提交为 `7de2d7a` 并推送至 `origin/main`。提交前工作区指纹 `2ba23b04b0338f473c3b82be0cdd8e5830de2865a31b97851b8b5165618bf63a` 与 T-DIST-19 的 release P2 验证记录一致。仅推送主分支，未发布镜像、未创建正式更新通道或改动在用设备。
+
+- 提交包含全新合装一键升级服务、签名发布工具、维护模式、四卷校验与独立卷恢复、中枢「系统更新」界面、相关测试和交付文档，共 48 个文件。`git diff --check`、`python3.12 .ai/agent.py check` 通过，远端 `main` 与本地提交一致。
+- 本次未重跑业务验证；工作区内容未变化，沿用 T-DIST-19 的 `verify --run release` 四项结果。实机验收仍见 T-DIST-18 与[验收记录](../../deploy/update-acceptance.md)。
+
 T-DIST-17 · Codex 完成 release P3。在 [Docker Hub](https://hub.docker.com/r/zhqnboutlook/smart-home/tags) 发布中枢 `v1.3.0` 和影视墙 `cinema-v1.3.0`，索引分别为 `sha256:665c5fcfdfebe4e74a6449b264e0bb52fb355a8e80495db56927f2f79507bd03` 和 `sha256:b6a005c0e1e02d3945b60364d004a704ebf9e5796828a60fca77454844288c8d`。主线基点 `9c242d4`。保留 v1.1.0、v1.2.0 标签及现有部署，未修改 latest。更新根 Compose、首页及升级说明，未改用户机器。
 
 - `python3.12 -B .ai/agent.py verify --run release T-DIST-17` 同轮四项通过，含后端及部署 1,916 项、Web 构建、Chrome 272 项和隔离 Compose 持久化、HTTPS 与独立影视墙权限验证。构建仍有大分块提示。另跑 `apps/api/tests/test_dockerhub.py` 与两组部署测试，53 项通过。使用 `deploy/box.py --check-root`、`docker compose config --images`、`git diff --check`，核对两版旧配置除标签外完全一致。
