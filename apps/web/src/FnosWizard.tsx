@@ -10,6 +10,7 @@ import { LibraryPanel } from './FnosTransfer'
 import type { Player, PlayerPreferences } from './PlayerGuide'
 import { FnosWallSettings } from './FnosWallSettings'
 import { TmdbHelp } from './FnosTmdbHelp'
+import { cinemaFamilyUrl, cinemaPath } from './cinemaRoutes'
 import './fnos-wizard.css'
 
 const scenarios = {
@@ -44,7 +45,7 @@ function Choice({ title, description, icon: Icon, selected, choose }: {
 }
 
 function Ready({ config, edit, search }: { config: FnosConfig; edit: () => void; search: () => void }) {
-  const url = 'https://' + location.hostname + ':' + config.family_port + '/cinema'
+  const url = cinemaFamilyUrl(config.family_port)
   const example = config.library_id === 'animation'
     ? (config.tmdb_enabled ? '千与千寻' : '夏日慢车')
     : (config.tmdb_enabled ? '盗梦空间' : '潮汐邮局')
@@ -69,7 +70,7 @@ function Ready({ config, edit, search }: { config: FnosConfig; edit: () => void;
     <div className="fn-actions">
       <Button radius="full" variant="soft" color="gray" onClick={edit}>修改设置</Button>
       <Button radius="full" className="commit" asChild>
-        <a href="/cinema">打开影视墙<ArrowRight size={17} /></a>
+        <a href={cinemaPath('watch')}>打开影视墙<ArrowRight size={17} /></a>
       </Button>
     </div>
     <Button variant="ghost" radius="full" className="fn-manage-search" onClick={search}>

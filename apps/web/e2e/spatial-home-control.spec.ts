@@ -5,7 +5,7 @@ import { example, findSpace, roomAt, type HousePlan } from '../src/plan'
 import { homeBaseline } from './homeBaseline'
 import { loginAdmin } from './homeSession'
 
-const fixture = 'http://127.0.0.1:18733'
+const fixture = ('http://127.0.0.1:' + (process.env.SMART_HOME_E2E_HA_PORT ?? '18733'))
 const api = '/api/floor-plan?version=3'
 const write = { headers: { 'X-Smart-Home': '1' }, failOnStatusCode: true }
 const read = async (page: Page): Promise<HousePlan> => (await page.request.get('/api/floor-plan?version=2', { failOnStatusCode: true })).json()

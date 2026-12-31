@@ -1,15 +1,29 @@
 """Request-local HTTPS addresses for the combined, automatically addressed box."""
 
 import os
+import re
 from ipaddress import IPv4Address, IPv4Network
+from pathlib import Path
 
 from fastapi import Request
 
 
 PRIVATE_IPV4 = tuple(IPv4Network(block) for block in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
+LAN_HOST = re.compile(r"smart-home-[0-9a-f]{8}\.local")
+PUBLIC_LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+PUBLIC_HOST = re.compile(rf"(?:{PUBLIC_LABEL}\.)+{PUBLIC_LABEL}")
+HOME_COOKIE = "smart_home_session"
+PUBLIC_HOME_COOKIE = "__Host-" + HOME_COOKIE
 
 
-def auto_lan_enabled() -> bool:
+def lan_hostname() -> str | None:
+    host = os.getenv("SMART_HOME_LAN_HOST")
+    if host is not None and not LAN_HOST.fullmatch(host):
+        raise ValueError("局域网名称配置无效")
+    return host
+
+
+def auto_lan_enabled(*, require_hostname: bool = True) -> bool:
     if os.getenv("SMART_HOME_AUTO_LAN") != "1":
         return False
     if os.getenv("SMART_HOME_BOX") != "1" or os.getenv("SMART_HOME_COMBINED") != "1":
@@ -18,6 +32,8 @@ def auto_lan_enabled() -> bool:
             or os.getenv("SMART_HOME_HTTPS_PORT", "8443") != "8443"
             or os.getenv("CINEMA_LAN_PORT", "18622") != "18622"):
         raise ValueError("自动局域网地址不接受固定 IP 或自定义端口")
+    if lan_hostname() is None and require_hostname:
+        raise ValueError("局域网名称配置无效")
     return True
 
 
@@ -29,19 +45,45 @@ def health_probe(request: Request) -> bool:
             and headers.getlist("x-forwarded-proto") in ([], ["http"]))
 
 
-def lan_address(request: Request, ports: tuple[str, ...]) -> str | None:
-    """The gateway sets the protocol. Never infer a host from the peer or proxy headers."""
+def https_host(request: Request) -> str | None:
+    """Read the validated protocol and original host from the product gateway."""
     headers = request.headers
     if (len(headers.getlist("host")) != 1 or headers.getlist("x-forwarded-proto") != ["https"]
             or any(key in headers for key in ("forwarded", "x-forwarded-host", "x-forwarded-port"))):
         return None
-    address, _, port = headers["host"].partition(":")
+    return headers["host"]
+
+
+def public_address(request: Request, ingress: str = "1") -> str | None:
+    """Only accept the current registered host on the dedicated ingress."""
+    if request.headers.getlist("x-smart-home-public") != [ingress]:
+        return None
+    host = https_host(request)
+    if host is None or len(host) > 253 or not PUBLIC_HOST.fullmatch(host):
+        return None
+    path = Path(os.getenv("SMART_HOME_PUBLIC_HOST_FILE", "/run/bridge/public-host"))
+    try:
+        with path.open("rb") as source:
+            bound_host = source.read(255)
+    except OSError:
+        return None
+    return host if bound_host == host.encode("ascii") + b"\n" else None
+
+
+def lan_address(request: Request, ports: tuple[str, ...]) -> str | None:
+    """The gateway sets the protocol. Never infer a host from the peer or proxy headers."""
+    host = https_host(request)
+    if host is None or "x-smart-home-public" in request.headers:
+        return None
+    authority, _, port = host.partition(":")
     if port not in ports:
         return None
+    if authority == lan_hostname():
+        return authority
     try:
-        ip = IPv4Address(address)
+        ip = IPv4Address(authority)
     except ValueError:
         return None
-    if str(ip) != address or not any(ip in network for network in PRIVATE_IPV4):
+    if str(ip) != authority or not any(ip in network for network in PRIVATE_IPV4):
         return None
-    return address
+    return authority

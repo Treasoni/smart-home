@@ -29,7 +29,7 @@ class Pair:
         self.certificate = None
         cfg = json.loads(self.compose("config", "--format", "json", source=source))
         check(cfg["name"] == self.project and set(cfg["services"]) == set(PORTS), "Unexpected root services")
-        check(set(cfg["volumes"]) == {"hub_data", "hub_tls", "hub_bridge", "cinema_data", "cinema_setup"},
+        check(set(cfg["volumes"]) == {"hub_data", "hub_tls", "hub_bridge", "wall_bridge", "cinema_data", "cinema_setup"},
               "Unexpected or legacy data volume")
         for kind in ("networks", "volumes"):
             for name, item in cfg[kind].items():

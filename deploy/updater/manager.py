@@ -242,7 +242,7 @@ class Manager:
         old, job = self.state["active"], self.state["job"]
         try:
             if phase == "downloading":
-                # No writes or replacements yet. A host reboot may have stopped both.
+                # No changes to the active deployment yet. A restart may have stopped both.
                 self.engine.boot(old)
                 self._save(phase="failed", job=None, offer=None,
                            message="未切换版本，请检查网络、镜像与剩余空间后重新检查。")
@@ -262,7 +262,8 @@ class Manager:
                 previous = [old, job["target"]]
                 if "recovery" in job:
                     previous.append(job["recovery"])
-                volumes = self.engine.volume_names(uuid4().hex, old["volumes"]["hub_bridge"])
+                volumes = self.engine.volume_names(uuid4().hex, old["volumes"]["hub_bridge"],
+                                                   old["volumes"].get("wall_bridge"))
                 recovery = {**old, "volumes": volumes}
                 self._save(phase="rollback", job={**job, "recovery": recovery, "attempts": attempts + 1})
                 self.engine.stop(*previous)

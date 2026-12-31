@@ -69,10 +69,12 @@ def test_root_compose_starts_both_products_without_host_configuration(tmp_path):
 
     assert mounts(hub) == {
         ("/data", "hub_data", False), ("/tls", "hub_tls", False), ("/run/bridge", "hub_bridge", False),
+        ("/run/wall-bridge", "wall_bridge", True),
     }
     assert mounts(cinema) == {
         ("/data", "cinema_data", False), ("/setup-data", "cinema_setup", False),
         ("/certs", "hub_tls", True), ("/run/bridge", "hub_bridge", True),
+        ("/run/wall-bridge", "wall_bridge", False),
     }
     for name, volume in project["volumes"].items():
         assert volume["name"] == f"smart-home-lan_{name}"

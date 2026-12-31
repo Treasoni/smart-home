@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parent
 NGINX = ["/usr/sbin/nginx", "-c", str(ROOT / "nginx.conf")]
 APPS = {"home": "app.main:app", "wall": "app.fnos_main:app"}
 TLS_CHECK_SECONDS = 60
+WALL_BRIDGE = Path("/run/wall-bridge")
 
 # Nginx checks the *external* port as well as the address, even on static assets.
 # Use [.] instead of an escaped dot so the same expression survives nginx parsing.
@@ -38,11 +39,25 @@ def auto_lan():
     return True
 
 
-def cinema_listeners(directory):
+def cinema_listeners(directory, lan_host=None, wall_bridge=None):
+    from init import valid_lan_host
+    if lan_host is not None and not valid_lan_host(lan_host):
+        raise ValueError("局域网名称无效")
     directory.mkdir(mode=0o700, exist_ok=True)
-    for port in (18621, 18622):
+    host = lan_host.replace(".", r"\.") + ":" if lan_host else ""
+    for port, listener, audience in ((18621, 8443, "manage"), (18622, 8444, "watch")):
+        allowed = f"{PRIVATE_IPV4}:{port}"
+        if host:
+            allowed += f"|{host}{port}"
+        listener_directive = ""
+        allowed = f"{listener}:(?:{allowed})"
+        if wall_bridge is not None:
+            path = wall_bridge / f"{audience}.sock"
+            recover_bridge(path)
+            listener_directive = f"listen unix:{path};\n"
+            allowed += "|:[a-z0-9.-]+"
         (directory / f"lan-{port}.conf").write_text(
-            f'if ($http_host !~ "^{PRIVATE_IPV4}:{port}$") {{ return 400; }}\n'
+            listener_directive + f'if ($wall_listener !~ "^(?:{allowed})$") {{ return 400; }}\n'
         )
 
 
@@ -72,7 +87,7 @@ def private_ip(address):
     return str(ip)
 
 
-def lan_config():
+def lan_config(lan_host=None):
     box = os.getenv("SMART_HOME_BOX") == "1"
     address = os.getenv("SMART_HOME_LAN_IP")
     port = os.getenv("SMART_HOME_HTTPS_PORT", "8443")
@@ -80,8 +95,12 @@ def lan_config():
         return ""
     # Only validated values may be inserted into a root-owned nginx configuration.
     if auto_lan():
+        from init import valid_lan_host
+        if not valid_lan_host(lan_host):
+            raise ValueError("局域网名称无效")
         recover_bridge(Path("/run/bridge/home.sock"))
-        return (ROOT / "auto-lan.conf").read_text().replace("${PRIVATE_IPV4}", PRIVATE_IPV4)
+        return ((ROOT / "auto-lan.conf").read_text().replace("${PRIVATE_IPV4}", PRIVATE_IPV4)
+                .replace("${LAN_HOST}", lan_host))
     ip = private_ip(address)
     if not (port.isascii() and port.isdigit() and len(port) <= 5 and not port.startswith("0") and int(port) <= 65535):
         raise ValueError("SMART_HOME_HTTPS_PORT 必须是 1 至 65535 的端口号")
@@ -99,11 +118,18 @@ def lan_config():
     return template.replace("${SMART_HOME_LAN_IP}", ip).replace("${SMART_HOME_HTTPS_PORT}", port)
 
 
-def sync_certificate(product):
-    from init import prepare_auto_tls
+def sync_certificate(product, lan_host):
+    from init import _public_file, prepare_auto_tls
     tls = Path("/tls")
     tls.chmod(0o700)
-    return prepare_auto_tls(product, tls, Path("/certs"), tls if product == "home" else Path("/setup-data"))
+    fingerprint = prepare_auto_tls(
+        product, tls, Path("/certs"), tls if product == "home" else Path("/setup-data"), lan_host)
+    if product == "home":
+        pin = Path("/data/tls.sha256")
+        contents = (fingerprint + "\n").encode("ascii")
+        if not pin.exists() or pin.read_bytes() != contents:
+            _public_file(pin, contents)
+    return fingerprint
 
 
 def wait_for_certificate(product, fingerprint):
@@ -127,9 +153,9 @@ def wait_for_certificate(product, fingerprint):
             raise RuntimeError("证书尚未生效")
 
 
-def refresh_certificate(product, nginx, loaded):
+def refresh_certificate(product, nginx, loaded, lan_host=None):
     try:
-        fingerprint = sync_certificate(product)
+        fingerprint = sync_certificate(product, lan_host)
         if fingerprint != loaded:
             subprocess.run([*NGINX, "-t", "-q"], check=True, timeout=5, stderr=subprocess.DEVNULL)
             nginx.send_signal(signal.SIGHUP)
@@ -139,6 +165,54 @@ def refresh_certificate(product, nginx, loaded):
     except (ValueError, OSError, RuntimeError, subprocess.SubprocessError):
         print("HTTPS 证书同步未完成，请检查证书卷和系统时间，将自动重试。", file=sys.stderr, flush=True)
         return loaded
+
+
+def connection_url(lan_host):
+    return f"https://{lan_host}:8443/"
+
+
+def terminal_qr(text):
+    """Compact half-block QR for the installation log. The URL is public."""
+    try:
+        import qrcode
+    except ImportError:
+        return []
+    qr = qrcode.QRCode(border=4)
+    qr.add_data(text)
+    qr.make(fit=True)
+    matrix = qr.get_matrix()
+    lines = []
+    for y in range(0, len(matrix), 2):
+        top = matrix[y]
+        bottom = matrix[y + 1] if y + 1 < len(matrix) else [False] * len(top)
+        lines.append("".join(
+            "█" if a and b else "▀" if a else "▄" if b else " " for a, b in zip(top, bottom)))
+    return lines
+
+
+def print_connection(lan_host):
+    """First-install delivery: URL and QR without any password or token."""
+    url = connection_url(lan_host)
+    print("手机连接网址", url, flush=True)
+    print("手机连上家庭 Wi-Fi 后扫描下方二维码。", flush=True)
+    print("打开浏览器后，先核对 HTTPS 证书 SHA-256 指纹，再创建管理员或登录。", flush=True)
+    for line in terminal_qr(url):
+        print(line, flush=True)
+
+
+def read_lan_host(directory) -> str | None:
+    from init import valid_lan_host
+    path = directory / "lan-host"
+    if path.is_symlink():
+        raise ValueError("局域网名称文件无效")
+    try:
+        host = path.read_text(encoding="ascii").strip()
+    except FileNotFoundError:
+        # Older hubs share a certificate without publishing a LAN name.
+        return None
+    if not valid_lan_host(host):
+        raise ValueError("局域网名称无效")
+    return host
 
 
 def probe(connection, path, *, headers=None):
@@ -190,11 +264,23 @@ def serve(product):
         raise SystemExit("组合安装需要启用盒子模式")
     automatic = auto_lan()
     check_managed_data(product)
+    wall_bridge = WALL_BRIDGE if automatic and WALL_BRIDGE.is_dir() else None
+    remote = None
+    Path("/run/product-public.conf").write_text("")
+    if product == "home" and wall_bridge is not None:
+        from remote_runtime import RemoteRuntime
+        remote = RemoteRuntime(ROOT / "public.conf", NGINX)
+        remote.binding.unlink(missing_ok=True)
+    lan_host = None
+    if automatic and product == "home":
+        from init import prepare_lan_host
+        try:
+            lan_host = prepare_lan_host(Path("/data"), Path("/tls"))
+        except (ValueError, OSError):
+            raise SystemExit("局域网名称文件无效，请检查中枢数据卷") from None
     if product == "wall":
         if os.getenv("SMART_HOME_BOX") == "1":
-            if automatic:
-                cinema_listeners(Path("/run/smart-home"))
-            else:
+            if not automatic:
                 private_ip(os.getenv("FNOS_TLS_HOST"))
             if not automatic and os.getenv("SMART_HOME_COMBINED") == "1" and not Path("/certs/server.crt").is_file():
                 raise SystemExit("请先启动中枢并挂载中枢证书卷")
@@ -204,20 +290,28 @@ def serve(product):
         # keep the gateway closed. Never generate an independent wall identity.
         while not stopping:
             try:
-                loaded = sync_certificate(product)
+                if product == "wall":
+                    lan_host = read_lan_host(Path("/certs"))
+                loaded = sync_certificate(product, lan_host)
                 break
             except (ValueError, OSError):
-                print("等待有效的 HTTPS 证书，请检查证书卷和系统时间。", file=sys.stderr, flush=True)
+                print("等待有效的局域网名称及 HTTPS 证书，请检查证书卷和系统时间。", file=sys.stderr, flush=True)
                 for _ in range(25):
                     if stopping:
                         return 0
                     time.sleep(0.2)
         if stopping:
             return 0
-    Path("/run/product-lan.conf").write_text(lan_config() if product == "home" else "")
+        if product == "wall":
+            cinema_listeners(Path("/run/smart-home"), lan_host, wall_bridge)
+    Path("/run/product-lan.conf").write_text(lan_config(lan_host) if product == "home" else "")
     if os.getenv("SMART_HOME_BOX") == "1":
         print("HTTPS 证书 SHA-256 指纹", Path("/tls/tls.sha256" if product == "home"
                                               else "/setup-data/tls.sha256").read_text().strip(), flush=True)
+    if automatic and product == "home":
+        print("如果未启用局域网名称发现，请用部署机 IPv4 生成首次连接二维码。", flush=True)
+        print("命令：docker compose exec -T hub python /opt/product/start.py connection <部署机IPv4>", flush=True)
+        print_connection(lan_host)
     subprocess.run([*NGINX, "-t", "-q"], check=True)
     search = None
     if product == "wall" and os.getenv("FNOS_COMPANION") == "1":
@@ -228,16 +322,25 @@ def serve(product):
     try:
         if stopping:
             return 0
+        api_options = search.api_options() if search else {}
+        environment = api_options.pop("env", os.environ.copy())
+        if lan_host is not None:
+            environment["SMART_HOME_LAN_HOST"] = lan_host
+        else:
+            environment.pop("SMART_HOME_LAN_HOST", None)
+        environment["SMART_HOME_REMOTE_CAPABLE"] = "1" if remote else "0"
         children["api"] = subprocess.Popen(
             [sys.executable, "-m", "uvicorn", APPS[product], "--host", "127.0.0.1", "--port", "8000",
              "--no-proxy-headers", "--no-access-log", "--timeout-graceful-shutdown", "5"],
             cwd="/srv", user=10001, group=10001, extra_groups=[], umask=0o077,
-            **(search.api_options() if search else {}),
+            env=environment,
+            **api_options,
         )
         if search:
             search.api.close()
         children["nginx"] = subprocess.Popen(NGINX)
         next_check = time.monotonic() + TLS_CHECK_SECONDS
+        next_remote = time.monotonic()
         while not stopping:
             for name, child in children.items():
                 if child.poll() is not None:
@@ -245,12 +348,17 @@ def serve(product):
                     return 1
             if search:
                 search.tick()
+            if remote and time.monotonic() >= next_remote:
+                remote.tick(children["nginx"])
+                next_remote = time.monotonic() + 1
             if automatic and time.monotonic() >= next_check:
-                loaded = refresh_certificate(product, children["nginx"], loaded)
+                loaded = refresh_certificate(product, children["nginx"], loaded, lan_host)
                 next_check = time.monotonic() + TLS_CHECK_SECONDS
             time.sleep(0.2)
         return 0
     finally:
+        if remote:
+            remote.close()
         # Do not leave a healthy-looking gateway running after a backend failure.
         for name, child in children.items():
             child.send_signal(signal.SIGQUIT if name == "nginx" else signal.SIGTERM)
@@ -273,7 +381,21 @@ if __name__ == "__main__":
         raise SystemExit("镜像与所选产品不符，已停止初始化")
     if sys.argv[1:] == ["health"]:
         health(product)
+    elif (product == "home" and auto_lan() and len(sys.argv) == 3
+          and sys.argv[1] in {"connection", "connection-png"}):
+        try:
+            address = private_ip(sys.argv[2])
+            fingerprint = Path("/data/tls.sha256").read_text().strip()
+            if sys.argv[1] == "connection-png":
+                import qrcode
+                from qrcode.image.pure import PyPNGImage
+                qrcode.make(connection_url(address), image_factory=PyPNGImage, box_size=6).save(sys.stdout.buffer)
+            else:
+                print("HTTPS 证书 SHA-256 指纹", fingerprint, flush=True)
+                print_connection(address)
+        except (OSError, ValueError):
+            raise SystemExit("请确认中枢已启动，并填写部署机的私网 IPv4 地址") from None
     elif not sys.argv[1:]:
         raise SystemExit(serve(product))
     else:
-        raise SystemExit("用法：start.py [health]")
+        raise SystemExit("用法：start.py [health | connection <部署机IPv4> | connection-png <部署机IPv4>]")

@@ -25,7 +25,7 @@ const FloorPlan = lazy(() => import('./FloorPlan'))
 const HomeControl = lazy(() => import('./HomeControl'))
 const pages = { control: '3D 家庭', rooms: '房间管理', devices: '设备中心', plan: '户型设计' }
 
-function Home({ user, signOut }: { user: User; signOut: (message?: string) => void }) {
+function Home({ user, signOut, remote }: { user: User; signOut: (message?: string) => void; remote: boolean }) {
   const canEdit = user.role === 'admin'
   const [page, setPage] = useState<keyof typeof pages>('control')
   const [startRoom, setStartRoom] = useState('')
@@ -186,7 +186,7 @@ function Home({ user, signOut }: { user: User; signOut: (message?: string) => vo
         <nav className="home-nav" aria-label="家庭管理">
           <button aria-current={page === 'control' ? 'page' : undefined} onClick={() => navigate('control')}><Box />3D 家庭</button>
           <button aria-current={page === 'rooms' ? 'page' : undefined} onClick={() => navigate('rooms')}><House />房间</button>
-          {user.cinema && <a href={cinemaUrl('watch')} rel="noreferrer" onClick={event => {
+          {user.cinema && <a href={cinemaUrl('watch', remote)} rel="noreferrer" onClick={event => {
             if (dirty.current && !window.confirm('户型尚未保存，确定放弃修改并离开吗？')) event.preventDefault()
           }}><Clapperboard />影视</a>}
           {canEdit && <button aria-current={page === 'plan' ? 'page' : undefined} onClick={() => navigate('plan')}><PanelsTopLeft />户型设计</button>}
@@ -287,7 +287,7 @@ function Home({ user, signOut }: { user: User; signOut: (message?: string) => vo
       </section>)}
     </main>}
     {dialog === 'account' ? <AccountDialog user={user} signOut={signOut} close={() => setDialog(null)}
-      updates={updates} unsaved={dirty.current} /> :
+      updates={updates} unsaved={dirty.current} remote={remote} /> :
       dialog === 'help' ? <Help cinema={user.cinema} devices={page === 'devices'} plan={page === 'plan'} control={page === 'control'}
         canEdit={canEdit} close={() => setDialog(null)} /> : dialog &&
       <RoomDialog key={'room' in dialog ? dialog.room.id : 'create'} canEdit={canEdit}
@@ -306,6 +306,6 @@ function Home({ user, signOut }: { user: User; signOut: (message?: string) => vo
 
 createRoot(document.getElementById('root')!).render(
   <TooltipProvider delayDuration={450}>
-    <Auth>{(user, signOut) => <Home key={user.id + ':' + user.role} user={user} signOut={signOut} />}</Auth>
+    <Auth>{(user, signOut, remote) => <Home key={user.id + ':' + user.role} user={user} signOut={signOut} remote={remote} />}</Auth>
   </TooltipProvider>,
 )

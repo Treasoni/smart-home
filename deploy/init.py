@@ -1,6 +1,8 @@
 """Certificate helpers for the offline wall initializer. Never print keys, pairing codes or PEM data."""
 import ipaddress
 import os
+import re
+import secrets
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
@@ -10,6 +12,9 @@ from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes, serialization as pem
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+
+
+LEGACY_AUTO_HOST = "smart-home.local"
 
 
 def write(path: Path, data: bytes):
@@ -47,7 +52,7 @@ def issue(host: str, now: datetime):
     )
 
 
-def _certificate(tls: Path, custom: Path, host: str, *, require_custom=False):
+def _certificate(tls: Path, custom: Path, host: str, *, require_custom=False, keep_legacy_lan=False):
     now = datetime.now(timezone.utc)
     crt, key = custom / "server.crt", custom / "server.key"
     active, private, marker = tls / "server.crt", tls / "server.key", tls / "source"
@@ -61,10 +66,14 @@ def _certificate(tls: Path, custom: Path, host: str, *, require_custom=False):
         if previous == b"custom":
             raise ValueError("Missing user certificate")
         source = b"local:" + host.encode("ascii")
-        if previous == source and active.exists() and private.exists():
+        legacy = keep_legacy_lan and previous == b"local:" + LEGACY_AUTO_HOST.encode("ascii")
+        if (previous == source or legacy) and active.exists() and private.exists():
             chain, secret = active.read_bytes(), private.read_bytes()
             if x509.load_pem_x509_certificate(chain).not_valid_after_utc < now + timedelta(days=14):
                 chain, secret = issue(host, now)
+            else:
+                # Keep the installed identity and its fingerprint until regular renewal.
+                source = previous
         else:
             chain, secret = issue(host, now)
 
@@ -93,14 +102,53 @@ def _active(tls: Path) -> Path:
     return tls / slot
 
 
-def prepare_auto_tls(product: str, tls: Path, custom: Path, setup: Path) -> str:
+LAN_HOST = re.compile(r"smart-home-[0-9a-f]{8}\.local")
+
+
+def valid_lan_host(host: str) -> bool:
+    return isinstance(host, str) and bool(LAN_HOST.fullmatch(host))
+
+
+def _public_file(path: Path, data: bytes):
+    """Metadata files read by the API are not secrets, but stay owner-only to write."""
+    write(path, data)
+    path.chmod(0o644)
+    if os.geteuid() == 0:
+        os.chown(path, 10001, 10001, follow_symlinks=False)
+
+
+def prepare_lan_host(data: Path, tls: Path | None = None) -> str:
+    """Create the installation's stable LAN name once and publish it to the shared TLS volume."""
+    path = data / "lan-host"
+    if path.is_symlink():
+        raise ValueError("Invalid LAN host file")
+    if path.exists():
+        host = path.read_text(encoding="ascii").strip()
+        if not valid_lan_host(host):
+            raise ValueError("Invalid LAN hostname")
+    else:
+        host = "smart-home-" + secrets.token_hex(4) + ".local"
+        _public_file(path, (host + "\n").encode("ascii"))
+    if tls is not None:
+        shown = tls / "lan-host"
+        if shown.is_symlink():
+            raise ValueError("Invalid LAN host file")
+        payload = (host + "\n").encode("ascii")
+        if not shown.exists() or shown.read_bytes() != payload:
+            _public_file(shown, payload)
+    return host
+
+
+def prepare_auto_tls(product: str, tls: Path, custom: Path, setup: Path, host: str | None) -> str:
     """One hub issuer, one read-only consumer. Keep at most two complete generations."""
-    current = _active(tls)
     wall = product == "wall"
+    if not valid_lan_host(host) and not (wall and host is None):
+        raise ValueError("Invalid LAN hostname")
+    current = _active(tls)
     if wall:
         custom = _active(custom)
     try:
-        files = _certificate(current, custom, "smart-home.local", require_custom=wall)
+        files = _certificate(current, custom, host or "", require_custom=wall, keep_legacy_lan=not wall)
     except (TypeError, UnsupportedAlgorithm) as exc:
         raise ValueError("Unsupported certificate or key") from exc
     if current == tls or any((current / name).read_bytes() != data for name, data in files.items()):

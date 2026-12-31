@@ -277,7 +277,7 @@ print(json.dumps(report))
             replaced = expected == "restored" or service in products
             check((identifier != previous[service]) == replaced, "Unexpected container replacement: " + service)
         for key, name in before["volumes"].items():
-            changed = expected == "restored" and key != "hub_bridge"
+            changed = expected == "restored" and key not in {"hub_bridge", "wall_bridge"}
             check((record["volumes"][key] != name) == changed, "Unexpected recovery volume selection")
         print(f"{expected}: backup {record['backupBytes']} bytes, downtime {record['downtime']}s", flush=True)
         self.verify()
@@ -295,7 +295,7 @@ print(json.dumps(report))
             self.compose("down", "--volumes")
             names = docker("volume", "ls", "-q", "--filter", "label=io.smart-home.owner").split()
             volumes = [name for name in names if re.fullmatch(
-                self.project + r"_[0-9a-f]{32}_(hub_data|hub_tls|hub_bridge|cinema_data|cinema_setup)", name)]
+                self.project + r"_[0-9a-f]{32}_(hub_data|hub_tls|hub_bridge|wall_bridge|cinema_data|cinema_setup)", name)]
             if volumes:
                 docker("volume", "rm", *volumes)
             network = self.project + "-lan"

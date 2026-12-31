@@ -1,0 +1,146 @@
+import { expect, test, type Page } from '@playwright/test'
+import { ground } from '../src/plan'
+
+const qr = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg=='
+const fingerprint = Array(32).fill('A1').join(':')
+const localUrl = 'https://smart-home-ab12cd34.local:8443/'
+const domain = 'homes.example.com'
+
+async function household(page: Page, { remote = false, member = false } = {}) {
+  const state = { prefix: remote ? 'myhome' : '', offline: false, signedIn: true, writes: [] as string[] }
+  const user = { id: '1', username: '家人', role: member ? 'member' : 'admin', enabled: true, cinema: true }
+  await page.route('**/api/**', route => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname
+    if (path === '/api/auth/session') {
+      return route.fulfill({ json: {
+        setup_required: false, box: true, remote,
+        user: state.signedIn ? user : null,
+      } })
+    }
+    if (path === '/api/auth/logout') {
+      state.signedIn = false
+      return route.fulfill({ status: 204 })
+    }
+    if (path === '/api/auth/login') {
+      state.signedIn = true
+      return route.fulfill({ json: user })
+    }
+    if (path === '/api/floor-plan') {
+      return route.fulfill({ json: { revision: 0, levels: [{ ...ground, rooms: [] }] } })
+    }
+    if (path === '/api/connect') {
+      return route.fulfill({ json: { available: true, url: localUrl, host: 'smart-home-ab12cd34.local', fingerprint, qr } })
+    }
+    if (path === '/api/account/remote-access') {
+      const method = request.method()
+      if (method !== 'GET') {
+        expect(request.headers()['x-smart-home']).toBe('1')
+        if (method === 'PUT') {
+          const { prefix } = request.postDataJSON()
+          state.writes.push(prefix)
+          if (prefix === 'taken') return route.fulfill({ status: 409, json: { detail: '该域名已被使用。' } })
+          state.prefix = prefix
+        } else {
+          expect(method).toBe('DELETE')
+          state.writes.push('DELETE')
+          state.prefix = ''
+        }
+      }
+      return route.fulfill({ json: {
+        status: state.offline ? 'offline' : state.prefix ? 'online' : 'unbound',
+        base_domain: domain,
+        prefix: state.prefix || null,
+        url: state.prefix ? 'https://' + state.prefix + '.' + domain + '/' : null,
+        qr: state.prefix ? qr : null,
+      } })
+    }
+    return route.fulfill({ json: [] })
+  })
+  return state
+}
+
+async function openPhoneConnect(page: Page) {
+  await page.getByRole('button', { name: '手机连接' }).click()
+  return page.getByRole('dialog', { name: '手机连接' })
+}
+
+test('管理员填写域名前缀，绑定成功后可分享公网二维码和家庭备用入口', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 })
+  const state = await household(page)
+  await page.goto('/')
+  await expect(page.getByRole('link', { name: '影视', exact: true })).toHaveAttribute('href', /:18622\/cinema$/)
+  await page.getByRole('button', { name: '我的账号' }).click()
+  const panel = await openPhoneConnect(page)
+  const prefix = panel.getByRole('textbox', { name: '域名前缀' })
+  await expect(panel.getByRole('img', { name: '家庭 Wi-Fi 二维码' })).toBeVisible()
+  await prefix.fill('bad!')
+  await panel.getByRole('button', { name: '绑定域名' }).click()
+  await expect(panel.getByRole('alert')).toContainText('请输入 3–32 位')
+  expect(state.writes).toEqual([])
+
+  await prefix.fill('taken')
+  await panel.getByRole('button', { name: '绑定域名' }).click()
+  await expect(panel.getByRole('alert')).toHaveText('该域名已被使用。')
+  await expect(panel.getByRole('img', { name: '家庭 Wi-Fi 二维码' })).toBeVisible()
+
+  await prefix.fill('myhome')
+  const url = 'https://myhome.' + domain + '/'
+  await expect(panel.getByText(url, { exact: true })).toBeVisible()
+  await panel.getByRole('button', { name: '绑定域名' }).click()
+  await expect(panel.getByRole('link', { name: url })).toHaveAttribute('href', url)
+  await expect(panel.getByRole('link', { name: '下载公网二维码' })).toHaveAttribute('download', 'smart-home-public.png')
+  await expect(panel.getByRole('img', { name: '公网二维码' })).toHaveAttribute('src', qr)
+  expect(await panel.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)
+  await panel.getByText('家庭 Wi-Fi 入口', { exact: true }).click()
+  await expect(panel.getByText(fingerprint)).toBeVisible()
+  await expect(panel.getByText(localUrl, { exact: true })).toBeVisible()
+
+  state.offline = true
+  await panel.getByRole('button', { name: '刷新状态' }).click()
+  await expect(panel.getByRole('status').filter({ hasText: '连接中断' })).toBeVisible()
+  await expect(panel.getByRole('link', { name: url })).toBeVisible()
+  expect(state.writes).toEqual(['taken', 'myhome'])
+})
+
+test('公网同域进入影视墙，管理员确认后可以停用公网网址', async ({ page }) => {
+  const state = await household(page, { remote: true })
+  await page.goto('/')
+  await expect(page.getByRole('link', { name: '影视', exact: true })).toHaveAttribute('href', '/wall/')
+  await page.getByRole('button', { name: '我的账号' }).click()
+  await expect(page.getByRole('link', { name: '影视墙设置' })).toHaveAttribute('href', '/wall/setup')
+  const panel = await openPhoneConnect(page)
+  const disable = panel.getByRole('button', { name: '停用公网访问' })
+  page.once('dialog', dialog => dialog.dismiss())
+  await disable.click()
+  expect(state.writes).toEqual([])
+  page.once('dialog', async dialog => {
+    const warning = dialog.message()
+    await dialog.accept()
+    expect(warning).toContain('当前页面也会断开')
+  })
+  await disable.click()
+  await expect(panel.getByText('已停用公网访问。')).toBeVisible()
+  await expect(panel.getByRole('img', { name: '公网二维码' })).toHaveCount(0)
+  await expect(panel.getByRole('img', { name: '家庭 Wi-Fi 二维码' })).toBeVisible()
+  expect(state.writes).toEqual(['DELETE'])
+})
+
+test('家庭成员看不到公网绑定和二维码管理入口', async ({ page }) => {
+  await household(page, { remote: true, member: true })
+  await page.goto('/')
+  await page.getByRole('button', { name: '我的账号' }).click()
+  await expect(page.getByRole('button', { name: '修改密码' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '手机连接' })).toHaveCount(0)
+})
+
+test('退出并重新登录后仍使用当前域名的影视入口', async ({ page }) => {
+  await household(page, { remote: true })
+  await page.goto('/')
+  await page.getByRole('button', { name: '我的账号' }).click()
+  await page.getByRole('button', { name: '退出登录' }).click()
+  await page.getByRole('textbox', { name: '用户名' }).fill('家人')
+  await page.getByLabel('密码', { exact: true }).fill('test-password')
+  await page.getByRole('button', { name: '登录', exact: true }).click()
+  await expect(page.getByRole('link', { name: '影视', exact: true })).toHaveAttribute('href', '/wall/')
+})

@@ -5,6 +5,9 @@
 app/**
 !app/__init__.py
 !app/main.py
+!app/connect.py
+!app/remote_access.py
+!app/remote_config.py
 !app/maintenance.py
 !app/updates.py
 !app/fnos_proxy.py

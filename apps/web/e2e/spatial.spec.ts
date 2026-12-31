@@ -6,7 +6,7 @@ import {
 import { contourError } from '../src/geometry'
 
 const headers = { 'X-Smart-Home': '1' }
-const fixture = 'http://127.0.0.1:18733'
+const fixture = ('http://127.0.0.1:' + (process.env.SMART_HOME_E2E_HA_PORT ?? '18733'))
 const click = (page: Page, name: string) => page.getByRole('button', { name, exact: true }).click()
 const plan = async (page: Page): Promise<Plan> => (await page.request.get('/api/floor-plan')).json()
 

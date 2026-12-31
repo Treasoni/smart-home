@@ -25,7 +25,8 @@ def installation(tmp_path, monkeypatch):
     for name in (*VOLUMES.values(), *RECOVERY.values()):
         (tmp_path / name).mkdir(mode=0o700)
     hub, tls, wall, setup = (tmp_path / VOLUMES[key] for key in guard._DATA)
-    fingerprint = init.prepare_auto_tls("home", tls, tmp_path / "unused", setup)
+    host = init.prepare_lan_host(hub, tls)
+    fingerprint = init.prepare_auto_tls("home", tls, tmp_path / "unused", setup, host)
     (setup / "tls.sha256").write_text(fingerprint)
     home = hub / "smart-home.sqlite3"
     database.initialize(home)

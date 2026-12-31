@@ -1,12 +1,13 @@
 """Restart the actual journal at every side-effect boundary, without accessing Docker."""
 from importlib.util import module_from_spec, spec_from_file_location
+import json
 from pathlib import Path
 from threading import Event
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 import pytest
 
-from deploy.updater import channel, snapshot
+from deploy.updater import channel, engine, snapshot
 from deploy.updater.engine import Engine
 from deploy.updater.manager import Conflict, Manager, encode
 
@@ -93,7 +94,8 @@ class Local(Engine):
         return {"claimed": True, "size": 1024}
 
     def restore(self, volumes, image, directory, manifest):
-        assert set(volumes.values()) & set(self.first.values()) == {self.first["hub_bridge"]}
+        bridges = {value for key, value in self.first.items() if key in {"hub_bridge", "wall_bridge"}}
+        assert set(volumes.values()) & set(self.first.values()) == bridges
         assert image == self.initial["images"]["cinema"]
         assert (directory / "backup.json").is_file()
         assert not (self.root / "gate/ready").exists()
@@ -209,6 +211,27 @@ def test_recover_to_different_volumes_and_preserve_result(device, stage):
     host.available = False
     assert wait(m, automatic=True)["phase"] == "restored"
     assert host.events.count("restore") == 1
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_legacy_wall_bridge_is_only_added_to_committed_upgrade(device, monkeypatch, fail):
+    host, m = device
+    old = m.state["active"]
+    volumes = {key: name for key, name in old["volumes"].items() if key != "wall_bridge"}
+    legacy = {**old, "volumes": volumes}
+    m._save(active=legacy)
+    m = host.start()
+    host.first = volumes
+    wall_bridge = old["volumes"]["wall_bridge"]
+    monkeypatch.setattr(engine, "inspect", lambda *_: {"Config": {"Labels": {engine.WALL_BRIDGE: "1"}}})
+    monkeypatch.setattr(host, "_ensure_wall_bridge", lambda values: {**values, "wall_bridge": wall_bridge})
+    if fail:
+        host.break_at["verify"] = OSError()
+    result = wait(m, wait(m)["latest"])
+    assert result["phase"] == ("restored" if fail else "success")
+    assert ("wall_bridge" in m.state["active"]["volumes"]) == (not fail)
+    backup = json.loads((host.root / result["taskId"] / "backup.json").read_bytes())
+    assert backup["active"] == legacy
 
 
 def test_failed_recovery_stays_closed_through_restart(device):

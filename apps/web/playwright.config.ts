@@ -9,6 +9,8 @@ const apiPort = Number(process.env.CINEMA_TEST_PORT ?? 18731)
 if (!Number.isInteger(apiPort) || apiPort < 1024 || apiPort > 65534) throw new Error('Invalid CINEMA_TEST_PORT')
 const api = 'http://127.0.0.1:' + apiPort
 const baseURL = 'http://127.0.0.1:' + (apiPort + 1)
+const haPort = Number(process.env.SMART_HOME_E2E_HA_PORT ?? 18733)
+if (!Number.isInteger(haPort) || haPort < 1024 || haPort > 65535) throw new Error('Invalid SMART_HOME_E2E_HA_PORT')
 const python = process.platform === 'win32' ? '.venv/Scripts/python.exe' : '.venv/bin/python'
 
 // Share a different test-only credential with the workers of each run.
@@ -23,7 +25,7 @@ export default defineConfig({
     {
       cwd: '../api',
       command: python + ' ../../tests/ha_fixture.py',
-      url: 'http://127.0.0.1:18733/health',
+      url: 'http://127.0.0.1:' + haPort + '/health',
       env: { SMART_HOME_E2E_HA_TOKEN: process.env.SMART_HOME_E2E_HA_TOKEN },
     },
     {

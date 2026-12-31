@@ -623,3 +623,25 @@ data/
 !/apps/web/e2e/updates.spec.ts
 !/tests/upgrade_smoke.py
 !/tests/upgrade_browser.mjs
+
+# 局域网扫码和公网域名绑定。安装密钥、临时配置和数据库不入库。
+!/apps/api/app/connect.py
+!/apps/api/app/remote_access.py
+!/apps/api/app/remote_config.py
+!/apps/api/tests/test_lan_connect.py
+!/apps/api/tests/test_remote_access.py
+!/apps/api/tests/test_remote_registry.py
+!/apps/web/src/PhoneConnect.tsx
+!/apps/web/src/cinemaRoutes.ts
+!/apps/web/e2e/phone-connect.spec.ts
+!/deploy/compose.discovery.yaml
+!/deploy/connection-card.py
+!/deploy/product/mdns.py
+!/deploy/product/public.conf
+!/deploy/product/public-wall.conf
+!/deploy/product/remote_runtime.py
+!/deploy/remote/control.py
+!/deploy/remote/Caddyfile
+!/deploy/remote/sshd.conf.example
+!/deploy/remote/README.md
+!/deploy/remote-access.md

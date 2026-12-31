@@ -1,17 +1,26 @@
 import { request } from './http'
+import { cinemaPath } from './cinemaRoutes'
 import type { Access, Kind } from './rooms'
 
 export type Role = 'admin' | 'member'
 export type User = { id: string; username: string; role: Role; enabled: boolean; cinema?: boolean }
-export type Session = { setup_required: boolean; user: User | null; box?: boolean }
+export type Session = { setup_required: boolean; user: User | null; box?: boolean; remote?: boolean }
+export type ConnectInfo = { available: boolean; host: string; url: string; fingerprint: string; qr: string }
+export type RemoteAccess = {
+  status: 'disabled' | 'unbound' | 'online' | 'offline'
+  base_domain: string | null
+  prefix: string | null
+  url: string | null
+  qr: string | null
+}
 export type UserChanges = { role?: Role; enabled?: boolean; cinema?: boolean } | { password: string }
 
 export type RoomPermission = { room_id: string; name: string; kind: Kind; access: Access }
 type PermissionChange = { room_id: string; previous: Access; access: Access }
 
-// Both HTTPS services share the same host. Never put a credential in the URL.
-export const cinemaUrl = (page: 'watch' | 'manage') =>
-  'https://' + location.hostname + (page === 'watch' ? ':18622/cinema' : ':18621/setup')
+export const cinemaUrl = (page: 'watch' | 'manage', remote: boolean) =>
+  remote ? cinemaPath(page, true)
+    : 'https://' + location.hostname + (page === 'watch' ? ':18622' : ':18621') + cinemaPath(page, false)
 
 export const roles = { admin: '管理员', member: '家庭成员' }
 export const accounts = {
@@ -28,4 +37,8 @@ export const accounts = {
   create: (username: string, password: string, role: Role) =>
     request<User>('users', 'POST', { username, password, role }),
   update: (id: string, changes: UserChanges) => request<User>('users/' + id, 'PATCH', changes),
+  connect: () => request<ConnectInfo>('connect'),
+  remoteAccess: () => request<RemoteAccess>('account/remote-access'),
+  bindRemoteAccess: (prefix: string) => request<RemoteAccess>('account/remote-access', 'PUT', { prefix }),
+  unbindRemoteAccess: () => request<RemoteAccess>('account/remote-access', 'DELETE'),
 }

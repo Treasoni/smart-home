@@ -54,6 +54,17 @@ T-DIST-13 · development P5 本地开发交接完成。阶段 1～6 代码由独
 
 ## 已完成
 
+T-33 · Codex · 2026-12-31 · development P5 本地交接。首次扫码在家庭 Wi-Fi 中创建原有中枢管理员。维护者预配接入后，管理员填写公网域名前缀，家庭端主动连接 OpenSSH 公网机，Caddy 终止 TLS，中枢和影视墙共用域名。[使用与部署说明](../../deploy/remote-access.md)
+
+- `python3.12 .ai/agent.py verify --run development T-33` 最终同轮四项通过。后端和部署 2,060 项通过，本机因缺 FFmpeg 跳过 1 项。前端构建、Chrome 284 项及源码 Compose 均通过。Compose 使用隔离的临时证书目录，覆盖中枢、可选局域网 HTTPS 及独立影视墙。
+- `python3.12 workspace/T-33/remote_e2e.py` 在隔离 Compose 项目通过。覆盖 PNG、首注、真实 OpenSSH 和 Caddy、域名绑定、HTTPS 登录、公网与局域网会话隔离、影视观看与设置、断线恢复、更名和撤销。
+- 本机用 Core Image 分别解码两张示例 PNG，核对家庭 IPv4 网址和公网 HTTPS 网址与生成时一致。
+- `python3.12 tests/auto_lan_smoke.py --compose workspace/T-33/auto-lan.compose.yaml --rotate` 通过。覆盖模拟 DHCP 换址、局域网权限、原卷重建和三个入口证书轮换。
+- `python3.12 workspace/T-33/upgrade_lan.py` 在隔离环境由已发布 `v1.3.0` 原卷换成新版镜像，核对账号、原会话、房间、影视权限和证书指纹一致。
+- `apps/api/.venv/bin/python workspace/T-33/upgrade_managed.py` 使用真实容器和本地签名测试清单通过。更新器先换版，再单独升级影视墙，之后升级中枢并补齐共享通信卷。账号、影视权限、数据卷及证书保持可用。继续模拟影视墙启动失败，自动恢复到上一版并保留通信卷和证书指纹。
+- 隔离影视镜像另跑 `pytest -p no:cacheprovider -q /tmp/playback-tests/test_fnos_playback.py`，两项通过，补测本机因缺 FFmpeg 跳过的实际转码。
+- 正式服务器、DNS、受信任公网证书与手机实机待联调。mDNS 实机可用性按目标 NAS 和家庭网络验证。当前使用开发镜像，未发布。
+
 T-GIT-04 · Codex 将 T-DIST-18 和 T-DIST-19 的本地改动提交为 `7de2d7a` 并推送至 `origin/main`。提交前工作区指纹 `2ba23b04b0338f473c3b82be0cdd8e5830de2865a31b97851b8b5165618bf63a` 与 T-DIST-19 的 release P2 验证记录一致。仅推送主分支，未发布镜像、未创建正式更新通道或改动在用设备。
 
 - 提交包含全新合装一键升级服务、签名发布工具、维护模式、四卷校验与独立卷恢复、中枢「系统更新」界面、相关测试和交付文档，共 48 个文件。`git diff --check`、`python3.12 .ai/agent.py check` 通过，远端 `main` 与本地提交一致。

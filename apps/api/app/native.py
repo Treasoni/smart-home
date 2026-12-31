@@ -73,7 +73,7 @@ def audience(request: Request) -> bytes:
     # Ports share browser cookies. The family gateway strips admin cookies and
     # the admin gateway strips Basic credentials. Bind grants to that sign-in.
     if setup._signed_in(request):
-        principal = request.cookies[request.app.state.setup_cookie]
+        principal = request.cookies[setup._cookie(request)]
     elif request.app.state.setup.combined:
         principal = setup.home_session(request)
     else:

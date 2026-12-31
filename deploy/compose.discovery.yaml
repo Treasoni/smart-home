@@ -1,0 +1,19 @@
+# Optional on Linux Docker hosts that support mDNS over host networking.
+services:
+  discovery:
+    image: "${SMART_HOME_DISCOVERY_IMAGE:?Use the same image as the hub}"
+    pull_policy: missing
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    cap_drop: ["ALL"]
+    network_mode: host
+    user: "10001:10001"
+    command: ["python", "/opt/product/mdns.py"]
+    healthcheck:
+      disable: true
+    depends_on:
+      hub:
+        condition: service_healthy
+    volumes:
+      - hub_data:/data:ro

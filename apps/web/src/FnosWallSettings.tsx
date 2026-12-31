@@ -14,6 +14,7 @@ import { FnosSkills } from './FnosSkills'
 import { OnlineSettings } from './FnosOnline'
 import { TmdbHelp } from './FnosTmdbHelp'
 import type { FnosConfig, WizardProps } from './FnosWizard'
+import { cinemaFamilyUrl, cinemaPath } from './cinemaRoutes'
 
 type Props = WizardProps & { advanced: () => void; search: () => void }
 type Panel = 'player' | 'proxy' | 'tmdb' | 'family' | 'mode'
@@ -75,7 +76,7 @@ export function FnosWallSettings({ config, saved, reload, advanced, search }: Pr
   const [pending, setPending] = useState<Panel>()
   const [testing, setTesting] = useState(false)
   const [result, setResult] = useState<{ panel: Panel; message?: string; error?: string; conflict?: boolean }>()
-  const familyUrl = 'https://' + location.hostname + ':' + config.family_port + '/cinema'
+  const familyUrl = cinemaFamilyUrl(config.family_port)
 
   async function save(event: FormEvent, panel: Panel, update: object, test = false) {
     event.preventDefault()
@@ -126,7 +127,7 @@ export function FnosWallSettings({ config, saved, reload, advanced, search }: Pr
     <div className="fw-title">
       <h1>影视墙设置</h1>
       <Button className="commit" radius="full" asChild>
-        <a href="/cinema">打开影视墙<ArrowRight size={16} /></a>
+        <a href={cinemaPath('watch')}>打开影视墙<ArrowRight size={16} /></a>
       </Button>
     </div>
     <OnlineSettings revision={config.revision} locked={!!pending || finding || cloudBusy || skillBusy}

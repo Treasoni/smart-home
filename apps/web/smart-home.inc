@@ -7,11 +7,13 @@ proxy_read_timeout 20s;
 proxy_http_version 1.1;
 proxy_set_header Host $http_host;
 # Only the Web listener knows which transport accepted the request.
-proxy_set_header X-Forwarded-Proto $scheme;
+proxy_set_header X-Forwarded-Proto $smart_home_protocol;
 proxy_set_header X-Forwarded-Host "";
 proxy_set_header X-Forwarded-Port "";
 proxy_set_header X-Forwarded-For "";
 proxy_set_header Forwarded "";
+proxy_set_header X-Smart-Home-Public $smart_home_public;
+proxy_set_header X-Smart-Home-Gateway-Token "";
 
 location ^~ /internal { return 404; }
 location ~ ^/(?:api/(?:admin|cinema)|cinema|setup)(?:/|$) { return 404; }

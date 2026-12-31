@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 
 from app.database import connect
 from app.fnos_main import app
+from app.lan_authority import PUBLIC_HOME_COOKIE
 from app.main import app as home_app
 
 BASE = "https://cinema.test:8443"
@@ -24,6 +25,7 @@ def home(monkeypatch, tmp_path):
     monkeypatch.setenv("CINEMA_PAIRING_CODE", CODE)
     monkeypatch.setenv("CINEMA_SETUP_DIR", str(tmp_path / "setup"))
     monkeypatch.setenv("SMART_HOME_DB", str(tmp_path / "test.db"))
+    monkeypatch.setenv("SMART_HOME_LAN_HOST", "smart-home-1a2b3c4d.local")
     return tmp_path
 
 
@@ -345,3 +347,50 @@ def test_auto_lan_bridge_checks_real_hub_sessions_after_address_change(home, mon
             assert wall.get(admin.replace(ip, new_ip) + CONFIG).status_code == 403
             assert central.patch(grant, json={"cinema": False}).status_code == 200
             assert wall.get(moved_watch + WATCH).status_code == 403
+
+
+def test_public_wall_shares_host_but_rechecks_hub_audience_and_origin(home, monkeypatch):
+    for key in ("SMART_HOME_BOX", "SMART_HOME_COMBINED", "SMART_HOME_AUTO_LAN"):
+        monkeypatch.setenv(key, "1")
+    host = "our-house.homes.example"
+    origin = "https://" + host
+    binding = home / "public-host"
+    binding.write_text(host + "\n")
+    monkeypatch.setenv("SMART_HOME_PUBLIC_HOST_FILE", str(binding))
+    grants = {ADMIN_TOKEN: {"watch", "manage"}, MEMBER_TOKEN: {"watch"}}
+
+    def bridge_request(request):
+        assert request.headers["host"] == host
+        assert request.headers["x-smart-home-public"] == "1"
+        token = request.headers["cookie"].removeprefix(PUBLIC_HOME_COOKIE + "=")
+        assert token in grants
+        audience = request.url.path.rsplit("/", 1)[1]
+        return httpx2.Response(204 if audience in grants[token] else 403)
+
+    def transport(*, uds, trust_env):
+        assert uds == "/run/bridge/home.sock" and not trust_env
+        return httpx2.MockTransport(bridge_request)
+
+    monkeypatch.setattr(httpx2, "AsyncHTTPTransport", transport)
+    base = {"origin": origin, "x-forwarded-proto": "https", "x-smart-home": "1"}
+    manage = {"x-smart-home-public": "manage"}
+    watch = {"x-smart-home-public": "watch"}
+    with TestClient(app, base_url=origin, headers=base) as wall:
+        wall.cookies.set(PUBLIC_HOME_COOKIE, ADMIN_TOKEN)
+        assert wall.post(ADMIN + "claim", json={"password": PWD}, headers={
+            **manage, "origin": "https://unrelated.homes.example",
+        }).status_code == 403
+        assert wall.get(CONFIG, headers=watch).status_code == 400
+        assert wall.get(WATCH, headers=manage).status_code == 400
+        assert wall.get(CONFIG).status_code == 400
+        assert wall.get(CONFIG, headers={**manage, "host": "unrelated.homes.example"}).status_code == 400
+        response = wall.post(ADMIN + "claim", json={"password": PWD}, headers=manage)
+        response.raise_for_status()
+        assert response.headers["set-cookie"].startswith("__Host-fnos_setup_session=")
+        assert wall.get(CONFIG, headers=manage).status_code == 200
+        assert wall.get(WATCH, headers=watch).status_code == 204
+        wall.cookies.set(PUBLIC_HOME_COOKIE, MEMBER_TOKEN)
+        assert wall.get(WATCH, headers=watch).status_code == 204
+        assert wall.get(CONFIG, headers=manage).status_code == 403
+        grants[MEMBER_TOKEN].clear()
+        assert wall.get(WATCH, headers=watch).status_code == 403

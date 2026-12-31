@@ -390,7 +390,7 @@ test('恢复标签时重新验证会话，离线时不显示上次管理员的�
 })
 
 test('T-31 管理员连接 Home Assistant，检查设备状态、断线恢复与断开清理', async ({ page, browser, baseURL, request }) => {
-  const fixture = 'http://127.0.0.1:18733'
+  const fixture = ('http://127.0.0.1:' + (process.env.SMART_HOME_E2E_HA_PORT ?? '18733'))
   const token = process.env.SMART_HOME_E2E_HA_TOKEN!
   const mode = async (value: string) => expect((await request.get(fixture + '/mode/' + value)).ok()).toBe(true)
   const snapshot = async () => (await page.request.get('/api/ha')).json()
@@ -517,7 +517,7 @@ test('T-31 管理员连接 Home Assistant，检查设备状态、断线恢复与
 
 test('T-31 确认房间后重连和更新令牌保留绑定，只有确认更换实例才清除', async ({ page, request }) => {
   test.setTimeout(45000)
-  const fixture = 'http://127.0.0.1:18733'
+  const fixture = ('http://127.0.0.1:' + (process.env.SMART_HOME_E2E_HA_PORT ?? '18733'))
   const token = process.env.SMART_HOME_E2E_HA_TOKEN!
   const headers = { 'X-Smart-Home': '1' }
   const mode = async (name: string) => expect((await request.get(fixture + '/mode/' + name)).ok()).toBe(true)
@@ -692,7 +692,7 @@ test('T-31 平板令牌失效时只更新原实例，并发改绑使更换确认
 
 test('T-31 空清单提示如何添加设备，保留品牌和社区入口', async ({ page }) => {
   const empty: HAState = {
-    url: 'http://127.0.0.1:18733', config_version: 1, version: '2026.12.3', status: 'connected',
+    url: ('http://127.0.0.1:' + (process.env.SMART_HOME_E2E_HA_PORT ?? '18733')), config_version: 1, version: '2026.12.3', status: 'connected',
     devices: [], entities: [], last_sync: null, last_attempt: null, error: null,
   }
   await page.route('**/api/ha', route => route.fulfill({ json: empty }))
@@ -740,7 +740,7 @@ test('空间配图、操作提示和深色模式适配桌面与手机', async ({
 
 test('房间绑定随改绑即时隔离，获授权成员能开关单灯并看到外部关灯', async ({ page, browser, baseURL, request }) => {
   test.setTimeout(50000)
-  const fixture = 'http://127.0.0.1:18733'
+  const fixture = ('http://127.0.0.1:' + (process.env.SMART_HOME_E2E_HA_PORT ?? '18733'))
   const headers = { 'X-Smart-Home': '1' }
   await request.get(fixture + '/mode/normal')
   await openHome(page)
@@ -879,7 +879,7 @@ test('品牌检索区分协议，厂商匹配和配置链接只使用明确的�
 })
 
 test('品牌目录引导官方集成，取消或离线不新增设备，恢复同步后可绑定房间', async ({ page, context, request }) => {
-  const fixture = 'http://127.0.0.1:18733'
+  const fixture = ('http://127.0.0.1:' + (process.env.SMART_HOME_E2E_HA_PORT ?? '18733'))
   const headers = { 'X-Smart-Home': '1' }
   const mode = async (value: string) => expect((await request.get(fixture + '/mode/' + value)).ok()).toBe(true)
   const dialog = page.getByRole('dialog')
@@ -1022,7 +1022,7 @@ test('品牌目录引导官方集成，取消或离线不新增设备，恢复�
 })
 
 test('Marketplace 社区集成只引导到本地 HA，按同步清单查看新增项并在断开后撤销入口', async ({ page, context, request }) => {
-  const fixture = 'http://127.0.0.1:18733'
+  const fixture = ('http://127.0.0.1:' + (process.env.SMART_HOME_E2E_HA_PORT ?? '18733'))
   const headers = { 'X-Smart-Home': '1' }
   const mode = async (value: string) => expect((await request.get(fixture + '/mode/' + value)).ok()).toBe(true)
   const title = 'Marketplace 社区集成'

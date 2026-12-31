@@ -22,6 +22,10 @@
 !deploy/product/nginx.conf
 !deploy/product/bridge.conf
 !deploy/product/auto-lan.conf
+!deploy/product/mdns.py
+!deploy/product/public.conf
+!deploy/product/public-wall.conf
+!deploy/product/remote_runtime.py
 !deploy/init.py
 !deploy/init_fnos.py
 !deploy/nginx.fnos.conf

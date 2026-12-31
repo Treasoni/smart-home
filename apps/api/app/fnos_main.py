@@ -39,7 +39,7 @@ def _refresh(state):
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    app.state.auto_lan = auto_lan_enabled()
+    app.state.auto_lan = auto_lan_enabled(require_hostname=False)
     database = Path(os.getenv("SMART_HOME_DB", "data/fnos.sqlite3"))
     database.parent.mkdir(parents=True, exist_ok=True)
     store = SetupStore(database)

@@ -133,6 +133,8 @@ src/**
 !src/accounts.ts
 !src/Auth.tsx
 !src/AccountDialog.tsx
+!src/PhoneConnect.tsx
+!src/cinemaRoutes.ts
 !src/SystemUpdates.tsx
 !src/RoomPermissions.tsx
 !src/DeviceCenter.tsx

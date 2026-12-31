@@ -9,6 +9,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from . import auth, devices, floor_plan, ha, ha_events, models, permissions, rooms, textures, updates, users
+from . import connect as lan_connect, remote_access
 from .database import connect, initialize
 from .device_events import DeviceEvents, router as events_router
 from .ha_lights import LightChannel
@@ -38,6 +39,8 @@ async def lifespan(app: FastAPI):
         worker(ha.refresh_loop, app.state.db_path, notify),
         worker(ha_events.listen, app.state.db_path, app.state.light_channel, notify),
     ]
+    if app.state.auto_lan and os.getenv("SMART_HOME_REMOTE_CAPABLE") == "1":
+        tasks.append(asyncio.create_task(remote_access.follow_binding(app.state.db_path.parent)))
     try:
         yield
     finally:
@@ -51,6 +54,8 @@ app = FastAPI(title="Smart Home", lifespan=lifespan, docs_url=None, redoc_url=No
 app.middleware("http")(local_requests)
 app.add_middleware(Gate)
 app.include_router(updates.router)
+app.include_router(lan_connect.router)
+app.include_router(remote_access.router)
 app.include_router(auth.router)
 app.include_router(auth.internal)
 app.include_router(users.router)

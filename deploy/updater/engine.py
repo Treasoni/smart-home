@@ -13,9 +13,11 @@ from .install import validate_project
 PORTS = {"hub": ["0.0.0.0:8443:8443"], "cinema": ["0.0.0.0:18621:8443", "0.0.0.0:18622:8444"]}
 PRODUCTS = ("hub", "cinema")
 DATA = ("hub_data", "hub_tls", "cinema_data", "cinema_setup")
+EXCLUSIVE = (*DATA, "wall_bridge")
 OWNER = "io.smart-home.owner"
 ROLE = "io.smart-home.role"
 MANAGED = "io.smart-home.managed"
+WALL_BRIDGE = "io.smart-home.wall-bridge"
 
 
 def require(ok):
@@ -81,28 +83,36 @@ class Engine:
         require(re.fullmatch("[0-9a-f]{32}", owner))
         self.owner = owner
 
-    def volume_names(self, generation, bridge=None):
+    def volume_names(self, generation, bridge=None, wall_bridge=None):
         require(re.fullmatch("[0-9a-f]{32}", generation))
         prefix = self.project + "_" + generation + "_"
-        return {**{key: prefix + key for key in DATA}, "hub_bridge": bridge or prefix + "hub_bridge"}
+        volumes = {**{key: prefix + key for key in DATA}, "hub_bridge": bridge or prefix + "hub_bridge"}
+        if not bridge or wall_bridge:
+            volumes["wall_bridge"] = wall_bridge or prefix + "wall_bridge"
+        return volumes
 
     def _volume(self, name, key):
         require(re.fullmatch(self.project + "_[0-9a-f]{32}_" + key, name))
         entry = inspect("volume", name)
+        labels = entry.get("Labels") or {}
         require(entry["Name"] == name and entry["Driver"] == "local" and not entry.get("Options")
-                and entry["Labels"][OWNER] == self.owner and entry["Labels"][ROLE] == key)
+                and labels.get(OWNER) == self.owner and labels.get(ROLE) == key)
+
+    def _create_volume(self, name, key):
+        docker("volume", "create", "--label", OWNER + "=" + self.owner, "--label", ROLE + "=" + key, name)
 
     def provision(self, volumes, *, first):
         if first and self.network not in docker("network", "ls", "--format", "{{.Name}}").split():
             docker("network", "create", "--label", OWNER + "=" + self.owner, self.network)
-        for key in (*DATA, "hub_bridge") if first else DATA:
-            docker("volume", "create", "--label", OWNER + "=" + self.owner, "--label", ROLE + "=" + key,
-                   volumes[key])
+        for key in volumes if first else DATA:
+            self._create_volume(volumes[key], key)
         self.validate(volumes)
 
     def validate(self, volumes):
-        require(set(volumes) == {*DATA, "hub_bridge"})
+        require(set(volumes) in ({*DATA, "hub_bridge"}, {*DATA, "hub_bridge", "wall_bridge"}))
         require(len({volumes[key].removesuffix("_" + key) for key in DATA}) == 1)
+        if "wall_bridge" in volumes:
+            require(volumes["wall_bridge"] == volumes["hub_bridge"].removesuffix("hub_bridge") + "wall_bridge")
         network = inspect("network", self.network)
         require(network["Labels"][OWNER] == self.owner and network["Driver"] == "bridge")
         for key, name in volumes.items():
@@ -120,6 +130,15 @@ class Engine:
         require(item["Config"]["Labels"][MANAGED] == service + "-v1" and channel.DIGEST.fullmatch(item["Id"]))
         return item["Id"]
 
+    def _ensure_wall_bridge(self, volumes):
+        self.validate(volumes)
+        name = volumes["hub_bridge"].removesuffix("hub_bridge") + "wall_bridge"
+        if name not in docker("volume", "ls", "-q").split():
+            self._create_volume(name, "wall_bridge")
+        self._volume(name, "wall_bridge")
+        require(not docker("ps", "-q", "--filter", "volume=" + name))
+        return {**volumes, "wall_bridge": name}
+
     def prepare(self, release, volumes, old=None):
         images = release["images"]
         ids = {}
@@ -128,10 +147,18 @@ class Engine:
             ids[s] = self.resolve(s, images[s], pull=changed)
             if not changed:
                 require(ids[s] == old["ids"][s])
+        # Leave the committed/rollback layout untouched. Only the new target
+        # mounts this socket volume, which can be reused after a failed attempt.
+        if old is not None and "wall_bridge" not in volumes and all(
+            inspect("image", ids[s])["Config"]["Labels"].get(WALL_BRIDGE) == "1" for s in PRODUCTS
+        ):
+            volumes = self._ensure_wall_bridge(volumes)
         return {"release": release, "volumes": volumes, "ids": ids}
 
     def mounts(self, service, volumes):
         common = {"/run/upgrade-gate": (self.project + "_gate", False)}
+        if "wall_bridge" in volumes:
+            common["/run/wall-bridge"] = (volumes["wall_bridge"], service == "cinema")
         if service == "hub":
             return {**common, "/data": (volumes["hub_data"], True), "/tls": (volumes["hub_tls"], True),
                     "/run/bridge": (volumes["hub_bridge"], True), "/run/updater": (self.project + "_socket", False)}
@@ -232,7 +259,7 @@ class Engine:
             if item:
                 require(any(self.matches(item, service, d) for d in allowed))
         ids = {item["Id"] for item in items.values() if item}
-        for name in {d["volumes"][key] for d in allowed for key in DATA}:
+        for name in {d["volumes"][key] for d in allowed for key in EXCLUSIVE if key in d["volumes"]}:
             users = docker("ps", "-q", "--no-trunc", "--filter", "volume=" + name)
             require(set(users.split()) <= ids)
         return items
@@ -242,5 +269,5 @@ class Engine:
         for item in items.values():
             if item and (item["State"]["Running"] or item["State"]["Restarting"]):
                 docker("stop", "--time", "40", item["Id"], timeout=60)
-        for name in {d["volumes"][key] for d in allowed for key in DATA}:
+        for name in {d["volumes"][key] for d in allowed for key in EXCLUSIVE if key in d["volumes"]}:
             require(not docker("ps", "-q", "--filter", "volume=" + name))

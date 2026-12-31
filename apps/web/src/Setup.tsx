@@ -6,6 +6,7 @@ import '@radix-ui/themes/styles.css'
 import { admin, Alert, Input, RequestError } from './setup-client'
 import './setup.css'
 import { FnosWizard, type FnosConfig } from './FnosWizard'
+import { cinemaPath, isRemoteCinema } from './cinemaRoutes'
 
 type Session = {
   enabled: boolean; claimed: boolean; authenticated: boolean
@@ -119,7 +120,7 @@ function Setup() {
   return <Theme appearance="dark" accentColor="amber" grayColor="sand" radius="large"
     className={'setup' + (welcome ? ' sign-in' : '')}>
     <header className="setup-width">
-      <a className="cinema-brand" href={fnosConfig ? '/cinema' : undefined}><Aperture size={28} />家庭影视墙</a>
+      <a className="cinema-brand" href={fnosConfig ? cinemaPath('watch') : undefined}><Aperture size={28} />家庭影视墙</a>
       {fnosConfig && <button disabled={leaving} onClick={logout}>
         <LogOut size={16} />退出登录
       </button>}
@@ -134,7 +135,7 @@ function Setup() {
       </main> : session.combined && !session.home_admin ? <main className="setup-status">
         <ShieldCheck size={32} /><h1>请先登录智能家居中枢</h1>
         <p>请用中枢管理员账号登录，点头像，选择「影视墙设置」。家人观看时请在中枢点「影视」。</p>
-        <Button asChild radius="full"><a href={`https://${location.hostname}:8443/`}>前往中枢<ArrowRight size={16} /></a></Button>
+        <Button asChild radius="full"><a href={isRemoteCinema() ? '/' : `https://${location.hostname}:8443/`}>前往中枢<ArrowRight size={16} /></a></Button>
       </main> : fnosConfig ? <>
         {notice && <div className="setup-width"><Alert message={notice} /></div>}
         <FnosWizard config={fnosConfig} saved={setFnosConfig} reload={() => reload()} />
