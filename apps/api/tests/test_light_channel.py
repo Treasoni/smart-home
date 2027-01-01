@@ -43,6 +43,7 @@ class Home:
         self.drop = None
         self.reject = None
         self.pause_lookup = None
+        self.during_load = None
         self.counts = Counter()
         self.writes = []
         self.hold = None
@@ -75,6 +76,14 @@ class Home:
             elif kind == "get_states":
                 value = list(self.states.values())
             elif kind == DEVICES:
+                if self.during_load and "state_changed" in subscriptions:
+                    key, self.during_load = self.during_load, None
+                    self.states[key]["state"] = "on"
+                    await ws.send(json.dumps({
+                        "type": "event", "id": subscriptions["state_changed"],
+                        "event": {"event_type": "state_changed",
+                                  "data": {"entity_id": key, "new_state": self.states[key]}},
+                    }))
                 value = self.devices
             elif kind == ENTITIES:
                 value = list(self.registry.values())
@@ -116,6 +125,10 @@ class Home:
         path = f"{self.room}/{self.bindings[key]}/control"
         return await self.client.post(path, json={"entity_id": key, "state": state})
 
+    async def query(self, key):
+        path = f"{self.room}/{self.bindings[key]}/query"
+        return await self.client.post(path, json={"entity_id": key})
+
     async def local_states(self):
         data = (await self.client.get(self.room)).raise_for_status().json()
         return {e["entity_id"]: e["state"] for device in data["devices"] for e in device["entities"]}
@@ -143,6 +156,38 @@ async def home(database, owner, monkeypatch):
             yield hub
 
 
+async def test_other_lamp_changing_during_first_inventory_does_not_cancel_control(home):
+    home.during_load = HALL
+    assert (await home.control(DESK)).json() == {"confirmed": True}
+    assert home.counts["get_states"] == home.counts[DEVICES] == home.counts[ENTITIES] == 1
+    # The other lamp still needs to be read before a later click can use it.
+    assert (await home.control(HALL)).json() == {"confirmed": True}
+    assert home.counts["get_states"] == 2
+    assert home.writes == [(DESK, "on")]
+
+
+async def test_target_changing_during_first_inventory_is_reread_before_dispatch(home):
+    home.during_load = DESK
+    assert (await home.control(DESK)).json() == {"confirmed": True}
+    assert home.counts["get_states"] == 2
+    assert home.writes == []
+    assert (await home.local_states())[DESK] == "on"
+
+
+async def test_manual_query_after_delayed_reply_reads_ha_without_a_second_write(home):
+    home.hold = DESK
+    command = asyncio.create_task(home.control(DESK))
+    await home.reply(await asyncio.wait_for(home.pending.get(), 2), accepted_only=True)
+    assert (await command).json() == {"confirmed": False}
+    reads = home.counts["get_states"]
+    home.states[DESK]["state"] = "on"
+    assert (await home.local_states())[DESK] == "off"
+    assert (await home.query(DESK)).json() == {"state": "on"}
+    assert (await home.local_states())[DESK] == "on"
+    assert home.counts["get_states"] == reads + 1
+    assert home.writes == [(DESK, "on")]
+
+
 async def test_hundred_commands_reuse_auth_and_inventory(home):
     sequence = [(DESK, state) for state in ["on", "off"] * 50]
     for key, state in sequence:
@@ -160,6 +205,7 @@ async def test_other_light_finishes_first_without_unlocking_busy_light(home):
     pending = await asyncio.wait_for(home.pending.get(), 2)
     try:
         assert (await home.control(DESK)).status_code == 409
+        assert (await home.query(DESK)).status_code == 409
         hall = await asyncio.wait_for(home.control(HALL), 2)
         assert hall.json() == {"confirmed": True}
         assert not desk.done()
@@ -189,7 +235,10 @@ async def test_disabled_parent_invalidates_cached_control_and_forces_read_only_c
     event = {"event_type": "device_registry_updated",
              "data": {"action": "update", "device_id": "desk", "changes": {"disabled_by": None}}}
     await ws.send(json.dumps({"type": "event", "id": number, "event": event}))
-    assert (await home.control(DESK, "off")).status_code in {404, 409, 502}
+    stopped = await home.control(DESK, "off")
+    assert stopped.status_code == 502
+    assert stopped.headers["X-Error-Code"] == "light_not_sent"
+    assert "未发送指令" in stopped.json()["detail"]
     assert home.counts[DEVICES] > reads
     assert home.writes == [(DESK, "on")]
 
@@ -222,7 +271,8 @@ async def test_disconnect_after_dispatch_never_replays_on_recovery(home):
     request = asyncio.create_task(home.control(DESK))
     ws, *_ = await asyncio.wait_for(home.pending.get(), 2)
     await ws.close()
-    assert (await request).status_code == 502
+    response = await request
+    assert response.status_code == 502 and "X-Error-Code" not in response.headers
     (await home.client.post("/api/ha/sync")).raise_for_status()
     assert (await home.local_states())[DESK] == "off"
     home.hold = None
@@ -272,7 +322,8 @@ async def test_interrupted_subscription_is_discarded_before_next_click(home, mon
     home.drop = "subscribe_events"
     with monkeypatch.context() as scoped:
         scoped.setattr(ha_client, "_TIMEOUT_SECONDS", 0.2)
-        assert (await home.control(DESK)).status_code == 502
+        response = await home.control(DESK)
+        assert response.status_code == 502 and response.headers["X-Error-Code"] == "light_not_sent"
     assert not home.writes
     assert (await home.control(DESK)).json() == {"confirmed": True}
     assert home.counts["auth"] == 2
@@ -291,7 +342,8 @@ async def test_missing_capability_falls_back_before_any_write(home, command):
 async def test_disconnect_retires_socket_and_revokes_old_binding(home):
     assert (await home.control(DESK)).json() == {"confirmed": True}
     ws, _ = home.watchers["state_changed"]
-    (await home.client.delete("/api/ha?config_version=1")).raise_for_status()
+    (await home.client.post("/api/ha/disconnect?config_version=1",
+                            json={"binding_ids": list(home.bindings.values())})).raise_for_status()
     await asyncio.wait_for(ws.wait_closed(), 2)
     assert (await home.control(DESK, "off")).status_code == 404
     assert home.writes == [(DESK, "on")]

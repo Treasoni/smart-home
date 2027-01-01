@@ -5,10 +5,16 @@ export type Entity = {
   entity_id: string
   device_id: string | null
   registry_id: string | null
+  channel_id?: string | null
+  can_control?: boolean
   name: string
   state: string
   unit: string | null
 }
+export function entityKey(item: Entity) {
+  return item.device_id ? item.channel_id : item.registry_id
+}
+
 export type HAState = {
   config_version: number
   url: string | null
@@ -44,7 +50,8 @@ export const ha = {
       // all bindings on renewal. Only an explicit list means replacement.
       version ? { ...data, replace_binding_ids: replacement ?? null } : data, 20000),
   sync: () => request<HAState>('ha/sync', 'POST', undefined, 20000),
-  disconnect: (version: number) => request<void>('ha?config_version=' + version, 'DELETE'),
+  disconnect: (version: number, bindingIds: string[]) =>
+    request<void>('ha/disconnect?config_version=' + version, 'POST', { binding_ids: bindingIds }),
 }
 
 export const stateNames = new Map(Object.entries({

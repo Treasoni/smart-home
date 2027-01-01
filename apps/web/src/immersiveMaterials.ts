@@ -6,9 +6,13 @@ type Light = { id: string; on: boolean; x: number; y: number; height: number }
 // Keep dormant bindings in the layout so their first switch-on never has to
 // subdivide an existing wall. Coordinates are local to this room, in cm.
 export function roomLights(room: PlanRoom, lit: string[]): Light[] {
-  return room.items.flatMap(item => item.kind === 'lamp' && item.binding_id
+  const lamps = room.items.flatMap(item => item.kind === 'lamp' && item.binding_id
     ? [{ id: item.binding_id, on: lit.includes(item.binding_id), x: item.x, y: item.y,
       height: itemSize(item).height * 147 / 165 }] : [])
+  for (const p of room.points ?? []) {
+    lamps.push({ id: p.binding_id, on: lit.includes(p.binding_id), x: p.x, y: p.y, height: Math.max(15, p.z - 8) })
+  }
+  return lamps
 }
 
 function contactShadows(ctx: CanvasRenderingContext2D, room: PlanRoom, scale: number, walls?: Edge[]) {
@@ -245,7 +249,7 @@ export function createImmersiveMaterials(webgl: boolean) {
     floor(room: PlanRoom, lights: Light[], surface: THREE.ShapeGeometry, contacts?: Edge[]) {
       if (!webgl) return
       const { width, depth, room_id: id } = room
-      const key = JSON.stringify([width, depth, room.vertices, room.items, contacts])
+      const key = JSON.stringify([width, depth, room.vertices, room.items, room.points, contacts])
       let entry = floors.get(id)
       if (!entry || entry.key !== key) {
         entry?.material.map?.dispose()

@@ -29,12 +29,17 @@ async function household(page: Page, reply?: 'timeout' | 'unconfirmed' | 'denied
     { binding_id: 'desk', name: desk.name, entities: [desk] },
   ] }
   const writes: { method: string; path: string; body: unknown }[] = []
-  const home = { layout, floor, desk, data, writes, reads: 0 }
+  const home = { layout, floor, desk, data, writes, reads: 0, queries: [] as unknown[], queryFails: false }
   await page.route('**/api/**', async route => {
     const request = route.request()
     const path = new URL(request.url()).pathname
     if (request.method() !== 'GET') {
       const body = request.postDataJSON()
+      if (path === '/api/rooms/living/devices/floor/query' && request.method() === 'POST') {
+        home.queries.push(body)
+        if (home.queryFails || data.stale) return route.fulfill({ status: 502, json: { detail: '未能核实灯态' } })
+        return route.fulfill({ json: { state: floor.state } })
+      }
       writes.push({ method: request.method(), path, body })
       if (path === first.path) {
         if (reply === 'timeout') return route.abort('timedout')
@@ -160,6 +165,51 @@ for (const reply of ['timeout', 'unconfirmed'] as const) {
     expect(home.writes).toEqual([first])
   })
 }
+
+test('T-33 发送前核实被中止时明确告知未发送，不把它显示为回报延迟', async ({ page }) => {
+  const home = await household(page)
+  await page.route('**/devices/floor/control', route => route.fulfill({
+    status: 502, headers: { 'X-Error-Code': 'light_not_sent' }, json: { detail: '灯具核实未完成，未发送指令。' },
+  }))
+  await page.goto('/')
+  await toggle(page).click()
+  await expect(page.getByRole('alert')).toContainText('未发送指令')
+  await expect(page.getByRole('button', { name: '查询状态' })).toHaveCount(0)
+  await expect(toggle(page)).toBeEnabled()
+  await expect(toggle(page)).not.toBeChecked()
+  expect(home.writes).toEqual([])
+})
+
+test('T-33 查询失败时操作前缓存不能解锁，重新向 HA 核实关灯后才恢复', async ({ page }) => {
+  const home = await household(page, 'unconfirmed')
+  home.data.last_sync = new Date(Date.now() - 30000).toISOString()
+  home.queryFails = true
+  await page.goto('/')
+  await toggle(page).click()
+  const query = page.getByRole('button', { name: '查询状态' })
+  await query.click()
+  await expect(page.locator('.im-data')).toContainText('查询失败，状态待确认')
+  await expect(page.locator('.im-data')).toContainText('1 盏待确认')
+  const roomSummary = page.locator('.im-row small')
+  await expect(roomSummary).toHaveText('灯态待确认')
+  await expect(roomSummary).not.toContainText('亮灯 0 盏')
+  await expect(page.locator('.im-data').getByText('灯已关', { exact: true })).toHaveCount(0)
+  await expect(pin(page)).toHaveAttribute('aria-busy', 'false')
+  await expect(pin(page)).toHaveAttribute('aria-disabled', 'true')
+  await expect(page.locator('.reading-last')).toContainText('上次状态 · 已关闭')
+  await expect(page.locator('.reading-last time')).toHaveAttribute('datetime', home.data.last_sync)
+  await expect(toggle(page)).toBeDisabled()
+  await expect(query).toBeVisible()
+  expect(home.queries).toEqual([{ entity_id: 'light.floor' }])
+  home.queryFails = false
+  await query.click()
+  await expect(toggle(page)).toBeEnabled()
+  await expect(toggle(page)).not.toBeChecked()
+  await expect(query).toHaveCount(0)
+  expect(home.queries).toHaveLength(2)
+  await expect(roomSummary).toHaveText('亮灯 0 盏')
+  expect(home.writes).toEqual([first])
+})
 
 test('T-26 HA 操作后离线，过期回报不能解除待确认或重发', async ({ page }) => {
   const home = await household(page, 'offline')

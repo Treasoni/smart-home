@@ -95,7 +95,9 @@ def validate_structures(levels: list[Level], plans: dict[str, Storey]) -> None:
             for target, layout, top in ((level, lower, False), (above, upper, True)):
                 area = link.footprint(top)
                 padded = link.footprint(top, margin=10)
-                if not padded.fits(layout.walls):
+                partitions = [((layout.room.x + w.a.x, layout.room.y + w.a.y),
+                               (layout.room.x + w.b.x, layout.room.y + w.b.y)) for w in layout.room.partitions]
+                if not padded.fits(layout.walls) or padded.crosses(partitions):
                     raise HTTPException(422, "结构及楼梯落脚区须在上下对应房间内，距墙至少 10 厘米")
                 if top or link.kind == "stairs":
                     if any(area.collides(item) for candidate in plans[target.id].layouts.values()

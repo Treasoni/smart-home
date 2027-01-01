@@ -1,7 +1,8 @@
 import { expect, test, type Page } from '@playwright/test'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import type { CustomModel } from '../src/customModels'
-import type { Plan } from '../src/plan'
+import type { LoadedPlan, Plan } from '../src/plan'
+import { disconnectHA } from './homeSession'
 import { restoreWebGL } from './restoreWebGL'
 
 const headers = { 'X-Smart-Home': '1' }
@@ -305,5 +306,66 @@ test('触屏上选择模型，SVG 回退、分类、放置、旋转及还原', a
     const rows: CustomModel[] = await (await page.request.get('/api/models')).json()
     for (const row of rows) await page.request.delete('/api/models/' + row.id, { headers })
     await context.close()
+  }
+})
+
+test('T-38 导入 GLB 后按名称绑定灯带，调整家具高度后标记跟随，全程不误控', async ({ page }) => {
+  const { request } = page
+  const ha = 'http://127.0.0.1:18733'
+  const write = { headers, failOnStatusCode: true }
+  await login(page)
+  await page.setViewportSize({ width: 1420, height: 1050 })
+  const room = await (await request.post('/api/rooms', { ...write, data: { name: '阅读角' } })).json()
+  const read = async () => {
+    const plan: LoadedPlan = await (await request.get('/api/floor-plan?version=3')).json()
+    return plan.levels.flatMap(l => l.rooms).find(r => r.room_id === room.id)
+  }
+  let version: number | undefined, chair: CustomModel | undefined
+  try {
+    await request.get(ha + '/mode/dual', { failOnStatusCode: true })
+    const connection = await request.put('/api/ha', {
+      ...write, data: { url: ha, token: process.env.SMART_HOME_E2E_HA_TOKEN },
+    })
+    version = (await connection.json()).config_version
+    await page.goto('/')
+    await click(page, '户型设计')
+    await page.getByLabel('待绘制房间').selectOption(room.id)
+    await click(page, '放入 4 × 3 m')
+    await open(page)
+    await select(page, fixture().glb)
+    await page.getByLabel('模型分类').selectOption('座椅')
+    await click(page, '保存到模型库')
+    await click(page, '添加焦糖休闲椅')
+    const records: CustomModel[] = await (await request.get('/api/models')).json()
+    chair = records.find(m => m.name === '焦糖休闲椅')
+    await click(page, '保存户型')
+    await expect.poll(async () => (await read())?.items[0]?.model_id).toBe(chair!.id)
+    await page.reload()
+    await click(page, '布置设备')
+    const panel = page.locator('.placement-panel')
+    await click(page, '家具模型')
+    await panel.getByLabel('选择布置房间').selectOption(room.id)
+    await expect(panel.getByLabel('附着到')).toContainText('焦糖休闲椅')
+    await panel.locator('.placement-results button').filter({ hasText: 'light.strip' }).click()
+    await page.screenshot({ path: 'test-results/t38-model-attach.png' })
+    await click(page, '确认绑定')
+    await expect(panel.getByRole('status')).toContainText('已布置')
+    const point = (await read())!.points![0]
+    expect(point).toMatchObject({ item: 0, anchor: 'model', z: 81 })
+    await click(page, '完成布置')
+    await click(page, '户型设计')
+    await page.getByLabel('选择家具').selectOption('0')
+    await page.getByLabel('家具高（米）').fill('0.95')
+    await page.getByLabel('家具高（米）').blur()
+    await click(page, '保存户型')
+    await expect.poll(async () => (await read())?.points?.[0]).toEqual({ ...point, z: 95 })
+    await page.reload()
+    await expect(button(page, '切换灯带')).toBeVisible()
+    expect(await (await request.get(ha + '/calls')).json()).toEqual([])
+  } finally {
+    if (version !== undefined) await disconnectHA(page, version)
+    await request.get(ha + '/mode/normal', { failOnStatusCode: true })
+    await request.delete('/api/rooms/' + room.id, write)
+    if (chair) await request.delete('/api/models/' + chair.id, write)
   }
 })

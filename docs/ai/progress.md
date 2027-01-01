@@ -54,6 +54,50 @@ T-DIST-13 · development P5 本地开发交接完成。阶段 1～6 代码由独
 
 ## 已完成
 
+T-GIT-07 · 2027-01-01 · Codex 整理 T-33 至 T-38，基点 `6ddd2f1`，模板提交 `ba9f9a3`，中控代码、测试和手册单独提交。仅推送 `origin/Treasoni/review-smart-home-control`，以 `git ls-remote --heads origin` 核对分支。未合并、打标签、发布镜像或更新 Mac 服务。
+
+- `git diff --cached --check`、`python3.12 -B .ai/agent.py check` 通过。工作区验收指纹与 T-38 一致。`git checkout-index` 导出后逐项核对 620 个验收文件，内容一致。干净副本按开发指南离线执行 `preview`、`sync`、`check`，生成本机配置后检查通过。未提交本机配置、数据库、备份或录屏。
+- 从导出的源码复用开发依赖，`npm --prefix apps/web run build` 通过，`python -B -m pytest -p no:cacheprovider -q apps/api/tests/test_spatial_channels.py apps/api/tests/test_temperature_source.py apps/api/tests/test_mobile_access.py` 47 项通过。本次仅交付代码，完整回归与实机待验项见 T-38。
+
+T-38 · 2027-01-01 · Codex 完成 development P5。支持整层起稿、导入底图校准、连续画墙与统一命名。登录显示可旋转演示或自家楼层。管理员在 3D 家庭选择安装面或模型，再确认具体 HA 实体。同一控制器可逐路分房，按房间隔离查看与控制。操作见[中控手册](../home.md#第一次使用中控)。
+
+- `python3.12 -B .ai/agent.py verify --run development T-38` 最终同轮通过 API、Web 构建、浏览器及 Compose。后端 2580 项通过，宿主缺少 FFmpeg 跳过 1 项。Chrome 341 项通过。隔离 Compose 覆盖重建、断线恢复、局域网 HTTPS 与影视入口隔离。先前检查暴露的多层首页预期、墙面默认落点和证书挂载问题已复测。证书测试通过 `SMART_HOME_TLS_TEST_ROOT` 指向容器可访问的父目录，使用临时子目录。
+- 无外网测试镜像中用 `python -B -m pytest -q -p no:cacheprovider` 补跑 `test_fnos_playback.py` 和 `test_spatial_channels.py` 共 12 项通过，包括宿主跳过的真实转码。另运行 `python3.12 -B tests/lan_smoke.py --browser`，Firefox 两个 HTTPS 会话登录、模拟控灯、推送与登出通过。`python3.12 -B workspace/T-38/dual_smoke.py` 通过，服务重建保留两路灯的位置、短墙和成员权限，越权操作没有发往 HA。
+- Playwright 补测 14 种窗口尺寸。WebKit、Firefox 各 12 项专项通过，触控用例使用各自支持的交互，Chrome 单独覆盖多指和取消。WebGL 不可用时仍可布置和控制获准的单灯。按墙段顺序和方向测试 288 组网格、独立内室，几何校验通过且面积守恒。生产构建基线 `SMART_HOME_BASELINE=1 npm --prefix apps/web run test:e2e -- --grep 'T-24|T-30'` 8 项通过。
+- 额外使用隔离的 Home Assistant Core 2026.12.4、虚拟双灯集成和已构建的中控镜像。容器内 `python3 -B lab.py` 通过 WebSocket 同步、同机分路、外部回报、实体改名、撤销权限检查。`python3.12 -B workspace/T-38/ui_capture.py <临时依赖目录>` 驱动 Chrome 画两室、保存、选天花板和床、核对实体编号、独立控灯。布置零指令，点击两次产生两次独立写入，390 × 844 和 1180 × 820 两个新会话均显示正确户型与灯态。脚本、录屏和脱敏结果在本地忽略目录 `workspace/T-38/`。录屏 MP4 已完整解码，WebKit 和 Chrome 播放抽检通过。
+- `python3.12 -B .ai/agent.py check` 和 `git diff --check` 通过。开发验收无阻塞。本轮未部署、未连接家庭 HA、未实测手机和平板硬件。当前保存直接更新共享布局，图片仅在编辑页使用。下一步分开处理跨端草稿与发布、场景授权、其他控制面板。明确部署、完成备份后核对实机和家庭网络。
+
+T-37 · 2027-01-01 · Codex 完成 shared-assets P2。按 `.agent-template-kits/install-state.json` 使用模板 41812ec，保留 Rulesync 53.1.0、双客户端、定制的业务验证和本机设置。新增 `atk-frontend-design`，补齐经验文档种子，更新[技能使用说明](../../.ai/guides/common/skill-invocation.md)。
+
+- 从模板库对本项目预览并执行 `python3.12 -B scripts/install.py update --target <项目> --offline --apply --yes`，应用 29 项，二次预览无变化。项目 `python3.12 -B .ai/agent.py` 的 `doctor`、`preview --offline`、`sync --offline`、`check --offline` 和 `git diff --check` 通过。
+- 在模板库使用 Python 3.12 执行 `python3 scripts/sync-runtime-skills.py --apply --with-external`，再用 `--check --with-external --offline` 确认一致。完整同步直接指向项目的预览发现同名冲突，项目使用同一引擎单独同步 `external-skills`。本机 `workspace/T-37/project_external.py` 的 `preview`、`apply`、`check` 分别核对锁文件、应用和检查。Codex 与 Claude Code 分别生成 96 和 61 个第三方文件。隔离客户端只读取技能元数据，两端均识别 39 个项目技能，未向模型发送请求。第三方技能需在本机启用，重新打开项目会话后使用。未执行全量业务测试，未改应用或部署。
+
+T-36 · 2027-01-01 · Codex 完成 development P5、release P3。指定 Mac 的登录页和中控工具栏已内置[实时连接卡](../home.md#在手机和平板上使用)。同一家庭网关下 Mac 换址会更新服务证书并验证新入口。换网关时先关闭手机入口，再由本机管理员确认。手机换房间不改变账号、权限或设备绑定。未提交、推送或公开发布。
+
+- `python3.12 -B .ai/agent.py verify --run development T-36` 首轮在长工具栏和平板布局回归后中止，修复并复验。开发和 `python3.12 -B .ai/agent.py verify --run release T-36` 最终在相同输入下各四项通过。API 各 2,570 项通过，宿主缺少 FFmpeg 跳过 1 项，候选镜像内离线补跑该文件 2 项通过。前端构建、326 个浏览器用例及三组隔离 Compose 通过。另以 `tests/mac_lan_smoke.py` 和临时项目验证换址、同 IP 换网、断网、旧授权失效、心跳过期、恢复与回退。
+- 以 `python3.12 -Bu workspace/T-36/deploy36.py install` 在指定本机切换家居服务。保留原卷、账号和证书，完成在线和冷备份。首轮验收脚本的指纹格式化错误触发回退，确认双入口已恢复后修正脚本，在两个隔离测试地址复验再切换成功。菜单栏应用由用户启动，保留原手动恢复入口并更新为直达连接卡，撤销 T-35 的专用临时地址和转发。
+- 本地验收脚本 `live36.py`、`peer36.py`、`steady36.py`、`final36.py` 全部通过。Chrome 和 WebKit 各七种尺寸，正式页面二维码解码与实际地址一致。Firefox 两种触控尺寸及独立虚拟机验证 HTTPS，无需改系统信任。72 轮连续检查稳定，双入口各 49 个资源匹配，两服务健康无重启。原卷完整性、外键和账号、房间、设备绑定、户型与权限数量一致。没有操作真实家电。后续由家庭管理员按卡片在实机核对证书与漫游。若需回退，先保留新写入，按当前网络确认地址和证书后用原卷及旧版本恢复。
+
+T-35 · 2027-01-01 · Codex 完成 release P3。已在指定 Mac 部署 T-33、T-34 修复版。保留原家居卷、本机入口和家庭根证书，仅对当前 Wi-Fi 地址开放 HTTPS。原库未设置账号、房间或设备，已先备份原卷及证书配置，副本连续升级两次通过。未提交、推送或公开发布。
+
+- `python3.12 -B .ai/agent.py verify --run release T-35` 首轮临时证书目录未共享给 Colima，改用已共享位置的独立子目录后同轮四项通过。后端 2,540 项通过，宿主缺 FFmpeg 跳过 1 项，目标 API 镜像内断网补测 3 项通过。前端构建、Chrome 320 项和三组隔离 Compose 通过。另以两份待部署镜像运行 `tests/lan_smoke.py` 的双触控 Firefox 场景，模拟设备的两端登录、刷新、控制、同步和独立退出均通过。
+- 使用 `deploy/lan.py renew` 续签服务器证书，核对原根与密钥未改变。以 `docker compose up -d --no-build --pull never --wait` 启动家居 API 和 Web，固定本机映像并复用原卷。原 Colima 实例仍保留旧地址，对本次虚拟机运行会话补充当前单一地址和家庭 HTTPS 转发，未重启其他项目。地址变动或重启后先用 `python3.12 -B deploy/lan.py check` 复核，必要时按[家庭网络说明](../../deploy/lan.md)恢复。若异常，先保留新写入并恢复本机访问，不覆盖原卷。
+- 正式服务两个容器健康、无重启。核对数据库完整性和外键、两个入口的全部 49 个前端文件、匿名访问限制、TLS 证书链及实际监听范围。`deploy/lan.py check` 通过。Chrome 七种尺寸、Firefox 两种触控尺寸加载正常。已提供带指纹的家庭连接卡，验证 QR 码和两种公开证书格式。未安装系统信任或控制真实设备。管理员需在 Mac 首次设置账号、接入 Home Assistant 后再用实机验证。
+
+T-34 · 2027-01-01 · Codex 完成 development P5。全屋按授权房间取设备，未布置和无户型也可控灯。管理员可设置、变更和取消室温来源，同名探头按实体编号区分，离线不切换到其他读数。房间、总览与模型标签统一按灯光实体计数，设备和模型保持按绑定。保留 T-33 修复，已更新界面帮助与使用、开发文档。
+
+- `python3.12 -B .ai/agent.py verify --run development T-34` 最终一轮四项通过。后端 2,540 项通过，宿主缺少 FFmpeg 跳过 1 项。使用当前 API 镜像，在断网只读容器中补测该项和两项播放用例，3 项通过。前端构建、Chrome 320 项及隔离 Compose 通过，含重建保留室温来源、解绑清理、局域网 HTTPS 和影视墙。测试证书仅使用共享临时目录。抽查隔离镜像的 8 个后端模块和前端入口及 30 个 JS/CSS 构建文件，均与本次工作区一致。
+- `SMART_HOME_BASELINE=1 npm --prefix apps/web run test:e2e -- home-inventory.spec.ts spatial-home-control.spec.ts -g T-34` 生产预览 12 项通过，覆盖无图、单层、多层、权限、分批失败、室温和双路灯。首次相关回归暴露迟到会话事件覆盖改密提示的问题，已修复。独立构建验证同名探头及窄屏选择器，合回后复验。配置检查和 `git diff --check` 通过。
+- 本机忽略目录 `workspace/T-34/` 的 `check_home.py`、`check_widths.py` 和 `check_bulk.py` 使用临时数据与模拟 HA。320、390、1180 像素宽下全屋为 1/3，选一楼为 0/2，未布置灯只发一次开关命令。21°C 探头离线后未误用 CPU 温度。只读双路灯为 2、1、0 盏，原户型不变。18 种尺寸的设置控件均可点击，81 间分批、撤权及 40/41 间切换通过。`check_pair.py` 验证不同房间同名探头同时以 °C 和 °F 上报、独立离线及解绑。`compat.py` 验证旧库往返，`test_move_race.py` 验证 48 轮并发移动绑定和设置室温，无残留与越权。
+- 无本地阻塞。未提交、推送、部署，未连接真实家庭设备。首次启动自动新增 `room_temperature_sources` 和清理触发器。后续在目标环境配套更新前后端后，由管理员核对实际探头，实测断线恢复和多路灯。
+
+T-33 · 2027-01-01 · Codex 完成 development P5。手动查询向 HA 核实指定灯，复核权限与绑定后仅更新目标，查询失败保留上次状态、清单同步时间和待确认标记。断开在同一事务核对配置与完整绑定，冲突时保留当前设置，显示变化并要求重新确认。首次读清单期间按灯记录事件，其他灯变化不再中止操作。已同步房间面板、3D 标签和使用说明。
+
+- `python3.12 -B .ai/agent.py verify --run development T-33` 四项通过。API 2,524 项通过，宿主缺少 FFmpeg 跳过 1 项，在隔离容器补跑该项和两项播放测试共 3 项通过。前端构建、Chrome 308 项及隔离 Compose 的家居、局域网 HTTPS 和影视墙验证通过。
+- 首轮主动中断浏览器验证，修正手机视图仍显示旧灯态摘要及 3D 标签提示的问题后重跑全套。容器预检遇到默认临时目录未共享和并发构建覆盖测试标签，通过 `SMART_HOME_TLS_TEST_ROOT` 指定已共享的临时目录。核对本轮镜像摘要，两端均使用本轮构建，6 个后端模块和 31 个前端文件与工作区逐个比对一致。运行 `python3.12 -B .ai/agent.py check` 和 `git diff --check` 均通过。
+- 隔离补验使用 `workspace/T-33/` 下的临时脚本和模拟 HA。320、390、1180 像素宽下查询均未重发，旧确认被拒后两笔绑定及两处 3D 关联保留。100 轮首次控灯发送次数符合预期，60 轮断开与改绑并发都只有一方成功，10 个查询途中变更用例通过。
+- 无阻塞，无数据库迁移。升级和回退需配套更新前后端。未推送或部署，未操作真实设备。下一步在获准的家庭环境下核对 HA 反馈延迟与实际灯态。
+
 T-DIST-22 · 2027-01-01 · Codex 完成 release P3。源码为 `ad3648b`。公开仓库 `docker.io/zhqnboutlook/smart-home` 已发布 `v1.4.0`、`cinema-v1.4.0` 和 `updater-v1.4.0`。三个索引及两个架构的清单和镜像均完成匿名拉取与摘要校验。签名稳定通道 `updates-stable` 指向首个正式托管版，清单摘要为 `sha256:c351bf144fbcf304e9468a22a1670cd2881535cb2c121be80d12e09fba5a229c`。
 
 - `python3.12 -B .ai/agent.py verify --run release T-DIST-22` 四项通过。API 2,515 项通过、1 项跳过，前端构建、Chrome 302 项、隔离 Compose 均通过。

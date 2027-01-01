@@ -30,6 +30,7 @@ class _Session:
         self.lights: dict[str, Entity] = {}
         self.entries: dict[str, str] = {}
         self.dirty: set[str] = set()
+        self.loading: set[str] | None = None
         self.waiting: dict[str, asyncio.Event] = {}
         self.reports: dict[str, tuple[str, str]] = {}
         self.saved: dict[str, tuple[str, str]] = {}
@@ -55,7 +56,10 @@ class _Session:
         if not ha._light_id(key):
             return
         if not self.valid:
-            self.generation += 1
+            # get_states may already have returned while registries are still
+            # loading. Re-read this lamp on use, without invalidating others.
+            if self.loading is not None:
+                self.loading.add(key)
             return
         if key not in self.lights:
             return
@@ -84,18 +88,24 @@ class _Session:
                 return
             generation = self.generation
             entries = {}
-            snapshot = await ha._sync(self.stream, token, self.stream.version, entry_ids=entries)
+            changed: set[str] = set()
+            self.loading = changed
+            try:
+                snapshot = await ha._sync(self.stream, token, self.stream.version, entry_ids=entries)
+            finally:
+                self.loading = None
             if generation != self.generation:
                 raise HAError("error", _UNCERTAIN)
             self.lights = {item.entity_id: item for item in snapshot.entities if item.can_control}
             self.entries = entries
-            self.dirty.clear()
+            self.dirty = changed.intersection(self.lights)
             self.saved.clear()
             self.valid = True
 
-    def check(self, key: str, target: Entity) -> None:
-        if not self.valid or self.lights.get(key) is not target or self.reader.done():
-            raise HAError("error", _UNCERTAIN)
+    def check(self, key: str, target: Entity, *, before_send: bool = False) -> None:
+        if (not self.valid or self.lights.get(key) is not target or self.reader.done()
+                or (before_send and key in self.dirty)):
+            raise HAError("not_sent" if before_send else "error", _UNCERTAIN)
 
     async def read_state(self, key: str, target: Entity) -> None:
         # HA get_states has no per-entity filter. This exception path reads
@@ -135,9 +145,7 @@ class _Session:
             raise HAError("error", _UNCERTAIN)
         current = _Report(version=self.stream.version, devices=[], entities=[target])
         await authorize(current)
-        self.check(key, target)
-        if key in self.dirty:
-            raise HAError("error", _UNCERTAIN)
+        self.check(key, target, before_send=True)
         if target.state == state:
             return current
 

@@ -46,7 +46,11 @@ async function openHome(page: Page) {
   await page.goto('/')
   const view = page.getByRole('img', { name: '3D 户型预览' })
   await expect(view).toHaveAttribute('data-model-builds', /^[1-9]/)
+  const single = await builds(view)
+  await button(page, '全屋').click()
+  await expect.poll(() => builds(view)).toBeGreaterThan(single)
   await expect(page.getByRole('switch')).toHaveCount(2)
+  await expect(view).not.toHaveAttribute('data-camera-motion')
   return { view, writes, lower: button(page, '切换客厅的落地灯1'), upper: button(page, '切换书房的落地灯1') }
 }
 

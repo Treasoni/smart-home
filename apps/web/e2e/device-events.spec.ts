@@ -52,6 +52,9 @@ async function household(page: Page, withStudy = false) {
   await page.route('**/api/**', async route => {
     const req = route.request()
     const path = new URL(req.url()).pathname
+    if (path === '/api/rooms/living/devices/floor/query' && req.method() === 'POST') {
+      return route.fulfill({ json: { state: rest.state } })
+    }
     if (req.method() !== 'GET') {
       rest.writes.push([path, req.postDataJSON()])
       return route.fulfill({ json: { confirmed: false } })
@@ -203,6 +206,70 @@ test('T-29 书房推送不会提前结束客厅灯控查询，迟到的整层查
   await expect(lamp).toBeEnabled()
   await expect(desk).toBeChecked()
   expect(rest.writes).toEqual([['/api/rooms/living/devices/floor/control', { entity_id: 'light.floor', state: 'off' }]])
+})
+
+test('T-33 核实期间同房其他读数和前台刷新不能用旧灯态解除等待', async ({ page }) => {
+  const { rest, lamp, send } = await household(page)
+  rest.state = 'on'
+  await lamp.click()
+  const query = page.getByRole('button', { name: '查询状态' })
+  await expect(query).toBeVisible()
+  let release!: () => void
+  const delayed = new Promise<void>(resolve => { release = resolve })
+  await page.route('**/devices/floor/query', async route => {
+    await delayed
+    await route.fulfill({ status: 502, json: { detail: '无法核实' } })
+  })
+  try {
+    await query.click()
+    await expect(page.locator('.im-data')).toContainText('查询中')
+    await send(0, 'update', 2, 'on')
+    const read = page.waitForResponse(response => new URL(response.url()).pathname === '/api/room-devices')
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+    await read
+    await expect(lamp).toBeDisabled()
+    await expect(page.locator('.im-data')).toContainText('查询中')
+  } finally {
+    release()
+  }
+  await expect(query).toBeVisible()
+  await expect(lamp).toBeDisabled()
+  await send(0, 'update', 3, 'off')
+  await expect(lamp).toBeEnabled()
+  await expect(lamp).not.toBeChecked()
+  expect(rest.writes).toHaveLength(1)
+})
+
+test('T-33 网络恢复后旧查询的迟到响应不能解锁开关', async ({ page }) => {
+  const { rest, lamp, connected, closed, send } = await household(page)
+  rest.state = 'on'
+  await lamp.click()
+  const query = page.getByRole('button', { name: '查询状态' })
+  let release!: () => void
+  const delayed = new Promise<void>(resolve => { release = resolve })
+  await page.route('**/devices/floor/query', async route => {
+    await delayed
+    await route.fulfill({ json: { state: 'on' } })
+  }, { times: 1 })
+  const old = page.waitForResponse('**/devices/floor/query')
+  try {
+    await query.click()
+    await expect(page.locator('.im-data')).toContainText('查询中')
+    await page.evaluate(() => window.dispatchEvent(new Event('offline')))
+    await closed(0)
+    await page.evaluate(() => window.dispatchEvent(new Event('online')))
+    await connected(1)
+    await send(1, 'snapshot', 1, 'on')
+    await expect(query).toBeVisible()
+  } finally {
+    release()
+  }
+  await (await old).finished()
+  await send(1, 'update', 2, 'on')
+  await expect(lamp).toBeDisabled()
+  await query.click()
+  await expect(lamp).toBeEnabled()
+  expect(rest.writes).toHaveLength(1)
 })
 
 test('T-29 连续变化期间补读只发一次，失败前的缓存不再显示', async ({ page }) => {

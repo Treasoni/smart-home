@@ -1,4 +1,4 @@
-import { Component, lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode, type RefObject } from 'react'
+import { Component, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import {
   Armchair, BedDouble, Box, Boxes, Check, DoorOpen, Grid2X2, LampFloor, PaintRoller, PanelsTopLeft, PenTool, Plus,
   Magnet, Redo2, RotateCw, Save, Sofa, SquareDashed, Table2, Trash2, Undo2, X, Pentagon, GitCommitHorizontal, SlidersHorizontal,
@@ -8,16 +8,19 @@ import { ApiError } from './http'
 import type { Room } from './rooms'
 import {
   allRooms, area, collisionPairs, contain, edges, example, findSpace, furniture, ground, itemSize, metres, moveOpening, openingConflicts, openingError, placeOpening,
-  outline, placeItem, planApi, polygonRoom, replaceRoom, resizeFixed, roomAt, squareMetres, validate, validateSharedOpenings, fits, wallName, walls,
+  mountableWall, outline, placeItem, planApi, polygonRoom, replaceRoom, resizeFixed, roomAt, squareMetres, validate, validateSharedOpenings, fits, wallName, walls,
   type Item, type ItemKind, type Level, type LoadedPlan, type Opening, type PlanRoom, type Point, type Structure, type Wall,
 } from './plan'
-import { Connections, FloorTools, StartFloor } from './FloorTools'
+import { Connections, FloorTools, RegionNames, StartFloor } from './FloorTools'
 import { boundaryError, draftId, draftName, editLink, entrances, linkDraft, nearestSegment, wallKey, type LinkType, type Partition } from './floorEditing'
-import { alignGap, conversionIssues, moveSharedWall, normalizeOpenings, sharedWalls, splitRoom,
+import { AffectedDevices, alignGap, conversionIssues, moveSharedWall, normalizeOpenings, sharedWalls, splitRoom,
   type ConversionIssue, type SharedWall } from './floorTopology'
-import { contourError } from './geometry'
+import { drawWall } from './wallDrawing'
+import { contourError, coversPoint } from './geometry'
+import { followModels, removeModel } from './devicePosition'
 import { openingHeight, openingWidth, sillHeight } from './swing'
 import PlanBoard from './PlanBoard'
+import { useUnderlays } from './FloorUnderlay'
 import PlanLights from './PlanLights'
 import LevelBar from './LevelBar'
 import { ReferenceBar } from './Reference'
@@ -186,11 +189,11 @@ function OpeningFields({ o, edit, invalid }: {
 
 type Props = {
   rooms: Room[]; create: () => void; refresh: () => void; dirty: RefObject<boolean>
-  startRoom: string; control: (id?: string) => void
+  startRoom: string; startImport?: boolean; control: (id?: string) => void
 }
 type Snapshot = { levels: Level[]; changed: string; moved?: string }
 
-export default function FloorPlan({ rooms, create, refresh, dirty, control, startRoom }: Props) {
+export default function FloorPlan({ rooms, create, refresh, dirty, control, startRoom, startImport }: Props) {
   const [saved, setSaved] = useState<LoadedPlan>()
   const [history, setHistory] = useState<Snapshot[]>([{ levels: [ground], changed: ground.id }])
   const [levelId, setLevelId] = useState(ground.id)
@@ -225,6 +228,8 @@ export default function FloorPlan({ rooms, create, refresh, dirty, control, star
   const [error, setError] = useState('')
   const [dragError, setDragError] = useState('')
   const [conflict, setConflict] = useState(false)
+  const deviceLabels = useRef(new Map<string, string>())
+  const identify = useCallback((id: string, label: string) => { deviceLabels.current.set(id, label) }, [])
   const [lights, setLights] = useState<Record<string, string[]>>({})
   const illuminate = useCallback((id: string, ids: string[]) => {
     setLights(prev => prev[id]?.join() === ids.join() ? prev : { ...prev, [id]: ids })
@@ -232,6 +237,8 @@ export default function FloorPlan({ rooms, create, refresh, dirty, control, star
   const lit = useMemo(() => Object.values(lights).flat(), [lights])
   const { levels } = history[step]
   const level = levels.find(l => l.id === levelId)!
+  const { value: layer, controls: traceTools } = useUnderlays(levelId, !!startImport)
+  const underlay = layer?.hidden ? undefined : layer
   const index = levels.indexOf(level)
   const adjacent = [levels[index - 1], levels[index + 1]].filter(Boolean)
   const reference = adjacent.find(l => l.id === referenceId && l.rooms.length)
@@ -462,11 +469,38 @@ export default function FloorPlan({ rooms, create, refresh, dirty, control, star
     switchLevel(destination, room.room_id)
   }
 
+  function confirmDetach(ids: string[], reason: string) {
+    if (!ids.length) return true
+    const labels = ids.map(id => deviceLabels.current.get(id) ?? '暂未同步的设备 ' + id.slice(0, 8))
+    return window.confirm([reason, ...labels, '保留原房间和权限，只移除以上设备的图上关联？',
+      '保存后可在 3D 家庭重新布置。取消可返回调整。'].join('\n'))
+  }
+
+  function detached(rooms: PlanRoom[], ids: string[]) {
+    return rooms.map(r => ({ ...r,
+      items: r.items.map(it => it.binding_id && ids.includes(it.binding_id) ? { ...it, binding_id: null } : it),
+      ...(r.points && { points: r.points.filter(p => !ids.includes(p.binding_id)) }),
+    }))
+  }
+
   function change(next?: PlanRoom[], end = false, merge = false) {
     setDragError('')
     setBlocked(undefined)
     if (!next) { setPreview(undefined); return false }
     if (drawing && outlineMode) next = next.map(r => r.room_id === drawing ? { ...r, draft_name: suggestedName } : r)
+    next = next.map(followModels)
+    if (end) {
+      const candidate = next
+      const missing = next.flatMap(r => r.points?.filter(p => !coversPoint(outline(r), p) || p.z > r.height ||
+        p.anchor === 'wall' && !mountableWall(r, p, candidate)).map(p => p.binding_id) ?? [])
+      if (missing.length) {
+        if (!confirmDetach(missing, '改墙会让以下点位离开原来的安装面。')) {
+          setPreview(undefined)
+          return false
+        }
+        next = detached(next, missing)
+      }
+    }
     const updated = withRooms(next)
     const issue = placed.length - current.length + next.length > 40 ? '全屋最多包含 40 个房间' :
       validate(next, current) || boundaryError(current, next, shared) || (connections.length ? structureError(updated) : '') ||
@@ -500,9 +534,9 @@ export default function FloorPlan({ rooms, create, refresh, dirty, control, star
     if (change([room], true)) select(room.room_id)
   }
 
-  function startPartition(virtual?: boolean) {
+  function startPartition(virtual?: boolean, continuous?: boolean) {
     select(active.room_id)
-    if (virtual !== undefined) setPartition({ id: draftId(), virtual })
+    if (virtual !== undefined) setPartition({ id: draftId(), virtual, continuous })
   }
 
   function invalidGeometry(e: unknown, end: boolean) {
@@ -512,13 +546,41 @@ export default function FloorPlan({ rooms, create, refresh, dirty, control, star
     if (end) setError(message)
   }
 
-  function divide(id: string, a: Point, b: Point, end: boolean) {
+  function divide(id: string, a: Point, b: Point, end: boolean, source = current) {
     if (!partition) return
     try {
-      const next = splitRoom(current, id, a, b, partition.id, partition.virtual).map(r =>
+      if (partition.continuous) {
+        if (!end) return
+        if (a.x === b.x && a.y === b.y) {
+          setPartition({ ...partition, from: b })
+          setError('')
+          return
+        }
+        const prior = new Set(current.map(r => r.room_id))
+        const labels = new Map(names)
+        let focus = id
+        let enclosing = false
+        const next = drawWall(source, a, b, draftId, () => { enclosing = true }).map(r => {
+          if (prior.has(r.room_id)) return r
+          const draft_name = draftName(labels)
+          labels.set(r.room_id, draft_name)
+          focus = r.room_id
+          return { ...r, draft_name }
+        })
+        if (change(next, true)) {
+          setSelected(focus)
+          setPartition({ ...partition, from: b, enclosing })
+        }
+        return
+      }
+      const next = splitRoom(source, id, a, b, partition.id, partition.virtual).map(r =>
         r.room_id === partition.id ? { ...r, draft_name: suggestedName } : r)
       if (change(next, end) && end) select(partition.id)
-    } catch (e) { invalidGeometry(e, end) }
+    } catch (e) {
+      if (end && e instanceof AffectedDevices && confirmDetach(e.ids, e.message)) {
+        divide(id, a, b, true, detached(source, e.ids))
+      } else invalidGeometry(e, end)
+    }
   }
 
   function chooseShared(w: SharedWall, point?: Point) {
@@ -596,6 +658,7 @@ export default function FloorPlan({ rooms, create, refresh, dirty, control, star
     const room = focus.rooms.find(r => r.room_id === selected)
     const same = room && picked && room.items.length === active.items.length
     select(room?.room_id ?? focus.rooms[0]?.room_id ?? '', same ? item : -1)
+    if (partition?.continuous && focus.rooms.length) setPartition({ ...partition, from: undefined, enclosing: false })
   }
 
   function finish() {
@@ -704,6 +767,7 @@ export default function FloorPlan({ rooms, create, refresh, dirty, control, star
     let updated: Item[]
     if (library === 'replace') {
       if (!picked || picked.binding_id) return '请先解除灯具关联'
+      if (active.points?.some(p => p.item === item)) return '请先在 3D 家庭中移动或移除这个模型上的设备标记'
       const { x, y, rotation, color, material } = picked
       const replacement = { x, y, rotation, color, material, ...source, binding_id: null }
       updated = active.items.map((it, i) => i === item ? replacement : it)
@@ -747,8 +811,8 @@ export default function FloorPlan({ rooms, create, refresh, dirty, control, star
         <span role="status" className={modified ? 'changed' : ''}>
           {modified ? '未保存' : saved.revision > 0 && <><Check size={15} />已保存</>}
         </span>
-        <button className="icon-button" aria-label="撤销" title="撤销" disabled={!step || busy || !!preview || !!drawing || !!partition} onClick={() => travel(-1)}><Undo2 /></button>
-        <button className="icon-button" aria-label="重做" title="重做" disabled={step === history.length - 1 || busy || !!preview || !!drawing || !!partition} onClick={() => travel(1)}><Redo2 /></button>
+        <button className="icon-button" aria-label="撤销" title="撤销" disabled={!step || busy || !!preview || !!drawing || (!!partition && !partition.continuous)} onClick={() => travel(-1)}><Undo2 /></button>
+        <button className="icon-button" aria-label="重做" title="重做" disabled={step === history.length - 1 || busy || !!preview || !!drawing || (!!partition && !partition.continuous)} onClick={() => travel(1)}><Redo2 /></button>
         <button className="primary" disabled={!modified || busy || !!preview || !!partition || conflict || !!drawing || !!collisions.length}
           onClick={() => void save(firstLayout ? 'home' : 'editor')}>
           <Save />{busy ? '保存中…' : '保存户型'}
@@ -780,6 +844,9 @@ export default function FloorPlan({ rooms, create, refresh, dirty, control, star
       {!saved.legacy && <LevelBar levels={levels} level={level}
         occupied={!!saved.levels.find(l => l.id === level.id)?.rooms.length}
         disabled={!!drawing || !!partition || !!preview} select={switchLevel} edit={editLevels} />}
+      <div className="fp-prep">{traceTools}
+        {!drawing && !partition && <RegionNames key={levelId} rooms={current} names={names} apply={next => change(next, true)} />}
+      </div>
       {adjacent.length > 0 && <ReferenceBar key={levelId} adjacent={adjacent} level={level}
         reference={reference} select={setReferenceId} opacity={referenceOpacity} setOpacity={setReferenceOpacity}
         snap={crossSnap} setSnap={setCrossSnap} active={drawing ? undefined : active} names={names}
@@ -802,6 +869,7 @@ export default function FloorPlan({ rooms, create, refresh, dirty, control, star
       </div>)}
       {active && !drawing && <FloorTools key={active.room_id} active={active} available={available} names={names}
         partition={partition} start={startPartition} divide={divide}
+        removeWall={index => update({ ...active, partitions: active.partitions?.filter((_, i) => i !== index) })}
         rename={value => {
           if (change(replaceRoom(current, { ...active, draft_name: value }), true, naming === active.room_id)) setNaming(active.room_id)
         }}
@@ -818,7 +886,7 @@ export default function FloorPlan({ rooms, create, refresh, dirty, control, star
               setError('')
             }}><Undo2 />退回一点</button>
             <button className="primary" onClick={finish} disabled={sketch.length < 3}><Check />完成绘制</button>
-          </> : <span>拖出矩形，每边至少 1.5 米</span>}
+          </> : <span>拖出矩形，每边至少 0.5 米</span>}
           <button className="secondary" onClick={() => select(selected)}><X />取消绘制</button></div>}
       {structure && <StructureEditor levels={levels} level={level} active={active} names={names}
         reference={reference} initial={structure} connections={connections} close={() => setStructure(undefined)}
@@ -839,11 +907,11 @@ export default function FloorPlan({ rooms, create, refresh, dirty, control, star
               title="移动和旋转时吸附对齐 · 按住 Alt 暂停" onClick={() => setSnapping(!snapping)}>
               <Magnet size={14} />{reference ? '家具吸附' : '吸附'}
             </button>}
-            <span>{partition ? '拖动划分区域' : sketch ? '点击加点 · 拖动平移' : drawing ? '拖动绘制' : empty ? '按实际尺寸绘制' :
+            <span>{partition?.continuous ? '点选或拖动画墙' : partition ? '拖动划分区域' : sketch ? '点击加点 · 拖动平移' : drawing ? '拖动绘制' : empty ? '按实际尺寸绘制' :
               picked ? '拉角调尺寸 · 拖圆柄旋转' : active.vertices ? '拖动顶点 · 点墙选中' : '拖动圆点调整墙体'}</span>
           </div>
           <div className="fp-view">
-            <PlanBoard key={levelId} rooms={current} preview={preview} names={names} models={byId} textures={textures.images}
+            <PlanBoard key={levelId} rooms={current} underlay={underlay} preview={preview} names={names} models={byId} textures={textures.images}
               connections={connections} editStructure={setStructure}
               partition={partition} divide={divide} common={common} chooseShared={chooseShared} shift={shift}
               blockedWall={blocked} clearBlocked={() => setBlocked(undefined)} issues={reviews}
@@ -857,8 +925,8 @@ export default function FloorPlan({ rooms, create, refresh, dirty, control, star
                 if (targetSurface && index === undefined) decorate('wall')
               }} selectedOpening={custom ? -1 : gapIndex} />
             {dragError && <div className="fp-error">{dragError}</div>}
-            {empty && !drawing && !reference && <StartFloor draw={drawOutline} rectangle={rectangle} />}
-            {empty && !drawing && reference && <div className="fp-trace">
+            {empty && !drawing && !reference && !underlay && <StartFloor draw={drawOutline} rectangle={rectangle} />}
+            {empty && !drawing && (reference || underlay) && <div className="fp-trace">
               <button onClick={() => drawOutline(false)}>画矩形外框</button>
               <button onClick={() => drawOutline(true)}>逐点画外框</button>
             </div>}
@@ -940,6 +1008,9 @@ export default function FloorPlan({ rooms, create, refresh, dirty, control, star
             {levels.filter(l => l !== level).map(l => <option key={l.id} value={l.id}>{l.name}</option>)}
           </select>}
           <button className="fp-remove" onClick={() => {
+            const affected = [...active.items.flatMap(i => i.binding_id ? [i.binding_id] : []),
+              ...active.points?.map(p => p.binding_id) ?? []]
+            if (!confirmDetach(affected, '移出房间会移除以下标记。')) return
             const next = current.filter(r => r.room_id !== active.room_id).map(r =>
               r.open_sides?.includes(active.room_id) ? { ...r, open_sides: r.open_sides.filter(id => id !== active.room_id) } : r)
             if (change(next, true)) select('')
@@ -979,7 +1050,9 @@ export default function FloorPlan({ rooms, create, refresh, dirty, control, star
           model={byId.get(picked.model_id ?? '')}
           replace={() => setLibrary('replace')}
           edit={edit} invalid={setError} remove={() => {
-            if (update({ ...active, items: active.items.filter((_, i) => i !== item) })) setItem(-1)
+            const affected = active.points?.filter(p => p.item === item).map(p => p.binding_id) ?? []
+            if (picked.binding_id) affected.push(picked.binding_id)
+            if (confirmDetach(affected, '该模型已关联设备。') && update(removeModel(active, item))) setItem(-1)
           }} />}
         <div className="fp-wall">
           <b>{wallName(wall)} · {metres(edge.length)} m</b>
@@ -1029,8 +1102,8 @@ export default function FloorPlan({ rooms, create, refresh, dirty, control, star
       {current.map(r => {
         const lamp = !drawing && active?.room_id === r.room_id && picked?.kind === 'lamp' ? r.items[item] : undefined
         if (r.draft_name !== undefined) return lamp ? <div className="fp-lights" key={r.room_id}>保存户型后可关联这个区域的灯具。</div> : null
-        return (lamp || r.items.some(i => i.binding_id)) ? <PlanLights key={r.room_id} room={r}
-          lamp={lamp} update={edit} illuminate={illuminate} /> : null
+        return (lamp || r.points?.length || r.items.some(i => i.binding_id)) ? <PlanLights key={r.room_id} room={r}
+          lamp={lamp} update={edit} illuminate={illuminate} identify={identify} /> : null
       })}
     </div>
   </main>

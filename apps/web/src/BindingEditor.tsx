@@ -11,6 +11,7 @@ export type BindingTarget = {
   kind: Binding['kind']
   target_id: string
   name: string
+  entity?: string
   binding?: Binding
   missing?: boolean
 }
@@ -68,7 +69,7 @@ export function BindingEditor({ target, stale, save, close, busy, error }: {
         <div className="binding-subject">
           <span><House size={20} /></span>
           <div><strong>{name}</strong>
-            <small>{binding ? '当前房间 · ' + binding.room_name : target.kind === 'device' ? '设备及其全部实体' : target.target_id}</small>
+            <small>{binding ? '当前房间 · ' + binding.room_name : target.kind === 'device' ? '设备及其全部实体' : target.entity ?? target.target_id}</small>
           </div>
         </div>
         {stale ? <p className="binding-hint">连接中断时只能解除绑定。恢复连接后可更换房间。</p> :
@@ -94,7 +95,8 @@ export function BindingEditor({ target, stale, save, close, busy, error }: {
               {!matches?.length && <p className="binding-hint">没有匹配的房间</p>}
             </div>
             <p className="binding-hint">{target.kind === 'device' ? '设备的全部实体' : '此实体'}将继承所选房间的成员权限。
-              {binding && '更换后，原房间的授权不再适用。'}</p>
+              {target.entity && binding && <>实体 {target.entity}。</>}
+              {binding && '更换后，原房间的授权不再适用，原来的 3D 标记会被移除。'}</p>
           </>}
       </>}
       <Alert message={error} />

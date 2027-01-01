@@ -13,6 +13,7 @@ import { deviceEventsLive } from './deviceEvents'
 import { Auth } from './Auth'
 import { DeviceCenter } from './DeviceCenter'
 import { AccountDialog } from './AccountDialog'
+import { ConnectButton, MobileAccess } from './MobileAccess'
 import { useSystemUpdates } from './SystemUpdates'
 import { cinemaUrl, type User } from './accounts'
 import './theme.css'
@@ -30,12 +31,14 @@ function Home({ user, signOut }: { user: User; signOut: (message?: string) => vo
   const [page, setPage] = useState<keyof typeof pages>('control')
   const [startRoom, setStartRoom] = useState('')
   const dirty = useRef(false)
-  function navigate(next: keyof typeof pages, roomId = '') {
+  const [startImport, setStartImport] = useState(false)
+  function navigate(next: keyof typeof pages, roomId = '', trace = false) {
     if (next === page) return
     if (dirty.current && !window.confirm('户型尚未保存，确定放弃修改并离开吗？')) return
     dirty.current = false
     setDialog(null)
     setStartRoom(roomId)
+    setStartImport(trace)
     setPage(next)
   }
   useEffect(() => {
@@ -43,7 +46,7 @@ function Home({ user, signOut }: { user: User; signOut: (message?: string) => vo
   }, [page])
   const [rooms, setRooms] = useState<Room[]>([])
   const [status, setStatus] = useState<'pending' | 'online' | 'offline'>('pending')
-  const [dialog, display] = useState<RoomSelection | 'help' | 'account' | null>(null)
+  const [dialog, display] = useState<RoomSelection | 'help' | 'account' | 'mobile' | null>(null)
   const updates = useSystemUpdates(canEdit && !!user.cinema, dialog === 'account')
   const detailRequest = useRef(0)
   const pendingRoom = useRef<string | null>(null)
@@ -197,6 +200,7 @@ function Home({ user, signOut }: { user: User; signOut: (message?: string) => vo
             {online ? '本地服务在线' : status === 'offline' ? '连接中断' : '正在连接'}
           </span>
           <span className="divider" />
+          <ConnectButton open={() => setDialog('mobile')} />
           <Hint label={themeLabel}>
             <button className="icon-button" aria-label={themeLabel} onClick={() => setDark(!dark)}>
               {dark ? <Sun /> : <Moon />}
@@ -217,10 +221,10 @@ function Home({ user, signOut }: { user: User; signOut: (message?: string) => vo
       </div>
     </header>
     {page === 'control' ? <Suspense fallback={<main className="container">正在打开 3D 家庭…</main>}>
-      <HomeControl rooms={rooms} admin={canEdit} status={status} refresh={refresh}
-        startRoom={startRoom} create={() => create()} design={id => navigate('plan', id)} devices={() => navigate('devices')} />
+      <HomeControl userId={user.id} rooms={rooms} admin={canEdit} status={status} refresh={refresh}
+        startRoom={startRoom} create={() => create()} design={(id, trace) => navigate('plan', id, trace)} devices={() => navigate('devices')} />
     </Suspense> : canEdit && page === 'plan' ? <Suspense fallback={<main className="container">正在打开户型…</main>}>
-      <FloorPlan rooms={rooms} dirty={dirty} create={() => create()} refresh={refresh}
+      <FloorPlan rooms={rooms} startImport={startImport} dirty={dirty} create={() => create()} refresh={refresh}
         startRoom={startRoom} control={id => navigate('control', id)} />
     </Suspense> : canEdit && page === 'devices' ? <DeviceCenter onOpenRoom={id => void openDetails(id)}
       createRoom={online && empty ? () => create() : undefined} /> : <main className="container">
@@ -288,6 +292,7 @@ function Home({ user, signOut }: { user: User; signOut: (message?: string) => vo
     </main>}
     {dialog === 'account' ? <AccountDialog user={user} signOut={signOut} close={() => setDialog(null)}
       updates={updates} unsaved={dirty.current} /> :
+      dialog === 'mobile' ? <MobileAccess close={() => setDialog(null)} /> :
       dialog === 'help' ? <Help cinema={user.cinema} devices={page === 'devices'} plan={page === 'plan'} control={page === 'control'}
         canEdit={canEdit} close={() => setDialog(null)} /> : dialog &&
       <RoomDialog key={'room' in dialog ? dialog.room.id : 'create'} canEdit={canEdit}

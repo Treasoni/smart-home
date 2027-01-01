@@ -1,7 +1,7 @@
 import { edges, openingWidth, replaceRoom, type Level, type Opening, type PlanRoom, type Point } from './plan'
 import { setVirtual, sharedWalls, type SharedWall } from './floorTopology'
 
-export type Partition = { id: string; virtual: boolean }
+export type Partition = { id: string; virtual: boolean; continuous?: boolean; from?: Point; enclosing?: boolean }
 export type LinkType = 'door' | 'passage' | 'solid' | 'virtual'
 export const linkLabels = { solid: '实墙', door: '房门', passage: '开放门洞', virtual: '无墙分区' }
 

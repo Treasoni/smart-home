@@ -1,7 +1,7 @@
 import { ApiError, request } from './http'
 import { surfaceError, type Surfaces } from './surfaces'
 import { blocksSweep, cutsSweep, openingWidth, openingHeight, sillHeight, sweeps, sweepsOverlap, type Sector } from './swing'
-import { twiceArea, contourError, polygonsOverlap } from './geometry'
+import { twiceArea, contourError, polygonsOverlap, coversPoint } from './geometry'
 import { openPair, physicalEdges, sharedSpans } from './wallSpans'
 import { furniture, preset, collide, fits as fitsWalls, footprint, itemError, type Material } from './furniture'
 export { furniture, itemSize, collide, footprint } from './furniture'
@@ -11,6 +11,9 @@ export const walls = { north: '北墙', east: '东墙', south: '南墙', west: '
 export type ItemKind = keyof typeof furniture
 export type Wall = keyof typeof walls | number
 export type Point = { x: number; y: number }
+export type Segment = { a: Point; b: Point }
+export type DeviceLocation = Point & { anchor: 'floor' | 'wall' | 'ceiling' | 'model'; z: number; item?: number }
+export type DevicePoint = DeviceLocation & { binding_id: string }
 export type Item = Point & {
   kind: ItemKind | 'custom'; rotation: number; binding_id: string | null; model_id?: string
   width?: number; depth?: number; height?: number
@@ -25,6 +28,8 @@ export type Edge = { wall: Wall; a: Point; b: Point; length: number; nx: number;
 export type PlanRoom = Point & {
   room_id: string; width: number; depth: number; height: number; openings: Opening[]; items: Item[]
   vertices?: Point[]
+  points?: DevicePoint[]
+  partitions?: Segment[]
   surfaces?: Surfaces
   open_sides?: string[]
   // Only present in editor history until the first successful save.
@@ -74,6 +79,9 @@ export const planApi = {
     }
     // Moving a room between levels retains its ID and isn't a removal.
     const placed = new Set(allRooms(levels).map(r => r.room_id))
+    const markers = new Set(allRooms(levels).flatMap(r => r.points?.map(p => p.binding_id) ?? []))
+    const removedPoints = allRooms(saved.levels).flatMap(r => r.points?.map(p => p.binding_id) ?? [])
+      .filter(id => !markers.has(id))
     const connections = new Set(levels.flatMap(l => l.structures?.map(s => s.id) ?? []))
     const removed = saved.levels.flatMap(l => l.structures?.filter(s => !connections.has(s.id)).map(s => s.id) ?? [])
     return request<LoadedPlan>(upgrade ? floorPath : housePath, 'PUT', {
@@ -82,6 +90,7 @@ export const planApi = {
       })) : levels,
       ...(drafts.length ? { new_rooms: drafts.map(r => ({ id: r.room_id, name: r.draft_name!.trim() })) } : {}),
       ...(removed.length ? { removed_structure_ids: removed } : {}),
+      ...(removedPoints.length ? { removed_point_ids: removedPoints } : {}),
       removed_level_ids: saved.levels.filter(l => !levels.some(next => next.id === l.id)).map(l => l.id),
       removed_room_ids: allRooms(saved.levels).filter(r => !placed.has(r.room_id)).map(r => r.room_id),
     })
@@ -164,6 +173,28 @@ export function moveOpening(room: PlanRoom, index: number, offset?: number) {
 
 const perimeters = (rooms: PlanRoom[]) => rooms.map(room => ({ room, edges: edges(room) }))
 
+export function mountableWall(room: PlanRoom, p: Point & { z: number }, rooms: PlanRoom[]) {
+  for (const owner of rooms) {
+    const x = room.x + p.x - owner.x, y = room.y + p.y - owner.y
+    if (!owner.openings.length || x < 0 || y < 0 || x > owner.width || y > owner.depth) continue
+    const sides = edges(owner)
+    for (const gap of owner.openings) {
+      const bottom = sillHeight(gap)
+      if (p.z < bottom || p.z > bottom + openingHeight(gap)) continue
+      const side = sides.find(edge => edge.wall === gap.wall)
+      if (!side) continue
+      const { a, b, length } = side
+      const dx = b.x - a.x, dy = b.y - a.y
+      if (Math.abs((x - a.x) * dy - (y - a.y) * dx) > length) continue
+      const offset = ((x - a.x) * dx + (y - a.y) * dy) / length
+      if (Math.abs(offset - (gap.offset ?? length / 2)) < openingWidth(gap) / 2) return false
+    }
+  }
+  return [...solidEdges(room, rooms), ...room.partitions ?? []].some(({ a, b }) =>
+    Math.abs((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)) <= Math.hypot(b.x - a.x, b.y - a.y) &&
+    p.x >= Math.min(a.x, b.x) && p.x <= Math.max(a.x, b.x) && p.y >= Math.min(a.y, b.y) && p.y <= Math.max(a.y, b.y))
+}
+
 export function solidEdges(room: PlanRoom, rooms: PlanRoom[], parts = edges(room)) {
   return room.open_sides?.length ? physicalEdges(room, parts, perimeters(rooms)) : parts
 }
@@ -229,7 +260,7 @@ function doors(room: PlanRoom, parts: Edge[]) {
 function roomGeometry(rooms: PlanRoom[]) {
   const plan = perimeters(rooms)
   return plan.map(({ room, edges }) => ({
-    room, edges, parts: physicalEdges(room, edges, plan), leaves: doors(room, edges),
+    room, edges, parts: [...physicalEdges(room, edges, plan), ...room.partitions ?? []], leaves: doors(room, edges),
   }))
 }
 
@@ -347,11 +378,19 @@ export function placeOpening(room: PlanRoom, edge: Edge, input: Opening['kind'] 
 
 // Input vertices are in world space. Keep existing furniture fixed in world space
 // even when a new topmost or leftmost point changes the local origin.
+function localFeatures(room: PlanRoom, x: number, y: number) {
+  const local = <T extends Point>(p: T) => ({ ...p, x: p.x + room.x - x, y: p.y + room.y - y })
+  return {
+    ...(room.points?.length && { points: room.points.map(local) }),
+    ...(room.partitions?.length && { partitions: room.partitions.map(s => ({ a: local(s.a), b: local(s.b) })) }),
+  }
+}
+
 export function polygonRoom(room: PlanRoom, points: Point[]): PlanRoom {
   const x = Math.min(...points.map(p => p.x)), y = Math.min(...points.map(p => p.y))
   const vertices = points.map(p => ({ x: p.x - x, y: p.y - y }))
   const items = room.items.map(it => ({ ...it, x: it.x + room.x - x, y: it.y + room.y - y }))
-  return { ...room, x, y, vertices, items,
+  return { ...room, ...localFeatures(room, x, y), x, y, vertices, items,
     width: Math.max(...vertices.map(v => v.x)), depth: Math.max(...vertices.map(v => v.y)) }
 }
 
@@ -405,11 +444,11 @@ export function collisionPairs(room: PlanRoom) {
 // Translate the whole layer into the owner's coordinate system. Furniture can
 // span several open boundaries and still meet a solid wall in a third room.
 function floorWalls(room: PlanRoom, rooms: PlanRoom[]) {
-  if (!room.open_sides?.length) return
+  if (!room.open_sides?.length && !room.partitions?.length) return
   const plan = perimeters([room, ...rooms.filter(p => p.room_id !== room.room_id)])
   return plan.flatMap(({ room: peer, edges }) => {
     const local = (p: Point) => ({ x: p.x + peer.x - room.x, y: p.y + peer.y - room.y })
-    return physicalEdges(peer, edges, plan).map(({ a, b }) => ({ a: local(a), b: local(b) }))
+    return [...physicalEdges(peer, edges, plan), ...peer.partitions ?? []].map(({ a, b }) => ({ a: local(a), b: local(b) }))
   })
 }
 
@@ -490,7 +529,21 @@ export function validate(rooms: PlanRoom[], previous: PlanRoom[] = []) {
       if (issue) return issue
     }
     if (Math.abs(room.x) > 5000 || Math.abs(room.y) > 5000) return '房间起点须在原点 50 米以内'
-    if (room.width < 150 || room.depth < 150 || room.width > 2000 || room.depth > 2000) return '宽和进深须在 1.5 至 20 米之间'
+    if (room.width < 50 || room.depth < 50 || room.width > 5000 || room.depth > 5000) return '宽和进深须在 0.5 至 50 米之间'
+    if ((room.partitions?.length ?? 0) > 96) return '每个房间最多 96 段短墙'
+    for (const { a, b } of room.partitions ?? []) {
+      const shape = outline(room)
+      if (Math.hypot(a.x - b.x, a.y - b.y) < 20 || !coversPoint(shape, a) || !coversPoint(shape, b) ||
+        !coversPoint(shape, { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 })) return '短墙须留在房间内，长度至少 20 厘米'
+    }
+    for (const p of room.points ?? []) {
+      if (!coversPoint(outline(room), p) || p.z > room.height) return '调整墙体会移出设备点位，请先在 3D 家庭中核对位置'
+      if (p.anchor === 'model' && (p.item === undefined || room.items[p.item]?.x !== p.x ||
+        room.items[p.item]?.y !== p.y)) return '设备所在模型已变更，请先在 3D 家庭中重新选择'
+      if (p.anchor === 'wall' && !mountableWall(room, p, rooms)) {
+        return '改墙会使设备离开墙面，请先在 3D 家庭中移动设备'
+      }
+    }
     if (room.height < 220 || room.height > 450) return '墙高须在 2.2 至 4.5 米之间'
     if (rooms.slice(0, index).some(r => overlaps(r, room))) return '房间不能重叠，请调整位置或尺寸'
     if (room.openings.length > 32) return '每个房间最多放置 32 个门窗'
@@ -545,7 +598,9 @@ export function validate(rooms: PlanRoom[], previous: PlanRoom[] = []) {
 type RoomSize = Partial<Pick<PlanRoom, 'x' | 'y' | 'width' | 'depth' | 'height'>>
 
 export function resizeFixed(room: PlanRoom, change: RoomSize) {
-  const next = { ...room, ...change }
+  const next = { ...room, ...localFeatures(room, change.x ?? room.x, change.y ?? room.y), ...change }
+  if (next.points && change.height) next.points = next.points.map(p =>
+    p.anchor === 'ceiling' ? { ...p, z: next.height } : p)
   if (room.vertices) {
     next.vertices = room.vertices.map(p => ({
       x: Math.round(p.x * next.width / room.width), y: Math.round(p.y * next.depth / room.depth),

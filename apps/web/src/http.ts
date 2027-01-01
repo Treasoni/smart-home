@@ -1,5 +1,5 @@
 export class ApiError extends Error {
-  constructor(readonly status: number, message: string) {
+  constructor(readonly status: number, message: string, readonly code?: string) {
     super(message)
   }
 }
@@ -23,7 +23,8 @@ export async function fetchLocal(path: string, options: RequestInit): Promise<Re
   }
   if (!response.ok) {
     const result = await response.json().catch(() => null)
-    throw new ApiError(response.status, result?.detail || '本地服务暂时不可用，请稍后重试')
+    throw new ApiError(response.status, result?.detail || '本地服务暂时不可用，请稍后重试',
+      response.headers.get('X-Error-Code') ?? undefined)
   }
   return response
 }

@@ -496,6 +496,16 @@ def main():
             check(lamp_calls() == [{"entity_id": lamp, "service": "turn_off"}], "应只向绑定的灯发一次关灯命令")
 
         switch_off()
+        meter = {**target, "target_id": "meter"}
+        with_meter = request("PUT", BINDINGS, meter)
+        meter_id = next(row["id"] for row in with_meter if row["target_id"] == "meter")
+        source_path = f"{detail}/temperature-source"
+        source = {"binding_id": meter_id, "entity_id": "sensor.study_temperature"}
+        setting = {"previous_id": None, "target": source}
+        as_member("PUT", source_path, setting, 403)
+        request("PUT", source_path, setting, 204)
+        chosen = as_member("GET", devices)["temperature_source"]
+        check(chosen["target"] == source, "成员没有读到管理员指定的室温来源")
         before_restart = request("GET", HA)
         request("POST", "/api/auth/logout", status=204)
         request("GET", ROOMS, status=401)
@@ -506,7 +516,11 @@ def main():
         check(request("GET", permissions) == controlled + private, "容器重建后授权不一致")
         check(as_member("POST", "/api/auth/login", reader) == member, "重建后原成员无法登录")
         check(as_member("GET", ROOMS) == [{**expected, "access": "control"}], "成员权限未持久化")
-        check(request("GET", binding_path) == bindings, "重建后房间绑定发生变化")
+        check(request("GET", binding_path) == with_meter, "重建后房间绑定发生变化")
+        check(as_member("GET", devices)["temperature_source"] == chosen, "重建后室温来源发生变化")
+        remaining = request("PUT", BINDINGS, {**meter, "room_id": None, "previous_id": meter_id})
+        check(remaining == bindings and as_member("GET", devices)["temperature_source"] is None,
+              "解除室温传感器绑定后仍残留来源或误改其他绑定")
         check(request("GET", MODELS) == [updated_model], "重建后模型库或引用计数发生变化")
         check(request("GET", model_path + "/file") == packed, "重建后模型数据发生变化")
         as_member("GET", model_path + "/file", status=403)
@@ -562,9 +576,12 @@ def main():
         check(request("GET", f"{BINDINGS}?config_version={version}") == bindings and request("GET", PLAN) == plan,
               "过期更换确认和同实例更新令牌不应改变设备绑定和户型")
         switch_off()
+        query = f"{devices}/{binding_id}/query"
+        check(as_member("POST", query, {"entity_id": lamp}) == {"state": "off"}, "单灯核实未返回真实灯态")
         request("PATCH", permissions, change("control", "view"))
         check_lamp("off", access="view")
         as_member("POST", control, turn_on, 403)
+        as_member("POST", query, {"entity_id": lamp}, 403)
         revoked = request("PATCH", permissions, change("view", "none"))
         check(revoked == [{**grant, "access": "none"}], "权限撤销失败")
         check(as_member("GET", ROOMS) == [], "撤销后原会话仍能列出房间")
@@ -575,7 +592,9 @@ def main():
         as_member("POST", control, turn_on, 404)
         check(lamp_calls() == [{"entity_id": lamp, "service": "turn_off"}], "越权操作不应送达 HA")
 
-        request("DELETE", f"{HA}?config_version={version}", status=204)
+        request("DELETE", f"{HA}?config_version={version}", status=409)
+        check(request("GET", PLAN) == plan, "未确认的断开不应解除 3D 灯具关联")
+        request("POST", f"{HA}/disconnect?config_version={version}", {"binding_ids": [binding_id]}, 204)
         check(request("GET", f"{BINDINGS}?config_version=0") == [], "断开后仍有绑定")
         check(request("GET", devices)["devices"] == [], "断开后房间中仍有设备")
         detached = request("GET", PLAN)

@@ -85,6 +85,19 @@ def initialize(path: Path) -> None:
                 UNIQUE(kind, target_id)
             );
             CREATE INDEX IF NOT EXISTS room_devices ON room_bindings(room_id);
+            CREATE TABLE IF NOT EXISTS room_temperature_sources (
+                room_id TEXT PRIMARY KEY REFERENCES rooms(id) ON DELETE CASCADE,
+                id TEXT NOT NULL,
+                binding_id TEXT NOT NULL UNIQUE REFERENCES room_bindings(id) ON DELETE CASCADE,
+                entity_id TEXT NOT NULL
+            );
+            -- Rebinding replaces the opaque ID, even for a move back to the same room.
+            CREATE TRIGGER IF NOT EXISTS clear_room_temperature_on_move
+                AFTER UPDATE OF id, room_id ON room_bindings
+                WHEN OLD.id != NEW.id OR OLD.room_id != NEW.room_id
+            BEGIN
+                DELETE FROM room_temperature_sources WHERE binding_id = OLD.id;
+            END;
             CREATE TABLE IF NOT EXISTS floor_plan (
                 id INTEGER PRIMARY KEY CHECK (id = 1),
                 revision INTEGER NOT NULL DEFAULT 0
@@ -182,6 +195,26 @@ def initialize(path: Path) -> None:
                 model_id TEXT REFERENCES furniture_models(id) ON DELETE RESTRICT,
                 PRIMARY KEY (room_id, position)
             );
+            CREATE TABLE IF NOT EXISTS floor_points (
+                binding_id TEXT PRIMARY KEY NOT NULL REFERENCES room_bindings(id) ON DELETE CASCADE,
+                room_id TEXT NOT NULL REFERENCES floor_rooms(room_id) ON DELETE CASCADE,
+                location TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS points_in_room ON floor_points(room_id);
+            CREATE TRIGGER IF NOT EXISTS remove_point_on_move
+                BEFORE UPDATE OF id,room_id ON room_bindings
+                WHEN (NEW.id != OLD.id OR NEW.room_id != OLD.room_id)
+                    AND EXISTS (SELECT 1 FROM floor_points WHERE binding_id = OLD.id)
+            BEGIN
+                DELETE FROM floor_points WHERE binding_id = OLD.id;
+                UPDATE floor_plan SET revision = revision + 1;
+            END;
+            CREATE TRIGGER IF NOT EXISTS invalidate_unbound_point
+                BEFORE DELETE ON room_bindings
+                WHEN EXISTS (SELECT 1 FROM floor_points WHERE binding_id = OLD.id)
+            BEGIN
+                UPDATE floor_plan SET revision = revision + 1;
+            END;
             -- Invalidate open editors even when a change came from the room or HA API.
             CREATE TRIGGER IF NOT EXISTS floor_room_removed
                 BEFORE DELETE ON rooms WHEN EXISTS (SELECT 1 FROM floor_rooms WHERE room_id = OLD.id)

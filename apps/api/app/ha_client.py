@@ -10,8 +10,9 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
+from uuid import NAMESPACE_URL, uuid5
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import ConnectionClosed, InvalidStatus, WebSocketException
 
@@ -37,6 +38,7 @@ class Entity(BaseModel):
     entity_id: str
     device_id: str | None = None
     registry_id: str | None = None
+    channel_id: str | None = Field(default=None, exclude_if=lambda v: v is None)
     name: str
     state: str
     unit: str | None = None
@@ -263,6 +265,12 @@ def _light_id(key: str) -> bool:
     )
 
 
+def channel_prefix(device_id: str) -> str:
+    # A colon cannot occur in a standalone registry id. The prefix lets us
+    # disallow whole-device rebinding even when a child is temporarily missing.
+    return f"ch:{uuid5(NAMESPACE_URL, device_id).hex}:"
+
+
 def _snapshot(version: str, states: dict, devices: dict, registry: dict) -> Snapshot:
     inventory = [
         Device(
@@ -274,6 +282,7 @@ def _snapshot(version: str, states: dict, devices: dict, registry: dict) -> Snap
         for key, item in devices.items()
     ]
     entities = []
+    seen_channels: dict[str, Entity] = {}
     # HA may know about a disabled entity without a state, or have a state
     # without any registry entry. Neither case should create a synthetic device.
     for key in dict.fromkeys([*registry, *states]):
@@ -289,6 +298,15 @@ def _snapshot(version: str, states: dict, devices: dict, registry: dict) -> Snap
         target_available = registry_id is not None or (
             device_id in devices and not devices[device_id].get("disabled_by")
         )
+        entry = item.get("id")
+        channel = None
+        if (device_id in devices and isinstance(entry, str)
+                and re.fullmatch(r"[a-zA-Z0-9_-]{1,255}", entry)):
+            channel = channel_prefix(device_id) + uuid5(NAMESPACE_URL, entry).hex
+            if channel in seen_channels:
+                # Ambiguous registry data must never address two entities at once.
+                seen_channels[channel].channel_id = None
+                channel = None
         value = state.get("state") or ("disabled" if item.get("disabled_by") else "unknown")
         unit = attrs.get("unit_of_measurement") or item.get("unit_of_measurement")
         name = item.get("name") or attrs.get("friendly_name") or item.get("original_name") or key
@@ -302,7 +320,7 @@ def _snapshot(version: str, states: dict, devices: dict, registry: dict) -> Snap
         entities.append(Entity(
             entity_id=key,
             device_id=device_id if device_id in devices else None,
-            registry_id=registry_id,
+            registry_id=registry_id, channel_id=channel,
             name=name,
             state=value,
             unit=unit,
@@ -313,6 +331,8 @@ def _snapshot(version: str, states: dict, devices: dict, registry: dict) -> Snap
                 and "entity_id" not in attrs and not attrs.get("is_hue_group")
             ),
         ))
+        if channel:
+            seen_channels[channel] = entities[-1]
     return Snapshot(version=version, devices=inventory, entities=entities)
 
 

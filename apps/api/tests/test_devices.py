@@ -34,6 +34,10 @@ def control(room, binding_id):
     return f"{devices(room)}/{binding_id}/control"
 
 
+def query(room, binding_id):
+    return f"{devices(room)}/{binding_id}/query"
+
+
 def change(room, target="desk", kind="device", previous=None):
     return dict(room_id=room, target_id=target, kind=kind, previous_id=previous, config_version=1)
 
@@ -261,12 +265,138 @@ def test_explicit_replacement_or_disconnect_removes_bindings_even_at_the_same_ur
     if replace:
         client.put(url, json={**credentials(), "replace_binding_ids": [desk]}).raise_for_status()
     else:
-        client.delete(url).raise_for_status()
+        client.post("/api/ha/disconnect?config_version=1", json={"binding_ids": [desk]}).raise_for_status()
     version = client.get("/api/ha").json()["config_version"]
     assert client.get(BINDINGS, params={"config_version": version}).json() == []
     assert client.get(BINDINGS + "?config_version=1").status_code == 409
     assert client.put(BINDINGS, json=change(rooms[1], previous=desk)).status_code == 409
     assert client.post(control(rooms[0], desk), json=LIGHT).status_code == 404
+
+
+def test_disconnect_requires_the_reviewed_set_including_offline_bindings(client, rooms, browser):
+    first = bind(client, change(rooms[0]))
+    second = browser()
+    account = {"username": "第二位管理员", "password": secrets.token_urlsafe(16)}
+    client.post("/api/users", json={**account, "role": "admin"}).raise_for_status()
+    second.post("/api/auth/login", json=account).raise_for_status()
+    endpoint = "/api/ha/disconnect?config_version=1"
+    reviewed = {"binding_ids": [first]}
+    added = bind(second, change(rooms[1], "corridor", "entity"))
+    assert client.post(endpoint, json=reviewed).status_code == 409
+    current = bind(second, change(rooms[1], previous=first))
+    ha_client.fetch_snapshot.side_effect = HAError("offline", "断线")
+    client.post("/api/ha/sync").raise_for_status()
+    original = client.get(BINDINGS + "?config_version=1").json()
+    saved = client.get("/api/ha").json()
+    assert len(original) == 2 and saved["status"] == "offline"
+    assert client.delete("/api/ha?config_version=1").status_code == 409
+    assert client.post(endpoint, json={}).status_code == 422
+    confirmed = {"binding_ids": [added, current]}
+    assert client.post("/api/ha/disconnect?config_version=2", json=confirmed).status_code == 409
+    for ids in ([], [first, added], [current, current], [current, added, current]):
+        assert client.post(endpoint, json={"binding_ids": ids}).status_code == 409
+    assert client.get("/api/ha").json() == saved
+    assert client.get(BINDINGS + "?config_version=1").json() == original
+    assert client.post(endpoint, json=confirmed).status_code == 204
+    assert client.get(BINDINGS + "?config_version=0").json() == []
+
+
+def test_query_checks_one_lamp_live_without_refreshing_unrelated_devices(client, rooms, member):
+    living, _ = rooms
+    viewer, endpoint = member
+    desk = bind(client, change(living))
+    grant(client, endpoint, living, "none", "control")
+    assert not viewer.post(control(living, desk), json=LIGHT).json()["confirmed"]
+    original = viewer.get(devices(living)).json()
+    fresh = SOURCE.model_copy(deep=True)
+    fresh.entities[0].state = "on"
+    fresh.entities[1].state = "300"
+    ha_client.fetch_snapshot.return_value = fresh
+    ha_client.fetch_snapshot.reset_mock()
+    path = query(living, desk)
+    assert viewer.post(path, json=LIGHT).status_code == 422
+    assert viewer.get(devices(living)).json() == original
+    ha_client.fetch_snapshot.assert_not_awaited()
+    response = viewer.post(path, json={"entity_id": "light.desk"})
+    assert response.json() == {"state": "on"}
+    ha_client.fetch_snapshot.assert_awaited_once()
+    original["devices"][0]["entities"][0]["state"] = "on"
+    assert viewer.get(devices(living)).json() == original
+    ha_client.set_light.assert_awaited_once()
+
+
+def test_query_rechecks_access_and_target_after_read(client, rooms, member):
+    living, _ = rooms
+    viewer, endpoint = member
+    desk = bind(client, change(living))
+    path = query(living, desk)
+    body = {"entity_id": "light.desk"}
+    ha_client.fetch_snapshot.reset_mock()
+    assert viewer.post(path, json=body).status_code == 404
+    grant(client, endpoint, living, "none", "view")
+    assert viewer.post(path, json=body).status_code == 403
+    grant(client, endpoint, living, "view", "control")
+    assert viewer.post(path, json={"entity_id": "light.private"}).status_code == 404
+    ha_client.fetch_snapshot.assert_not_awaited()
+    fresh = SOURCE.model_copy(deep=True)
+    fresh.entities[0].state = "on"
+    fresh.entities[0].device_id = "empty"
+    ha_client.fetch_snapshot.return_value = fresh
+    assert viewer.post(path, json=body).status_code == 404
+    fresh.entities[0].device_id = "desk"
+
+    async def revoke(url, token):
+        await asyncio.to_thread(grant, client, endpoint, living, "control", "none")
+        return fresh
+
+    ha_client.fetch_snapshot.side_effect = revoke
+    assert viewer.post(path, json=body).status_code == 404
+    assert client.get(devices(living)).json()["devices"][0]["entities"][0]["state"] == "off"
+    ha_client.set_light.assert_not_awaited()
+
+
+def test_failed_query_never_returns_the_cached_state(client, rooms):
+    room = rooms[0]
+    desk = bind(client, change(room))
+    ha_client.fetch_snapshot.side_effect = HAError("offline", "private upstream detail")
+    response = client.post(query(room, desk), json={"entity_id": "light.desk"})
+    assert response.status_code == 502 and "private upstream" not in response.text
+    assert "state" not in response.json()
+    assert client.get(devices(room)).json()["stale"]
+    ha_client.set_light.assert_not_awaited()
+
+
+def test_query_does_not_overwrite_a_newer_conflicting_full_sync(client, rooms):
+    room = rooms[0]
+    desk = bind(client, change(room))
+    previous = SOURCE.model_copy(deep=True)
+    previous.entities[0].state = "on"
+
+    async def read(url, token):
+        ha_client.fetch_snapshot.side_effect = None
+        (await asyncio.to_thread(client.post, "/api/ha/sync")).raise_for_status()
+        return previous
+
+    ha_client.fetch_snapshot.side_effect = read
+    response = client.post(query(room, desk), json={"entity_id": "light.desk"})
+    assert response.status_code == 409 and "state" not in response.json()
+    assert client.get(devices(room)).json()["devices"][0]["entities"][0]["state"] == "off"
+    ha_client.set_light.assert_not_awaited()
+
+
+def test_query_confirming_the_old_value_fences_an_earlier_inflight_sync(client, rooms, database):
+    room = rooms[0]
+    desk = bind(client, change(room))
+    started = ha._config(database, None)
+    pending = SOURCE.model_copy(deep=True)
+    pending.entities[0].state = "on"
+    result = client.post(query(room, desk), json={"entity_id": "light.desk"})
+    assert result.json() == {"state": "off"}
+    assert ha._finish(database, None, started, pending) is False
+    inventory = client.get(devices(room)).json()
+    assert inventory["last_sync"] == started["last_sync"]
+    assert inventory["devices"][0]["entities"][0]["state"] == "off"
+    ha_client.set_light.assert_not_awaited()
 
 
 @pytest.mark.parametrize("during_request", ["revoke", "move", "replace", "renew", "entity_changed"])

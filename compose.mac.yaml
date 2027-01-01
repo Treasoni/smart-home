@@ -1,0 +1,32 @@
+# Optional Mac overlay for compose.dev.yaml. The host service owns Wi-Fi port 8443.
+# The guest only publishes loopback and never needs a copy of the Mac's IP.
+services:
+  api:
+    environment:
+      SMART_HOME_MOBILE_DIR: /run/smart-home/mobile
+    volumes:
+      - type: bind
+        source: ${SMART_HOME_LAN_DIR:?请先初始化家庭证书}/mobile
+        target: /run/smart-home/mobile
+        read_only: true
+        bind:
+          create_host_path: false
+  web:
+    environment:
+      NGINX_ENVSUBST_TEMPLATE_DIR: /etc/nginx/mac
+      NGINX_ENVSUBST_FILTER: "^SMART_HOME_UNUSED$$"
+    ports:
+      - "127.0.0.1:${SMART_HOME_BRIDGE_PORT:-18443}:8443"
+    volumes:
+      - type: bind
+        source: ${SMART_HOME_LAN_DIR:?请先初始化家庭证书}/server
+        target: /etc/nginx/tls
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${SMART_HOME_LAN_DIR:?请先初始化家庭证书}/mobile
+        target: /etc/nginx/mobile
+        read_only: true
+        bind:
+          create_host_path: false

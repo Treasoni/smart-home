@@ -107,6 +107,17 @@ def covers_point(walls: list[Edge], point: Point) -> bool:
     )
 
 
+def partition_inside(walls: list[Edge], edge: Edge) -> bool:
+    """All open spans must be inside, even when crossing a concavity at a vertex."""
+    a, b = edge
+    if any(_crosses(edge, wall) or shared_span(edge, wall) for wall in walls):
+        return False
+    cuts = sorted({a, b} | {p for p, _ in walls if min(a, b) < p < max(a, b) and _side(a, b, p) == 0})
+    return all(covers_point(walls, p) for p in [a, b]) and all(
+        covers_point(walls, ((x + u) / 2, (y + v) / 2)) for (x, y), (u, v) in pairwise(cuts)
+    )
+
+
 @dataclass(frozen=True)
 class Footprint:
     center: Point

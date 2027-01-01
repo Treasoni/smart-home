@@ -3,6 +3,7 @@ import { test, expect, type Page } from '@playwright/test'
 import { brands, configLink, deviceBrand, searchBrands, suggestedRoute } from '../src/brands'
 import type { Binding } from '../src/devices'
 import type { HAState } from '../src/ha'
+import { disconnectHA } from './homeSession'
 
 const owner = '本地管理员'
 const secret = process.env.SMART_HOME_E2E_PASSWORD!
@@ -501,11 +502,9 @@ test('T-31 管理员连接 Home Assistant，检查设备状态、断线恢复与
   })
   expect(replacement.status()).toBe(200)
   await click(page, '确认断开')
-  await expect(page.getByRole('dialog').getByRole('alert')).toBeVisible()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.getByText(/连接或房间绑定已变更/)).toBeVisible()
   expect((await snapshot()).status).toBe('connected')
-  await click(page, '关闭')
-  await page.reload()
-  await click(page, '设备中心')
   await click(page, '连接设置')
   await click(page, '断开连接')
   await click(page, '确认断开')
@@ -566,7 +565,7 @@ test('T-31 确认房间后重连和更新令牌保留绑定，只有确认更换
     const first = (await snapshot()).config_version
     const original = await bindings(first)
     expect(original).toHaveLength(1)
-    expect(original[0]).toMatchObject({ room_id: roomId, room_name: roomName })
+    expect(original[0]).toMatchObject({ room_id: roomId, room_name: roomName, kind: 'entity' })
 
     await mode('offline')
     await click(page, '立即同步')
@@ -629,8 +628,53 @@ test('T-31 确认房间后重连和更新令牌保留绑定，只有确认更换
   } finally {
     await mode('normal')
     const version = (await snapshot()).config_version
-    if (version) expect((await page.request.delete('/api/ha?config_version=' + version, { headers })).status()).toBe(204)
+    if (version) await disconnectHA(page, version)
     if (roomId) expect((await page.request.delete('/api/rooms/' + roomId, { headers })).status()).toBe(204)
+  }
+})
+
+test('T-33 断开前必须读到绑定，新绑定使已打开的空清单失效，复核后才可断开', async ({ page }) => {
+  const url = 'http://127.0.0.1:18733'
+  const write = { headers: { 'X-Smart-Home': '1' }, failOnStatusCode: true }
+  const { request } = page
+  const dialog = page.getByRole('dialog')
+  await openHome(page)
+  await request.get(url + '/mode/normal', { failOnStatusCode: true })
+  const room = await (await request.post('/api/rooms', { ...write, data: { name: '新客厅', kind: 'living' } })).json()
+  try {
+    const config = await request.put('/api/ha', { ...write, data: { url, token: process.env.SMART_HOME_E2E_HA_TOKEN } })
+    const version = (await config.json()).config_version
+    await page.route('**/api/bindings?*', route => route.fulfill({ status: 503, json: { detail: '暂时不可用' } }))
+    await click(page, '设备中心')
+    await expect(page.getByText(/房间绑定加载失败/)).toBeVisible()
+    await click(page, '连接设置')
+    await expect(dialog.getByRole('button', { name: '断开连接' })).toBeDisabled()
+    await page.unroute('**/api/bindings?*')
+    await click(page, '关闭')
+    await expect(page.getByText(/房间绑定加载失败/)).toHaveCount(0)
+    await click(page, '连接设置')
+    await click(page, '断开连接')
+    await expect(dialog).toContainText('当前没有房间绑定')
+    const added = await request.put('/api/bindings', { ...write, data: {
+      kind: 'device', target_id: 'floor', previous_id: null, room_id: room.id, config_version: version,
+    } })
+    const bindings = await added.json()
+    await click(page, '确认断开')
+    await expect(page.getByText(/连接或房间绑定已变更/)).toBeVisible()
+    await expect(dialog).toHaveCount(0)
+    await expect(page.getByRole('list', { name: '绑定变化' })).toContainText('新增 · ' + bindings[0].name + ' → 新客厅')
+    expect(await (await request.get('/api/bindings?config_version=' + version)).json()).toEqual(bindings)
+    await click(page, '连接设置')
+    await click(page, '断开连接')
+    await expect(dialog).toContainText('新客厅')
+    await expect(dialog).toContainText(bindings[0].name)
+    await click(page, '确认断开')
+    await expect(page.getByRole('heading', { name: '连接 Home Assistant' })).toBeVisible()
+    expect((await (await request.get('/api/ha')).json()).config_version).toBe(0)
+  } finally {
+    const version = (await (await request.get('/api/ha')).json()).config_version
+    if (version) await disconnectHA(page, version)
+    await request.delete('/api/rooms/' + room.id, write)
   }
 })
 
@@ -847,7 +891,7 @@ test('房间绑定随改绑即时隔离，获授权成员能开关单灯并看�
     { service: 'turn_off', entity_id: 'light.floor_lamp' },
     { service: 'turn_on', entity_id: 'light.floor_lamp' },
   ])
-  expect((await page.request.delete('/api/ha?config_version=' + version, { headers })).status()).toBe(204)
+  await disconnectHA(page, version)
   for (const id of [living, study, hidden]) {
     expect((await page.request.delete('/api/rooms/' + id, { headers })).status()).toBe(204)
   }
@@ -1010,7 +1054,7 @@ test('品牌目录引导官方集成，取消或离线不新增设备，恢复�
     expect(external).toEqual([])
   } finally {
     await mode('normal')
-    expect((await page.request.delete('/api/ha?config_version=' + version, { headers })).status()).toBe(204)
+    await disconnectHA(page, version)
     if (roomId) expect((await page.request.delete('/api/rooms/' + roomId, { headers })).status()).toBe(204)
   }
   // A disconnect in another tab must invalidate the open guide and its previous destination.
@@ -1117,7 +1161,7 @@ test('Marketplace 社区集成只引导到本地 HA，按同步清单查看新�
     await expect(marketplace).toHaveAttribute('href', destination)
   } finally {
     await mode('normal')
-    expect((await page.request.delete('/api/ha?config_version=' + version, { headers })).status()).toBe(204)
+    await disconnectHA(page, version)
   }
   await page.evaluate(() => window.dispatchEvent(new Event('focus')))
   await expect(marketplace).toHaveCount(0)

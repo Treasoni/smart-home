@@ -3,7 +3,7 @@ import { expect, test, type Page } from '@playwright/test'
 import type { RoomInventory } from '../src/devices'
 import { example, findSpace, roomAt, type HousePlan } from '../src/plan'
 import { homeBaseline } from './homeBaseline'
-import { loginAdmin } from './homeSession'
+import { disconnectHA, loginAdmin } from './homeSession'
 
 const fixture = 'http://127.0.0.1:18733'
 const api = '/api/floor-plan?version=3'
@@ -24,7 +24,7 @@ type Home = {
   create: (name: string, kind: string) => Promise<string>; version: number
 }
 
-async function withHome(page: Page, linked: boolean, run: (home: Home) => Promise<void>) {
+async function withHome(page: Page, linked: boolean, run: (home: Home) => Promise<void>, mode: 'normal' | 'dual' = 'normal') {
   await loginAdmin(page)
   const { request } = page
   const before = await read(page)
@@ -37,7 +37,7 @@ async function withHome(page: Page, linked: boolean, run: (home: Home) => Promis
     return id
   }
   try {
-    await request.get(fixture + '/mode/normal', { failOnStatusCode: true })
+    await request.get(fixture + '/mode/' + mode, { failOnStatusCode: true })
     const living = await create('客厅', 'living')
     const hidden = await create('私人书房', 'study')
     const connection = await request.put('/api/ha', {
@@ -59,7 +59,8 @@ async function withHome(page: Page, linked: boolean, run: (home: Home) => Promis
     const calls = async () => (await request.get(fixture + '/calls', { failOnStatusCode: true })).json()
     await run({ living, hidden, binding, calls, create, version: configVersion })
   } finally {
-    if (version !== undefined) await request.delete('/api/ha?config_version=' + version, write)
+    if (version !== undefined) await disconnectHA(page, version)
+    if (mode === 'dual') await request.get(fixture + '/mode/normal', { failOnStatusCode: true })
     // A shared door or a virtual boundary protects both endpoint rooms from deletion.
     // Remove all the test placements together before deleting their directory entries.
     const current = await read(page)
@@ -147,6 +148,38 @@ async function exerciseGestures(page: Page) {
     await cdp.detach()
   }
 }
+
+test('T-33 3D 灯控回报延迟且没有推送时，查询从 HA 核实灯态且只写一次', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await withHome(page, true, async home => {
+    await openHome(page)
+    const toggle = page.getByRole('switch', { name: '落地灯' })
+    await expect(toggle).toBeChecked()
+    try {
+      await page.request.get(fixture + '/mode/accepted', { failOnStatusCode: true })
+      await lampControl(page).click()
+      const query = button(page, '查询状态')
+      await expect(query).toBeVisible()
+      await expect(toggle).toBeDisabled()
+      await expect(page.locator('.reading-last')).toContainText('上次状态 · 已开启')
+      expect(await home.calls()).toEqual([command])
+      // HA now reports off but did not deliver a state_changed event.
+      await page.request.get(fixture + '/mode/updated', { failOnStatusCode: true })
+      const path = '/api/rooms/' + home.living + '/devices'
+      const cached = await (await page.request.get(path)).json()
+      expect(cached.devices[0].entities[0].state).toBe('on')
+      const response = page.waitForResponse(r => new URL(r.url()).pathname === path + '/' + home.binding + '/query')
+      await query.click()
+      expect(await (await response).json()).toEqual({ state: 'off' })
+      await expect(toggle).not.toBeChecked()
+      await expect(toggle).toBeEnabled()
+      await expect(query).toHaveCount(0)
+      expect(await home.calls()).toEqual([command])
+    } finally {
+      await page.request.get(fixture + '/mode/normal', { failOnStatusCode: true })
+    }
+  })
+})
 
 for (const viewport of [{ width: 390, height: 844 }, { width: 1180, height: 820 }]) {
   test.describe('T-26 ' + viewport.width, () => {
@@ -358,6 +391,35 @@ test('3D 家庭的成员只看已授权房间，权限变化后开关与模型�
       await phone.close()
       await page.request.patch(path, { ...write, data: { enabled: false } })
     }
+  })
+})
+
+test('T-34 房间详情设置室温后首页显示同一探头，重开可取消且不写入 HA', async ({ page }) => {
+  await withHome(page, true, async ({ hidden, version, calls }) => {
+    await page.request.put('/api/bindings', {
+      ...write, data: { kind: 'device', target_id: 'meter', previous_id: null, room_id: hidden, config_version: version },
+    })
+    const before = await read(page)
+    await openHome(page)
+    const row = page.locator('.im-row').filter({ hasText: '私人书房' })
+    await expect(row).toContainText('书房温度 23.5°C')
+    await button(page, '房间').click()
+    await page.getByRole('button', { name: /^私人书房/ }).click()
+    await button(page, '设置室温来源').click()
+    await page.getByLabel('室温传感器').selectOption({ index: 1 })
+    await button(page, '保存室温来源').click()
+    await expect(page.locator('.room-temperature-line')).toContainText('室温 23.5 °C · 书房温度')
+    await openHome(page)
+    await expect(row).toContainText('室温 23.5°C')
+    await row.click()
+    await button(page, '更改室温来源').click()
+    await page.getByLabel('室温传感器').selectOption('')
+    await button(page, '保存室温来源').click()
+    await expect(button(page, '设置室温来源')).toBeVisible()
+    await openHome(page)
+    await expect(row).toContainText('书房温度 23.5°C')
+    expect(await read(page)).toEqual(before)
+    expect(await calls()).toEqual([])
   })
 })
 
@@ -657,12 +719,14 @@ test('T-25 单层首页忽略空楼层，整层可控，切换详细视图及重
   })
 })
 
-test('T-25 多层首页默认分层展开，模型与楼层栏选层，点空白逐级返回全屋', async ({ page }) => {
+test('T-25 多层首页全屋分层展开，模型与楼层栏选层，点空白逐级返回全屋', async ({ page }) => {
   await page.setViewportSize({ width: 1180, height: 820 })
   await withHome(page, true, async home => {
     const { saved } = await addLevels(page, home)
     await openHome(page)
     const all = button(page, '全屋')
+    await expect(button(page, '聚焦楼层 1F')).toHaveAttribute('aria-pressed', 'true')
+    await all.click()
     await expect(all).toHaveAttribute('aria-pressed', 'true')
     await expect(roomMarkers(page)).toHaveCount(4)
     const bases = await roomMarkers(page).evaluateAll(nodes => [...new Set(nodes.map(n => Number(n.dataset.base)))])
@@ -839,6 +903,10 @@ test('成员立体分层仅显示有权访问的楼层，收回灯具所在楼�
       const requests: string[] = []
       guest.on('request', req => requests.push(req.url()))
       await openHome(guest)
+      await expect(button(guest, '全屋')).toHaveAttribute('aria-pressed', 'false')
+      await expect(roomMarkers(guest)).toHaveCount(1)
+      await expect(guest.getByText(/影音室|私人书房/)).toHaveCount(0)
+      await button(guest, '全屋').click()
       await expect(button(guest, '全屋')).toHaveAttribute('aria-pressed', 'true')
       await expect(roomMarkers(guest)).toHaveCount(2)
       await expect(guest.getByRole('switch')).toBeChecked()
@@ -853,7 +921,6 @@ test('成员立体分层仅显示有权访问的楼层，收回灯具所在楼�
       await expect(guest.getByRole('switch')).toBeChecked()
       await button(guest, '返回首页').click()
       await expect(lampControl(guest)).toBeVisible()
-      await roomButton(guest, '客厅').click()
       await roomButton(guest, '客厅').click()
       await expect(button(guest, '返回本层')).toBeVisible()
       await page.request.patch(path + '/room-permissions', {
@@ -1223,5 +1290,128 @@ test.describe('T-29 家庭实时同步', () => {
         for (const path of members) await tablet.request.patch(path, { ...write, data: { enabled: false } })
       }
     })
+  })
+})
+
+test('T-38 旧整机显式拆分保留原灯，模型点位和只读传感器可移除，布置不发指令', async ({ page }) => {
+  test.setTimeout(65000)
+  page.setDefaultTimeout(7500)
+  await withHome(page, true, async ({ living, binding, version, calls, hidden }) => {
+    const click = (label: string) => button(page, label).click()
+    const panel = page.getByRole('complementary', { name: '布置设备' })
+    const select = async (surface: string, id = living) => {
+      await click(surface)
+      await page.getByLabel('选择布置房间').selectOption(id)
+    }
+    const choose = (key: string) => panel.getByRole('button').filter({ hasText: key }).click()
+    const room = async () => (await read(page)).levels.flatMap(l => l.rooms).find(r => r.room_id === living)!
+    await openHome(page)
+    await expect(lampControl(page)).toHaveCount(0)
+    await click('布置设备')
+    await select('家具模型')
+    await choose('light.strip')
+    await expect(panel).toContainText('整机绑定')
+    await expect(button(page, '确认按实体拆分')).toBeDisabled()
+    await expect(page.getByRole('switch')).toHaveCount(0)
+    expect((await room()).items[2].binding_id).toBe(binding)
+    await page.getByLabel('保留原落地灯关联').selectOption({ index: 1 })
+    await click('确认按实体拆分')
+    await expect(panel).toContainText('已拆分')
+    const ids = await (await page.request.get('/api/bindings?config_version=' + version)).json()
+    expect(ids).toHaveLength(2)
+    expect((await room()).items[2].binding_id).toBe(ids.find((b: { name: string }) => b.name === '主灯').id)
+    await select('家具模型')
+    await choose('light.strip')
+    await click('确认绑定')
+    await expect.poll(async () => (await room()).points?.[0]).toMatchObject({ anchor: 'model', item: 0, x: 210, y: 65 })
+    const attached = panel.locator('.placement-list button').filter({ hasText: 'light.strip' })
+    await expect(attached).toContainText('可控')
+    await attached.click()
+    await panel.getByLabel('附着到').selectOption('2')
+    await click('确认移动')
+    await expect(panel.getByRole('status')).toContainText('已布置')
+    await expect.poll(async () => (await room()).points?.[0]?.item).toBe(2)
+    await select('墙面')
+    await expect(panel.getByRole('alert')).toHaveCount(0)
+    await choose('sensor.study_temperature')
+    await expect(panel).toContainText('只读')
+    await click('确认绑定')
+    await expect.poll(async () => (await room()).points?.length).toBe(2)
+    await select('地面', hidden)
+    await panel.getByLabel('包含其他房间').check()
+    await choose('light.strip')
+    await expect(panel).toContainText('已分配到「客厅」')
+    await expect(button(page, '确认绑定')).toHaveCount(0)
+    await click('完成布置')
+    await expect(button(page, '切换灯带')).toBeVisible()
+    await expect(lampControl(page)).toBeVisible()
+    // The old lamp and its new second circuit share one model. Both
+    // switches must remain independently tappable.
+    const nonOverlapping = async () => {
+      const a = await page.locator('.fp-lamp-pin:not([data-point])').boundingBox()
+      const b = await page.locator('[data-point][aria-label$="灯带"]').boundingBox()
+      return a && b && (a.x + a.width <= b.x || b.x + b.width <= a.x ||
+        a.y + a.height <= b.y || b.y + b.height <= a.y)
+    }
+    await expect.poll(nonOverlapping).toBe(true)
+    await page.reload()
+    await expect(lampControl(page)).toBeVisible()
+    await expect(button(page, '切换灯带')).toBeVisible()
+    await expect.poll(nonOverlapping).toBe(true)
+    await page.setViewportSize({ width: 360, height: 740 })
+    await expect(lampControl(page)).toBeVisible()
+    await expect.poll(nonOverlapping).toBe(true)
+    await click('详细视图')
+    await expect(marker(page)).toBeVisible()
+    await expect.poll(nonOverlapping).toBe(true)
+    await page.screenshot({ path: 'test-results/t38-shared-mobile.png' })
+    await page.setViewportSize({ width: 1280, height: 840 })
+    await expect.poll(nonOverlapping).toBe(true)
+    await page.screenshot({ path: 'test-results/t38-shared-model.png' })
+    await click('返回首页')
+    await button(page, '查看书房温度').click()
+    await expect(page.locator('.im-data')).toContainText('23.5 °C')
+    await click('布置设备')
+    page.once('dialog', dialog => dialog.accept())
+    await click('移除标记 书房温度')
+    await expect(panel).toContainText('已移除标记')
+    expect((await room()).points).toHaveLength(1)
+    await click('完成布置')
+    await click('设备中心')
+    await expect(page.getByRole('button', { name: /已按实体分配.*2 路/ })).toBeVisible()
+    await page.getByRole('button', { name: /已按实体分配.*2 路/ }).click()
+    await expect(button(page, '更换房间 · 灯带')).toBeVisible()
+    await click('更换房间 · 灯带')
+    const dialog = page.getByRole('dialog')
+    await dialog.getByRole('radio', { name: '私人书房' }).check()
+    await dialog.getByRole('button', { name: /保存|确认更换/ }).click()
+    await expect(dialog).toHaveCount(0)
+    await expect.poll(async () => (await room()).points ?? []).toHaveLength(0)
+    expect(await calls()).toEqual([])
+    expect(await page.pageErrors()).toEqual([])
+  }, 'dual')
+})
+
+test('T-38 点房间平滑靠近，返回后恢复整层，点击和拖动不发送命令', async ({ page }) => {
+  await page.setViewportSize({ width: 1250, height: 860 })
+  await withHome(page, false, async ({ calls }) => {
+    await openHome(page)
+    const scene = view(page)
+    const room = roomButton(page, '私人书房')
+    const x = () => room.evaluate(node => {
+      const rect = node.getBoundingClientRect()
+      return rect.left + rect.width / 2
+    })
+    const frame = (await scene.boundingBox())!
+    const center = frame.x + frame.width / 2
+    const initial = await x()
+    expect(Math.abs(initial - center)).toBeGreaterThan(40)
+    await room.click()
+    await expect(button(page, '返回本层')).toBeVisible()
+    await expect.poll(async () => Math.abs(await x() - center)).toBeLessThan(8)
+    await expect(scene).not.toHaveAttribute('data-camera-motion')
+    await button(page, '返回本层').click()
+    await expect.poll(async () => Math.abs(await x() - initial)).toBeLessThan(2)
+    expect(await calls()).toEqual([])
   })
 })

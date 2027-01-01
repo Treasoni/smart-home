@@ -40,7 +40,7 @@ def _targets(path: Path, previous: Targets | None = None) -> Targets | None:
         snapshot = ha_store.read(db)
     entities = frozenset(
         item.entity_id for item in snapshot.entities
-        if ha_store.binding_key(item) in bindings
+        if any(key in bindings for key in ha_store.binding_keys(item))
     )
     return Targets(config["revision"], config["config_version"], config["url"],
                    config["encrypted_token"], bindings, entities)

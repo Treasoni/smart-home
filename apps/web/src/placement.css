@@ -1,0 +1,87 @@
+.im-home .im-bar .im-place {
+  padding: 0 15px; white-space: nowrap; color: var(--accent); background: #eabb5b12; border-color: #eabb5b42;
+}
+.im-home .im-bar .im-place[aria-pressed=true], .placement-panel .place-save {
+  background: #f8d68d; color: #312315; font-weight: 600;
+}
+.im-stage .fp-device-pin[data-point=draft] span {
+  color: #241e13; background: var(--accent); box-shadow: 0 0 0 6px #ffd58d30, 0 4px 24px #ffe8b855;
+}
+.im-stage .fp-device-pin:disabled { opacity: .66; pointer-events: none }
+.im-stage .fp-device-pin:disabled[data-point=draft] { opacity: 1 }
+.im-stage .placement-panel {
+  min-width: 0; align-self: center; max-height: 98%; background: #171e28db; padding: 18px;
+  border-radius: 20px; border: 1px solid var(--stroke); scrollbar-width: thin;
+}
+.placement-panel fieldset { min-width: 0; border: 0; padding: 0; margin: 0; display: grid; gap: 13px }
+.placement-panel h2, .placement-panel h3, .placement-panel .placement-room, .placement-list > div,
+.placement-panel .placement-search, .placement-panel p[role=status], .placement-results button span, .placement-all {
+  display: flex; align-items: center; gap: 7px;
+}
+.placement-panel h2, .placement-panel h3, .placement-panel .placement-room { min-width: 0; margin: 0; color: var(--text) }
+.placement-panel h2 { font-size: 17px }
+.placement-panel h3 { font-size: 15px }
+.placement-panel button { font-size: 13px; color: var(--accent); line-height: 1.5; min-height: 34px; border-radius: 10px }
+.placement-panel :is(h2,h3) button, .placement-room button { margin-left: auto; flex-shrink: 0; min-width: 32px }
+.placement-panel button:hover { background: #ffffff0d }
+.placement-panel p, .placement-panel ul, .placement-panel label, .placement-location {
+  font-size: 13px; line-height: 1.65; color: #b8c5d5;
+}
+.placement-panel p[role=alert] { color: #ffbcad }
+.placement-panel p[role=status] { color: #9fe3bf }
+.placement-panel :is(ul,p) { margin: 0 }
+.placement-panel ul { padding-left: 16px }
+.placement-panel .placement-anchors, .placement-location > div { display: flex; gap: 4px }
+.placement-panel .placement-anchors { background: #0e151f99; padding: 3px; flex-wrap: wrap; border-radius: 12px }
+.placement-anchors button { flex: 1 0 auto; color: var(--muted); padding-inline: 4px }
+.placement-anchors button[aria-pressed=true] { color: var(--accent); background: #ffdf9526 }
+.placement-panel select, .placement-search, .placement-location input {
+  font: inherit; font-size: 14px; width: 100%; border: 1px solid #fcf4df35; border-radius: 10px;
+  min-height: 40px; min-width: 0; padding-inline: 10px; background: #252e3a; color: var(--text);
+}
+.placement-panel input { accent-color: var(--accent) }
+.placement-location summary { cursor: pointer }
+.placement-location label { min-width: 0; flex: 1; padding-top: 8px; font-size: 12px }
+.placement-search input {
+  min-width: 0; width: 100%; background: transparent; border: 0; padding: 8px 0; color: var(--text); font-size: 14px;
+}
+.placement-search input::placeholder { color: var(--muted) }
+.placement-panel .placement-all { margin-top: -6px; cursor: pointer }
+.placement-panel code, .placement-panel small { color: var(--muted); font-size: 12px; line-height: 1.5 }
+.placement-panel code { font-family: ui-monospace, monospace; color: #e6d7ae }
+.placement-results, .placement-review { display: grid; min-width: 0; gap: 10px }
+.placement-results button, .placement-list > div > button:first-child {
+  width: 100%; min-width: 0; display: grid; justify-content: start; justify-items: start; text-align: left;
+  gap: 3px; padding: 10px 12px; background: #d8e3ff09; color: var(--text); border: 1px solid var(--stroke);
+}
+.placement-results button:hover { border-color: #f4d28e72 }
+.placement-results button span { font-size: 14px; font-weight: 590 }
+.placement-list { display: grid; gap: 8px }
+.placement-list button:last-child { min-width: 38px; color: var(--muted) }
+.placement-panel .place-save { min-height: 44px; font-size: 15px }
+.placement-panel .place-save:hover { background: #f8dda9 }
+@media (max-width: 800px) and (orientation: portrait), (max-width: 610px) {
+  .im-home .im-bar .im-place { min-height: 40px; padding-inline: 10px }
+  .im-home .im-bar .im-details { padding: 0 }
+  .im-home .im-stage .placement-panel {
+    padding: 10px 14px 14px; align-self: end; width: 100%; max-height: clamp(196px, 41svh, 410px);
+  }
+  .placement-panel fieldset { gap: 9px }
+  .placement-panel h2 { font-size: 15px }
+  .placement-panel select, .placement-panel input { font-size: 16px }
+  .im-home .im-bar:has(.im-place) h1 { display: none }
+}
+@media (max-width: 380px) {
+  .im-home .im-bar:has(.im-fav) :is(time, .im-divider) { display: none }
+}
+
+.placement-panel .placement-list > div > button:first-child { grid-template-columns: minmax(0,1fr) }
+.placement-panel :is(code, h3, .placement-model, .placement-review, .placement-results) {
+  max-width: 100%; min-width: 0; overflow-wrap: anywhere;
+}
+.placement-panel .placement-model select { display: block; margin-top: 5px }
+@media (max-height: 650px) and (orientation: portrait) {
+  .im-home.immersive-home .im-stage .placement-panel { max-height: 32svh }
+  .placement-panel .placement-review { gap: 4px }
+  .im-home .im-stage:has(.placement-panel) .fp-grid-label { display: none }
+}

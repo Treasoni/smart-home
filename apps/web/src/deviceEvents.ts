@@ -1,4 +1,4 @@
-import type { RoomInventory } from './devices'
+import { roomBatchSize, type RoomInventory } from './devices'
 
 type Devices = Record<string, RoomInventory>
 type Frame = {
@@ -44,7 +44,7 @@ function resumePolling() {
 function connect() {
   if (!listeners.size || document.hidden) return
   const ids = new Set([...listeners].flatMap(listener => listener.ids))
-  if (!window.EventSource || !ids.size || ids.size > 40) return resumePolling()
+  if (!window.EventSource || !ids.size || ids.size > roomBatchSize) return resumePolling()
   const query = new URLSearchParams([...ids].sort().map(id => ['room_id', id]))
   const current = source = new EventSource('/api/device-events?' + query)
   let version = 0

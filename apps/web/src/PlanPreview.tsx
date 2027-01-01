@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { CircleHelp, Layers3, Lightbulb, LoaderCircle, Minus, Plus, Scan } from 'lucide-react'
+import { CircleHelp, Cpu, Layers3, Lightbulb, LoaderCircle, MapPin, Minus, Plus, Scan, Thermometer } from 'lucide-react'
 import { useTap } from './useTap'
+import { floorPosition, modelPosition, wallPosition, type Placement } from './devicePosition'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { createImmersiveMaterials, roomLights } from './immersiveMaterials'
@@ -19,9 +20,14 @@ import { createSurfaceMaterials } from './surfaceMaterials'
 import { LightingPresets, type Lighting } from './LightingControls'
 import { createLightAccents, createPreviewLighting, lampOn, lightLimit, type Bulb } from './previewLighting'
 
-export type LampAction = { entity: string; name: string; feedback: string; toggle: () => void }
+export type LampAction = { entity: string; name: string; feedback: string; uncertain: boolean; toggle: () => void }
+
+export type PointDisplay = { name: string; entity?: string; status: string; select: () => void }
 
 type Props = {
+  focusRoom?: boolean
+  placement?: Placement
+  pointDisplay?: (id: string, binding: string) => PointDisplay
   levelId: string
   layers?: Layer[]
   structureLevels?: Level[]
@@ -46,7 +52,7 @@ type Props = {
   onEmpty?: () => void
   onRoom?: (id: string) => void
   roomNames?: Map<string, string>
-  roomStatus?: Map<string, { text: string; tone: 'on' | 'neutral' | 'offline'; empty?: boolean }>
+  roomStatus?: Map<string, { text: string; marker?: string; tone: 'on' | 'neutral' | 'offline'; empty?: boolean }>
 }
 
 // Tile in world units, so resizing the room never stretches the oak boards.
@@ -105,7 +111,7 @@ function createModel(webgl: boolean, reportLimit: (limited: boolean) => void, im
   const root = new THREE.Group()
   const floors: { group: THREE.Group; height: number; bottom: number }[] = []
   const fixtures: {
-    room: PlanRoom; item: Item; bulb: Bulb; on: boolean; set: (on: boolean) => void
+    room: PlanRoom; item: Pick<Item, 'binding_id'>; bulb: Bulb; on: boolean; set: (on: boolean) => void
   }[] = []
   const structureFinish = new THREE.MeshLambertMaterial({ vertexColors: true })
   const slabs: THREE.Mesh[] = []
@@ -118,6 +124,7 @@ function createModel(webgl: boolean, reportLimit: (limited: boolean) => void, im
   const sides: { wall: THREE.Group; cut?: THREE.Group; dx: number; dz: number }[] = []
   const svgStacks: { group: THREE.Group; center: THREE.Vector3 }[] = []
   const pickable = new Map<THREE.Object3D, { id: string; index?: number }>()
+  const panels = new Map<THREE.Mesh, string>()
   const generated: THREE.BufferGeometry[] = []
 
   function part(parent: THREE.Group, color: number | THREE.Material, x: number, y: number, z: number,
@@ -333,6 +340,7 @@ function createModel(webgl: boolean, reportLimit: (limited: boolean) => void, im
         const pane = (low: number, high: number) => {
           const mesh = style.wall(edge, from, to, low, high, height, lights, shared)
           generated.push(mesh.geometry)
+          panels.set(mesh, room.room_id)
           shell.add(mesh)
         }
         if (bottom) pane(0, bottom)
@@ -446,6 +454,7 @@ function createModel(webgl: boolean, reportLimit: (limited: boolean) => void, im
     slabs.length = floors.length = generated.length = sides.length = svgStacks.length = 0
     bulbs.length = 0
     pickable.clear()
+    panels.clear()
   }
 
   function update({ rooms, selected, selectedOpening, inspectingWall, lit,
@@ -541,6 +550,29 @@ function createModel(webgl: boolean, reportLimit: (limited: boolean) => void, im
         }
       }
       walls.forEach((_, index) => addWall(group, boundary, index, walls, textures, lights))
+      for (const { a, b } of room.partitions ?? []) {
+        const shell = new THREE.Group()
+        const dx = b.x - a.x, dy = b.y - a.y, length = Math.hypot(dx, dy)
+        shell.position.set(a.x, 0, a.y)
+        shell.rotation.y = -Math.atan2(dy, dx)
+        group.add(shell)
+        if (style) {
+          const edge: Edge = { a, b, length, nx: dy / length, ny: -dx / length, wall: -1 }
+          const panel = style.wall(edge, 0, length, 0, height, height, lights, true)
+          generated.push(panel.geometry)
+          panels.set(panel, room_id)
+          shell.add(panel)
+          part(shell, style.rim, length / 2, height - 1, 0, length, 1.5, 3)
+          shell.traverse(child => { child.raycast = () => {} })
+        } else part(shell, 0xe9decb, length / 2, height / 2, 0, length, height, 8)
+      }
+      for (const point of room.points ?? []) {
+        const on = lit.includes(point.binding_id)
+        const bulb = { x: room.x + point.x, y: room.y + point.y, height: Math.max(15, point.z - 8),
+          floor: floors.length - 1, priority: 0 }
+        fixtures.push({ room, item: point, bulb, on, set: () => {} })
+        if (on) bulbs.push(bulb)
+      }
       room.items.forEach((item, index) => {
         let source = item.kind === 'custom' && item.model_id ? customModels?.get(item.model_id) : undefined
         if (source) {
@@ -626,7 +658,21 @@ function createModel(webgl: boolean, reportLimit: (limited: boolean) => void, im
     }
     oak?.dispose()
   }
-  return { root, bulbs, slabs, shadowOnly, accents, pickable, update, updateLights, select, position, cutaway, dispose }
+  // Cutaway walls normally pass taps through to the room or furniture.
+  // During wall placement, intersect the actual solid panels at their
+  // rendered heights, excluding openings, trim and virtual boundaries.
+  function wallHit(ray: THREE.Raycaster, rooms: PlanRoom[], base: number) {
+    const hits: THREE.Intersection<THREE.Mesh>[] = []
+    for (const panel of panels.keys()) THREE.Mesh.prototype.raycast.call(panel, ray, hits)
+    const hit = hits.sort((a, b) => a.distance - b.distance)[0]
+    if (!hit) return
+    const room = rooms.find(r => r.room_id === panels.get(hit.object))
+    if (!room) return
+    const position = hit.point.sub(root.position)
+    return wallPosition(rooms, room, { x: position.x - room.x, y: position.z - room.y }, Math.round(position.y - base))
+  }
+
+  return { root, bulbs, slabs, shadowOnly, accents, pickable, wallHit, update, updateLights, select, position, cutaway, dispose }
 }
 
 function makeRenderer() {
@@ -653,7 +699,7 @@ const pinOffsets = [[0, 0], ...[16, 32, 48].flatMap(d => [
 ])]
 
 // Keep real buttons outside the renderer so they remain focusable in both WebGL and SVG.
-function SceneMarkers({ pins, rooms, roomNames, roomStatus, selected, selectedItem, lit, onItem, onRoom, layers, immersive, structureLevels, lampAction }:
+function SceneMarkers({ pins, rooms, roomNames, roomStatus, selected, selectedItem, lit, onItem, onRoom, layers, immersive, structureLevels, lampAction, placement, pointDisplay }:
   Props & { pins: ScenePins }) {
   const tap = useTap()
   const floors = new Map(layers?.flatMap(l => l.level.rooms.map(r => [r.room_id, l] as const)))
@@ -670,17 +716,49 @@ function SceneMarkers({ pins, rooms, roomNames, roomStatus, selected, selectedIt
     {!immersive && layers?.map(({ level, base, height }) => <span key={'storey-' + level.id} className="fp-storey" aria-hidden="true"
       ref={anchorAt(new THREE.Vector3(0, base + height * .35, 0))}>{level.name}</span>)}
     {rooms.flatMap(room => {
+      const id = room.room_id
+      const base = floors.get(id)?.base ?? 0
+      const preview = placement?.spot?.room_id === id ? placement.spot.location : undefined
+      const entries = room.points?.map(p => ({ location: p, binding: p.binding_id })) ?? []
+      if (preview) entries.unshift({ location: { ...preview, binding_id: '' }, binding: '' })
+      return entries.map(({ location, binding }) => {
+        const info = binding && pointDisplay?.(id, binding)
+        const action = !placement && binding ? lampAction?.(id, binding) : undefined
+        const title = info ? info.name : binding ? '已布置设备' : '待确认位置'
+        const state = binding && lit.includes(binding) ? 'on' : 'linked'
+        const name = (action ? '切换' : placement ? '' : '查看') + title
+        const text = action?.feedback || (info ? info.status : '')
+        const Icon = !binding ? MapPin : action || (info && info.entity?.startsWith('light.')) ? Lightbulb :
+          info && info.entity?.startsWith('sensor.') ? Thermometer : Cpu
+        const point = new THREE.Vector3(room.x + location.x, base + location.z, room.y + location.y)
+        const key = JSON.stringify([id, binding, action?.entity, state, action?.feedback, !!placement])
+        return <button key={binding || 'draft'} type="button" className="fp-lamp-pin fp-device-pin"
+          data-point={binding ? 'bound' : 'draft'} data-switch={action ? 'true' : undefined} data-state={state}
+          data-base={base} aria-label={name} aria-description={text} title={[title, text].filter(Boolean).join(' · ')}
+          aria-pressed={action ? state === 'on' : undefined} aria-disabled={!!placement || !!action?.feedback}
+          disabled={!!placement} ref={anchorAt(point)}
+          {...tap(key, () => {
+            if (placement || action?.feedback) return
+            if (action) action.toggle()
+            else if (info) info.select()
+          })}>
+          <span>{action?.uncertain ? <CircleHelp size={18} /> : action?.feedback ?
+            <LoaderCircle size={18} className="rotating" /> : <Icon size={18} />}</span>
+        </button>
+      })
+    })}
+    {!placement && rooms.flatMap(room => {
       let number = 0
       return room.items.map((item, index) => {
         if (item.kind !== 'lamp') return null
         const label = (roomNames?.get(room.room_id) ?? '房间') + '的落地灯' + ++number
-        if (immersive && !item.binding_id) return null
+        if (!item.binding_id && (immersive || (pointDisplay && room.points?.some(p => p.item === index)))) return null
         const action = item.binding_id ? lampAction?.(room.room_id, item.binding_id) : undefined
         const name = (action ? '切换' : '选择') + label
         const state = lampOn(item, lit, false) ? 'on' : item.binding_id ? 'linked' : 'unlinked'
         const hint = action ? action.name + ' · ' + (action.feedback || (state === 'on' ? '点击关闭' : '点击开启')) :
           item.binding_id ? '查看设备' : '尚未关联设备'
-        const uncertain = action?.feedback === '状态待确认'
+        const uncertain = action?.uncertain
         const key = JSON.stringify([room.room_id, index, item.binding_id, action?.entity, action && state, action?.feedback])
         const layer = floors.get(room.room_id)
         const point = new THREE.Vector3(room.x + item.x, (layer?.base ?? 0) + itemSize(item).height, room.y + item.y)
@@ -698,7 +776,7 @@ function SceneMarkers({ pins, rooms, roomNames, roomStatus, selected, selectedIt
         </button>
       })
     })}
-    {roomStatus && rooms.map(room => {
+    {!placement && roomStatus && rooms.map(room => {
       const id = room.room_id, name = roomNames?.get(id) ?? '房间'
       if (immersive && !roomStatus.has(id)) return null
       const status = roomStatus.get(id) ?? { text: '读取中…', tone: 'neutral' }
@@ -716,7 +794,7 @@ function SceneMarkers({ pins, rooms, roomNames, roomStatus, selected, selectedIt
         title={(layer ? layer.level.name + ' · ' : '') + name + ' · ' + status.text}
         ref={anchorAt(point)} {...tap(id, () => onRoom?.(id))}>
         <strong><i /><span>{name}</span></strong>
-        <small>{status.text}</small>
+        <small>{status.marker || status.text}</small>
       </button>
     })}
   </>
@@ -763,7 +841,7 @@ function placeMarkers(pins: ScenePins, camera: THREE.Camera, offset: THREE.Vecto
       const left = Math.round(THREE.MathUtils.clamp(cx - w / 2, 5, width - w - 5))
       const top = Math.round(THREE.MathUtils.clamp(cy - h / 2, 5, height - h - 58))
       const x = left + w / 2, y = top + h / 2
-      if ((room || stacked) && occupied.some(box => Math.abs(box.x - x) < (w + box.w) / 2 + 2 &&
+      if (occupied.some(box => Math.abs(box.x - x) < (w + box.w) / 2 + 2 &&
         Math.abs(box.y - y) < (h + box.h) / 2 + 2)) return false
       if (covered(x, y)) return false
       occupied.push({ x, y, w, h })
@@ -776,7 +854,12 @@ function placeMarkers(pins: ScenePins, camera: THREE.Camera, offset: THREE.Vecto
       return true
     }
     function lamp() {
-      if (!stacked) return place(x, y - 22, 44, 44)
+      if (button.hasAttribute('data-point')) {
+        return pinOffsets.some(([dx, dy]) => place(x + dx, y + dy, 44, 44))
+      }
+      // Single-floor detail also mixes original lamp controls with new
+      // channel markers. Keep both touch targets clear of each other.
+      if (!stacked) return pinOffsets.some(([dx, dy]) => place(x + dx, y - 22 + dy, 44, 44))
       // Slide down the projected lamp stem as far as its foot. When the
       // entire lamp is hidden, the device list remains available.
       point.copy(anchor).setY(base).add(offset).project(camera)
@@ -834,12 +917,14 @@ function createView(host: HTMLDivElement, pins: ScenePins, stacked: boolean, imm
   let lastKey = ''
   let lastModels: Props['customModels']
   let lastTextures: Props['textures'] | undefined
-  function fit() {
+  let focused = ''
+  let overview: { id: string; target: THREE.Vector3; zoom: number } | undefined
+  function fit(extent = size) {
     // Fit the projection of the full bounding box. Retain the user's optical zoom and pan.
     const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion)
     const up = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion)
     const span = (axis: THREE.Vector3) =>
-      Math.abs(axis.x) * size.x + Math.abs(axis.y) * size.y + Math.abs(axis.z) * size.z
+      Math.abs(axis.x) * extent.x + Math.abs(axis.y) * extent.y + Math.abs(axis.z) * extent.z
     return Math.max(span(right) / width, span(up) / height, .001) * (immersive ? .555 : .61)
   }
   function render(now: number) {
@@ -855,6 +940,20 @@ function createView(host: HTMLDivElement, pins: ScenePins, stacked: boolean, imm
     if (rebuild || reposition) {
       size = model.position(latest.layers)
       if (latest.layers) motion?.layout(latest.layers, model.root.position, width * fit())
+    }
+    if (motion && latest.focusRoom && latest.selected !== focused) {
+      const layer = latest.layers?.length === 1 ? latest.layers[0] : undefined
+      const room = layer && latest.rooms.find(r => r.room_id === latest!.selected)
+      if (layer && room && latest.rooms.length > 1) {
+        overview ??= { id: layer.level.id, target: controls.target.clone(), zoom: camera.zoom }
+        const center = new THREE.Vector3(room.x + room.width / 2, layer.base + room.height * .42, room.y + room.depth / 2)
+        const ratio = fit() / fit(new THREE.Vector3(room.width, room.height + slabDepth, room.depth))
+        motion.focus(center.add(model.root.position), THREE.MathUtils.clamp(ratio * .95, 1, 4))
+      } else {
+        if (overview && overview.id === layer?.level.id) motion.focus(overview.target, overview.zoom)
+        overview = undefined
+      }
+      focused = latest.selected
     }
     if (rebuild || changed) reportLamps(model.bulbs.length > lightLimit)
     if (model.accents) model.accents.contact.visible = latest.lighting.shadows
@@ -939,24 +1038,43 @@ function createView(host: HTMLDivElement, pins: ScenePins, stacked: boolean, imm
     const ray = new THREE.Raycaster()
     ray.setFromCamera(new THREE.Vector2((e.clientX - rect.left) * 2 / rect.width - 1,
       1 - (e.clientY - rect.top) * 2 / rect.height), camera)
+    const placement = latest.placement
+    if (placement?.locked) return
+    if (placement && placement.anchor !== 'model') {
+      const base = latest.layers?.[0]?.base ?? 0
+      if (placement.anchor === 'wall') {
+        const point = model.wallHit(ray, latest.rooms, base)
+        if (point) return placement.pick(point)
+      }
+      const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -(model.root.position.y + base))
+      const world = ray.ray.intersectPlane(plane, new THREE.Vector3())?.sub(model.root.position)
+      placement.pick(world ? floorPosition(latest.rooms, { x: world.x, y: world.z }, placement.anchor) : undefined)
+      return
+    }
     // Imported meshes can be nested. Ignore hidden ancestors in the cutaway,
     // but never select through the first visible wall or piece of furniture.
     for (const hit of ray.intersectObject(model.root)) {
       if (hit.object instanceof THREE.Mesh && hit.object.material === model.shadowOnly) continue
       let node: THREE.Object3D | null = hit.object
-      let target
+      let target: { id: string; index?: number } | undefined
       while (node?.visible) {
         target ??= model.pickable.get(node)
         node = node.parent
       }
       if (node) continue
+      if (placement) {
+        const room = latest.rooms.find(r => r.room_id === target?.id)
+        placement.pick(room && target?.index != null ? modelPosition(room, target.index) : undefined)
+        return
+      }
       if (target) {
         if (target.index === undefined || !latest.onItem) latest.onRoom?.(target.id)
         else latest.onItem(target.id, target.index)
       }
       return
     }
-    latest.onEmpty?.()
+    if (placement) placement.pick()
+    else latest.onEmpty?.()
   }
   window.addEventListener('pointerdown', otherPointer, true)
   host.addEventListener('pointerdown', down)
@@ -988,7 +1106,7 @@ function createView(host: HTMLDivElement, pins: ScenePins, stacked: boolean, imm
       if (latest?.lighting !== props.lighting || !!latest?.roomStatus !== !!props.roomStatus ||
         (immersive && props.rooms.some(r => latest?.roomStatus?.has(r.room_id) !== props.roomStatus?.has(r.room_id))) ||
         (props.layers && props.rooms.some(r => latest?.roomStatus?.get(r.room_id)?.empty !== props.roomStatus?.get(r.room_id)?.empty)) ||
-        latest?.hideMarkers !== props.hideMarkers) invalidate()
+        latest?.placement !== props.placement || latest?.hideMarkers !== props.hideMarkers) invalidate()
       if (latest?.selected !== props.selected || latest?.selectedItem !== props.selectedItem) {
         refocus = true
         invalidate()
@@ -1070,7 +1188,7 @@ export default function PlanPreview(props: Props) {
       style={{ width: '100%', height: '100%', cursor: 'grab' }} />
     {props.daily ? !props.hideMarkers && <SceneMarkers {...props} pins={pins.current} /> :
       <LightingPresets value={props.lighting} change={props.onLightingChange} />}
-    <span className="fp-grid-label">{limited ? '部分复杂模型以方块显示' :
+    <span className="fp-grid-label">{props.placement ? '布置中 · 拖动旋转，不会控制设备' : limited ? '部分复杂模型以方块显示' :
       lampsLimited ? (props.immersive ? '实时投影上限为 ' + lightLimit + ' 盏灯' : '仅 ' + lightLimit + ' 盏灯照亮周围') :
       props.immersive && !props.hideMarkers && props.rooms.some(r => r.items.some(i => i.kind === 'lamp' &&
         i.binding_id && props.lampAction?.(r.room_id, i.binding_id))) ? '轻点灯泡开关 · 拖动旋转' : '拖动旋转 · 双指或滚轮缩放'}</span>

@@ -75,13 +75,37 @@ apps/api/.venv/bin/python -B deploy/check.py
 
 手动验收请在[目标家庭网络](../deploy/fnos.md#把在线影片投到电视)使用可供测试的影片。确认电视接收、进度定位、暂停和继续、切集、断开后继续播放、停止后停播。Safari 另验系统选屏和切回。自动化不覆盖电视的实际解码与家庭 Wi-Fi 多播能力。
 
-### 接入与断线恢复（T-31）
+### 接入、断开与灯态核实（T-31、T-33）
 
-以下命令使用临时数据库和模拟 HA。测试会检查首次添加房间、离线恢复、令牌更新、绑定清单变更、取消与确认更换、空清单和成员隔离。容器测试还会在重建后比对绑定 ID、3D 户型和成员灯控。
+以下命令使用临时数据库和模拟 HA。测试会检查首次添加房间、离线恢复、令牌更新、绑定变更、取消与确认更换、两位管理员并发修改、首次灯控收到其他灯的事件、查询失败和乱序回报。容器测试会在重建后比对绑定 ID、3D 户型和成员灯控。
 
 ```sh
-npm --prefix apps/web run test:e2e -- --grep T-31
+npm --prefix apps/web run test:e2e -- --grep 'T-31|T-33'
 apps/api/.venv/bin/python -m pytest -q apps/api/tests/test_ha.py apps/api/tests/test_devices.py apps/api/tests/test_floor_plan.py apps/api/tests/test_light_channel.py
+```
+
+手动核实用 `POST /api/rooms/{room_id}/devices/{binding_id}/query`，请求体只含 `entity_id`。服务端检查控制权限，向 HA 读取状态及注册表，复核绑定后只返回并合并该灯的 `state`，不会调用开关服务或延长整份清单的有效期。普通房间读取仍只访问本地快照。控灯失败时只有确定未调用服务才会返回 `X-Error-Code: light_not_sent`。超时或结果不明时不要自动重发。
+
+断开使用 `POST /api/ha/disconnect?config_version=当前版本`，请求体中的 `binding_ids` 必须是确认界面所列的完整绑定 ID 数组，无绑定时传空数组。遇到 409 重新加载连接及绑定，等管理员再次确认。旧版 `DELETE /api/ha` 仅可断开没有绑定的连接。升级或回退时请配套更新前后端。
+
+### 整层绘制与实体布置（T-38）
+
+- 首页用授权楼层渲染。无图管理员用本地演示数据。常用层按账号在浏览器保存可见房间 ID，权限变更后在已授权楼层中重新查找。编辑页的图片对象 URL 仅在当前页面有效。
+- 户型 v3 在房间中增加可选的 `partitions` 与 `points`，坐标相对房间外接框，单位厘米。闭合折墙沿线切分，孤立封闭区用虚拟延长线连接到外框。清除已存标记需核对版本并明确传 `removed_point_ids`。保存户型即更新共享布局，尚未拆开草稿与发布。
+- `PUT /api/bindings` 支持实体定位。按 HA 父设备和实体注册记录生成稳定通道标识，提交 `expected_entity_id` 复核选择，再将绑定与带户型版本号的 `placement` 同事务保存。旧整机和通道互斥。`POST /api/bindings/split` 需要管理员核对完整通道和原灯具去向，保留原房间及可匹配的室温来源。房间清单、事件和命令按绑定与授权过滤，成员不接收 HA 注册表。
+- 验收用[模拟控制器 API](../apps/api/tests/test_spatial_channels.py)、[整层绘图](../apps/web/e2e/spatial-whole-floor.spec.ts)和[两路灯分房](../apps/web/e2e/spatial-placement.spec.ts)。使用本地临时数据库和模拟 HA，不接入在用家庭。
+
+### 首页设备与房间室温（T-34）
+
+“全屋”从已授权房间列表取设备，楼层和标记从可见布局取位置。超过 40 间时，客户端分批读取 `/api/room-devices` 并合并整轮结果，任一批失败就提示重试。房间清单和事件订阅仍使用相同授权过滤。房间摘要按 `light.*` 实体计数，模型照明沿用绑定 ID。
+
+管理员调用 `PUT /api/rooms/{room_id}/temperature-source`，提交 `previous_id` 和 `target`。第一次设置传空的 `previous_id`，后续传房间设备响应中的 `temperature_source.id`。`target` 包含 `binding_id` 和 `entity_id`，清除时传 `null`。写入冲突返回 409。未指定时 `temperature_source` 为 `null`。指定的传感器已离开原绑定时保留选择编号，响应中的 `target` 为 `null`，不暴露移出后的实体编号。
+
+首次启动自动创建空的 `room_temperature_sources` 表和绑定移动清理触发器。旧版可以忽略这张表。升级或回退前备份本机数据卷，前后端同步更新。可用以下命令复验无图、分批读取、双路灯、来源变更、授权过滤及事件推送。
+
+```sh
+npm --prefix apps/web run test:e2e -- home-inventory.spec.ts spatial-home-control.spec.ts -g T-34
+apps/api/.venv/bin/python -m pytest -q apps/api/tests/test_temperature_source.py apps/api/tests/test_device_events.py
 ```
 
 ### 跨端实时同步（T-29）

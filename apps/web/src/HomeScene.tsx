@@ -1,8 +1,11 @@
 import { Component, lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Level } from './plan'
+import type { Placement } from './devicePosition'
+import type { PointDisplay } from './PlanPreview'
 import type { Layer } from './building'
 import { Reading, type useFloorDevices } from './RoomDevices'
-import type { RoomInventory } from './devices'
+import { formatState } from './ha'
+import { deviceCount, lightCounts, roomTemperature, temperatureSensor, validTemperature, type RoomInventory } from './devices'
 import { useCustomModels } from './customModels'
 import { useTextures } from './textures'
 import { presetLighting } from './LightingControls'
@@ -23,28 +26,49 @@ class SceneBoundary extends Component<{ children: ReactNode }> {
 }
 
 export type Devices = ReturnType<typeof useFloorDevices>
-type Summary = { text: string; tone: 'on' | 'neutral' | 'offline'; empty?: boolean }
+type Summary = { text: string; marker?: string; tone: 'on' | 'neutral' | 'offline'; empty?: boolean }
 
-export function summary(data: RoomInventory | undefined, unavailable: boolean): Summary {
+export function describePoint(data: RoomInventory | undefined, binding: string, select: () => void): PointDisplay {
+  const entity = data?.devices.find(d => d.binding_id === binding)?.entities[0]
+  return {
+    name: entity?.name ?? '设备暂不可用', entity: entity?.entity_id,
+    status: data?.stale || !entity ? '状态暂不可用' : formatState(entity),
+    select,
+  }
+}
+
+export function summary(data: RoomInventory | undefined, unavailable: boolean, pending: Devices['pending']): Summary {
   if (!data) return unavailable ? { text: '暂不可用', tone: 'offline' } : { text: '读取中…', tone: 'neutral' }
-  if (!data.devices.length) return { text: '暂无设备', tone: 'neutral', empty: true }
-  if (data.stale) return { text: '状态过期', tone: 'offline' }
+  if (!data.devices.length && !data.temperature_source) return { text: '暂无设备', tone: 'neutral', empty: true }
+  if (data.stale) return { text: data.temperature_source ? '状态过期 · 室温暂不可用' : '状态过期', tone: 'offline' }
   const entities = data.devices.flatMap(d => d.entities)
-  const lights = entities.filter(e => e.entity_id.startsWith('light.'))
-  const lit = lights.filter(e => e.state === 'on').length
-  const temp = entities.find(e => (e.unit === '°C' || e.unit === '°F') && Number.isFinite(Number(e.state)))
+  const { on, total, waiting, unknown } = lightCounts([data], pending)
+  const temp = roomTemperature(data)
+  // A raw reading always keeps its sensor name. Never pick among several
+  // sensors or fall back to a different one if the chosen source goes away.
+  const raw = data.temperature_source ? [] : entities.filter(temperatureSensor)
+  const single = raw.length === 1 && validTemperature(raw[0]) ? raw[0] : undefined
   const other = entities.filter(e => !e.entity_id.startsWith('light.') && e.state === 'on').length
   const lost = entities.some(e => e.state === 'unavailable' || e.state === 'unknown')
+  const missing = data.temperature_source && !temp
+  const lightText = waiting ? '灯态待确认' : on || (total > 1 && !unknown) ? '亮灯 ' + on + ' 盏' :
+    total && !unknown ? '灯已关' : ''
+  const temperatureText = temp ? '室温 ' + temp.state + temp.unit : missing ? '室温暂不可用' :
+    single ? single.name + ' ' + single.state + single.unit : ''
   const text = [
-    lit ? '亮灯 ' + lit + ' 盏' : lights.length && lights.every(e => e.state === 'off') ? '灯已关' : '',
-    temp ? temp.state + temp.unit : '', other ? other + ' 开启' : '', lost ? '有离线' : '',
+    lightText, unknown ? unknown + ' 盏状态未知' : '', temperatureText,
+    other ? other + ' 开启' : '', lost && !missing && !unknown ? '有离线' : '',
   ].filter(Boolean).join(' · ')
-  return { text: text || data.devices.length + ' 台设备', tone: lit || other ? 'on' : lost ? 'offline' : 'neutral' }
+  const marker = waiting ? lightText : unknown ? '灯态未知' : missing ? temperatureText :
+    temp && total ? '亮' + on + '盏 · ' + temp.state + temp.unit : lightText || temperatureText
+  return { text: text || deviceCount(data.devices), marker, tone: on || other ? 'on' : lost || missing || unknown ? 'offline' : 'neutral' }
 }
 
 export type SceneProps = {
   level: Level; names: Map<string, string>; admin: boolean; revision: number; item?: number
-  immersive?: boolean; onEmpty?: () => void
+  immersive?: boolean; onEmpty?: () => void; focusRoom?: boolean
+  placement?: Placement
+  pointDisplay?: (id: string, binding: string) => PointDisplay
   lampAction?: (roomId: string, bindingId: string) => LampAction | undefined
   selected: string; pick: (id: string, index?: number) => void; lit: string[]
   summaries: Map<string, Summary>; lazyLoad: boolean
@@ -67,13 +91,17 @@ export function Scene(props: SceneProps) {
 }
 
 function SceneModel({ level, names, admin, revision, selected, item, pick, lit, summaries, layers, hideMarkers,
-  immersive, onEmpty, lampAction, structureLevels }: SceneProps) {
+  immersive, onEmpty, lampAction, structureLevels, placement, pointDisplay, focusRoom }: SceneProps) {
   const rooms = layers ? layers.flatMap(l => l.level.rooms) : level.rooms
   const models = useCustomModels(admin ? rooms : [], admin ? revision : undefined, false)
   const textures = useTextures(admin && !immersive ? rooms : [])
+  const onModelNames = placement?.onModelNames
+  useEffect(() => {
+    if (onModelNames) onModelNames(new Map(models.records.map(m => [m.id, m.name])))
+  }, [models.records, onModelNames])
   return <Suspense fallback={<div className="fp-empty">正在加载模型…</div>}>
     <Preview daily rooms={rooms} levelId={layers && (!immersive || layers.length > 1) ? 'all' : 'level-' + level.id} selected={selected} selectedItem={item}
-      immersive={immersive} onEmpty={onEmpty} lampAction={lampAction} layers={layers} structureLevels={structureLevels}
+      immersive={immersive} onEmpty={onEmpty} placement={placement} pointDisplay={pointDisplay} focusRoom={focusRoom} lampAction={lampAction} layers={layers} structureLevels={structureLevels}
       hideMarkers={hideMarkers} roomNames={names} roomStatus={summaries}
       onRoom={id => pick(id)} onItem={pick} lighting={layers ? buildingLight : daylight} lit={lit}
       customModels={models.models} textures={textures.images} onRenderer={noop} onLightingChange={noop}

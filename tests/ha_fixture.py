@@ -13,21 +13,26 @@ TOKEN = os.environ["SMART_HOME_E2E_HA_TOKEN"]
 VERSION = "2026.12.3"
 mode = "normal"
 LAMP = "light.floor_lamp"
+STRIP = "light.strip"
+strip_state = "off"
 lamp_state = "on"
 subscriptions = {}
 calls = []
 
 
-async def change_lamp(state):
-    global lamp_state
-    old, lamp_state = lamp_state, state
+async def change_lamp(state, entity=LAMP):
+    global lamp_state, strip_state
+    if entity == STRIP:
+        old, strip_state = strip_state, state
+    else:
+        old, lamp_state = lamp_state, state
     context = {"id": uuid4().hex}
-    row = next(item for item in snapshot(mode == "updated")["get_states"] if item["entity_id"] == LAMP)
+    row = next(item for item in snapshot(mode == "updated")["get_states"] if item["entity_id"] == entity)
     event = {
         "event_type": "state_changed",
         "context": context,
         "data": {
-            "entity_id": LAMP,
+            "entity_id": entity,
             "old_state": {"state": old},
             "new_state": {**row, "context": context},
         },
@@ -43,7 +48,7 @@ async def change_lamp(state):
 
 
 async def process_request(connection, request):
-    global mode, lamp_state
+    global mode, lamp_state, strip_state
     if request.path == "/health":
         return connection.respond(HTTPStatus.OK, "ready")
     if request.path == "/config/integrations/dashboard/add?domain=hue":
@@ -59,14 +64,15 @@ async def process_request(connection, request):
     if request.path in {"/external/on", "/external/off"}:
         await change_lamp(request.path.rsplit("/", 1)[1])
         return connection.respond(HTTPStatus.OK, lamp_state)
-    if request.path in {"/mode/normal", "/mode/updated", "/mode/offline"}:
+    if request.path in {"/mode/normal", "/mode/updated", "/mode/offline", "/mode/accepted", "/mode/dual"}:
         mode = request.path.split("/")[-1]
-        if mode == "normal":
+        if mode in {"normal", "dual"}:
             calls.clear()
+            strip_state = "off"
             lamp_state = "on"
         elif mode == "updated":
             lamp_state = "off"
-        else:
+        elif mode == "offline":
             for client in list(subscriptions):
                 await client.close()
         return connection.respond(HTTPStatus.OK, mode)
@@ -87,6 +93,12 @@ def snapshot(updated):
         ("sun.sun", None, "太阳", "above_horizon", None),
         ("switch.plug", "plug", "插座", "unavailable", None),
     ]
+    if mode == "dual":
+        devices[0]["name_by_user"] = "双路控制器"
+        # The string "floor" is also the dual controller's device ID.
+        devices[1]["model"] = "Floor sensor"
+        rows[0] = (LAMP, "floor", "主灯", lamp_state, None)
+        rows.append((STRIP, "floor", "灯带", strip_state, None))
     if updated:
         devices.pop()
         rows.pop()
@@ -135,11 +147,16 @@ async def handle(ws):
                     await send("result", id=number, success=False, error={"code": "not_found"})
                     continue
             elif (kind == "call_service" and command.get("domain") == "light"
-                  and command.get("target") == {"entity_id": LAMP}
+                  and (command.get("target") == {"entity_id": LAMP} or
+                       (mode == "dual" and command.get("target") == {"entity_id": STRIP}))
                   and command.get("service") in ("turn_on", "turn_off")):
                 service = command["service"]
-                calls.append({"entity_id": LAMP, "service": service})
-                context = await change_lamp("on" if service == "turn_on" else "off")
+                entity = command["target"]["entity_id"]
+                calls.append({"entity_id": entity, "service": service})
+                # An accepted command may take effect later, with no usable push.
+                context = {"id": uuid4().hex} if mode == "accepted" else await change_lamp(
+                    "on" if service == "turn_on" else "off", entity,
+                )
                 result = {"context": context}
             elif kind in {"get_states", "config/device_registry/list", "config/entity_registry/list"}:
                 result = snapshot(mode == "updated")[kind]

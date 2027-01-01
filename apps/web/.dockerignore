@@ -7,6 +7,7 @@
 !nginx.conf
 !smart-home.inc
 !lan.conf.template
+!mac.conf.template
 !public/
 public/**
 !public/favicon.svg
@@ -25,10 +26,18 @@ public/spaces/**
 !src/
 src/**
 !src/main.tsx
+!src/MobileAccess.tsx
+!src/mobile-access.css
 !src/plan.ts
 !src/FloorTools.tsx
+!src/FloorUnderlay.tsx
+!src/DemoHome.tsx
+!src/devicePosition.ts
+!src/PlacementPanel.tsx
+!src/placement.css
 !src/floorEditing.ts
 !src/floorTopology.ts
+!src/wallDrawing.ts
 !src/wallSpans.ts
 !src/geometry.ts
 !src/swing.ts
@@ -158,6 +167,7 @@ src/**
 !src/BindingEditor.tsx
 !src/bindings.css
 !src/RoomDevices.tsx
+!src/RoomTemperature.tsx
 !src/useTap.ts
 !src/devices.ts
 !src/deviceEvents.ts

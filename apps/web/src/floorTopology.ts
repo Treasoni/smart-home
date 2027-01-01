@@ -1,5 +1,5 @@
 import { difference, dot } from './furniture'
-import { contourError, surroundsBox, twiceArea } from './geometry'
+import { contourError, coversPoint, surroundsBox, twiceArea } from './geometry'
 import { edges, polygonRoom, worldPoints, type Edge, type Opening, type PlanRoom, type Point, type Wall } from './plan'
 import { remapSurfaces } from './surfaces'
 import { openingHeight, openingWidth, sillHeight } from './swing'
@@ -267,12 +267,26 @@ function chord(room: PlanRoom, a: Point, b: Point) {
 export function splitRoom(rooms: PlanRoom[], roomId: string, a: Point, b: Point, newId: string, virtual: boolean) {
   const room = rooms.find(r => r.room_id === roomId)
   if (!room || rooms.some(r => r.room_id === newId)) throw new Error('请重新选择要划分的区域')
-  const ends = chord(room, a, b)
+  if (room.partitions?.length) throw new Error('请使用连续画墙连接已有短墙，或先移除短墙')
+  return splitPath(rooms, room, chord(room, a, b), newId, virtual)
+}
+
+// A boundary-to-boundary path can include bends. Both resulting contours
+// share the same cut in opposite directions, preserving every original edge.
+export class AffectedDevices extends Error {
+  constructor(readonly ids: string[], message: string) { super(message) }
+}
+
+export function splitPath(rooms: PlanRoom[], room: PlanRoom, points: Point[], newId: string, virtual: boolean) {
+  const roomId = room.room_id
+  const ends = [points[0], points.at(-1)!]
   const path = fragments(room, ends)
   const [i, j] = ends.map(p => path.findIndex(s => same(s.a, p))).sort((x, y) => x - y)
   if (i < 0 || i === j) throw new Error('隔墙需连接到两侧边界')
-  const first = [...path.slice(i, j), { a: path[j].a, b: path[i].a }]
-  const second = [...path.slice(j), ...path.slice(0, i), { a: path[i].a, b: path[j].a }]
+  const forward = same(points[0], path[i].a) ? points : [...points].reverse()
+  const pieces = (line: Point[]) => line.slice(1).map((b, k) => ({ a: line[k], b }))
+  const first = [...path.slice(i, j), ...pieces([...forward].reverse())]
+  const second = [...path.slice(j), ...path.slice(0, i), ...pieces(forward)]
   // Keep the left/top region's identity regardless of the drawing direction.
   const [p, q] = [path[i].a, path[j].a]
   const vertical = Math.abs(p.y - q.y) >= Math.abs(p.x - q.x)
@@ -282,8 +296,17 @@ export function splitRoom(rooms: PlanRoom[], roomId: string, a: Point, b: Point,
   checkOpenings(room, [kept, fresh])
   const region = worldPoints(fresh)
   const intoNew = room.items.map(item => surroundsBox(region, add(room, item), .001, .001))
-  if (room.items.some((item, index) => intoNew[index] && item.binding_id)) {
-    throw new Error('隔墙会改变已关联灯具的房间，请先核对灯具位置')
+  const lamps = room.items.flatMap((item, index) => intoNew[index] && item.binding_id ? [item.binding_id] : [])
+  const affected = room.points?.filter(point => !coversPoint(worldPoints(kept), add(room, point)) ||
+    (point.item !== undefined && intoNew[point.item])) ?? []
+  if (lamps.length || affected.length) {
+    throw new AffectedDevices([...lamps, ...affected.map(p => p.binding_id)], lamps.length ?
+      '隔墙会改变已关联灯具的房间，请先核对灯具位置' : '隔墙会改变设备点位的房间，请核对位置')
+  }
+  if (room.points?.length) {
+    kept.points = kept.points?.map(p => p.item === undefined ? p :
+      { ...p, item: p.item - intoNew.slice(0, p.item).filter(Boolean).length })
+    delete fresh.points
   }
   kept.items = kept.items.filter((_, index) => !intoNew[index])
   fresh.items = fresh.items.filter((_, index) => intoNew[index])

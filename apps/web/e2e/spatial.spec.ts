@@ -4,6 +4,7 @@ import {
   ground, resize, resizeFixed, roomAt, validate, type Plan, type Opening,
 } from '../src/plan'
 import { contourError } from '../src/geometry'
+import { disconnectHA } from './homeSession'
 
 const headers = { 'X-Smart-Home': '1' }
 const fixture = 'http://127.0.0.1:18733'
@@ -148,17 +149,20 @@ test('绘制户型、实时拖墙、保存灯具位置并重新读取，旧版�
     await click(page, '户型设计')
     await page.locator('[data-item=lamp]').click()
     await expect(page.getByLabel('关联房间灯具')).toHaveValue(id)
-    const toggle = page.getByRole('switch')
-    await expect(toggle).toBeChecked()
+    await expect(page.getByRole('switch')).toHaveCount(0)
+    const reading = page.locator('.fp-lights .reading-value')
+    await expect(reading).toContainText('已开启')
     await click(page, '夜间')
     const lit = await preview.screenshot()
     expect(await (await request.get(fixture + '/calls')).json()).toEqual([])
-    await toggle.click()
-    await expect(toggle).not.toBeChecked()
+    // The editor is read-only even after an association is saved.
+    await request.get(fixture + '/external/off', { failOnStatusCode: true })
+    await expect(reading).toContainText('已关闭')
+    await expect(page.getByRole('switch')).toHaveCount(0)
     // Night simulates free-standing fixtures only. An explicit HA state
     // must still extinguish this linked shade and its pool of light.
     await expect.poll(async () => (await preview.screenshot()).equals(lit)).toBe(false)
-    expect(await (await request.get(fixture + '/calls')).json()).toEqual([{ entity_id: 'light.floor_lamp', service: 'turn_off' }])
+    expect(await (await request.get(fixture + '/calls')).json()).toEqual([])
     await page.screenshot({ path: 'test-results/plan-light.png', fullPage: true })
     await click(page, '日间')
     const changed = { ...stored, rooms: [{ ...stored.rooms[0], height: 310 }] }
@@ -191,7 +195,7 @@ test('绘制户型、实时拖墙、保存灯具位置并重新读取，旧版�
     await page.request.delete('/api/rooms/' + extra, { headers })
     expect(failures).toEqual([])
   } finally {
-    if (version !== undefined) await page.request.delete('/api/ha?config_version=' + version, { headers })
+    if (version !== undefined) await disconnectHA(page, version)
     await page.request.delete('/api/rooms/' + room.id, { headers })
   }
 })

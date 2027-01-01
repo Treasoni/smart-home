@@ -243,3 +243,149 @@ test.describe('触屏整层编辑', () => {
     })
   }
 })
+
+test('T-38 连续画墙可跨区，折墙闭合自动分房，保留半截墙和走廊', async ({ page }) => {
+  await loginAdmin(page)
+  await page.setViewportSize({ width: 1440, height: 1024 })
+  const before = await read(page)
+  const click = (label: string) => button(page, label).click({ timeout: 4500 })
+  try {
+    await page.goto('/')
+    await click('户型设计')
+    await click('按尺寸生成')
+    await click('连续画墙')
+    await drag(page, 300, 0, 300, 200)
+    await expect(page.locator('[data-short-wall]')).toHaveCount(1)
+    for (const [x, y] of [[450, 200], [450, 600]]) {
+      const p = await point(page, x, y)
+      await page.mouse.click(p.x, p.y)
+    }
+    await expect(page.locator('[data-room]')).toHaveCount(2)
+    await drag(page, 0, 480, 700, 480)
+    await expect(page.locator('[data-room]')).toHaveCount(4)
+    await drag(page, 550, 0, 550, 200)
+    await click('结束画墙')
+    await click('整层命名')
+    for (const [i, name] of ['客厅', '餐厅', '过道', '玄关'].entries()) {
+      await field(page, '第 ' + (i + 1) + ' 区名称').fill(name)
+    }
+    await click('完成命名')
+    await page.screenshot({ path: 'test-results/t38-drawing.png', fullPage: true })
+    await click('保存并继续编辑')
+    await expect(page.locator('.fp-actions')).toContainText('已保存')
+    const rooms = (await read(page)).levels[0].rooms
+    expect(rooms.filter(r => r.depth === 120)).toHaveLength(2)
+    const labels = (await (await page.request.get('/api/rooms')).json()).map((r: { name: string }) => r.name)
+    expect(labels).toEqual(expect.arrayContaining(['客厅', '餐厅', '过道', '玄关']))
+    expect(rooms.flatMap(r => r.partitions ?? [])).toHaveLength(1)
+    await page.reload()
+    await click('户型设计')
+    await expect(page.locator('[data-short-wall]')).toHaveCount(1)
+  } finally {
+    const plan = await read(page)
+    const removed = plan.levels.flatMap(l => l.rooms.map(r => r.room_id))
+    if (removed.length) await page.request.put(api, { ...write, data: {
+      revision: plan.revision, levels: before.levels, removed_room_ids: removed,
+    } })
+    for (const id of removed) await page.request.delete('/api/rooms/' + id, write)
+  }
+})
+
+test('T-38 手机按毫米校准两点，底图可描墙且不提交图纸', async ({ page }) => {
+  await loginAdmin(page)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/')
+  await button(page, '户型设计').click()
+  const image = await page.evaluate(() => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 800
+    canvas.height = 600
+    const c = canvas.getContext('2d')!
+    c.fillStyle = 'white'
+    c.fillRect(0, 0, 800, 600)
+    c.lineWidth = 6
+    c.strokeRect(100, 80, 600, 440)
+    c.strokeRect(100, 80, 320, 220)
+    return { png: canvas.toDataURL().split(',')[1], jpg: canvas.toDataURL('image/jpeg').split(',')[1] }
+  })
+  const writes: string[] = []
+  page.on('request', r => { if (['PUT', 'POST'].includes(r.method())) writes.push(r.url()) })
+  await button(page, '导入底图').click({ timeout: 4500 })
+  const dialog = page.getByRole('dialog')
+  const input = dialog.locator('input[type=file]')
+  await input.setInputFiles({ name: 'fake.png', mimeType: 'image/png', buffer: Buffer.from('not an image') })
+  await expect(dialog.getByRole('alert')).toBeVisible()
+  const ruler = dialog.getByRole('img', { name: '比例尺校准' })
+  await input.setInputFiles({ name: 'plan.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(image.jpg, 'base64') })
+  await expect(ruler).toBeVisible()
+  await field(page, '实际长度').fill('4')
+  await expect(dialog).toContainText('8 × 6 米')
+  const left = await ruler.locator('circle').first().boundingBox()
+  await page.mouse.move(left!.x + left!.width / 2, left!.y + left!.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(left!.x - 34, left!.y - 24, { steps: 5 })
+  await page.mouse.up()
+  await expect(dialog).not.toContainText('8 × 6 米')
+  await input.setInputFiles({ name: 'apartment.png', mimeType: 'image/png', buffer: Buffer.from(image.png, 'base64') })
+  await expect(field(page, '实际长度')).toHaveValue('')
+  await expect(ruler).toBeVisible()
+  await field(page, '长度单位').selectOption('mm')
+  await field(page, '实际长度').fill('4000')
+  await page.screenshot({ path: 'test-results/t38-ruler.png', fullPage: true })
+  await button(page, '应用底图').click()
+  const overlay = page.locator('.fp-board image[data-underlay]')
+  await expect(overlay).toHaveAttribute('width', '800')
+  await button(page, '逐点画外框').click()
+  for (const [x, y] of [[100, 80], [700, 80], [700, 520], [100, 520], [100, 80]]) {
+    const p = await point(page, x, y)
+    await page.mouse.click(p.x, p.y)
+  }
+  await expect(page.locator('.fp-heading')).toContainText('26.4 m²')
+  await expect(overlay).toBeVisible()
+  await overlay.evaluate(async (element: SVGImageElement) => {
+    const img = new Image()
+    img.src = element.href.baseVal
+    await img.decode()
+  })
+  await page.locator('.fp-board').screenshot({ path: 'test-results/t38-board.png' })
+  await page.screenshot({ path: 'test-results/t38-underlay.png', fullPage: true })
+  await button(page, '移除底图').click()
+  await expect(overlay).toHaveCount(0)
+  await expect(page.locator('[data-room]')).toHaveCount(1)
+  expect(writes).toEqual([])
+})
+
+test('T-38 独立房间四墙闭合后保留外围开敞，整层可重开', async ({ page }) => {
+  await loginAdmin(page)
+  const before = await read(page)
+  const existing = new Set(before.levels.flatMap(l => l.rooms.map(r => r.room_id)))
+  const click = (name: string) => button(page, name).click({ timeout: 6500 })
+  try {
+    await page.goto('/')
+    await click('户型设计')
+    await click('按尺寸生成')
+    await click('连续画墙')
+    for (const [x, y] of [[200, 200], [400, 200], [400, 400], [200, 400], [200, 200]]) {
+      const p = await point(page, x, y)
+      await page.mouse.click(p.x, p.y)
+    }
+    await expect(page.locator('.fp-pen')).toContainText('独立房间已闭合')
+    await click('结束画墙')
+    await expect(page.locator('.fp-space')).toHaveCount(3)
+    await page.screenshot({ path: 'test-results/t38-interior.png', fullPage: true })
+    await click('保存并继续编辑')
+    await expect(page.locator('.fp-actions')).toContainText('已保存')
+    const plan = (await read(page)).levels[0]
+    expect(plan.rooms.filter(r => r.open_sides?.length)).toHaveLength(2)
+    expect(plan.rooms.find(r => !r.open_sides?.length)).toMatchObject({ width: 200, depth: 200, x: 200, y: 200 })
+    await page.reload()
+    await expect(page.locator('[data-room-marker]')).toHaveCount(3)
+  } finally {
+    const plan = await read(page)
+    const removed = plan.levels.flatMap(l => l.rooms.map(r => r.room_id)).filter(id => !existing.has(id))
+    if (removed.length) await page.request.put(api, { ...write, data: {
+      revision: plan.revision, levels: before.levels, removed_room_ids: removed,
+    } })
+    for (const id of removed) await page.request.delete('/api/rooms/' + id, write)
+  }
+})

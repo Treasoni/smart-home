@@ -152,7 +152,11 @@ def test_lamp_reference_follows_binding_lifecycle(client, rooms, monkeypatch, ac
     if action == "delete_room":
         client.delete(f"{ROOMS}/{rooms[0]}").raise_for_status()
     elif action == "disconnect":
-        client.delete("/api/ha?config_version=1").raise_for_status()
+        endpoint = "/api/ha/disconnect?config_version=1"
+        assert client.post(endpoint, json={"binding_ids": []}).status_code == 409
+        assert client.delete("/api/ha?config_version=1").status_code == 409
+        assert client.get(PLAN).json() == {"revision": 1, "rooms": [layout]}
+        client.post(endpoint, json={"binding_ids": [binding["id"]]}).raise_for_status()
     else:
         change.update(previous_id=binding["id"], room_id=rooms[1] if action == "move" else None)
         client.put("/api/bindings", json=change).raise_for_status()

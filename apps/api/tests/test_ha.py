@@ -53,6 +53,7 @@ def test_all_routes_require_local_admin(client, browser, owner, credentials, ups
             ("GET", "", None), ("POST", "/test", credentials), ("PUT", "", credentials),
             ("PUT", "?config_version=1", {**credentials, "replace_binding_ids": []}),
             ("POST", "/sync", None), ("DELETE", "", None),
+            ("POST", "/disconnect?config_version=1", {"binding_ids": []}),
         ):
             assert guest.request(method, "/api/ha" + endpoint, json=body).status_code == expected
     assert client.put("/api/ha", json=credentials, headers={"Origin": "https://example.org"}).status_code == 403

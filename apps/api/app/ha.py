@@ -20,6 +20,7 @@ from .security import authorized
 router = APIRouter(prefix="/api/ha", tags=["home assistant"])
 SYNC_SECONDS = 60
 _CHANGED = "连接已变更，请刷新后重试"
+_BINDINGS_CHANGED = "房间绑定已变更，请关闭设置并重新核对要解除的绑定"
 
 
 class ConnectionInput(BaseModel):
@@ -40,6 +41,11 @@ class ConfigureInput(ConnectionInput):
     # Omitted for first setup and credential renewal. An explicit list, even
     # an empty one, confirms that this is a different Home Assistant instance.
     replace_binding_ids: list[str] | None = None
+
+
+class DisconnectInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    binding_ids: list[str]
 
 
 class ProbeResult(BaseModel):
@@ -97,7 +103,7 @@ def _finish(
             # Compare the entire list under the same lock as the update.
             if candidate.replace_binding_ids is not None:
                 if not ha_store.clear_confirmed_bindings(db, candidate.replace_binding_ids):
-                    raise HTTPException(409, "房间绑定已变更，请关闭设置并重新核对要解除的绑定")
+                    raise HTTPException(409, _BINDINGS_CHANGED)
             try:
                 encrypted = ha_store.encrypt(path, url, candidate.token.get_secret_value())
             except HAError as error:
@@ -181,13 +187,20 @@ async def sync(request: Request) -> HAState:
     return await _refresh(request.app.state.db_path, request)
 
 
-def _disconnect(request: Request, config_version: int):
+def _disconnect(request: Request, config_version: int, binding_ids: list[str]):
     with authorized(request, admin=True) as (db, _):
         _require_version(ha_store.config(db), config_version)
-        ha_store.clear(db)
+        if not ha_store.clear(db, binding_ids):
+            raise HTTPException(409, _BINDINGS_CHANGED)
+
+
+@router.post("/disconnect", status_code=204)
+async def disconnect(request: Request, config_version: int, data: DisconnectInput):
+    await asyncio.to_thread(_disconnect, request, config_version, data.binding_ids)
+    await request.app.state.light_channel.retire(config_version)
 
 
 @router.delete("", status_code=204)
-async def disconnect(request: Request, config_version: int = 0):
-    await asyncio.to_thread(_disconnect, request, config_version)
-    await request.app.state.light_channel.retire(config_version)
+async def disconnect_unbound(request: Request, config_version: int = 0):
+    # Older clients never acknowledged bindings. They can only remove an empty connection.
+    await disconnect(request, config_version, DisconnectInput(binding_ids=[]))

@@ -5,16 +5,20 @@ import { deviceEventsLive, subscribeDevices } from './deviceEvents'
 import { useTap } from './useTap'
 import { formatState } from './ha'
 import { ApiError } from './http'
+import { RoomTemperature } from './RoomTemperature'
 import './room-devices.css'
 
 type Operation = {
   roomId: string; bindingId: string; target: 'on' | 'off'
   phase: 'sending' | 'checking' | 'unknown' | 'query'
+  verified?: 'on' | 'off'
+  queryFailed?: boolean
+  lastSync?: string | null
 }
 
 export function lightFeedback(op?: Operation) {
   if (!op) return ''
-  if (op.phase === 'unknown') return '状态待确认'
+  if (op.phase === 'unknown') return op.queryFailed ? '查询失败，状态待确认' : '状态待确认'
   if (op.phase === 'query') return '查询中'
   return op.target === 'on' ? '开启中' : '关闭中'
 }
@@ -39,8 +43,13 @@ export function Reading({ item, stale, state, control, change, roomName }: {
       {...tap(item.entity_id + ':' + item.state, change)}>
       <span>{op && !unknown && <LoaderCircle size={15} className="rotating" />}</span>
     </button>}
-    {unknown && <button className="reading-query" title="读取最近同步的状态，不重发指令"
-      onClick={() => state.query(item.entity_id)}><RotateCw size={15} />查询状态</button>}
+    {unknown && <>
+      <small className="reading-last">上次状态 · {formatState(item)}
+        {op.lastSync && <> · 清单同步 <time dateTime={op.lastSync}>{new Date(op.lastSync).toLocaleString('zh-CN', { hour12: false })}</time></>}
+      </small>
+      <button className="reading-query" title="向 Home Assistant 核实当前灯态，不重发指令"
+        onClick={() => state.query(item.entity_id)}><RotateCw size={15} />查询状态</button>
+    </>}
   </div>
 }
 
@@ -85,11 +94,16 @@ function useInventory(scope: string, single: boolean, interval: number) {
       if (!item || room.access !== 'control') {
         operations.current.delete(entity)
       } else if (op.phase !== 'sending') {
-        // Only a fresh, permission-filtered snapshot can settle a change.
-        // An explicit query accepts the actual value even when it differs.
-        if (!room.stale && controllableLight(item) && (op.target === item.state || op.phase === 'query')) {
+        op.lastSync = room.last_sync
+        // A focus refresh or push can still carry the pre-command state.
+        // Only a live query can confirm that opposite value.
+        if (!room.stale && controllableLight(item) && (op.target === item.state || op.verified === item.state)) {
           operations.current.delete(entity)
-        } else op.phase = 'unknown'
+        } else if (op.phase !== 'query' || op.verified) {
+          if (op.verified) op.queryFailed = true
+          op.verified = undefined
+          op.phase = 'unknown'
+        }
       }
     }
     publish()
@@ -146,7 +160,11 @@ function useInventory(scope: string, single: boolean, interval: number) {
       unsubscribe?.()
       unsubscribe = undefined
       clear()
-      operations.current.clear()
+      // Preserve unresolved commands, but discard an interrupted query and
+      // its late response. A new session or room scope clears the map below.
+      for (const [entity, op] of operations.current) {
+        if (op.phase === 'query') operations.current.set(entity, { ...op, phase: 'unknown', verified: undefined })
+      }
       publish()
       setUnreachable(!navigator.onLine)
     }
@@ -215,12 +233,23 @@ function useInventory(scope: string, single: boolean, interval: number) {
     }
   }, [read, apply, clear, publish, scope, single])
 
-  function query(entity: string) {
+  async function query(entity: string) {
     const op = operations.current.get(entity)
-    if (op?.phase !== 'unknown') return
+    if (op?.phase !== 'unknown' || document.hidden || !alive.current) return
     op.phase = 'query'
     publish()
-    void read()
+    const result = await devicesApi.query(op.roomId, op.bindingId, entity).catch(() => undefined)
+    if (operations.current.get(entity) !== op) return
+    if (result?.state === 'on' || result?.state === 'off') {
+      // The next authorized snapshot consumes this result, even if a newer
+      // read for another lamp supersedes the GET started here.
+      op.verified = result.state
+    } else {
+      op.phase = 'unknown'
+      op.queryFailed = true
+      publish()
+    }
+    await read()
   }
 
   async function change(roomId: string, bindingId: string, item: RoomEntity) {
@@ -228,7 +257,9 @@ function useInventory(scope: string, single: boolean, interval: number) {
     const entity = item.entity_id
     if (!alive.current || document.hidden || operations.current.has(entity) || room?.access !== 'control' ||
         room.stale || !controllableLight(item) || !room.devices.some(d => d.binding_id === bindingId && d.entities.includes(item))) return
-    const op: Operation = { roomId, bindingId, target: item.state === 'on' ? 'off' : 'on', phase: 'sending' }
+    const op: Operation = {
+      roomId, bindingId, target: item.state === 'on' ? 'off' : 'on', phase: 'sending', lastSync: room.last_sync,
+    }
     operations.current.set(entity, op)
     publish()
     setWarning('')
@@ -238,7 +269,8 @@ function useInventory(scope: string, single: boolean, interval: number) {
       op.phase = result.confirmed ? 'checking' : 'unknown'
     } catch (error) {
       if (operations.current.get(entity) !== op) return
-      if (error instanceof ApiError && error.status >= 400 && error.status < 500 && error.status !== 408) {
+      if (error instanceof ApiError && (error.code === 'light_not_sent' ||
+          (error.status >= 400 && error.status < 500 && error.status !== 408))) {
         operations.current.delete(entity)
         clear()
         setWarning(error.message)
@@ -270,6 +302,7 @@ export function RoomDevices({ roomId, control, manage }: {
         <CircleAlert size={16} />仅显示上次同步的状态，暂时无法控制。
       </p>}
       {warning && <p className="room-device-alert" role="alert">{warning}</p>}
+      <RoomTemperature roomId={roomId} data={data} admin={!!manage} read={read} />
       {data.devices.map(device => <div key={device.binding_id} className="room-device">
         {(device.entities.length > 1 || device.name !== device.entities[0]?.name) && <h4>{device.name}</h4>}
         {device.entities.map(item => <Reading key={item.entity_id} item={item} stale={data.stale}

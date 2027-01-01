@@ -61,6 +61,26 @@ export function createImmersiveCamera(host: HTMLElement, camera: THREE.Orthograp
     }
   }
 
+  // Centre the requested room without changing the viewing angle. A gesture
+  // interrupts this just like the transition between floors.
+  function focus(destination: THREE.Vector3, zoom: number) {
+    const origin = controls.target.clone()
+    const eye = camera.position.clone().sub(origin)
+    const initial = camera.zoom
+    let start: number | undefined
+    host.dataset.cameraMotion = 'moving'
+    flight = now => {
+      start ??= now
+      const t = reduced.matches ? 1 : THREE.MathUtils.smoothstep(now - start, 0, 360)
+      projectedZoom = camera.zoom = THREE.MathUtils.lerp(initial, zoom, t)
+      controls.target.copy(origin).multiplyScalar((1 - t) * initial / camera.zoom)
+        .addScaledVector(destination, t * zoom / camera.zoom)
+      camera.position.copy(eye).add(controls.target)
+      camera.lookAt(controls.target)
+      if (t === 1) stop()
+    }
+  }
+
   function layout(layers: Layer[], offset: THREE.Vector3, halfWidth: number) {
     const before = visible
     visible = layers.map(({ level, base }) => ({
@@ -94,7 +114,7 @@ export function createImmersiveCamera(host: HTMLElement, camera: THREE.Orthograp
   }
 
   return {
-    layout, interrupt,
+    layout, interrupt, focus,
     reset() { travel(controls.target.clone(), camera.zoom) },
     clear() {
       stop()

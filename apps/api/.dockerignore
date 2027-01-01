@@ -102,6 +102,7 @@ app/**
 !app/discovery.py
 !app/lan.py
 !app/lan_authority.py
+!app/mobile_access.py
 !app/media_types.py
 !app/providers.py
 !app/transfer_types.py

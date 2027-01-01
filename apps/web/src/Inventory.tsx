@@ -4,7 +4,7 @@ import {
   AirVent, Boxes, ChevronDown, CircleHelp, Cpu, Droplets, Fan, Gauge, Lightbulb, ListTree, LockKeyhole,
   MapPin, Plug, Search, Sun, Thermometer, X,
 } from 'lucide-react'
-import { stateNames, formatState, type Device, type Entity } from './ha'
+import { entityKey, stateNames, formatState, type Device, type Entity } from './ha'
 import { BindingActions, type BindingTarget } from './BindingEditor'
 import type { Binding } from './devices'
 import { deviceBrand, type Brand } from './brands'
@@ -105,6 +105,7 @@ export function Inventory({ devices, entities, stale, bindings, onEdit, onOpenRo
   const [chosenTab, setTab] = useState<'devices' | 'entities'>()
   const tab = chosenTab ?? (devices.length && !onlyEntities ? 'devices' : 'entities')
   const [term, setTerm] = useState('')
+  const [controller, setController] = useState<string>()
   const [filter, setFilter] = useState('all')
   const [scope, setScope] = useState(initialScope)
   const [limit, setLimit] = useState(pageSize)
@@ -116,7 +117,7 @@ export function Inventory({ devices, entities, stale, bindings, onEdit, onOpenRo
       if (!groups.has(item.device_id)) groups.set(item.device_id, [])
       groups.get(item.device_id)!.push(item)
     }
-    const independent = new Set(entities.filter(e => !e.device_id).map(e => e.registry_id))
+    const independent = new Set(entities.map(entityKey).filter(Boolean))
     const deviceRooms = new Map<string, Binding>()
     const entityRooms = new Map<string, Binding>()
     const missing: Binding[] = []
@@ -126,15 +127,20 @@ export function Inventory({ devices, entities, stale, bindings, onEdit, onOpenRo
       else if (binding.kind === 'entity' && independent.has(id)) entityRooms.set(id, binding)
       else missing.push(binding)
     }
-    const device = devices.find(item => groups.has(item.id))
+    const divided = new Set(entities.filter(e => e.channel_id && entityRooms.has(e.channel_id)).map(e => e.device_id))
+    const device = devices.find(item => groups.has(item.id) && !divided.has(item.id))
     const entity = entities.find(item => !item.device_id && item.registry_id)
-    const first: BindingTarget | undefined = device ? { kind: 'device', target_id: device.id, name: device.name } :
+    const child = device && groups.get(device.id)?.find(e => e.channel_id)
+    const first: BindingTarget | undefined = child?.channel_id ?
+      { kind: 'entity', target_id: child.channel_id, name: child.name, entity: child.entity_id } :
+      device ? { kind: 'device', target_id: device.id, name: device.name } :
       entity?.registry_id ? { kind: 'entity', target_id: entity.registry_id, name: entity.name } : undefined
-    return { byId, groups, deviceRooms, entityRooms, missing, first }
+    return { byId, groups, divided, deviceRooms, entityRooms, missing, first }
   }, [devices, entities, bindings])
 
   function select(next: typeof tab) {
     setTab(next)
+    setController(undefined)
     setFilter('all')
     setTerm('')
     setLimit(pageSize)
@@ -143,7 +149,8 @@ export function Inventory({ devices, entities, stale, bindings, onEdit, onOpenRo
   const text = term.trim().toLowerCase()
   const deviceMatch = (d: Device) => [d.name, d.manufacturer, d.model, d.id, index.deviceRooms.get(d.id)?.room_name]
     .some(v => v?.toLowerCase().includes(text))
-  const entityMatch = (e: Entity) => e.name.toLowerCase().includes(text) || e.entity_id.toLowerCase().includes(text)
+  const entityMatch = (e: Entity) => e.name.toLowerCase().includes(text) || e.entity_id.toLowerCase().includes(text) ||
+    index.entityRooms.get(entityKey(e) ?? '')?.room_name.toLowerCase().includes(text)
   const scoped = useMemo(() => {
     if (!scope) return { devices, entities }
     const matches = 'brand' in scope
@@ -157,13 +164,18 @@ export function Inventory({ devices, entities, stale, bindings, onEdit, onOpenRo
   const visibleDevices = tab === 'devices' ? scoped.devices.filter(device => {
     const related = index.groups.get(device.id) ?? []
     if (filter === 'unbound' || filter === 'bound') {
-      if ((filter === 'bound') !== index.deviceRooms.has(device.id)) return false
+      const bound = index.deviceRooms.has(device.id)
+      if (filter === 'bound' ? !bound && !index.divided.has(device.id) :
+        bound || (index.divided.has(device.id) && related.every(e => index.entityRooms.has(entityKey(e) ?? '')))) return false
     } else if (filter !== 'all' && (filter === 'available') !== related.some(available)) return false
     return (!text || deviceMatch(device) || related.some(entityMatch))
   }) : []
-  const visibleEntities = tab === 'entities' ? scoped.entities.filter(entity => {
+  // A device ID can occur in another device's model or name. Limit the
+  // list by exact parent identity before applying the optional text search.
+  const channels = controller ? scoped.entities.filter(e => e.device_id === controller) : scoped.entities
+  const visibleEntities = tab === 'entities' ? channels.filter(entity => {
     const device = index.byId.get(entity.device_id ?? '')
-    const binding = device ? index.deviceRooms.get(device.id) : index.entityRooms.get(entity.registry_id ?? '')
+    const binding = index.deviceRooms.get(entity.device_id ?? '') ?? index.entityRooms.get(entityKey(entity) ?? '')
     if (text && !entityMatch(entity) && !(device && deviceMatch(device)) &&
         !binding?.room_name.toLowerCase().includes(text)) return false
     if (filter === 'orphan') return !device
@@ -175,11 +187,24 @@ export function Inventory({ devices, entities, stale, bindings, onEdit, onOpenRo
   function actions(device: Device | undefined, entity?: Entity) {
     if (!bindings) return null
     let target: BindingTarget
-    if (device) {
+    const key = entity && entityKey(entity)
+    const group = device && index.groups.get(device.id)
+    if (!entity && device && group && !index.deviceRooms.has(device.id) &&
+        group.length > 1 && group.some(e => e.channel_id)) {
+      const assigned = group.filter(e => index.entityRooms.has(entityKey(e) ?? ''))
+      const label = (assigned.length ? '已按实体分配 · ' + assigned.length : '按实体分配 · ' + group.length) + ' 路'
+      return <button className="binding-edit" aria-label={label + ' · ' + device.name}
+        onClick={() => { select('entities'); setController(device.id) }}>{label}</button>
+    }
+    const single = group?.length === 1 && group[0]
+    if (!entity && device && single && single.channel_id && !index.deviceRooms.has(device.id)) {
+      target = { kind: 'entity', target_id: single.channel_id, name: device.name, entity: single.entity_id,
+        binding: index.entityRooms.get(single.channel_id) }
+    } else if (device && (!entity || index.deviceRooms.has(device.id))) {
       target = { kind: 'device', target_id: device.id, name: device.name, binding: index.deviceRooms.get(device.id) }
-    } else if (entity?.registry_id) {
-      target = { kind: 'entity', target_id: entity.registry_id, name: entity.name,
-        binding: index.entityRooms.get(entity.registry_id) }
+    } else if (entity && key) {
+      target = { kind: 'entity', target_id: key, name: entity.name, entity: entity.entity_id,
+        binding: index.entityRooms.get(key) }
     } else {
       return <span className="not-bound">无独立注册记录，暂不可绑定</span>
     }
@@ -189,7 +214,7 @@ export function Inventory({ devices, entities, stale, bindings, onEdit, onOpenRo
 
   const first = index.first
   return <section className="inventory" aria-label="同步清单" inert={syncing}>
-    {!scope && !stale && bindings && !text && filter === 'all' && (!first || !bindings.length) &&
+    {!controller && !scope && !stale && bindings && !text && filter === 'all' && (!first || !bindings.length) &&
       <div className="ha-next">
         <span className="ha-step-icon">{first ? <MapPin size={21} /> : <Boxes size={21} />}</span>
         {!first ? <>
@@ -213,7 +238,11 @@ export function Inventory({ devices, entities, stale, bindings, onEdit, onOpenRo
       <span>{'brand' in scope ? scope.brand.name + ' · 按厂商匹配' : '本次同步的新增项'} {count} 项</span>
       <button onClick={() => { setScope(undefined); select(devices.length ? 'devices' : 'entities') }}>查看全部设备 <X size={15} /></button>
     </div>}
-    {!scope && index.missing.length > 0 && <details className="missing-bindings">
+    {controller && <div className="inventory-brand">
+      <span>{index.byId.get(controller)?.name ?? '设备已离线'} · {channels.length} 路</span>
+      <button onClick={() => select('entities')}>查看全部实体 <X size={15} /></button>
+    </div>}
+    {!controller && !scope && index.missing.length > 0 && <details className="missing-bindings">
       <summary>已不在清单中 · {index.missing.length}</summary>
       <p>以下绑定暂时不可用。可以等待设备重新出现，或解除绑定。</p>
       {index.missing.map(binding => <div key={binding.id}>
@@ -230,7 +259,7 @@ export function Inventory({ devices, entities, stale, bindings, onEdit, onOpenRo
           if (next === 'devices' || next === 'entities') select(next)
         }}>
         <ToggleGroup.Item value="devices"><Boxes />设备 <span>{scoped.devices.length}</span></ToggleGroup.Item>
-        <ToggleGroup.Item value="entities"><ListTree />实体 <span>{scoped.entities.length}</span></ToggleGroup.Item>
+        <ToggleGroup.Item value="entities"><ListTree />实体 <span>{channels.length}</span></ToggleGroup.Item>
       </ToggleGroup.Root>
       <div className="toolbar">
         <div className="search">
@@ -245,7 +274,7 @@ export function Inventory({ devices, entities, stale, bindings, onEdit, onOpenRo
           <option value="unbound" disabled={!bindings}>未绑定</option>
           <option value="available">有可用状态</option>
           <option value="unavailable">无可用状态</option>
-          {tab === 'entities' && !(scope && 'brand' in scope) && <option value="orphan">未关联设备</option>}
+          {tab === 'entities' && !controller && !(scope && 'brand' in scope) && <option value="orphan">未关联设备</option>}
         </select>
       </div>
     </div>
@@ -253,6 +282,8 @@ export function Inventory({ devices, entities, stale, bindings, onEdit, onOpenRo
       {visibleDevices.slice(0, limit).map(device =>
         <DeviceCard key={device.id} device={device} entities={index.groups.get(device.id) ?? []} stale={stale}>
           {actions(device)}
+          {index.deviceRooms.has(device.id) && (index.groups.get(device.id)?.length ?? 0) > 1 &&
+            <small className="inventory-split">整机已绑定。可在「3D 家庭 → 布置设备」选原房间，核对后拆分。</small>}
         </DeviceCard>)}
       {visibleEntities.slice(0, limit).map(entity => {
         const device = index.byId.get(entity.device_id ?? '')
@@ -261,7 +292,7 @@ export function Inventory({ devices, entities, stale, bindings, onEdit, onOpenRo
         </EntityRow>
       })}
       {!count && <div className="no-results"><CircleHelp size={22} />
-        <p>{text || scope || filter !== 'all' ? '没有符合条件的结果' :
+        <p>{text || controller || scope || filter !== 'all' ? '没有符合条件的结果' :
           tab === 'devices' ? '暂无设备，可切换到实体查看独立条目。' : '暂无实体，添加设备后请重新同步。'}</p>
       </div>}
       {count > limit && <button className="load-more" onClick={() => setLimit(limit + pageSize)}>

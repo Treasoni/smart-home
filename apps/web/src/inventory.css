@@ -112,3 +112,5 @@
 @media (max-width: 610px) {
   .device-grid { grid-template-columns: minmax(0, 1fr) }
 }
+
+.inventory-split { display: block; padding: 0 16px 14px; color: var(--muted); line-height: 1.65 }

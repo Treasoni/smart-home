@@ -6,6 +6,22 @@ dialog:has(.room-devices) dl div { padding-block: 11px }
   display: flex; align-items: center; gap: 8px;
 }
 .room-devices-head { justify-content: space-between; margin-bottom: 11px }
+.room-temperature { margin-block: 6px 10px; font-size: 13px; min-width: 0; overflow-wrap: anywhere }
+.room-temperature-line, .room-temperature button, .temperature-editor > div { display: flex; gap: 6px; align-items: center }
+.room-temperature-line { color: var(--muted); min-height: 34px; flex-wrap: wrap }
+.room-temperature-line span { flex: 1 1 100px; line-height: 1.5; color: var(--text) }
+.room-temperature button { color: var(--accent); font-weight: 550; min-height: 42px; padding: 0 4px }
+.room-temperature button:disabled { opacity: .52 }
+.temperature-editor { padding: 10px 12px 3px; background: var(--bg); border-radius: 12px }
+.temperature-editor label { display: block; color: var(--text); font-weight: 550 }
+.temperature-editor select {
+  margin-block: 7px; width: 100%; min-width: 0; min-height: 44px; text-overflow: ellipsis;
+  font: inherit; font-weight: 400; color: var(--text); background: var(--surface); border: 1px solid var(--stroke);
+  border-radius: 9px; padding: 5px 7px;
+}
+.room-temperature p { color: var(--muted); line-height: 1.55; font-size: 12px }
+.temperature-editor > div { justify-content: end; gap: 14px }
+.temperature-editor button:first-child { color: var(--muted) }
 .room-devices-head h3 { font-size: 16px; font-weight: 650 }
 .room-devices-head h3 span { color: var(--muted); font-size: 13px; font-weight: 500 }
 .room-devices-head button, .room-device-alert button { font-weight: 570; color: var(--accent); font-size: 13px; padding: 5px 0 }
@@ -25,6 +41,7 @@ dialog:has(.room-devices) dl div { padding-block: 11px }
 .light-switch, .reading-query { touch-action: manipulation }
 .reading-unknown { flex-wrap: wrap; row-gap: 0 }
 .reading-unknown .reading-name { min-width: 3em }
+.reading-last { flex-basis: 100%; grid-column: 1 / -1; font-size: 12px; line-height: 1.5; color: var(--muted); overflow-wrap: anywhere }
 .reading-unknown .reading-query { flex-basis: 100%; min-height: 44px; color: var(--accent); font-size: 14px; display: flex; align-items: center; justify-content: center; gap: 6px }
 .reading-unknown .reading-value { color: var(--accent) }
 @media (prefers-reduced-motion: no-preference) {

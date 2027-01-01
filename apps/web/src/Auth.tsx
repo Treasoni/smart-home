@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react'
 import { ArrowRight, CircleAlert, Eye, EyeOff, RotateCw, ShieldCheck } from 'lucide-react'
 import { accounts, type Session, type User } from './accounts'
 import { applyTheme, Brand } from './Design'
 import { ApiError } from './http'
+import { ConnectButton, MobileAccess } from './MobileAccess'
 
 export function Username() {
   return <label className="field">用户名
@@ -35,6 +36,7 @@ function Login({ setup, box, message, onLogin, refresh }: {
   setup: boolean; box?: boolean; message: string; onLogin: (user: User) => void; refresh: () => void
 }) {
   const [busy, setBusy] = useState(false)
+  const [mobile, setMobile] = useState(false)
   const [error, setError] = useState('')
 
   async function submit(data: FormData) {
@@ -54,7 +56,7 @@ function Login({ setup, box, message, onLogin, refresh }: {
     }
   }
 
-  return <form className="login-form" onSubmit={event => {
+  return <div><form className="login-form" onSubmit={event => {
     event.preventDefault()
     void submit(new FormData(event.currentTarget))
   }}>
@@ -73,6 +75,10 @@ function Login({ setup, box, message, onLogin, refresh }: {
     </button>
     <p className="local-note"><ShieldCheck size={16} />账号和房间数据保存在本机</p>
   </form>
+    {['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname) &&
+      <ConnectButton open={() => setMobile(true)} login />}
+    {mobile && <MobileAccess close={() => setMobile(false)} setup={setup} />}
+  </div>
 }
 
 export function Auth({ children }: {
@@ -91,7 +97,8 @@ export function Auth({ children }: {
     try {
       const state = await accounts.session()
       if (id !== generation.current) return
-      if (checkExpired && !state.user) setMessage('登录已失效，请重新登录。')
+      if (state.user) setMessage('')
+      else if (checkExpired) setMessage(previous => previous || '登录已失效，请重新登录。')
       setOffline(false)
       setSession(state)
       setLocked(false)
@@ -109,13 +116,18 @@ export function Auth({ children }: {
     channel.current?.postMessage('changed')
   }
 
+  // A late inventory event must not replace an explicit sign-out reason or
+  // race the foreground session check while account data is locked.
+  const expired = useEffectEvent(() => {
+    if (session?.user && !locked) void refresh(true)
+  })
+
   useEffect(() => {
     try {
       applyTheme(localStorage.getItem('theme') === 'dark')
     } catch { /* Theme storage is optional. */ }
     void refresh()
     // A 401 may belong to an older request from before a change of account.
-    const expired = () => void refresh(true)
     const resume = () => void refresh()
     // Keep unsaved forms while hidden, but never reveal them until the session is rechecked.
     const suspend = () => {

@@ -144,6 +144,30 @@ async def test_only_changed_visible_room_advances_the_sequence(household, monkey
         assert update["rooms"][ids[0]]["devices"][0]["entities"][0]["state"] == "on"
 
 
+async def test_temperature_choice_alone_updates_authorized_subscribers(household):
+    admin, member, grant, ids = household
+    await grant("none", "view")
+    snapshot = SOURCE.model_copy(deep=True)
+    snapshot.entities.append(ha_client.Entity(
+        entity_id="sensor.air", device_id="desk", name="室内温度", state="21", unit="°C",
+    ))
+    ha_client.fetch_snapshot.return_value = snapshot
+    (await admin.post("/api/ha/sync")).raise_for_status()
+    room = ids[0]
+    path = f"/api/rooms/{room}/temperature-source"
+    async with aclosing(await open_feed(member, *ids)) as feed:
+        initial = (await frame(feed))["rooms"][room]
+        target = {"binding_id": initial["devices"][0]["binding_id"], "entity_id": "sensor.air"}
+        (await admin.put(path, json={"previous_id": None, "target": target})).raise_for_status()
+        update = await frame(feed)
+        assert list(update["rooms"]) == [room]
+        assert update["rooms"][room]["devices"] == initial["devices"]
+        selected = update["rooms"][room]["temperature_source"]
+        assert selected["target"] == target
+        (await admin.put(path, json={"previous_id": selected["id"], "target": None})).raise_for_status()
+        assert (await frame(feed))["rooms"][room]["temperature_source"] is None
+
+
 @pytest.mark.parametrize("action", ["logout", "expire", "disable"])
 async def test_expiration_closes_without_more_device_data(household, database, monkeypatch, action):
     admin, member, grant, ids = household

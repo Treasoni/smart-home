@@ -8,7 +8,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from . import auth, devices, floor_plan, ha, ha_events, models, permissions, rooms, textures, updates, users
+from . import auth, devices, floor_plan, ha, ha_events, mobile_access, models, permissions, rooms, textures, updates, users
 from .database import connect, initialize
 from .device_events import DeviceEvents, router as events_router
 from .ha_lights import LightChannel
@@ -24,6 +24,11 @@ async def lifespan(app: FastAPI):
         os.getenv("SMART_HOME_LAN_IP"), os.getenv("SMART_HOME_HTTPS_PORT"))
     app.state.box = os.getenv("SMART_HOME_BOX") == "1"
     app.state.combined = app.state.box and os.getenv("SMART_HOME_COMBINED") == "1"
+    mobile_dir = os.getenv("SMART_HOME_MOBILE_DIR")
+    if mobile_dir and (app.state.lan_host or app.state.box):
+        raise ValueError("Mac 动态入口不能与固定地址或盒子入口同时启用")
+    app.state.mobile_dir = Path(mobile_dir) if mobile_dir else None
+    app.state.mobile_grant = None
     app.state.db_path = Path(os.getenv("SMART_HOME_DB", "data/smart-home.sqlite3"))
     initialize(app.state.db_path)
     if os.getenv("SMART_HOME_UPDATES") == "1" and (app.state.db_path.parent / ".hub-claimed").exists():
@@ -62,6 +67,7 @@ app.include_router(textures.router)
 app.include_router(ha.router)
 app.include_router(devices.router)
 app.include_router(events_router)
+app.include_router(mobile_access.router)
 
 
 @app.get("/api/health")

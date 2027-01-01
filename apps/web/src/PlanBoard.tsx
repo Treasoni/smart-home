@@ -14,6 +14,8 @@ import { sharedWalls, type ConversionIssue, type SharedWall } from './floorTopol
 import { contourError, labelPoint, surroundsBox, twiceArea } from './geometry'
 import { sweepPoints, sweeps } from './swing'
 import { adjustItem, adjustmentText, type Grip, type Adjustment } from './alignment'
+import { snapToWall } from './wallDrawing'
+import type { Underlay } from './FloorUnderlay'
 import { ReferenceDrawing } from './Reference'
 import { StructureSymbol } from './StructureEditor'
 import { snapLevelPoint, snapLevelRoom, type LevelGuide } from './levelSnap'
@@ -27,7 +29,7 @@ type Props = {
   shift: (w: SharedWall, delta: Point, end: boolean) => void
   divide: (id: string, a: Point, b: Point, end: boolean) => void
   connections: Structure[]; editStructure: (s: Structure) => void
-  reference?: Level; referenceOpacity: number; crossSnap: boolean
+  underlay?: Underlay; reference?: Level; referenceOpacity: number; crossSnap: boolean
   textures: ReadonlyMap<string, HTMLImageElement>
   models: ReadonlyMap<string, { name: string }>
   rooms: PlanRoom[]; preview?: PlanRoom[]; names: Map<string, string>; selected: string; item: number; drawing: string
@@ -156,7 +158,7 @@ function drawingBounds(rooms: PlanRoom[]) {
 }
 
 export default function PlanBoard({ rooms, preview, names, models, textures, selected, item, drawing, select, change,
-  sketch, addPoint, wall, setWall, selectedOpening, snapping, reference, referenceOpacity, crossSnap,
+  sketch, addPoint, wall, setWall, selectedOpening, snapping, underlay, reference, referenceOpacity, crossSnap,
   partition, divide, common, chooseShared, shift, blockedWall, clearBlocked, issues,
   connections, editStructure }: Props) {
   const [levelGuides, setLevelGuides] = useState<LevelGuide[]>()
@@ -175,7 +177,12 @@ export default function PlanBoard({ rooms, preview, names, models, textures, sel
   const [size, setSize] = useState({ width: 500, height: 400 })
   const [zoom, setZoom] = useState(1)
   const [pan, setPan] = useState({ x: 0, y: 0 })
-  const extent = useMemo(() => drawingBounds(reference ? [...rooms, ...reference.rooms] : rooms), [rooms, reference])
+  const extent = useMemo(() => {
+    const drawing = reference ? [...rooms, ...reference.rooms] : rooms
+    if (!underlay) return drawingBounds(drawing)
+    const { x, y, width, depth } = underlay
+    return drawingBounds([...drawing, roomAt('', x, y, width, depth)])
+  }, [rooms, reference, underlay])
   const [frame, setFrame] = useState(extent)
   const geometry = [extent.x, extent.y, extent.width, extent.depth].join(':')
   const scale = Math.min((size.width - 88) / frame.width, (size.height - 130) / frame.depth) * zoom
@@ -191,7 +198,7 @@ export default function PlanBoard({ rooms, preview, names, models, textures, sel
   }
   useLayoutEffect(() => {
     if (!drag.current) fit()
-  }, [reference?.id])
+  }, [reference?.id, underlay?.url])
   useLayoutEffect(() => {
     setLevelGuides(undefined)
     setCursor(undefined)
@@ -270,6 +277,10 @@ export default function PlanBoard({ rooms, preview, names, models, textures, sel
       return
     }
     const d = drag.current
+    if (e.isPrimary && !d && partition?.continuous && partition.from) {
+      const raw = toWorld(e)
+      setCursor(snapToWall(rooms, raw, gridPoint(raw), 12 * unit))
+    }
     if (e.isPrimary && !d && (sketch || (drawing && reference))) {
       const raw = toWorld(e)
       const point = pointAt(raw, e)
@@ -284,6 +295,19 @@ export default function PlanBoard({ rooms, preview, names, models, textures, sel
     if (end) drag.current = null
     const { room, part, start, origin } = d
     const dx = (e.clientX - d.dx) * unit, dy = (e.clientY - d.dy) * unit
+    if (partition?.continuous) {
+      const tap = Math.hypot(dx, dy) < 6 * unit
+      const snapAt = (p: Point) => snapToWall(rooms, p, gridPoint(p), 12 * unit)
+      const a = tap && partition.from ? partition.from : snapAt(start)
+      const raw = tap ? start : { x: start.x + dx, y: start.y + dy }
+      if (Math.abs(raw.x - a.x) < 6 * unit) raw.x = a.x
+      if (Math.abs(raw.y - a.y) < 6 * unit) raw.y = a.y
+      const b = snapAt(raw)
+      setGuide(end ? undefined : [a, b])
+      setCursor(undefined)
+      if (end) divide(room?.room_id ?? selected, a, b, true)
+      return
+    }
     if (partition) {
       const a = gridPoint(start), b = gridPoint({ x: start.x + dx, y: start.y + dy })
       if (Math.abs(dx) < Math.abs(dy) * .12) b.x = a.x
@@ -392,7 +416,7 @@ export default function PlanBoard({ rooms, preview, names, models, textures, sel
       if (issue.other != null) blockedOpenings.add(issue.other)
       if (issue.item != null) conflicts.add(issue.item)
     }
-    return { room, active: room.room_id === selected && !drawing, parts, conflicts, blockedOpenings }
+    return { room, active: room.room_id === selected && !drawing && !partition?.continuous, parts, conflicts, blockedOpenings }
   })
   const chosen = layers.find(layer => layer.active)?.room
   return <>
@@ -424,6 +448,8 @@ export default function PlanBoard({ rooms, preview, names, models, textures, sel
           <circle cx={grid / 2} cy={grid / 2} r={unit} fill="var(--stroke)" />
         </pattern>
       </defs>
+      {underlay && <image data-underlay="" x={underlay.x} y={underlay.y} width={underlay.width} height={underlay.depth}
+        opacity={underlay.opacity / 100} pointerEvents="none" preserveAspectRatio="none" href={underlay.url} />}
       <rect x={x} y={y} width={width} height={height} fill="url(#fp-grid)" />
       {reference && <ReferenceDrawing level={reference} opacity={referenceOpacity}
         unit={unit} rooms={preview ?? rooms} names={names} />}
@@ -439,13 +465,13 @@ export default function PlanBoard({ rooms, preview, names, models, textures, sel
         ], unit)
         const big = Math.min(label.width, h) > 70 * unit
         const name = names.get(id) ?? '已移除房间'
-        const limit = Math.max(1, Math.floor((label.width / unit - 28) / 14))
+        const limit = Math.max(1, Math.floor((label.width / unit - 16) / 14))
         const key = patternKey + '-' + index
         const flooring = room.surfaces?.floor
         const fill = flooring && surfacePaint(key, flooring, textures.get(flooring.texture_id ?? ''))
         const open = !!room.open_sides?.length
         const solid = solidEdges(room, displayed, parts)
-        const floor = { fill: fill?.paint ?? 'var(--fp-floor)', fillOpacity: reference ? .55 : fill ? .68 : 1,
+        const floor = { fill: fill?.paint ?? 'var(--fp-floor)', fillOpacity: underlay ? .23 : reference ? .55 : fill ? .68 : 1,
           stroke: open ? 'none' : 'var(--fp-line)', style: { strokeWidth: 10 } }
         return <g key={id} data-room={id} transform={`translate(${room.x} ${room.y})`}
           className={'fp-space' + (active ? ' active' : '')} onPointerDown={e => start(e, room)}>
@@ -454,6 +480,13 @@ export default function PlanBoard({ rooms, preview, names, models, textures, sel
             <rect width={room.width} height={h} {...floor} />}
           {open && solid.map(({ a, b }, idx) =>
             <line key={idx} x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke="var(--fp-line)" strokeWidth="10" />)}
+          {room.partitions?.map(({ a, b }, i) => <g key={i} data-short-wall="" pointerEvents="none">
+            <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke="var(--fp-line)" strokeWidth={10} strokeLinecap="round" />
+            {partition?.continuous && [a, b].map((p, j) => <circle key={j} cx={p.x} cy={p.y} r={4 * unit}
+              fill="var(--surface)" stroke="var(--accent)" strokeWidth={2 * unit} />)}
+          </g>)}
+          {room.points?.map(p => <circle key={p.binding_id} pointerEvents="none" cx={p.x} cy={p.y}
+            r={5 * unit} fill="var(--accent)" stroke="var(--surface)" strokeWidth={2 * unit} />)}
           {parts.map(edge => {
             const { a, b } = edge
             const chosen = !common && active && item < 0 && edge.wall === wall
@@ -509,7 +542,7 @@ export default function PlanBoard({ rooms, preview, names, models, textures, sel
             return <g key={i}>
               {show && <text transform={`translate(${midX + (b.x - a.x) * shift} ${midY + (b.y - a.y) * shift}) rotate(${angle})`}
                 fill="var(--accent)" textAnchor="middle" dominantBaseline="middle" fontSize={12 * unit} pointerEvents="none">
-                {vertex && (i + 1) + ' · '}{metres(length)} m
+                {vertex && '墙 ' + (i + 1) + ' · '}{metres(length)} m
               </text>}
               {occupied && <line x1={cx} y1={cy} x2={cx - nx * outward} y2={cy - ny * outward}
                 stroke="var(--accent)" strokeDasharray={3 * unit} style={{ strokeWidth: unit }} pointerEvents="none" />}
@@ -565,6 +598,15 @@ export default function PlanBoard({ rooms, preview, names, models, textures, sel
         <circle r="10" fill="var(--orange-9)" />
         <text fill="white" fontSize="12" textAnchor="middle" y="4">{i + 1}</text>
       </g>)}
+      {partition?.continuous && partition.from && !guide && <g pointerEvents="none">
+        {cursor && <polyline points={pairs([partition.from, cursor])} fill="none" stroke="var(--accent)"
+          strokeDasharray={5 * unit} strokeWidth={2 * unit} />}
+        <circle cx={partition.from.x} cy={partition.from.y} r={6 * unit} fill="var(--accent)" stroke="white"
+          strokeWidth={2 * unit} />
+      </g>}
+      {guide && partition?.continuous && <text textAnchor="middle" pointerEvents="none" fill="var(--accent)"
+        x={(guide[0].x + guide[1].x) / 2} y={(guide[0].y + guide[1].y) / 2 - 13 * unit} fontSize={13 * unit}>
+        {metres(Math.hypot(guide[0].x - guide[1].x, guide[0].y - guide[1].y))} m</text>}
       {guide && <polyline points={pairs(guide)} pointerEvents="none" fill="none"
         stroke="var(--accent)" strokeWidth={3 * unit} strokeDasharray={partition?.virtual ? 5 * unit : undefined} />}
       {blockedWall && <g data-wall-conflict="" stroke="var(--red)" pointerEvents="none" strokeWidth={3 * unit}>

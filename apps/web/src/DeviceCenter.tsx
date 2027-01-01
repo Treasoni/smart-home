@@ -4,7 +4,7 @@ import { Modal } from './Dialogs'
 import { Alert } from './Auth'
 import { ApiError } from './http'
 import { ha, type Credentials, type HAState } from './ha'
-import { BindingImpact, ConnectForm } from './HAConnection'
+import { BindingChanges, BindingImpact, ConnectForm } from './HAConnection'
 import { Inventory, type InventoryScope } from './Inventory'
 import { BrandCatalog } from './BrandCatalog'
 import { BindingEditor, type BindingTarget } from './BindingEditor'
@@ -32,7 +32,7 @@ export function DeviceCenter({ onOpenRoom, createRoom }: {
   const [busy, setBusy] = useState<Action | null>(null)
   const [error, setError] = useState('')
   const [syncError, setSyncError] = useState('')
-  const [conflict, setConflict] = useState(false)
+  const [conflict, setConflict] = useState<{ version: number; reviewed?: Binding[] }>()
   const [readError, setReadError] = useState('')
   const [notice, setNotice] = useState('')
   const sequence = useRef(0)
@@ -95,7 +95,7 @@ export function DeviceCenter({ onOpenRoom, createRoom }: {
 
   function open(next: typeof panel) {
     setError('')
-    setConflict(false)
+    setConflict(undefined)
     setPanel(next)
   }
 
@@ -110,12 +110,12 @@ export function DeviceCenter({ onOpenRoom, createRoom }: {
       await task()
     } catch (err) {
       if (lostAccess(err)) return
-      if (action === 'connect' && err instanceof ApiError && err.status === 409) {
+      if ((action === 'connect' || action === 'disconnect') && err instanceof ApiError && err.status === 409) {
         // Drop the draft and let the normal foreground read reload both lists.
         setState(undefined)
         setBindings(undefined)
         setPanel(null)
-        setConflict(true)
+        setConflict({ version: state?.config_version ?? 0, reviewed: bindings })
       } else if (action === 'sync') setSyncError(describe(err))
       else setError(describe(err))
     } finally {
@@ -164,9 +164,9 @@ export function DeviceCenter({ onOpenRoom, createRoom }: {
   }
 
   function disconnect() {
-    if (!state) return
+    if (!state || !bindings) return
     void run('disconnect', async () => {
-      await ha.disconnect(state.config_version)
+      await ha.disconnect(state.config_version, bindings.map(item => item.id))
       setState(undefined)
       setBindings(undefined)
       setBindingError('')
@@ -186,6 +186,7 @@ export function DeviceCenter({ onOpenRoom, createRoom }: {
       const updated = await devicesApi.bind({
         kind: target.kind, target_id: target.target_id, previous_id: target.binding?.id ?? null,
         room_id: roomId, config_version: state.config_version,
+        expected_entity_id: target.entity,
       })
       setBindings(updated)
       setBindingError('')
@@ -222,8 +223,11 @@ export function DeviceCenter({ onOpenRoom, createRoom }: {
     {readError && <div className="offline" role="alert"><WifiOff />{readError}
       <button className="secondary" onClick={() => void load()}>重试</button></div>}
     {conflict && <div className="stale-note" role="alert"><CircleAlert size={18} />
-      连接或房间绑定已变更，未保存本次修改。请核对最新清单后重试。
-      <button className="secondary" onClick={() => setConflict(false)}>知道了</button>
+      <div>连接或房间绑定已变更，未保存本次修改。请核对最新清单后重试。
+        {conflict.version === state?.config_version && conflict.reviewed && bindings &&
+          <BindingChanges reviewed={conflict.reviewed} current={bindings} />}
+      </div>
+      <button className="secondary" onClick={() => setConflict(undefined)}>知道了</button>
     </div>}
     {!state && !readError && <p className="no-results" role="status">正在读取连接状态…</p>}
     {state && !configured && <section className="ha-setup">
@@ -270,11 +274,11 @@ export function DeviceCenter({ onOpenRoom, createRoom }: {
         close={() => open(null)} busy={!!busy}>{form}</Modal>}
     {panel === 'disconnect' && <Modal title="断开 Home Assistant 连接" close={() => open(null)} busy={!!busy}>
       <p className="delete-prompt">将清除本机保存的令牌、设备与实体清单及所有房间绑定。房间和成员权限会保留，再次连接需重新绑定设备。Home Assistant 中的设备和令牌不会被删除。</p>
-      {bindings && bindings.length > 0 && <BindingImpact bindings={bindings} />}
+      {bindings && <BindingImpact bindings={bindings} />}
       <Alert message={error} />
       <div className="actions">
         <button className="secondary" disabled={!!busy} onClick={() => open('settings')}>取消</button>
-        <button className="danger" disabled={!!busy} onClick={disconnect}>{busy ? '正在断开…' : '确认断开'}</button>
+        <button className="danger" disabled={!!busy || !bindings} onClick={disconnect}>{busy ? '正在断开…' : '确认断开'}</button>
       </div>
     </Modal>}
     {notice && <div className="notice" role="status"><Check size={16} />{notice}</div>}

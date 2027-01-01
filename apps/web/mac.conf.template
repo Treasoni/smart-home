@@ -1,0 +1,12 @@
+# Mac forwards raw TLS from exactly one Wi-Fi address to this loopback publication.
+# A validated literal authority is replaced together with the leaf on network changes.
+server {
+    listen 8443 ssl;
+    server_name _;
+    ssl_certificate /etc/nginx/tls/tls.crt;
+    ssl_certificate_key /etc/nginx/tls/tls.key;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    include /etc/nginx/mobile/authority.inc;
+    sub_filter '<html' '<html data-home-lan';
+    include /etc/nginx/smart-home.inc;
+}

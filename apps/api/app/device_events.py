@@ -50,7 +50,7 @@ def _frame(previous: Projection | None, current: Projection, version: int) -> st
         # last_sync is global. A private room's refresh must not signal activity
         # to a subscriber whose own visible devices have not changed.
         if (not prior or prior.access != room.access or prior.stale != room.stale
-                or prior.devices != room.devices):
+                or prior.temperature_source != room.temperature_source or prior.devices != room.devices):
             rooms[key] = room.model_dump()
     removed = sorted(old.keys() - current.rooms.keys())
     access_changed = previous is not None and previous.catalog != current.catalog

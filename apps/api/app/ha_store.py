@@ -34,6 +34,16 @@ def binding_key(item: Entity) -> tuple[str, str] | None:
     return None
 
 
+def binding_keys(item: Entity) -> tuple[tuple[str, str], ...]:
+    """An attached entity may belong to a legacy device OR its own channel."""
+    key = binding_key(item)
+    if not key:
+        return ()
+    if item.device_id and item.channel_id:
+        return (key, ("entity", item.channel_id))
+    return (key,)
+
+
 def _cipher(path: Path, *, create: bool) -> Fernet:
     key = path.with_name(path.name + ".ha.key")
     try:
@@ -131,13 +141,15 @@ def failed(db: sqlite3.Connection, error: HAError) -> None:
     )
 
 
-def clear(db: sqlite3.Connection) -> None:
+def clear(db: sqlite3.Connection, expected_bindings: list[str]) -> bool:
     # Keep only the revision to invalidate in-flight requests, even a first PUT.
     db.execute("PRAGMA secure_delete = ON")
-    db.execute("DELETE FROM room_bindings")
+    if not clear_confirmed_bindings(db, expected_bindings):
+        return False
     db.execute(
         """UPDATE ha_connection SET revision = revision + 1, config_version = 0,
            url = NULL, encrypted_token = NULL,
            status = 'unconfigured', last_sync = NULL, last_attempt = NULL,
            error = NULL, snapshot = NULL WHERE id = 1"""
     )
+    return True

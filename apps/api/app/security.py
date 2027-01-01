@@ -1,5 +1,6 @@
 """Loopback and opt-in LAN request checks, with revocable sessions."""
 
+import asyncio
 import hashlib
 import re
 import secrets
@@ -16,7 +17,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from .database import connect
-from .lan_authority import PRIVATE_IPV4, health_probe, lan_address
+from .lan_authority import PRIVATE_IPV4, health_probe, lan_address, mobile_state
 
 COOKIE = "smart_home_session"
 SESSION_SECONDS = 12 * 60 * 60
@@ -73,6 +74,12 @@ async def local_requests(request: Request, call_next):
     if request.app.state.auto_lan:
         lan = lan_address(request, ("8443",)) is not None
         allowed = lan or health_probe(request)
+    elif request.app.state.mobile_dir and not LOCAL_HOST.fullmatch(host):
+        current = await asyncio.to_thread(mobile_state, request.app.state.mobile_dir)
+        # During a switch only the TLS probe can reach the new authority.
+        checking = current.state == "checking" and request.method == "GET" and request.scope["path"] == "/api/health"
+        lan = host == current.host and (current.state == "ready" or checking)
+        allowed = lan and lan_address(request, ("8443",)) == current.ip
     else:
         lan = host == request.app.state.lan_host
         allowed = len(headers.getlist("host")) == 1 and (lan or LOCAL_HOST.fullmatch(host))
@@ -82,6 +89,8 @@ async def local_requests(request: Request, call_next):
     # protocol header and Uvicorn does not process client-sent proxy headers.
     protocols = headers.getlist("x-forwarded-proto")
     scheme = "https" if lan else request.scope["scheme"]
+    if request.app.state.mobile_dir and not lan and protocols and protocols != ["http"]:
+        return JSONResponse({"detail": "访问协议无效"}, status_code=400)
     if (lan or protocols) and protocols != [scheme]:
         return JSONResponse({"detail": "访问协议无效"}, status_code=400)
     request.state.lan = lan

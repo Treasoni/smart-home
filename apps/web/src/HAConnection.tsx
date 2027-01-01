@@ -4,6 +4,24 @@ import { Alert } from './Auth'
 import type { Binding } from './devices'
 import { ha, type Credentials } from './ha'
 
+export function BindingChanges({ reviewed, current }: { reviewed: Binding[]; current: Binding[] }) {
+  // A move changes the binding ID. Only compare targets within the same HA configuration.
+  const key = (item: Binding) => item.kind + ':' + item.target_id
+  const previous = new Map(reviewed.map(item => [key(item), item]))
+  const changes = []
+  for (const item of current) {
+    const before = previous.get(key(item))
+    previous.delete(key(item))
+    if (before?.id === item.id) continue
+    const change = !before ? '新增' : before.room_id === item.room_id ? '重新绑定' : '移自' + before.room_name
+    changes.push(<li key={item.id}>{change} · {item.name} → {item.room_name}</li>)
+  }
+  for (const item of previous.values()) {
+    changes.push(<li key={item.id}>已解除 · {item.name} · {item.room_name}</li>)
+  }
+  return changes.length ? <ul className="ha-changes" aria-label="绑定变化" tabIndex={0}>{changes}</ul> : null
+}
+
 export function BindingImpact({ bindings }: { bindings: Binding[] }) {
   if (!bindings.length) return <p className="ha-description">当前没有房间绑定。</p>
   return <section className="ha-impact" aria-label="受影响的绑定">
@@ -129,10 +147,10 @@ export function ConnectForm({ current, replacing, bindings, busy, run, connect, 
     {renewing && <>
       <div className="ha-manage">
         <button type="button" disabled={!!busy || !bindings} onClick={() => change('replace')}><RefreshCw size={16} />更换实例</button>
-        <button className="disconnect" type="button" disabled={!!busy} onClick={() => change('disconnect')}>
+        <button className="disconnect" type="button" disabled={!!busy || !bindings} onClick={() => change('disconnect')}>
           <Unlink size={16} />断开连接</button>
       </div>
-      {!bindings && <p className="ha-hint">请先关闭设置并重新加载房间绑定，再更换实例。</p>}
+      {!bindings && <p className="ha-hint">请先关闭设置并重新加载房间绑定，再更换实例或断开连接。</p>}
     </>}
     {!current && <p className="local-note"><ShieldCheck size={16} />仅在确认连接后，令牌才会加密保存在本机</p>}
   </form>
