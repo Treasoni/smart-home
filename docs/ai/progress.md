@@ -2,6 +2,33 @@
 
 ## 进行中
 
+T-39 · Codex · 2027-01-01 · 实际部署域名已替换，保留原历史。仅更改线上配置、本机安装包和交接记录，未改客户主机、DNS 或安全组。以下结果更新了此前基于旧域名的判断。
+
+- `dig +norecurse` 核实两台权威 DNS 均仅返回目标公网地址。切换前确认无有效设备、激活码、绑定或隧道，备份并校验原服务配置、证书和 SQLite 登记库。`caddy validate`、`frps verify`、`openssl verify` 通过。迁移登记库基域名，更新控制域名、隧道域名及证书，重启登记与隧道服务，重载网关。四张业务表与备份逐项一致，三项服务 active。正式登记域名签发受信任证书，回环 TLS 核验通过。
+- `python3.12 -B workspace/T-39/pack.py` 更新双架构离线交付，`check-packages.py` 检查 ZIP、Compose、原镜像一致性及断网容器出厂写入，`shasum -a 256 -c SHA256SUMS` 通过。交付目录为本机 `workspace/T-39/delivery/`，前次 T-35 安装包链接同步更新，旧副本归档。
+- 首轮公网 HTTP 跳转 308，登记 HTTPS 未授权 401，FRP 证书匹配。随后 `python3.12 -B workspace/T-39/public.py factory` 在登记前 TLS 断开。两次复核均显示云厂商阻断页，443 和 7000 握手中断。未签发新设备，未执行公网自装、绑定与扫码验证，已清理空白容器并关闭 SSH。详见待验证事项。
+
+T-38 · Codex · 2027-01-01 · 云侧放行后定向复测。运行 `python3.12 -B workspace/T-37/entry.py`，服务器网卡确认 80、443、7000 各收到外部连接。80 正确跳转 308，7000 隧道证书名称及内容一致，443 返回 TLS 告警。`systemctl is-active` 确认三项服务在运行，空激活请求 422。两台权威 DNS 经 `dig +norecurse` 和 `dig +tcp +norecurse` 均只返回旧地址，签发检查 403。未修改云端配置，未向错误地址传送设备凭据，已关闭 SSH 会话。待域名管理者修正后复测正式 HTTPS、设备激活与跨网扫码。
+
+T-37 · Codex · 2027-01-01 · 公网定向复测完成，正式入口仍未通过。未修改服务、DNS 或安全组，未登记测试设备，测试 SSH 会话已关闭。
+
+- `python3.12 -B workspace/T-34/delivery/check-entry.py` 本机解析返回虚拟地址。服务器端 `dig +norecurse` 和 `dig +tcp +norecurse` 向两台权威服务器查询，控制、隧道、通配记录和随机设备名均只返回旧地址，TTL 为 600 秒。签发检查返回 403。
+- `python3.12 -B workspace/T-37/entry.py` 直连目标公网 IP，HTTP 未收到响应，HTTPS 与隧道 TLS 握手提前结束。同期服务器网卡收到 1 次 SSH 对照连接请求，三个业务端口均为 0。`systemctl is-active`、`ss -lnt`、`ufw status` 与回环检查确认服务运行、端口监听和系统放行，HTTP 308、空激活请求 422、隧道证书匹配。测试机经过虚拟网卡，尚不能定位上游拦截层。下一步由域名管理者修正记录并复核实例关联的安全组，再从独立网络验收。
+
+T-36 · Codex · 2027-01-01 · 部署与定向验收。T-35 登记服务已部署至正式服务器。切换前核对原代码与配置摘要，备份服务、网关与 SQLite 库，以独立测试库验证迁移、兑换、重试和撤销。新增激活表，原四表逐行比对一致。重启登记服务并重载 Caddy，仅增加激活路径，frps 未重启。未改 DNS、安全组、客户安装或发布镜像。
+
+- `caddy validate`、运行中路由检查、`systemctl is-active` 与 `is-enabled` 均通过。匿名绑定接口 401，激活空请求 422，错误凭据 401。`PRAGMA integrity_check`、外键检查与备份校验通过。切换成功，未触发回退。
+- `python3.12 -B workspace/T-36/live.py factory` 和 `self` 均通过。分别用空白 ARM64 中枢，经仅回环可用的临时 HTTPS 和 SSH 测试连接，验证正式登记库与正式 frps。覆盖管理员创建前预装开通、管理员自装激活、命名前无隧道、登录与同域影视、重启重连、更名、解绑、撤销、局域网回退。`workspace/T-33/decode_qr` 核对两套家庭和公网二维码共四张。临时入口、凭据分发副本、证书、容器、卷和转发已清理。两条测试设备及其激活记录已撤销，四条名称历史均已释放，活动设备、名称、可用码和隧道连接均为零。
+- `python3.12 -B workspace/T-34/delivery/check-entry.py`、服务端 `dig +norecurse` 和直连 HTTPS 检查表明正式公网仍未通过。两台权威 DNS 返回新旧两台机器地址，签证保护按预期返回 403。由域名管理者核对旧记录后，再验证正式证书、云侧入站和手机跨网。见[待验证事项](issues.md)。
+
+T-35 · Codex · 2027-01-01 · development P5 本地交接完成。预装盒子写入单机出厂文件，联网自动开通。自装设备由家庭网络管理员输入一次性码。首次扫码沿用局域网卡，开通后仍由管理员选名字。保留 SSH 与 frp 手工预配。[发码与运维](../../deploy/remote/frp/README.md)和[用户流程](../../deploy/remote-access.md)已更新。
+
+- `apps/api/.venv/bin/python -m pytest -q apps/api/tests/test_frp_access.py apps/api/tests/test_remote_access.py` 通过 15 项，覆盖并发兑换、原机重试、凭据隔离、撤销、管理员限制和旧配置。`workspace/T-35/recovery.py` 验证重定向、断网、限流及错误回复均未覆盖配置。
+- `python3.12 -B .ai/agent.py verify --run development T-35` 四项通过。API 2073 项通过，宿主缺 FFmpeg 跳过 1 项。另用断网影视容器运行 `python -B -m pytest -p no:cacheprovider -q /tmp/check/test_fnos_playback.py` 两项通过。前端构建、浏览器 286 项及源码 Compose 均通过。
+- `python3.12 -B workspace/T-35/lab_root.py workspace/T-35/frps arm64` 和 `amd64` 分别用预装与自装流程验证 Caddy、独立登记库、真实 frpc/frps、绑定前无隧道、登录与同域影视、重连、改名、撤销及家庭入口。ARM64 初测重启后测试脚本复用了失效的临时端口，重新读取后通过。AMD64 模拟环境并行运行时一次重启健康检查失败，单独复跑通过，未放宽检查。
+- `workspace/T-35/bundle.py` 生成两份本地新装包，`verify_bundle.py` 回读两种架构的镜像、原卷重建、模拟换址和连接卡解码通过。`installer-test.py` 验证出厂标准输入、离线重试、防重复安装和三种卡片显示。`shasum -a 256 -c SHA256SUMS`、`git diff --check` 和 `python3.12 -B .ai/agent.py check` 通过。离线包和交接说明保存在本机 `workspace/T-35/delivery/`，不含已签发凭据。
+- 未改正式服务器、DNS、安全组或客户安装，未发布。下一步在正式环境升级登记服务和控制域名路由，核实公网连通后进行实机和手机跨网测试。见[已知问题](issues.md)。
+
 T-34 · Codex · 2027-01-01 · development P5 服务器与设备端交接完成。按手册接续中枢 [frp 接入](../../deploy/remote/frp/README.md)，用户自选前缀直接放在实际基域名下。中枢和影视墙共用一个公网地址，家庭 Wi-Fi 可独立使用。兼容原有 SSH 预配。未发布镜像，未改 DNS、云安全组或既有家庭安装。
 
 - 服务器经授权备份并切换。沿用原设备、名称表，增加设备授权与基域名校验。frps 启用 TLS、设备独立鉴权与命名检查，Caddy 逐请求检查授权，DNS 不唯一时暂缓按需签发。`frps verify`、`caddy validate`、`systemctl is-active` 及 `systemctl is-enabled` 通过。撤销后用 SQLite `.backup` 留存一致性快照，完整性、外键和备份清单检查通过。

@@ -1,6 +1,6 @@
 # 用 frp 和 Caddy 接入合装中枢
 
-适用于本分支构建的中枢。家庭端的 frpc 由中枢启停。每套安装只需导入一次预配，管理员可以在「我的账号 → 手机连接」里选名字。首次注册仍在家庭 Wi-Fi 上完成。中枢、影视观看和设置共用 `https://名字.devices.example.com/`，登录后分别检查权限。
+适用于本分支构建的中枢。家庭端的 frpc 由中枢启停。每套安装开通一次，管理员可以在「我的账号 → 手机连接」里选名字。首次注册仍在家庭 Wi-Fi 上完成。中枢、影视观看和设置共用 `https://名字.devices.example.com/`，登录后分别检查权限。
 
 ## 公网机
 
@@ -58,7 +58,32 @@
 
 7. 先启动登记服务，再启动 frps。使用 [Caddyfile](Caddyfile) 和支持 [按需 HTTPS](https://caddyserver.com/docs/caddyfile/options#on-demand-tls) 的 Caddy 2。校验配置成功后再加载。签发前 `/tls/ask` 只放行登记服务和已命名的设备，设有 `PUBLIC_IPV4` 时还要确认 DNS 唯一指向该 IP。每次访问设备仍通过 `/_route` 核对授权，旧证书不会恢复失效路由。这两个接口和 frps 插件均只供本机服务使用。
 
-## 开通与停用
+## 预装和自装开通
+
+1. 先备份登记库并升级服务端的 main.py、schema.sql 和 Caddy 路由。初始化会增建 activation_codes 表，保留原设备。核对登记服务能读取 FRP_TOKEN 和同目录的 frps.crt。校验并重载 Caddy 后，向控制域名的 /v1/devices/activate 发送带空 JSON 对象的 POST 应返回 422。未部署该路由时盒子会等待重试。
+2. 在新中枢的 Compose 文件里给 hub 的 environment 增加 `SMART_HOME_PROVISION_URL: https://provision.example.com`，替换为实际控制域名。使用含本功能的合装镜像。未配置时仍可用旧的预配方式。现有 SSH 或 frp 配置优先，不会在升级后自动申请新设备。
+3. 在公网机登记目录以 provision 用户执行以下命令。每次指定新的私有输出目录，数量为 1 至 1000。指定单台编号时省略 --count。仅在命令成功后使用生成的文件。
+
+   ```sh
+   .venv/bin/python main.py codes --kind factory --count 10 --output-dir factory-batch
+   .venv/bin/python main.py codes box-100 --kind self --output-dir self-batch
+   .venv/bin/python main.py status box-100
+   ```
+
+   文件名为设备编号，文件内容是该设备专用的一次性凭据。通过受控渠道分发。数据库仅保存激活码摘要。未使用的码持续有效，遗失时用 `.venv/bin/python main.py revoke box-100` 撤销，再用新编号签发。状态查询可能返回 pending、activated、bound、revoked 或 unknown，分别表示待兑换、已开通、已绑定、已撤销或编号不存在。
+
+4. 预装时在每台新盒子自己的持久卷上执行以下命令。将输入文件替换为分配给这台盒子的 factory 文件，交付后按实际家庭地址生成局域网连接卡。
+
+   ```sh
+   docker compose run --rm --no-deps -T --user 10001:10001 --entrypoint python hub -m app.remote_access factory < box-file.txt
+   docker compose up -d
+   ```
+
+   自装时启动中枢后由家庭管理员在[手机连接](../../remote-access.md)输入 self 码。两种码分开发放。通用镜像、安装包和连接卡均不得包含凭据。记录编号与设备的对应关系，写入后清理分发副本，切勿克隆已写入的卷。凭据由持有者首次兑换，没有硬件防复制能力。重置丢失数据卷后应撤销原编号并重新开通。
+
+5. 设备在首次请求前保存随机生成的两份凭据。超时和服务不可用时自动退避重试，最长约五分钟。重启后沿用同一请求，开通成功后删除本机待激活文件。开通只登记设备，绑定域名后才启用隧道。停用网址不释放激活码。撤销设备后原码和原设备都不能重新开通。
+
+## 手工预配与停用
 
 安装人员在部署中枢的主机上运行。将 `operations` 替换成自己已验证主机身份且有对应权限的 SSH 目标，`household-01` 替换成唯一安装编号。预配通过标准输入直接送入正确的中枢，不输出到屏幕、聊天或仓库。
 

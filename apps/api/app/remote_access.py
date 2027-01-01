@@ -13,6 +13,7 @@ import httpx2
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict
 
+from . import remote_activation
 from .connect import qr_image
 from .remote_config import ACCESS_LIMIT, PREFIX, AccessConfig, FrpConfig, RemoteConfig, replace_file
 from .security import authorized
@@ -27,8 +28,14 @@ class DomainRequest(BaseModel):
     prefix: str
 
 
+class ActivationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    code: str
+
+
 class RemoteStatus(BaseModel):
-    status: Literal["disabled", "unbound", "online", "offline"]
+    status: Literal["disabled", "unbound", "online", "offline", "revoked", "activation_required",
+                    "activation_failed", "factory_failed", "activating", "activation_waiting", "activation_config_error"]
     base_domain: str | None = None
     prefix: str | None = None
     url: str | None = None
@@ -95,7 +102,10 @@ def remote_status(request: Request, prefix: str | None = None) -> RemoteStatus:
         cfg = RemoteConfig.load(directory)
     except FileNotFoundError:
         if method == "GET":
-            return RemoteStatus(status="disabled")
+            try:
+                return RemoteStatus(status=remote_activation.state(directory))
+            except (OSError, ValueError, KeyError):
+                return RemoteStatus(status="activation_config_error")
         raise HTTPException(409, "这台中枢尚未开通公网连接") from None
     except (OSError, ValueError):
         raise HTTPException(503, "公网访问配置无效，请联系安装人员") from None
@@ -109,7 +119,7 @@ def remote_status(request: Request, prefix: str | None = None) -> RemoteStatus:
             except ControlRevoked:
                 cfg.save_binding(directory, None)
                 if method == "GET":
-                    return RemoteStatus(status="disabled")
+                    return RemoteStatus(status="revoked")
                 raise HTTPException(409, "设备已停用公网连接，请联系安装人员") from None
             except ControlUnavailable:
                 if method != "GET":
@@ -146,8 +156,29 @@ def sync_binding(directory: Path) -> None:
 
 async def follow_binding(data: Path) -> None:
     while True:
-        await asyncio.to_thread(sync_binding, data / "remote")
-        await asyncio.sleep(30)
+        directory = data / "remote"
+        delay = await asyncio.to_thread(remote_activation.tick, directory)
+        if (directory / "access.json").exists():
+            await asyncio.to_thread(sync_binding, directory)
+        await asyncio.sleep(delay)
+
+
+@router.post("/activate", status_code=202)
+def activate(payload: ActivationRequest, request: Request) -> RemoteStatus:
+    with authorized(request, admin=True):
+        if (request.state.remote or not request.state.lan or not request.app.state.auto_lan
+                or os.getenv("SMART_HOME_REMOTE_CAPABLE") != "1" or not remote_activation.endpoint()):
+            raise HTTPException(403, "请从已配置开通服务的中枢家庭入口激活")
+    directory = Path(request.app.state.db_path).parent / "remote"
+    try:
+        remote_activation.stage(directory, payload.code, factory=False)
+    except (BlockingIOError, FileExistsError):
+        raise HTTPException(409, "已有开通记录，请刷新状态") from None
+    except ValueError:
+        raise HTTPException(422, "请检查自装激活码的格式") from None
+    except OSError:
+        raise HTTPException(503, "无法保存开通信息，请检查设备存储") from None
+    return RemoteStatus(status="activating")
 
 
 @router.get("")
@@ -182,6 +213,17 @@ def provision(action: str) -> None:
     raw = sys.stdin.buffer.read(ACCESS_LIMIT + 1)
     if len(raw) > ACCESS_LIMIT:
         raise ValueError("配置文件过大")
+    if action == "factory":
+        remote_activation.stage(directory, raw.decode("ascii"), factory=True)
+        print("出厂凭据已写入，联网后将自动开通。")
+        return
+    with remote_activation.exclusive(directory):
+        if (directory / "activation.json").exists():
+            raise ValueError("已有激活记录")
+        import_config(directory, identity, raw)
+
+
+def import_config(directory, identity, raw):
     config = json.loads(raw)
     cfg = RemoteConfig.validate(config)
     if (directory / "access.json").exists():
@@ -200,8 +242,8 @@ def provision(action: str) -> None:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2 or sys.argv[1] not in {"public-key", "provision"} or os.geteuid() == 0:
-        raise SystemExit("用法（以中枢服务用户运行）：python -m app.remote_access {public-key|provision}")
+    if len(sys.argv) != 2 or sys.argv[1] not in {"public-key", "provision", "factory"} or os.geteuid() == 0:
+        raise SystemExit("用法（以中枢服务用户运行）：python -m app.remote_access {public-key|provision|factory}")
     try:
         provision(sys.argv[1])
     except (OSError, ValueError, subprocess.SubprocessError):

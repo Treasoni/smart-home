@@ -10,6 +10,13 @@ const remoteUnavailable: RemoteAccess = {
 }
 const remoteStatus = {
   disabled: '尚未开通',
+  activation_required: '待激活',
+  activating: '开通中',
+  activation_waiting: '等待联网',
+  activation_failed: '激活未成功',
+  activation_config_error: '配置异常',
+  factory_failed: '预装开通失败',
+  revoked: '已撤销',
   unbound: '待绑定',
   online: '在线',
   offline: '连接中断',
@@ -27,6 +34,7 @@ export function PhoneConnect({ title, close, back, remoteSession }: {
 }) {
   const [local, setLocal] = useState<ConnectInfo>()
   const [remote, setRemote] = useState<RemoteAccess>()
+  const [code, setCode] = useState('')
   const [prefix, setPrefix] = useState('')
   const [busy, setBusy] = useState(false)
   const [localError, setLocalError] = useState('')
@@ -63,6 +71,33 @@ export function PhoneConnect({ title, close, back, remoteSession }: {
   }
 
   useEffect(() => { void refresh() }, [])
+
+  useEffect(() => {
+    if (busy || (remote?.status !== 'activating' && remote?.status !== 'activation_waiting')) return
+    let cancelled = false
+    const timer = window.setTimeout(() => {
+      accounts.remoteAccess().then(value => {
+        if (!cancelled) publish(value)
+      }).catch(() => {
+        if (!cancelled) setRemoteError('暂时无法读取开通进度，请刷新状态。')
+      })
+    }, remote.status === 'activating' ? 2000 : 10000)
+    return () => { cancelled = true; window.clearTimeout(timer) }
+  }, [remote, busy])
+
+  async function activate() {
+    if (busy || !code.trim()) return
+    setBusy(true)
+    setRemoteError('')
+    setCode('')
+    try {
+      publish(await accounts.activate(code.trim()))
+    } catch (error) {
+      setRemoteError(error instanceof ApiError ? error.message : '提交失败，请刷新状态。')
+    } finally {
+      setBusy(false)
+    }
+  }
 
   async function changeBinding(remove: boolean) {
     if (busy) return
@@ -111,6 +146,23 @@ export function PhoneConnect({ title, close, back, remoteSession }: {
         </div>
         {busy && !remote && <p className="account-note" role="status">正在读取连接信息…</p>}
         {remote?.status === 'disabled' && <p className="account-note">公网服务尚未开通。</p>}
+        {remote?.status === 'activating' && <p className="account-note">设备正在自动开通，完成后可选择域名。</p>}
+        {remote?.status === 'activation_waiting' && <p className="account-note">暂时连不上开通服务，设备会自动重试。家庭 Wi-Fi 入口仍可使用。</p>}
+        {remote?.status === 'revoked' && <p className="account-note">公网服务已撤销，请联系安装人员。</p>}
+        {(remote?.status === 'factory_failed' || remote?.status === 'activation_config_error') &&
+          <p className="account-note">无法自动开通，请联系安装人员检查设备配置。</p>}
+        {!remoteSession && (remote?.status === 'activation_required' || remote?.status === 'activation_failed') &&
+          <form onSubmit={event => { event.preventDefault(); void activate() }}>
+            <fieldset className="connect-edit" disabled={busy}>
+              {remote.status === 'activation_failed' && <p role="alert">激活码无效、已使用或已撤销，请核对后再试。</p>}
+              <label className="field">自装激活码
+                <input type="password" value={code} maxLength={64} autoComplete="off" spellCheck={false}
+                  placeholder="粘贴一次性激活码" onChange={event => { setCode(event.target.value); setRemoteError('') }} />
+              </label>
+              <p className="account-note">每个码只能开通一台设备。选定并绑定域名后才能从外网访问。</p>
+              <div className="actions"><button type="submit" className="primary" disabled={!code.trim()}>激活设备</button></div>
+            </fieldset>
+          </form>}
         {remote?.status === 'offline' && <p className="account-note">公网连接暂不可用，请连接家庭 Wi-Fi 后使用家庭网址。</p>}
         {url && <div className="connect-address">
           <span>公网网址</span>

@@ -627,6 +627,7 @@ data/
 # 局域网扫码和公网域名绑定。安装密钥、临时配置和数据库不入库。
 !/apps/api/app/connect.py
 !/apps/api/app/remote_access.py
+!/apps/api/app/remote_activation.py
 !/apps/api/app/remote_config.py
 !/apps/api/tests/test_lan_connect.py
 !/apps/api/tests/test_remote_access.py

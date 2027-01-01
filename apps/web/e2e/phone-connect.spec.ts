@@ -7,7 +7,7 @@ const localUrl = 'https://smart-home-ab12cd34.local:8443/'
 const domain = 'homes.example.com'
 
 async function household(page: Page, { remote = false, member = false } = {}) {
-  const state = { prefix: remote ? 'myhome' : '', offline: false, signedIn: true, writes: [] as string[] }
+  const state = { activation: '', prefix: remote ? 'myhome' : '', offline: false, signedIn: true, writes: [] as string[] }
   const user = { id: '1', username: '家人', role: member ? 'member' : 'admin', enabled: true, cinema: true }
   await page.route('**/api/**', route => {
     const request = route.request()
@@ -32,7 +32,15 @@ async function household(page: Page, { remote = false, member = false } = {}) {
     if (path === '/api/connect') {
       return route.fulfill({ json: { available: true, url: localUrl, host: 'smart-home-ab12cd34.local', fingerprint, qr } })
     }
+    if (path === '/api/account/remote-access/activate') {
+      expect(request.method()).toBe('POST')
+      expect(request.headers()['x-smart-home']).toBe('1')
+      expect(request.postDataJSON()).toEqual({ code: 'S' + 'A'.repeat(26) })
+      state.activation = 'activating'
+      return route.fulfill({ status: 202, json: { status: state.activation } })
+    }
     if (path === '/api/account/remote-access') {
+      if (state.activation) return route.fulfill({ json: { status: state.activation } })
       const method = request.method()
       if (method !== 'GET') {
         expect(request.headers()['x-smart-home']).toBe('1')
@@ -143,4 +151,39 @@ test('退出并重新登录后仍使用当前域名的影视入口', async ({ pa
   await page.getByLabel('密码', { exact: true }).fill('test-password')
   await page.getByRole('button', { name: '登录', exact: true }).click()
   await expect(page.getByRole('link', { name: '影视', exact: true })).toHaveAttribute('href', '/wall/')
+})
+
+test('自装管理员输入一次激活码，自动刷新后再选域名', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 })
+  const state = await household(page)
+  state.activation = 'activation_required'
+  await page.goto('/')
+  await page.getByRole('button', { name: '我的账号' }).click()
+  const panel = await openPhoneConnect(page)
+  const code = panel.getByLabel('自装激活码')
+  await expect(code).toHaveAttribute('type', 'password')
+  await expect(panel.getByLabel('域名前缀')).toHaveCount(0)
+  await code.fill('S' + 'A'.repeat(26))
+  await panel.getByRole('button', { name: '激活设备' }).click()
+  await expect(panel.getByText('开通中', { exact: true })).toBeVisible()
+  await expect(code).toHaveCount(0)
+  state.activation = ''
+  await expect(panel.getByLabel('域名前缀')).toBeVisible({ timeout: 8000 })
+  expect(state.writes).toEqual([])
+})
+
+test('预装设备离线自动重试，保留家庭连接卡，撤销后不重复领码', async ({ page }) => {
+  const state = await household(page)
+  state.activation = 'activation_waiting'
+  await page.goto('/')
+  await page.getByRole('button', { name: '我的账号' }).click()
+  const panel = await openPhoneConnect(page)
+  await expect(panel.getByText(/设备会自动重试/)).toBeVisible()
+  await expect(panel.getByRole('img', { name: '家庭 Wi-Fi 二维码' })).toBeVisible()
+  await expect(panel.getByLabel('自装激活码')).toHaveCount(0)
+  state.activation = 'revoked'
+  await panel.getByRole('button', { name: '刷新状态' }).click()
+  await expect(panel.getByText('已撤销', { exact: true })).toBeVisible()
+  await expect(panel.getByLabel('自装激活码')).toHaveCount(0)
+  expect(state.writes).toEqual([])
 })

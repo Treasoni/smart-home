@@ -39,3 +39,12 @@ CREATE TABLE IF NOT EXISTS device_access (
 CREATE INDEX IF NOT EXISTS devices_claim ON devices(claim_code_hash);
 CREATE INDEX IF NOT EXISTS names_history ON names(name, device_id);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+
+CREATE TABLE IF NOT EXISTS activation_codes (
+  code_hash TEXT PRIMARY KEY,
+  serial TEXT NOT NULL UNIQUE,
+  kind TEXT NOT NULL CHECK(kind IN ('factory','self')),
+  issued_at TEXT NOT NULL DEFAULT (datetime('now')),
+  device_id TEXT UNIQUE REFERENCES devices(id),
+  revoked INTEGER NOT NULL DEFAULT 0 CHECK(revoked IN (0,1))
+);

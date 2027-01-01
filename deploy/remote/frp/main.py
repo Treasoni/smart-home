@@ -1,6 +1,7 @@
 """Loopback-only provisioning, Caddy authorization and frps plugin for the combined hub."""
 
 import argparse
+import base64
 from collections import OrderedDict
 from contextlib import closing, contextmanager
 from hashlib import sha256
@@ -75,25 +76,88 @@ class Registry:
                 db.execute("BEGIN IMMEDIATE")
             yield db
 
-    def issue(self, serial, frp_token, server_ca):
-        if (not re.fullmatch("[a-zA-Z0-9_-]{3,64}", serial)
-                or not re.fullmatch("[a-zA-Z0-9_-]{43,128}", frp_token)
-                or not server_ca.startswith("-----BEGIN CERTIFICATE-----\n")
-                or not server_ca.endswith("-----END CERTIFICATE-----\n") or "PRIVATE" in server_ca):
-            raise ValueError("无效的设备编号或隧道配置")
-        device = "dev_" + secrets.token_hex(16)
-        claim, tunnel, gateway = (secrets.token_urlsafe(32) for _ in range(3))
-        config = dict(transport="frp", domain=self.domain, device_id=device, control_url=self.control,
-                      control_token=claim, gateway_token=gateway, tunnel_token=tunnel, frp_token=frp_token,
-                      server_addr=self.server, server_port=7000, server_ca=server_ca)
-        if len(json.dumps(config)) >= 4096:
-            raise ValueError("预配文件过大")
+    def codes(self, kind, count, output, serial=None):
+        if (kind not in ("factory", "self") or not 1 <= count <= 1000 or
+                (serial is not None and (count != 1 or not re.fullmatch("[a-zA-Z0-9_-]{3,64}", serial)))):
+            raise ValueError("请检查类型、数量和编号")
+        output.mkdir(mode=0o700)
         with self.database(True) as db:
-            db.execute("INSERT INTO devices (id,serial,claim_code_hash,local_port) VALUES (?,?,?,8081)",
-                       (device, serial, digest(claim)))
-            db.execute("INSERT INTO device_access (device_id,tunnel_hash,gateway_token) VALUES (?,?,?)",
-                       (device, digest(tunnel), gateway))
+            for _ in range(count):
+                number = serial or kind + "-" + secrets.token_hex(10)
+                if db.execute("SELECT 1 FROM devices WHERE serial=?", (number,)).fetchone():
+                    raise ValueError("编号已登记")
+                code = kind[0].upper() + base64.b32encode(secrets.token_bytes(16)).decode().rstrip("=")
+                db.execute("INSERT INTO activation_codes(code_hash,serial,kind) VALUES (?,?,?)",
+                           (sha256(code.encode()).hexdigest(), number, kind))
+                path = output / (number + ".txt")
+                with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as stream:
+                    stream.write("-".join(code[i:i+5] for i in range(0, len(code), 5)) + "\n")
+                    stream.flush()
+                    os.fsync(stream.fileno())
+
+    def _config(self, device, gateway, frp_token, server_ca):
+        if (not re.fullmatch("[a-zA-Z0-9_-]{43,128}", frp_token)
+                or not re.fullmatch(r"-----BEGIN CERTIFICATE-----\n[A-Za-z0-9+/=\n]+-----END CERTIFICATE-----\n", server_ca)):
+            raise ValueError("无效的隧道配置")
+        config = dict(transport="frp", domain=self.domain, device_id=device, control_url=self.control,
+                      gateway_token=gateway, frp_token=frp_token,
+                      server_addr=self.server, server_port=7000, server_ca=server_ca)
+        if len(json.dumps(config)) + 128 >= 4096:
+            raise ValueError("预配文件过大")
         return config
+
+    def _create(self, db, serial, claim, tunnel, frp_token, server_ca):
+        device = "dev_" + secrets.token_hex(16)
+        gateway = secrets.token_urlsafe(32)
+        config = self._config(device, gateway, frp_token, server_ca)
+        db.execute("INSERT INTO devices (id,serial,claim_code_hash,local_port) VALUES (?,?,?,8081)",
+                   (device, serial, digest(claim)))
+        db.execute("INSERT INTO device_access (device_id,tunnel_hash,gateway_token) VALUES (?,?,?)",
+                   (device, digest(tunnel), gateway))
+        return config
+
+    def issue(self, serial, frp_token, server_ca):
+        if not re.fullmatch("[a-zA-Z0-9_-]{3,64}", serial):
+            raise ValueError("无效的设备编号")
+        claim, tunnel = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+        with self.database(True) as db:
+            if db.execute("SELECT 1 FROM activation_codes WHERE serial=?", (serial,)).fetchone():
+                raise sqlite3.IntegrityError("编号已保留")
+            return dict(self._create(db, serial, claim, tunnel, frp_token, server_ca),
+                        control_token=claim, tunnel_token=tunnel)
+
+    def activate(self, code, claim, tunnel, frp_token, server_ca):
+        if not re.fullmatch("[FS][A-Z2-7]{26}", code) or claim == tunnel:
+            raise HTTPException(401)
+        control_hash, tunnel_hash = digest(claim), digest(tunnel)
+        with self.database(True) as db:
+            row = db.execute("SELECT serial,device_id FROM activation_codes WHERE code_hash=? AND revoked=0",
+                             (sha256(code.encode()).hexdigest(),)).fetchone()
+            if not row:
+                raise HTTPException(401)
+            if row["device_id"]:
+                # A lost response may only be recovered by the same installation.
+                saved = db.execute(LOOKUP + "d.id=? AND d.claim_code_hash=?",
+                                   (row["device_id"], control_hash)).fetchone()
+                if not saved or not hmac.compare_digest(saved["tunnel_hash"], tunnel_hash):
+                    raise HTTPException(401)
+                return self._config(saved["id"], saved["gateway_token"], frp_token, server_ca)
+            if (db.execute("SELECT 1 FROM devices WHERE claim_code_hash=?", (control_hash,)).fetchone()
+                    or db.execute("SELECT 1 FROM device_access WHERE tunnel_hash=?", (tunnel_hash,)).fetchone()):
+                raise HTTPException(401)
+            config = self._create(db, row["serial"], claim, tunnel, frp_token, server_ca)
+            db.execute("UPDATE activation_codes SET device_id=? WHERE serial=?", (config["device_id"], row["serial"]))
+            return config
+
+    def status(self, serial):
+        with self.database() as db:
+            code = db.execute("SELECT revoked,device_id FROM activation_codes WHERE serial=?", (serial,)).fetchone()
+            if code and (code["revoked"] or not code["device_id"]):
+                return "revoked" if code["revoked"] else "pending"
+            row = db.execute(LOOKUP + "d.serial=?", (serial,)).fetchone()
+            if row:
+                return "bound" if row["name"] else "activated"
+            return "revoked" if db.execute("SELECT 1 FROM devices WHERE serial=?", (serial,)).fetchone() else "unknown"
 
     @staticmethod
     def release(db, device):
@@ -102,7 +166,10 @@ class Registry:
 
     def revoke(self, serial):
         with self.database(True) as db:
+            changed = db.execute("UPDATE activation_codes SET revoked=1 WHERE serial=? AND revoked=0", (serial,))
             row = db.execute(LOOKUP + "d.serial=?", (serial,)).fetchone()
+            if not row and changed.rowcount:
+                return
             if not row:
                 raise ValueError("没有已开通的设备")
             self.release(db, row["id"])
@@ -206,7 +273,13 @@ class Rename(BaseModel):
     new_name: str
 
 
-def create_app(registry=None):
+class Activation(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    control_token: str
+    tunnel_token: str
+
+
+def create_app(registry=None, activation_config=None):
     api = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, redirect_slashes=False)
     registry = registry or from_env(os.environ)
     # Caddy overwrites this header, never trust the caller's forwarding chain.
@@ -242,6 +315,14 @@ def create_app(registry=None):
         if len(values) != 1 or not values[0].startswith("Bearer "):
             raise HTTPException(401)
         return values[0][7:]
+
+    @api.post("/v1/devices/activate")
+    def activate(request: Request, data: Activation):
+        try:
+            token, cert = activation_config or (os.environ["FRP_TOKEN"], (BASE / "frps.crt").read_text())
+            return registry.activate(bearer(request), data.control_token, data.tunnel_token, token, cert)
+        except (KeyError, OSError, ValueError):
+            raise HTTPException(503) from None
 
     @api.get("/v1/binding")
     @api.delete("/v1/binding")
@@ -306,10 +387,15 @@ def from_env(env):
 if __name__ == "__main__":
     os.umask(0o077)
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=("init", "issue", "revoke"))
+    parser.add_argument("action", choices=("init", "issue", "revoke", "codes", "status"))
     parser.add_argument("serial", nargs="?")
+    parser.add_argument("--kind", choices=("factory", "self"))
+    parser.add_argument("--count", type=int, default=1)
+    parser.add_argument("--output-dir", type=Path)
     args = parser.parse_args()
-    if args.action != "init" and not args.serial:
+    if args.action == "codes" and not (args.kind and args.output_dir):
+        parser.error("需要 --kind 和 --output-dir")
+    if args.action not in ("init", "codes") and not args.serial:
         parser.error("需要安装编号")
     if args.action == "issue" and sys.stdout.isatty():
         parser.error("请将配置管道传入中枢或重定向到受保护文件")
@@ -324,3 +410,10 @@ if __name__ == "__main__":
         print(json.dumps(result))
     elif args.action == "revoke":
         reg.revoke(args.serial)
+    elif args.action == "codes":
+        try:
+            reg.codes(args.kind, args.count, args.output_dir, args.serial)
+        except (OSError, sqlite3.Error, ValueError):
+            parser.error("生成失败，请弃用本次输出，检查目录、数量与编号")
+    elif args.action == "status":
+        print(reg.status(args.serial))

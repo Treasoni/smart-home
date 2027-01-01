@@ -31,7 +31,7 @@ https:// {
 	@control host provision.example.com
 	handle @control {
 		@api {
-			path /v1/binding /v1/devices/claim /v1/devices/*/config /v1/devices/*/rename /v1/devices/*/name
+			path /v1/binding /v1/devices/activate /v1/devices/claim /v1/devices/*/config /v1/devices/*/rename /v1/devices/*/name
 			method GET PUT POST DELETE
 		}
 		route {

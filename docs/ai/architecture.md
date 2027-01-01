@@ -8,6 +8,8 @@ smart-home 使用 Monorepo、模块化单体后端和 Docker Compose。Web 使�
 
 ### 合装扫码与公网访问
 
+`remote_activation.py` 使用部署时指定的 HTTPS 登记地址处理出厂文件和自装激活码。中枢在私有卷中保存待兑换状态，成功后切换为 frp 配置。公网机登记服务以 activation_codes 关联设备编号和设备记录，支持批量签发、状态查询和撤销，沿用原域名权限与隧道机制。
+
 首次设备连接使用局域网 HTTPS。中枢 `remote_access.py` 仅向已有管理员提供域名和二维码操作，`remote_config.py` 校验每台安装的预配。合装启动器 `remote_runtime.py` 管理 frpc 或既有 SSH 客户端。两种方式都只进入中枢回环网关，影视墙从同一域名通过 Unix 套接字访问。公网机 [frp 入口](../../deploy/remote/frp/README.md) 由 Caddy、frps 和登记服务组成，设备注册、域名授权、请求转发与家庭账号分开处理。
 
 ### 托管合装的一键升级

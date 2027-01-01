@@ -254,3 +254,129 @@ def test_rate_limit_and_retired_domain(db, install, cert):
     with pytest.raises(HTTPException) as caught:
         db.binding(other["control_token"], "PUT", "one")
     assert caught.value.status_code == 409
+
+
+def test_batch_codes_concurrent_activation_and_recovery(db, cert, tmp_path):
+    folder = tmp_path / "out"
+    db.codes("factory", 3, folder)
+    files = list(folder.iterdir())
+    assert len(files) == 3 and folder.stat().st_mode & 0o777 == 0o700
+    for path in files:
+        assert path.stat().st_mode & 0o777 == 0o600
+        assert db.status(path.stem) == "pending"
+        assert path.read_bytes().strip() not in db.path.read_bytes()
+    code, second, unused = [path.read_text().strip().replace("-", "") for path in files]
+    assert len({code, second, unused}) == 3
+    with pytest.raises(sqlite3.IntegrityError):
+        db.issue(files[0].stem, secrets.token_hex(32), cert)
+    token = secrets.token_hex(32)
+    proof = [(secrets.token_urlsafe(32), secrets.token_urlsafe(32)) for _ in range(6)]
+
+    def compete(pair):
+        try:
+            return db.activate(code, *pair, token, cert)
+        except HTTPException as exc:
+            assert exc.status_code == 401
+            return None
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        results = list(pool.map(compete, proof))
+    (winner,) = [item for item in results if item]
+    claim, tunnel = proof[results.index(winner)]
+    assert not {"control_token", "tunnel_token"} & winner.keys()
+    assert db.status(files[0].stem) == "activated"
+    assert db.binding(claim, "GET")["url"] is None
+    assert not db.permit("Login", {"user": winner["device_id"], "metas": {"device_token": tunnel}})
+    reopened = main.Registry(db.path, DOMAIN, SERVER)
+    assert reopened.activate(code, claim, tunnel, token, cert) == winner
+    assert not compete((claim, secrets.token_urlsafe(32)))
+    assert not compete((secrets.token_urlsafe(32), tunnel))
+    db.binding(claim, "PUT", "my-home")
+    assert db.status(files[0].stem) == "bound"
+    db.revoke(files[0].stem)
+    db.revoke(files[1].stem)
+    assert not compete((claim, tunnel))
+    assert db.status(files[0].stem) == db.status(files[1].stem) == "revoked"
+    with pytest.raises(HTTPException):
+        db.activate(second, *proof[0], token, cert)
+    assert db.status(files[2].stem) == "pending"
+
+
+@pytest.mark.parametrize("factory", [True, False])
+def test_activation_survives_lost_reply(db, cert, tmp_path, monkeypatch, factory):
+    from app import remote_activation as activation
+
+    directory = tmp_path / "remote"
+    monkeypatch.setenv("SMART_HOME_PROVISION_URL", db.control)
+    db.codes("factory" if factory else "self", 1, tmp_path / "out", "test-box")
+    code = (tmp_path / "out/test-box.txt").read_text()
+    with pytest.raises(ValueError):
+        activation.stage(directory, code, factory=not factory)
+    activation.stage(directory, code.lower(), factory=factory)
+    with pytest.raises(FileExistsError):
+        activation.stage(directory, code, factory=factory)
+    pending = directory / "activation.json"
+    assert "control_token" not in pending.read_text()
+    assert pending.stat().st_mode & 0o777 == 0o600
+    monkeypatch.setenv("SMART_HOME_PROVISION_URL", "https://provision.others.example.net")
+    assert activation.state(directory) == "activation_config_error"
+    assert activation.tick(directory) == 2
+    monkeypatch.setenv("SMART_HOME_PROVISION_URL", db.control)
+    sent = []
+    client = httpx2.Client
+    with TestClient(main.create_app(db, (secrets.token_hex(32), cert))) as api:
+        def handler(request):
+            assert request.url == db.control + "/v1/devices/activate"
+            assert request.headers["authorization"] == "Bearer " + code.strip().replace("-", "")
+            sent.append(request.content)
+            response = api.post(request.url.path, json=json.loads(request.content),
+                                headers={"Authorization": request.headers["authorization"]})
+            assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+            if len(sent) == 1:
+                raise httpx2.ReadTimeout("lost reply")
+            return httpx2.Response(200, json=response.json())
+
+        monkeypatch.setattr(activation.httpx2, "Client", lambda **kwargs: client(
+            **kwargs, transport=httpx2.MockTransport(handler)))
+        assert activation.tick(directory) <= 3
+        assert activation.state(directory) == "activation_waiting"
+        assert not (directory / "access.json").exists()
+        record = json.loads(pending.read_text())
+        record["next"] = 0
+        activation.persist(pending, record)
+        activation.tick(directory)
+        assert sent[0] == sent[1] and len(sent) == 2
+        assert not pending.exists()
+        cfg = RemoteConfig.load(directory)
+        assert isinstance(cfg, FrpConfig) and cfg.bound_prefix(directory) is None
+        assert code.strip().replace("-", "") not in (directory / "access.json").read_text()
+        with pytest.raises(FileExistsError):
+            activation.stage(directory, code, factory=factory)
+        activation.persist(pending, record)
+        activation.tick(directory)
+        assert not pending.exists() and len(sent) == 2
+
+
+def test_activation_rejection_throttle_and_retry(db, cert, tmp_path, monkeypatch):
+    from app import remote_activation as activation
+
+    with TestClient(main.create_app(db, (secrets.token_hex(32), cert))) as api:
+        for i in range(16):
+            reply = api.post("/v1/devices/activate", json={"control_token": "c" * 43, "tunnel_token": "t" * 43},
+                             headers={"Authorization": "Bearer S" + "A" * 26})
+            assert reply.status_code == (401 if i < 15 else 429)
+            assert "c" * 43 not in reply.text
+    monkeypatch.setenv("SMART_HOME_PROVISION_URL", db.control)
+    monkeypatch.setattr(activation, "exchange", lambda pending: None)
+    for factory in (True, False):
+        directory = tmp_path / str(factory)
+        code = ("F" if factory else "S") + "A" * 26
+        activation.stage(directory, code, factory=factory)
+        activation.tick(directory)
+        assert code not in (directory / "activation.json").read_text()
+        assert activation.state(directory) == ("factory_failed" if factory else "activation_failed")
+        if factory:
+            with pytest.raises(FileExistsError):
+                activation.stage(directory, "S" + "B" * 26, factory=False)
+        else:
+            activation.stage(directory, "S" + "B" * 26, factory=False)

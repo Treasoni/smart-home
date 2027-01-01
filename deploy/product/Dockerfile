@@ -70,7 +70,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends openssh-client 
 COPY apps/api/app/auth.py apps/api/app/connect.py apps/api/app/device_events.py apps/api/app/devices.py \
      apps/api/app/floor_plan.py apps/api/app/partitions.py apps/api/app/geometry.py apps/api/app/ha*.py \
      apps/api/app/main.py apps/api/app/model_validation.py apps/api/app/models.py \
-     apps/api/app/permissions.py apps/api/app/remote_access.py apps/api/app/remote_config.py apps/api/app/rooms.py apps/api/app/security.py \
+     apps/api/app/permissions.py apps/api/app/remote_access.py apps/api/app/remote_activation.py apps/api/app/remote_config.py apps/api/app/rooms.py apps/api/app/security.py \
      apps/api/app/structures.py apps/api/app/textures.py apps/api/app/updates.py apps/api/app/users.py app/
 COPY apps/web/nginx.conf /opt/product/site.conf
 COPY apps/web/smart-home.inc /etc/nginx/smart-home.inc

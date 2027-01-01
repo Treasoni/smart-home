@@ -116,3 +116,32 @@ def test_remote_runtime_renders_only_verified_config_and_clears_binding(provisio
                       {"gateway_token": 'b;\n"'}, {"tunnel_port": True}):
         with pytest.raises(ValueError):
             RemoteConfig.validate({**CONFIG, **overrides})
+
+
+def test_only_local_admin_can_submit_self_code(provisioned, browser, owner, monkeypatch):
+    monkeypatch.setenv("SMART_HOME_PROVISION_URL", "https://provision.example.net")
+    monkeypatch.setattr(remote_access.remote_activation, "tick", lambda directory: 30)
+    endpoint = ROUTE + "/activate"
+    data = {"code": "S" + "A" * 26}
+    with browser(LAN) as admin, browser(LAN) as member:
+        for connection in (admin, member):
+            connection.headers.update({"X-Forwarded-Proto": "https", "Origin": LAN})
+        assert admin.post(endpoint, json=data).status_code == 401
+        assert admin.post("/api/auth/setup", json=owner).status_code == 201
+        assert admin.post(endpoint, json=data).status_code == 409
+        assert RemoteConfig.load(provisioned).control_url == CONFIG["control_url"]
+        (provisioned / "access.json").unlink()
+        account = {"username": "member", "password": "family-member-pass"}
+        assert admin.post("/api/users", json={**account, "role": "member"}).status_code == 201
+        assert member.post("/api/auth/login", json=account).status_code == 200
+        assert member.post(endpoint, json=data).status_code == 403
+        assert admin.get(ROUTE).json()["status"] == "activation_required"
+        assert admin.post(endpoint, headers={"Origin": "https://elsewhere.example.com"}, json=data).status_code == 403
+        for body in ({"code": "F" + "B" * 26}, {**data, "url": "https://example.org"}):
+            response = admin.post(endpoint, json=body)
+            assert response.status_code == 422 and body["code"] not in response.text
+        assert admin.post(endpoint, json=data).status_code == 202
+        result = admin.get(ROUTE)
+        assert result.json()["status"] == "activating" and data["code"] not in result.text
+        assert admin.post(endpoint, json=data).status_code == 409
+        assert admin.put(ROUTE, json={"prefix": "testbox"}).status_code == 409

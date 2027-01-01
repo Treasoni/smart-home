@@ -7,7 +7,8 @@ export type User = { id: string; username: string; role: Role; enabled: boolean;
 export type Session = { setup_required: boolean; user: User | null; box?: boolean; remote?: boolean }
 export type ConnectInfo = { available: boolean; host: string; url: string; fingerprint: string; qr: string }
 export type RemoteAccess = {
-  status: 'disabled' | 'unbound' | 'online' | 'offline'
+  status: 'disabled' | 'unbound' | 'online' | 'offline' | 'revoked' | 'activation_required'
+    | 'activating' | 'activation_waiting' | 'activation_failed' | 'factory_failed' | 'activation_config_error'
   base_domain: string | null
   prefix: string | null
   url: string | null
@@ -39,6 +40,7 @@ export const accounts = {
   update: (id: string, changes: UserChanges) => request<User>('users/' + id, 'PATCH', changes),
   connect: () => request<ConnectInfo>('connect'),
   remoteAccess: () => request<RemoteAccess>('account/remote-access'),
+  activate: (code: string) => request<RemoteAccess>('account/remote-access/activate', 'POST', { code }),
   bindRemoteAccess: (prefix: string) => request<RemoteAccess>('account/remote-access', 'PUT', { prefix }),
   unbindRemoteAccess: () => request<RemoteAccess>('account/remote-access', 'DELETE'),
 }
