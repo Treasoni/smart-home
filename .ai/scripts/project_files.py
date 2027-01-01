@@ -17,7 +17,7 @@ JOURNAL = LOCAL_DIR + "/pending.json"
 
 def normalized(name: str, data: bytes) -> bytes:
     """Treat Git line-ending conversions as equivalent only for known text formats."""
-    if Path(name).suffix.lower() in {".py", ".md", ".sh", ".yml", ".yaml", ".json", ".jsonc", ".toml", ".txt"}:
+    if Path(name).suffix.lower() in {".py", ".md", ".sh", ".pl", ".yml", ".yaml", ".json", ".jsonc", ".toml", ".txt"}:
         return data.replace(b"\r\n", b"\n")
     return data
 

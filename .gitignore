@@ -383,6 +383,12 @@
 !/.ai/scripts/sync_skill_registry.py
 !/.ai/scripts/verification.py
 !/.ai/scripts/workflow_state.py
+!/.ai/skills/atk-frontend-design/LICENSE.txt
+!/.ai/skills/atk-frontend-design/NOTICE.md
+!/.ai/skills/atk-frontend-design/SKILL.md
+!/.ai/skills/atk-frontend-design/manifest.yaml
+!/.ai/skills/atk-frontend-design/references/patterns.md
+!/.ai/skills/atk-frontend-design/references/review.md
 !/.ai/skills/digest/SKILL.md
 !/.ai/skills/digest/manifest.yaml
 !/.ai/skills/maintain-learnings/SKILL.md
@@ -434,6 +440,8 @@ data/
 .DS_Store
 
 # Agent Template Kits local outputs
+/.agent-runtime/
+/.agent-sync/local/
 /.agent-template-kits/local/
 /.agent-template-kits/rulesync-state.json
 /workspace/workflow-runs/
