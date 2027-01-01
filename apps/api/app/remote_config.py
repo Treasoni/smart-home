@@ -43,10 +43,93 @@ def replace_file(path: Path, contents: str, mode: int = 0o600) -> None:
 
 
 @dataclass(frozen=True, repr=False)
-class RemoteConfig:
+class AccessConfig:
     control_url: str
     control_token: str
     gateway_token: str
+
+    def bound_prefix(self, directory: Path) -> str | None:
+        try:
+            record = read_json(directory / "binding.json")
+        except FileNotFoundError:
+            return None
+        prefix = record.get("prefix")
+        if (isinstance(prefix, str) and PREFIX.fullmatch(prefix)
+                and record.get("host") == f"{prefix}.{self.domain}"):
+            return prefix
+        if record == {"prefix": None, "host": None}:
+            return None
+        raise ValueError("已保存的公网域名无效")
+
+    def save_binding(self, directory: Path, prefix: str | None) -> None:
+        try:
+            if prefix == self.bound_prefix(directory):
+                return
+        except ValueError:
+            # Replace damaged cached state only with a fresh control-plane result.
+            pass
+        host = f"{prefix}.{self.domain}" if prefix else None
+        replace_file(directory / "binding.json", json.dumps({"prefix": prefix, "host": host}) + "\n")
+
+
+@dataclass(frozen=True, repr=False)
+class FrpConfig(AccessConfig):
+    transport: str
+    domain: str
+    device_id: str
+    server_addr: str
+    server_port: int
+    server_ca: str
+    frp_token: str
+    tunnel_token: str
+
+    def check(self):
+        from cryptography import x509
+
+        parent = self.control_url.removeprefix("https://provision.")
+        if (self.transport != "frp" or self.control_url != f"https://provision.{parent}"
+                or not HOSTNAME.fullmatch(parent) or parent.endswith((".local", ".localhost"))
+                or parent.split(".")[-1].isdigit() or len(self.domain) > 220
+                or self.domain not in (parent, "devices." + parent)
+                or self.server_addr != f"frps.{parent}" or self.server_port != 7000
+                or type(self.server_port) is not int
+                or not re.fullmatch(r"dev_[0-9a-f]{32}", self.device_id)
+                or not re.fullmatch(r"[A-Za-z0-9_-]{43,128}", self.frp_token)
+                or not all(SECRET.fullmatch(s) for s in (self.control_token, self.gateway_token, self.tunnel_token))
+                or len({self.control_token, self.gateway_token, self.tunnel_token}) != 3):
+            raise ValueError
+        if not re.fullmatch(r"-----BEGIN CERTIFICATE-----\n[A-Za-z0-9+/=\n]+-----END CERTIFICATE-----\n?", self.server_ca):
+            raise ValueError
+        x509.load_pem_x509_certificate(self.server_ca.encode("ascii"))
+
+    def frpc_config(self, host: str, ca_path: Path) -> str:
+        prefix = host.split(".")[0]
+        if not PREFIX.fullmatch(prefix) or host != f"{prefix}.{self.domain}":
+            raise ValueError("公网入口与预配域名不一致")
+        # Only the product gateway may receive traffic. Never bind an admin console.
+        return f'''serverAddr = "{self.server_addr}"
+serverPort = {self.server_port}
+user = "{self.device_id}"
+clientID = "{self.device_id}"
+loginFailExit = true
+auth.method = "token"
+auth.token = "{self.frp_token}"
+auth.additionalScopes = ["HeartBeats", "NewWorkConns"]
+metadatas.device_token = "{self.tunnel_token}"
+transport.tls.enable = true
+transport.tls.serverName = "{self.server_addr}"
+transport.tls.trustedCaFile = {json.dumps(str(ca_path))}
+[[proxies]]
+name = "web"
+type = "http"
+localIP = "127.0.0.1"
+localPort = 8081
+subdomain = "{prefix}"
+'''
+
+
+@dataclass(frozen=True, repr=False)
+class RemoteConfig(AccessConfig):
     ssh_host: str
     ssh_port: int
     ssh_user: str
@@ -58,8 +141,12 @@ class RemoteConfig:
         return self.control_url.removeprefix("https://connect.")
 
     @classmethod
-    def validate(cls, source: dict):
+    def validate(cls, source: dict) -> AccessConfig:
         try:
+            if source.get("transport") == "frp":
+                frp = FrpConfig(**source)
+                frp.check()
+                return frp
             cfg = cls(**source)
             domain = cfg.domain
             url = urlsplit(cfg.control_url)
@@ -84,31 +171,8 @@ class RemoteConfig:
         return cfg
 
     @classmethod
-    def load(cls, directory: Path):
+    def load(cls, directory: Path) -> AccessConfig:
         return cls.validate(read_json(directory / "access.json"))
-
-    def bound_prefix(self, directory: Path) -> str | None:
-        try:
-            record = read_json(directory / "binding.json")
-        except FileNotFoundError:
-            return None
-        prefix = record.get("prefix")
-        if (isinstance(prefix, str) and PREFIX.fullmatch(prefix)
-                and record.get("host") == f"{prefix}.{self.domain}"):
-            return prefix
-        if record == {"prefix": None, "host": None}:
-            return None
-        raise ValueError("已保存的公网域名无效")
-
-    def save_binding(self, directory: Path, prefix: str | None) -> None:
-        try:
-            if prefix == self.bound_prefix(directory):
-                return
-        except ValueError:
-            # Replace damaged cached state only with a fresh control-plane result.
-            pass
-        host = f"{prefix}.{self.domain}" if prefix else None
-        replace_file(directory / "binding.json", json.dumps({"prefix": prefix, "host": host}) + "\n")
 
     def ssh_command(self, directory: Path) -> list[str]:
         return [

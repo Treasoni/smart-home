@@ -6,6 +6,10 @@ smart-home 使用 Monorepo、模块化单体后端和 Docker Compose。Web 使�
 
 ## 目录与模块
 
+### 合装扫码与公网访问
+
+首次设备连接使用局域网 HTTPS。中枢 `remote_access.py` 仅向已有管理员提供域名和二维码操作，`remote_config.py` 校验每台安装的预配。合装启动器 `remote_runtime.py` 管理 frpc 或既有 SSH 客户端。两种方式都只进入中枢回环网关，影视墙从同一域名通过 Unix 套接字访问。公网机 [frp 入口](../../deploy/remote/frp/README.md) 由 Caddy、frps 和登记服务组成，设备注册、域名授权、请求转发与家庭账号分开处理。
+
 ### 托管合装的一键升级
 
 T-DIST-18 · `deploy/updater/install.py` 生成单服务 Compose。只有升级服务能访问本机 Docker。它根据私有状态卷内的签名版本、镜像 ID 和实际挂载独立管理两个业务容器。控制卷提供专用 Unix 套接字与维护标志。中枢 `app/updates.py` 在每次请求时复核合装管理员身份，`SystemUpdates.tsx` 只提交当前可用的目标版本，断线恢复时只查询进度。

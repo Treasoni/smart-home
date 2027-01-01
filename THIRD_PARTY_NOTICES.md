@@ -63,6 +63,10 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
+## 中枢公网连接
+
+中枢镜像随附 [frp v0.73.0](https://github.com/fatedier/frp/releases/tag/v0.73.0) 的官方 frpc 客户端，使用 Apache License 2.0。镜像中保留完整许可文件 `/opt/product/LICENSE.frp`。
+
 ## 影视墙配套组件
 
 [PanSou](https://github.com/fish2018/pansou) 由固定源码 221665fb 构建，监听地址改为容器内回环，搜索进程默认关闭。使用前请阅读上游的学习研究和非营利使用说明。许可全文在影视镜像内 /opt/search/LICENSE.pansou。

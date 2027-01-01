@@ -33,6 +33,12 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH go build -mod=readonly -trimpath -ldflags="-s -w" -o /out/pansou .
 
 FROM scratch AS cli-archive
+FROM scratch AS frp-archive
+FROM --platform=$BUILDPLATFORM python:3.12-slim AS frp-fetch
+ARG TARGETARCH
+RUN --mount=type=bind,from=frp-archive,target=/offline \
+    --mount=type=bind,source=deploy/product/fetch_frpc.py,target=/fetch_frpc.py python /fetch_frpc.py
+
 FROM --platform=$BUILDPLATFORM python:3.12-slim AS cli-fetch
 ARG TARGETARCH
 RUN --mount=type=bind,from=cli-archive,target=/offline \
@@ -71,6 +77,8 @@ COPY apps/web/smart-home.inc /etc/nginx/smart-home.inc
 COPY apps/web/lan.conf.template /etc/nginx/lan/lan.conf.template
 COPY deploy/init.py deploy/product/bridge.conf deploy/product/auto-lan.conf deploy/product/mdns.py /opt/product/
 COPY deploy/product/public.conf deploy/product/public-wall.conf deploy/product/remote_runtime.py /opt/product/
+COPY --from=frp-fetch --chmod=0555 /frpc /usr/local/bin/frpc
+COPY --from=frp-fetch /LICENSE.frp /opt/product/
 RUN echo home > /opt/product/product \
     && install -d -m 0700 /tls /certs \
     && sed -i 's/api:8000/127.0.0.1:8000/g' /etc/nginx/smart-home.inc

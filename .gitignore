@@ -645,3 +645,10 @@ data/
 !/deploy/remote/sshd.conf.example
 !/deploy/remote/README.md
 !/deploy/remote-access.md
+!/deploy/remote/frp/main.py
+!/deploy/remote/frp/schema.sql
+!/deploy/remote/frp/Caddyfile
+!/deploy/remote/frp/README.md
+!/deploy/remote/frp/frps.toml.example
+!/deploy/product/fetch_frpc.py
+!/apps/api/tests/test_frp_access.py

@@ -26,6 +26,7 @@
 !deploy/product/public.conf
 !deploy/product/public-wall.conf
 !deploy/product/remote_runtime.py
+!deploy/product/fetch_frpc.py
 !deploy/init.py
 !deploy/init_fnos.py
 !deploy/nginx.fnos.conf

@@ -2,6 +2,16 @@
 
 ## 进行中
 
+T-34 · Codex · 2027-01-01 · development P5 服务器与设备端交接完成。按手册接续中枢 [frp 接入](../../deploy/remote/frp/README.md)，用户自选前缀直接放在实际基域名下。中枢和影视墙共用一个公网地址，家庭 Wi-Fi 可独立使用。兼容原有 SSH 预配。未发布镜像，未改 DNS、云安全组或既有家庭安装。
+
+- 服务器经授权备份并切换。沿用原设备、名称表，增加设备授权与基域名校验。frps 启用 TLS、设备独立鉴权与命名检查，Caddy 逐请求检查授权，DNS 不唯一时暂缓按需签发。`frps verify`、`caddy validate`、`systemctl is-active` 及 `systemctl is-enabled` 通过。撤销后用 SQLite `.backup` 留存一致性快照，完整性、外键和备份清单检查通过。
+- `apps/api/.venv/bin/python -m pytest -q apps/api/tests/test_frp_access.py apps/api/tests/test_remote_access.py` 通过 10 项。`python3.12 workspace/T-34/lab.py` 双架构、`lab_root.py` 一级前缀与 `ssh_regression.py` 原接入回归通过，覆盖绑定、断线重连、改名、会话隔离、停用与撤销。
+- `python3.12 workspace/T-34/live_lab.py` 用本地空白中枢连接正式登记库和正式 frps。临时 SSH 转发与隔离测试 HTTPS 入口覆盖扫码网址、登录、同域影视观看与管理、重启重连、改名、解绑、撤销和局域网回退。已销毁测试容器、卷和临时证书，关闭测试转发。登记库的测试设备已撤销，两条历史名称已释放，有效设备、路由及活动隧道均为零。
+- `workspace/T-34/bundle.py` 生成两款离线包。`verify_bundle.py` 验证 ARM64 与模拟 AMD64 镜像回读、证书、注册、家庭权限、模拟地址变更、原卷重建与二维码解码。AMD64 并行负载下模拟灯控启动超时，改为单独运行后通过，未放宽断言。`installer-test.py` 本地隔离项目验证启动、重复安装拦截、预配输入、手机和桌面宽度以及单页打印版扫码。`audit-kits.py` 比对包内文件、所有镜像层摘要、原版 frpc、许可与关键模块。
+- `python3.12 -B .ai/agent.py verify --run development T-34` 首轮源码 Compose 因测试证书目录未共享而失败。`SMART_HOME_TLS_TEST_ROOT` 指向现有共享目录内新建的独立临时目录，`python3.12 -B tests/lan_smoke.py` 已通过。复跑同一轮四项通过，后端及部署 2,068 项通过，宿主机缺少 FFmpeg 跳过 1 项。新建影视墙镜像内运行 `python -B -m pytest -p no:cacheprovider -q /tmp/check/test_fnos_playback.py`，包括跳过项在内的 2 项通过。前端构建成功，保留大分块提示，Chrome 284 项、源码 Compose 及可选局域网 HTTPS 与影视墙均通过。
+- `python3.12 -B .ai/agent.py check`、`git diff --check` 和两份 ZIP 的 `shasum -a 256 -c SHA256SUMS` 通过。安装包、操作说明和无凭据入口检查脚本仅在本地 `workspace/T-34/delivery/` 交接。复核 15 个隔离测试项目无容器、网络或卷残留，已关闭临时 SSH 管理连接。
+- 现网边界见[已知问题](issues.md)。两台权威 DNS 均返回新旧两个地址。公网机系统防火墙已允许 80、443、7000，服务正在监听。外部连接测试中网卡只观察到 SSH 对照请求。测试机经代理网络，不能据此推定云侧缺少规则。正式证书、原生外网连接和手机实机扫码尚未通过现场验收。
+
 T-DIST-18 · development P5 本地开发交接完成，负责人 Codex。面向首次交付的双产品合装。新增[安装包和升级服务](../../deploy/updates.md)、[签名通道](../../deploy/update-publishing.md)、管理员「系统更新」、维护模式、四卷校验与独立卷恢复。现网根配置、旧安装流程和正式仓库未改。按[18 项验收记录](../../deploy/update-acceptance.md)继续阶段六。
 
 - `python3.12 .ai/agent.py verify --run development T-DIST-18` 最终同轮四项通过。后端和部署 2037 项通过，宿主机没有 FFmpeg 跳过 1 项。使用刚构建的隔离影视镜像运行 `python -m pytest -p no:cacheprovider -q /tmp/check/test_fnos_playback.py`，包含跳过项在内的 2 项通过。前端构建通过，仍有大分块提示。Chrome 280 项通过。源码 Compose、可选 HTTPS、权限及重建持久化均通过。首次完整验证暴露开发构建白名单遗漏，已补齐两份 `.dockerignore`，以独立共享测试目录复验 `python3.12 -B tests/compose_smoke.py` 并重跑全套。

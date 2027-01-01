@@ -14,7 +14,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict
 
 from .connect import qr_image
-from .remote_config import ACCESS_LIMIT, PREFIX, RemoteConfig, replace_file
+from .remote_config import ACCESS_LIMIT, PREFIX, AccessConfig, FrpConfig, RemoteConfig, replace_file
 from .security import authorized
 
 
@@ -39,7 +39,11 @@ class ControlUnavailable(Exception):
     pass
 
 
-def request_binding(client, cfg: RemoteConfig, method: str, prefix: str | None) -> str | None:
+class ControlRevoked(Exception):
+    pass
+
+
+def request_binding(client, cfg: AccessConfig, method: str, prefix: str | None) -> str | None:
     payload = {"json": {"prefix": prefix}} if method == "PUT" else {}
     try:
         with client.stream(method, cfg.control_url + "/v1/binding",
@@ -48,8 +52,10 @@ def request_binding(client, cfg: RemoteConfig, method: str, prefix: str | None) 
                 raise HTTPException(409, "这个域名前缀已被占用，请换一个试试")
             if response.status_code == 422:
                 raise HTTPException(422, "这个域名前缀不可用，请换一个试试")
-            if response.status_code == 401 and method == "GET":
-                return None
+            if response.status_code == 429:
+                raise HTTPException(429, "申请过于频繁，请稍后再试")
+            if response.status_code == 401:
+                raise ControlRevoked
             if response.status_code != 200:
                 raise ControlUnavailable
             body = bytearray()
@@ -100,6 +106,11 @@ def remote_status(request: Request, prefix: str | None = None) -> RemoteStatus:
                 bound = request_binding(client, cfg, method, prefix)
                 cfg.save_binding(directory, bound)
                 reachable = True
+            except ControlRevoked:
+                cfg.save_binding(directory, None)
+                if method == "GET":
+                    return RemoteStatus(status="disabled")
+                raise HTTPException(409, "设备已停用公网连接，请联系安装人员") from None
             except ControlUnavailable:
                 if method != "GET":
                     raise HTTPException(503, "暂时无法确认域名变更，请刷新连接状态后再试") from None
@@ -124,7 +135,11 @@ def sync_binding(directory: Path) -> None:
         try:
             cfg = RemoteConfig.load(directory)
             with httpx2.Client(timeout=3.0, follow_redirects=False, trust_env=False) as client:
-                cfg.save_binding(directory, request_binding(client, cfg, "GET", None))
+                try:
+                    bound = request_binding(client, cfg, "GET", None)
+                except ControlRevoked:
+                    bound = None
+                cfg.save_binding(directory, bound)
         except (OSError, ValueError, ControlUnavailable, HTTPException):
             pass
 
@@ -164,8 +179,6 @@ def provision(action: str) -> None:
         subprocess.run(["/usr/bin/ssh-keygen", "-y", "-f", str(identity)], check=True,
                        stdin=subprocess.DEVNULL, timeout=10)
         return
-    if not identity.is_file():
-        raise ValueError("请先生成这套安装的 SSH 公钥")
     raw = sys.stdin.buffer.read(ACCESS_LIMIT + 1)
     if len(raw) > ACCESS_LIMIT:
         raise ValueError("配置文件过大")
@@ -173,10 +186,15 @@ def provision(action: str) -> None:
     cfg = RemoteConfig.validate(config)
     if (directory / "access.json").exists():
         old = RemoteConfig.load(directory)
-        if cfg.domain != old.domain and old.bound_prefix(directory):
+        changed = (type(cfg) is not type(old) or cfg.domain != old.domain
+                   or (isinstance(cfg, FrpConfig) and cfg.device_id != old.device_id))
+        if changed and old.bound_prefix(directory):
             raise ValueError("请先从管理员页面取消原公网域名绑定")
-    host = cfg.ssh_host if cfg.ssh_port == 22 else f"[{cfg.ssh_host}]:{cfg.ssh_port}"
-    replace_file(directory / "known_hosts", f"{host} {cfg.ssh_host_public_key}\n")
+    if isinstance(cfg, RemoteConfig):
+        if not identity.is_file():
+            raise ValueError("请先生成这套安装的 SSH 公钥")
+        host = cfg.ssh_host if cfg.ssh_port == 22 else f"[{cfg.ssh_host}]:{cfg.ssh_port}"
+        replace_file(directory / "known_hosts", f"{host} {cfg.ssh_host_public_key}\n")
     replace_file(directory / "access.json", json.dumps(config) + "\n")
     print("已导入公网访问配置。请在中枢的「手机连接」绑定域名。")
 

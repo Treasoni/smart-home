@@ -1,0 +1,91 @@
+{
+	auto_https disable_redirects
+	log default {
+		format filter {
+			wrap json
+			request>headers delete
+			request>uri delete
+			resp_headers delete
+		}
+	}
+	servers {
+		strict_sni_host on
+	}
+	on_demand_tls {
+		ask http://127.0.0.1:8000/tls/ask
+	}
+}
+
+http:// {
+	@known host provision.example.com *.devices.example.com
+	redir @known https://{host}{uri} 308
+	respond 404
+}
+
+https:// {
+	tls {
+		on_demand
+	}
+	header Strict-Transport-Security "max-age=31536000"
+
+	@control host provision.example.com
+	handle @control {
+		@api {
+			path /v1/binding /v1/devices/claim /v1/devices/*/config /v1/devices/*/rename /v1/devices/*/name
+			method GET PUT POST DELETE
+		}
+		route {
+			request_body {
+				max_size 4KB
+			}
+			reverse_proxy @api 127.0.0.1:8000 {
+				header_up X-Device-Source {remote_host}
+				header_up -Cookie
+				header_up -Forwarded
+				header_up -X-Smart-Home-Original-Host
+				header_up -X-Smart-Home-Gateway-Token
+				header_down -X-Smart-Home-Gateway-Token
+				transport http {
+					response_header_timeout 8s
+				}
+			}
+			respond 404
+		}
+	}
+
+	@device host *.devices.example.com
+	handle @device {
+		route {
+			request_header -Forwarded
+			request_header -X-Smart-Home-Gateway-Token
+			request_header -X-Smart-Home-Original-Host
+			request_header -X-Smart-Home-Upstream
+			request_header -X-Smart-Home-Public
+			forward_auth 127.0.0.1:8000 {
+				uri /_route
+				header_up X-Smart-Home-Original-Host {host}
+				header_up -Authorization
+				header_up -Cookie
+				header_up -X-Claim-Code
+				copy_headers X-Smart-Home-Gateway-Token
+				transport http {
+					response_header_timeout 5s
+				}
+			}
+			reverse_proxy 127.0.0.1:8080 {
+				header_up Host {host}
+				header_up -X-Claim-Code
+				header_down -X-Smart-Home-Gateway-Token
+				header_down -X-Smart-Home-Upstream
+				transport http {
+					dial_timeout 3s
+					response_header_timeout 60s
+				}
+			}
+		}
+	}
+
+	handle {
+		respond 404
+	}
+}

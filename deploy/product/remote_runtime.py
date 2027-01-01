@@ -1,5 +1,6 @@
-"""Run the opt-in reverse SSH tunnel without affecting LAN availability."""
+"""Run the configured frpc or SSH client without affecting LAN availability."""
 
+import os
 import signal
 import subprocess
 import sys
@@ -15,13 +16,15 @@ class RemoteRuntime:
         self.directory = data
         self.binding = binding
         self.include = include
+        self.frpc = include.with_name("product-frpc.toml")
+        self.ca = include.with_name("product-frps.crt")
         self.active = None
         self.tunnel = None
         self.next_connect = 0.0
         sys.path.insert(0, "/srv")
 
     def tick(self, nginx=None):
-        from app.remote_config import RemoteConfig
+        from app.remote_config import FrpConfig, RemoteConfig, replace_file
 
         try:
             config = RemoteConfig.load(self.directory)
@@ -36,13 +39,22 @@ class RemoteRuntime:
                 print("公网入口暂时无法加载，将重试。局域网仍可使用。", file=sys.stderr, flush=True)
                 return
             previous, self.active = self.active, desired
-            if not previous or not desired or previous[0] != desired[0]:
+            if not previous or not desired or previous[0] != desired[0] or isinstance(desired[0], FrpConfig):
                 self.close()
                 self.next_connect = 0.0
         if desired and (self.tunnel is None or self.tunnel.poll() is not None) and time.monotonic() >= self.next_connect:
             self.next_connect = time.monotonic() + 5
             try:
-                self.tunnel = subprocess.Popen(desired[0].ssh_command(self.directory), user=10001, group=10001,
+                config, host = desired
+                if isinstance(config, FrpConfig):
+                    # /run is root-controlled. Keep credentials off argv, logs and the shared wall volume.
+                    replace_file(self.ca, config.server_ca, mode=0o644)
+                    replace_file(self.frpc, config.frpc_config(host, self.ca))
+                    os.chown(self.frpc, 10001, 10001)
+                    command = ["/usr/local/bin/frpc", "-c", str(self.frpc)]
+                else:
+                    command = config.ssh_command(self.directory)
+                self.tunnel = subprocess.Popen(command, user=10001, group=10001,
                                                extra_groups=[], umask=0o077, stdin=subprocess.DEVNULL,
                                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             except OSError:
@@ -81,3 +93,5 @@ class RemoteRuntime:
                 self.tunnel.kill()
                 self.tunnel.wait()
         self.tunnel = None
+        for runtime_file in (self.frpc, self.ca):
+            runtime_file.unlink(missing_ok=True)
