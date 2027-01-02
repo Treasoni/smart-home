@@ -54,6 +54,25 @@ T-DIST-13 · development P5 本地开发交接完成。阶段 1～6 代码由独
 
 ## 已完成
 
+T-GIT-08 · 2027-01-02 · Codex 复核 T-39 交付记录。合并前用 `git ls-remote --heads origin` 核对主分支和交付分支，两者均已包含程序版本 `4dcdcef`。本轮仅同步任务表、进度和变更记录。620 个验收文件的指纹与 T-38 和 T-39 一致。
+
+- `apps/api/.venv/bin/python -B -m pytest -q -p no:cacheprovider apps/api/tests/test_{spatial_channels,mobile_access,mac_lan,lan_cert,floor_plan,temperature_source}.py` 共 112 项通过。首次运行时沙箱阻止临时回环监听，允许本机监听后整组复测通过。
+- 只读复查时两个容器均健康，镜像与部署记录一致。连接卡因网关变化暂停展示二维码，符合[换网保护规则](../../deploy/lan.md#mac-动态入口)。已按 T-40 恢复。配置与文档检查使用 `python3.12 -B .ai/agent.py check --offline`、`git diff --check` 和新增链接核对。无合并阻塞。
+
+T-40 · 2027-01-02 · Codex 在用户确认新家庭网络后恢复 Mac 局域网 HTTPS。用本机临时脚本 `python3.12 -B workspace/T-GIT-08/network.py activate` 核对地址、网关和待确认状态，备份原接入配置并通过 `mac_lan.py init --trust-current` 更新信任。仅重启菜单栏连接工具，沿用家庭根证书，两个容器和数据卷均未更换。
+
+- `validate.py` 验证两端登录页、未登录访问限制、7 种 Chrome 视口、连接卡原图及截图解码，连续 36 轮 HTTPS 检查通过。Colima 回环别名与家庭地址重合，未改动既有别名。另用 `probe.py` 从隔离的临时 Linux 客户端直连两次，证书、健康检查、匿名会话和前端页面均匹配。测试客户端已清理。
+- 未登录家庭账号、操作真实家电或在实体手机和平板上测试。下一步按[手机和平板指南](../home.md#在手机和平板上使用)核对实机接入。以后切换网关仍需重新确认。
+
+T-39 · 2027-01-01 · Codex 完成 release P3。按授权将工作分支快进合入 `main` 并部署至指定 Mac。以 `git merge --ff-only --no-overwrite-ignore` 合并并执行 `git push --no-follow-tags --recurse-submodules=no origin refs/heads/main:refs/heads/main`。经 `git ls-remote --heads origin` 核对，部署时远端主分支、交付分支和本机主分支均为 `4dcdcef`。未发布标签或公共镜像。
+
+- `python3.12 -B .ai/agent.py verify --run release T-39` 四组通过。API 2,580 项通过，宿主跳过 1 项。前端构建、341 项浏览器测试、家居与隔离 HTTPS 和影视墙 Compose 验证通过。最终镜像中补跑转码与空间通道测试共 12 项通过。
+- 已备份数据、证书、旧版配置与连接工具。数据库副本验证升级、重复启动、旧版重开和再次升级，19 张原表逐行比对一致。归档构建曾解析到不同的间接依赖，已从同一提交的工作目录重新构建，API 与 Web 分别 9 层和 13 层匹配正式测试镜像。
+- 在本机受限目录运行 `python3.12 -B workspace/T-39/backup.py exercise`、`compare.py`、`dual.py`、`pinned.py`、`touch.py` 和 `tests/mac_lan_smoke.py`。隔离家庭的双通道分房、重启后位置与权限、Firefox 双会话模拟灯控、同网换址与新网确认均通过。
+- `python3.12 -B workspace/T-39/deploy.py` 完成停机冷备、原卷升级和连接工具更新。家庭根证书不变，新服务证书仅匹配用户确认的家庭地址。切换后首次探测绑定列表漏传必填版本号，返回 422。核对接口后用有效版本号重测，本机和 HTTPS 均拒绝未登录访问。无须再次切换服务。
+- `post.py`、`peer.py`、`live.py`、`steady.py`、`finish.py` 通过。19 张原表内容一致，两个入口各 50 份文件与构建匹配。独立虚拟客户端验证证书链，Chrome 和 WebKit 共 14 个视口用例，Firefox 两个临时触控配置，两份截图解码及 71 轮连接检查通过。仅清理本轮未上线的构建与测试缓存。
+- 本次部署无阻塞。保留旧镜像、原配置、签名工具和冷热备份。如新版启动失败，由维护者切回兼容的旧版并保留原卷。换网关后，仅在核实当前网络为可信家庭网络后，由管理员在 Mac 本机确认并恢复手机访问。未登录家庭账号，未用实体手机或平板测试，也未操作真实家电。下一步由管理员在家庭网络中按[中控指南](../home.md#在手机和平板上使用)核对实机接入。
+
 T-GIT-07 · 2027-01-01 · Codex 整理 T-33 至 T-38，基点 `6ddd2f1`，模板提交 `ba9f9a3`，中控代码、测试和手册单独提交。仅推送 `origin/Treasoni/review-smart-home-control`，以 `git ls-remote --heads origin` 核对分支。未合并、打标签、发布镜像或更新 Mac 服务。
 
 - `git diff --cached --check`、`python3.12 -B .ai/agent.py check` 通过。工作区验收指纹与 T-38 一致。`git checkout-index` 导出后逐项核对 620 个验收文件，内容一致。干净副本按开发指南离线执行 `preview`、`sync`、`check`，生成本机配置后检查通过。未提交本机配置、数据库、备份或录屏。
