@@ -54,6 +54,14 @@ T-DIST-13 · development P5 本地开发交接完成。阶段 1～6 代码由独
 
 ## 已完成
 
+T-DIST-23 · Codex · release P3。以 `9f2f6a2` 为基线，已发布 [托管合装 v1.5.0](https://github.com/Treasoni/smart-home/releases/tag/managed-v1.5.0)，源码 `a0436f6`。Docker Hub 仓库 `zhqnboutlook/smart-home` 的 `v1.5.0`、`cinema-v1.5.0`、`updater-v1.5.0` 全部支持 Linux AMD64 和 ARM64。中枢通过构建参数接收公开的 HTTPS 登记地址，不打包设备凭据。保留原公钥及最低托管版本 v1.4.0。稳定通道摘要 `sha256:57817cc2d590085a847910a540bd6ad52c411ac50a6d00f180961e0487a61a5d`。
+
+- `python3.12 -B .ai/agent.py verify --run release T-DIST-23` 四项通过。后端 2617 项、浏览器 347 项、前端构建、隔离 Compose 均通过。`git diff --check` 及配置检查通过。
+- 本机忽略目录 `workspace/T-DIST-23` 下的 `upgrade.py` 及 `upgrade.py --old-updater` 使用临时项目和隔离测试签名完成 ARM64 旧版升级。保留原证书、登录、房间与 LibreTV 片源。先更新升级服务时新增影视墙通信卷并显示激活入口，故障回退通过。沿用旧升级服务时保留局域网功能，公网接入未启用。
+- AMD64 模拟环境首轮升级检查失败。`amd64-retest.py amd64 --browser-wait 340` 调整模拟环境并发和等待后，原版镜像首装、登录和网页升级通过。后续故障演练前，模拟运行的 Docker CLI 在 volume inspect 时以信号 11 退出。`platform-smoke.py amd64 --native-cli --browser-wait 260` 仅在模拟测试中使用同版原生客户端，升级与回退通过。未确认初次失败根因，未做 AMD64 真机、实体 NAS 或公网跨网验收。
+- `anonymous-pull.py` 验证全部六份平台镜像，`deploy/publish_update.py publish` 发布并回读验签。`published-smoke.py --stable` 用公开镜像在临时 ARM64 安装中验证首次登录、连接卡、待激活、独立观看密码和检查更新。`check-release-downloads.py` 公开下载并比对三个附件通过。
+- 未修改服务器、在用设备、普通 Compose v1.3.0 或旧标签。公网状态继续按 T-REMOTE-39 跟进。如出现交付故障，由发布维护者暂停分发，保留原卷与备份，通过更高版本修复，勿降级覆盖。
+
 T-GIT-09 · 2027-01-02 · Codex · development P5。将扫码分支 `c582b15` 合入主线 `22e484d`。统一处理连接卡、请求校验、镜像及升级卷冲突。新增旧版同时启用影视墙通信卷与 LibreTV 并回退的测试。主线三处新增的家庭自动化测试改为使用该分支提供的隔离端口。
 
 - 新工作树先用 `python3.12 -B .ai/agent.py sync --offline` 补齐本地配置。修正测试端口后重新运行 `python3.12 -B .ai/agent.py verify --run development T-GIT-09`，四项通过。后端 2616 项通过，1 项因缺少 FFmpeg 跳过。前端构建、347 项浏览器测试、源码 Compose 与影视墙验证通过。
