@@ -694,8 +694,10 @@ data/
 !/deploy/updater/Dockerfile
 !/deploy/updater/Dockerfile.dockerignore
 !/deploy/publish_update.py
+!/deploy/pack_offline.py
 !/deploy/update-publishing.md
 !/deploy/home-claim.md
+!/deploy/home-offline.md
 !/deploy/updates.md
 !/deploy/update-acceptance.md
 !/apps/api/app/maintenance.py
@@ -708,6 +710,7 @@ data/
 !/apps/web/src/SystemUpdates.tsx
 !/apps/web/e2e/updates.spec.ts
 !/tests/upgrade_smoke.py
+!/tests/offline_smoke.py
 !/tests/upgrade_browser.mjs
 !/tests/upgrade_libretv_browser.mjs
 

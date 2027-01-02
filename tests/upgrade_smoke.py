@@ -56,6 +56,12 @@ engine.Engine.resolve = resolve
 engine.PORTS.update(hub=['127.0.0.1::8443'], cinema=['127.0.0.1::8443', '127.0.0.1::8444'])
 if libretv_port:
     engine.PORTS['libretv-gateway'] = [f'127.0.0.1:{libretv_port}:8443']
+else:
+    # New managed base images already bundle LibreTV. Keep the test on
+    # loopback even outside the dedicated LibreTV migration scenario.
+    engine.PORTS['libretv-gateway'] = ['127.0.0.1::8443']
+    resolve_local = engine.Engine.resolve_libretv
+    engine.Engine.resolve_libretv = lambda self, reference, pull=True: resolve_local(self, reference, pull=False)
 from deploy.updater import service
 service.main()
 """
@@ -131,6 +137,8 @@ class Stack:
 
     def prepare(self):
         local = {service: image_id(tag) for service, tag in BASE.items()}
+        if os.getenv("UPGRADE_TEST_PREVIOUS_HUB"):
+            local["hub"] = image_id(os.environ["UPGRADE_TEST_PREVIOUS_HUB"])
         updater_id = image_id(UPDATER)
         good = {**local, "hub": self.candidate("hub", 1)}
         bad = {**good, "cinema": self.candidate("cinema", 2, broken=True)}

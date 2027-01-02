@@ -22,7 +22,7 @@ DATA = ("hub_data", "hub_tls", "cinema_data", "cinema_setup")
 LIBRETV_DATA = "libretv_auth"
 LIBRETV_AUTH = "/run/libretv-auth"
 LIBRETV_IMAGE = "io.smart-home.libretv"
-LIBRETV_REFERENCE = re.compile(r"ghcr[.]io/librespark/libretv@sha256:[0-9a-f]{64}")
+LIBRETV_REFERENCE = channel.LIBRETV_REFERENCE
 GATEWAY_PATH = "/opt/libretv-gateway"
 GATEWAY_ENTRYPOINT = "/usr/bin/tini"
 GATEWAY_COMMAND = ["--", "/bin/sh", GATEWAY_PATH + "/start.sh"]
@@ -115,12 +115,15 @@ class Engine:
     def __init__(self, project, repository):
         validate_project(project)
         self.project, self.repository = project, repository
+        self.offline = None
         self.network = project + "-lan"
         self.libretv_network = project + "-libretv"
 
     def controls(self):
         # Inspect our *actual* mounts, including when a NAS changes the outer project name.
         item = inspect("container", os.environ["HOSTNAME"])
+        if self.offline:
+            require(item["Image"] == self.offline["ids"]["updater"])
         mounts = {m["Destination"]: m for m in item["Mounts"]}
         for role in ("state", "gate", "socket"):
             mount = mounts["/" + role]
@@ -217,21 +220,29 @@ class Engine:
 
     def resolve(self, service, digest, pull=True):
         require(channel.DIGEST.fullmatch(digest))
-        ref = self.repository + "@" + digest
-        if pull:
+        pinned = self.offline and self.offline["sources"][service] == digest
+        ref = self.offline["ids"][service] if pinned else self.repository + "@" + digest
+        if pull and not pinned:
             docker("pull", "--quiet", ref, timeout=1800)
         item = inspect("image", ref)
         _check_platform(item)
-        require(item["Config"]["Labels"][MANAGED] == service + "-v1" and channel.DIGEST.fullmatch(item["Id"]))
+        require(not pinned or item["Id"] == ref)
+        labels = item["Config"].get("Labels") or {}
+        require(labels.get(MANAGED) == service + "-v1" and channel.DIGEST.fullmatch(item["Id"]))
+        if pinned and service == "hub":
+            require(labels.get("io.smart-home.claim") == "v1")
         return item["Id"]
 
     def resolve_libretv(self, reference, pull=True):
         require(LIBRETV_REFERENCE.fullmatch(reference))
-        if pull:
-            docker("pull", "--quiet", reference, timeout=1800)
-        image = inspect("image", reference)
+        pinned = self.offline and self.offline["libretv"] == reference
+        ref = self.offline["ids"]["libretv"] if pinned else reference
+        if pull and not pinned:
+            docker("pull", "--quiet", ref, timeout=1800)
+        image = inspect("image", ref)
         _check_platform(image)
-        require(reference in (image.get("RepoDigests") or []) and channel.DIGEST.fullmatch(image["Id"]))
+        require(channel.DIGEST.fullmatch(image["Id"]))
+        require(image["Id"] == ref if pinned else reference in (image.get("RepoDigests") or []))
         return image["Id"]
 
     def _ensure_wall_bridge(self, volumes):
@@ -245,6 +256,8 @@ class Engine:
 
     def prepare(self, release, volumes, old=None):
         images = release["images"]
+        if self.offline and old is None:
+            require(self.offline["release"] == release["signature"] and self.offline["sources"] == images)
         ids = {}
         for s in PRODUCTS:
             changed = not old or old["release"]["images"][s] != images[s]
@@ -258,6 +271,8 @@ class Engine:
         ):
             volumes = self._ensure_wall_bridge(volumes)
         reference = _libretv_reference(ids["cinema"])
+        if self.offline and self.offline["sources"]["cinema"] == images["cinema"]:
+            require(reference == self.offline["libretv"])
         if reference:
             previous = old and old["ids"].get("libretv")
             unchanged = previous and _libretv_reference(old["ids"]["cinema"]) == reference

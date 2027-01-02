@@ -9,7 +9,7 @@ import { createRequire } from 'node:module'
 import { connect } from 'node:net'
 
 const { chromium, expect } = createRequire(new URL('../apps/web/package.json', import.meta.url))('@playwright/test')
-const { host, certificate, project, owner, version, expected, mobile } = JSON.parse(readFileSync(0, 'utf8'))
+const { host, certificate, project, owner, version, expected, mobile, claimImage } = JSON.parse(readFileSync(0, 'utf8'))
 assert.match(project, /^upgrade-test-[a-f0-9]{24}$/)
 const key = new X509Certificate(certificate).publicKey.export({ type: 'spki', format: 'der' })
 const pin = createHash('sha256').update(key).digest('base64')
@@ -47,24 +47,37 @@ try {
     if (req.url().endsWith('/api/updates/apply')) submissions++
   })
   await page.goto('https://' + host + ':8443/')
+  if (claimImage) {
+    await expect(page.getByRole('heading', { name: '认领这台 Home' })).toBeVisible()
+    await page.locator('input[type=file]').setInputFiles({
+      name: 'home.png', mimeType: 'image/png', buffer: Buffer.from(claimImage, 'base64'),
+    })
+  }
   await page.getByLabel('用户名', { exact: true }).fill(owner.username)
   await page.getByLabel('密码', { exact: true }).fill(owner.password)
-  await button('登录').click()
-  await expect(button('我的账号').locator('.update-dot')).toBeVisible()
-  await button('我的账号').click()
-  await button('系统更新').click()
-  await expect(page.getByText('隔离演练', { exact: true })).toBeVisible()
-  await expect(page.locator('.update-summary')).toContainText(version)
-  const submitted = page.waitForResponse(res => res.url().endsWith('/api/updates/apply'))
-  await button('一键升级').click()
-  const response = await submitted
-  assert.equal(response.status(), 200)
-  const { taskId } = await response.json()
-  assert.match(taskId, /^[a-f0-9]{32}$/)
-  await expect(page.locator('.update-summary')).toContainText(
-    expected === 'restored' ? '已恢复原版本' : '升级成功', { timeout: 180000 })
-  assert.equal(submissions, 1)
-  console.log(JSON.stringify({ taskId, chrome: browser.version() }))
+  if (claimImage) {
+    await page.getByLabel('确认密码', { exact: true }).fill(owner.password)
+    await button('创建并进入').click()
+    await expect(button('我的账号')).toBeVisible()
+    console.log('Local card decoded and claimed in Chrome', browser.version())
+  } else {
+    await button('登录').click()
+    await expect(button('我的账号').locator('.update-dot')).toBeVisible()
+    await button('我的账号').click()
+    await button('系统更新').click()
+    await expect(page.getByText('隔离演练', { exact: true })).toBeVisible()
+    await expect(page.locator('.update-summary')).toContainText(version)
+    const submitted = page.waitForResponse(res => res.url().endsWith('/api/updates/apply'))
+    await button('一键升级').click()
+    const response = await submitted
+    assert.equal(response.status(), 200)
+    const { taskId } = await response.json()
+    assert.match(taskId, /^[a-f0-9]{32}$/)
+    await expect(page.locator('.update-summary')).toContainText(
+      expected === 'restored' ? '已恢复原版本' : '升级成功', { timeout: 180000 })
+    assert.equal(submissions, 1)
+    console.log(JSON.stringify({ taskId, chrome: browser.version() }))
+  }
 } finally {
   await browser?.close()
   proxy.close()

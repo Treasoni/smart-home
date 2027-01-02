@@ -618,3 +618,117 @@ def test_maintenance_gate_blocks_requests_but_not_health_or_startup(monkeypatch,
         assert await exchange("http", "/api/rooms") == {"type": "passed"}
 
     asyncio.run(run())
+
+
+def offline_images(machine):
+    host, docker = machine
+    images = docker.objects["image"]
+    ids = {s: images[REPO + "@" + digest]["Id"] for s, digest in RELEASE["images"].items()}
+    ids["libretv"] = docker.add_libretv()["Id"]
+    ids["updater"] = UPDATER
+    images[ids["cinema"]]["Config"]["Labels"][engine.LIBRETV_IMAGE] = LIBRETV_REF
+    images[ids["hub"]]["Config"]["Labels"]["io.smart-home.claim"] = "v1"
+    images[UPDATER] = images[REPO + "@" + UPDATER] = {
+        "Id": UPDATER, "Os": "linux", "Architecture": "arm64", "Config": {"Labels": {"io.smart-home.offline": "v1"}}}
+    docker.objects["container"]["updater"]["Image"] = UPDATER
+    return ids
+
+
+def test_offline_bootstrap_binds_local_image_ids_to_the_signed_release(machine):
+    ids = offline_images(machine)
+    key = Ed25519PrivateKey.generate()
+    signed = channel.sign(RELEASE, key)
+    public = channel.public_key(key)
+    release = channel.verify(signed, public, REPO)
+    bundle = channel.sign_offline(release, ids, LIBRETV_REF, key)
+    source = install.render(signed, public, UPDATER, repository=REPO, offline=bundle)
+    assert "pull_policy: never" in source and "image: " + UPDATER in source
+    assert 'OFFLINE_BUNDLE: "' + bundle + '"' in source
+    assert "pull_policy" not in install.render(signed, public, UPDATER, repository=REPO)
+    doc = channel.parse(base64.b64decode(bundle))
+    doc["ids"]["hub"] = channel.digest(b"unknown")
+    tampered = base64.b64encode(json.dumps(doc).encode()).decode()
+    other = channel.sign({**RELEASE, "version": "v2.0.1"}, key)
+    for data, updater, manifest in ((signed, UPDATER, tampered), (signed, UPDATER, ""),
+                                    (other, UPDATER, bundle), (signed, channel.digest(b"wrong"), bundle)):
+        with pytest.raises(ValueError):
+            install.render(data, public, updater, repository=REPO, offline=manifest)
+
+
+@pytest.mark.parametrize("problem", [None, "missing", "platform", "role", "identity", "source", "release", "updater"])
+def test_offline_first_boot_has_no_registry_fallback(machine, problem):
+    host, docker = machine
+    ids = offline_images(machine)
+    key = Ed25519PrivateKey.generate()
+    public = channel.public_key(key)
+    release = channel.verify(channel.sign(RELEASE, key), public, REPO)
+    host.offline = channel.verify_offline(channel.sign_offline(release, ids, LIBRETV_REF, key), release, public)
+    # Simulate loading by ID into a fresh installation without registry metadata.
+    images = docker.objects["image"]
+    images[ids["libretv"]].pop("RepoDigests")
+    for name in list(images):
+        if "@" in name:
+            del images[name]
+    if problem == "missing":
+        del images[ids["cinema"]]
+    if problem == "platform":
+        images[ids["libretv"]]["Architecture"] = "amd64"
+    if problem == "role":
+        images[ids["hub"]]["Config"]["Labels"][engine.MANAGED] = "cinema-v1"
+    if problem == "identity":
+        images[ids["cinema"]]["Id"] = ids["hub"]
+    if problem == "source":
+        images[ids["cinema"]]["Config"]["Labels"][engine.LIBRETV_IMAGE] = LIBRETV_REF[:-1] + "a"
+    if problem == "updater":
+        docker.objects["container"]["updater"]["Image"] = channel.digest(b"other")
+    if problem == "release":
+        release = {**release, "signature": "another"}
+    volumes = host.volume_names("1" * 32)
+    if problem:
+        with pytest.raises(RuntimeError):
+            host.controls()
+            host.prepare(release, volumes)
+        assert not any(call[1] == "create" for call in docker.calls)
+    else:
+        host.controls()
+        deployment = host.prepare(release, volumes)
+        host.provision(deployment["volumes"], first=True)
+        host.boot(deployment)
+        host.audit(deployment)
+        assert all(deployment["ids"][s] == ids[s] for s in ("hub", "cinema", "libretv"))
+        assert host.prepare(release, deployment["volumes"], deployment) == deployment
+    assert not any(call[0] == "pull" for call in docker.calls)
+
+
+def test_pack_offline_exports_only_approved_ids_and_a_verified_installer(machine, monkeypatch, tmp_path):
+    import hashlib
+    from deploy import pack_offline
+
+    ids = offline_images(machine)
+    key = Ed25519PrivateKey.generate()
+    signed = channel.sign(RELEASE, key)
+    public = channel.public_key(key)
+    output = tmp_path / "package"
+
+    def save(images, path):
+        assert sorted(images) == sorted(ids.values())
+        path.write_bytes(b"only approved local images")
+
+    monkeypatch.setattr(pack_offline, "save_images", save)
+    pack_offline.build(output, signed, key, public, UPDATER, repository=REPO)
+    assert set(f.name for f in output.iterdir()) == {"images.tar", "compose.offline.yaml", "SHA256SUMS"}
+    sums = (output / "SHA256SUMS").read_text().splitlines()
+    for name in ("images.tar", "compose.offline.yaml"):
+        assert hashlib.sha256((output / name).read_bytes()).hexdigest() + "  " + name in sums
+    yaml = (output / "compose.offline.yaml").read_text()
+    assert "pull_policy: never" in yaml and "PRIVATE KEY" not in yaml
+    assert not any(call[0] == "pull" for call in machine[1].calls)
+    with pytest.raises(FileExistsError):
+        pack_offline.build(output, signed, key, public, UPDATER, repository=REPO)
+    for service, label in (("updater", "io.smart-home.offline"), ("hub", "io.smart-home.claim")):
+        item = machine[1].objects["image"][ids[service]]
+        item["Config"]["Labels"].pop(label)
+        with pytest.raises(RuntimeError):
+            pack_offline.build(tmp_path / service, signed, key, public, UPDATER, repository=REPO)
+        item["Config"]["Labels"][label] = "v1"
+        assert not (tmp_path / service / "compose.offline.yaml").exists()

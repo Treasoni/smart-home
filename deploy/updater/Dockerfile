@@ -1,6 +1,7 @@
 # Build from the repository root with this file's allowlisted context.
 FROM docker:29-cli AS client
 FROM python:3.12-slim
+LABEL io.smart-home.offline="v1"
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 DOCKER_HOST=unix:///var/run/docker.sock
 COPY --from=client /usr/local/bin/docker /usr/local/bin/docker
 RUN pip install --no-cache-dir --disable-pip-version-check cryptography==51.0.1

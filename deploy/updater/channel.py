@@ -21,6 +21,8 @@ INDEXES = ("application/vnd.oci.image.index.v1+json", "application/vnd.docker.di
 IMAGES = (MANIFEST, "application/vnd.docker.distribution.manifest.v2+json")
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 RELEASE_LIMIT = 8192
+LIBRETV_REFERENCE = re.compile(r"ghcr[.]io/librespark/libretv@sha256:[0-9a-f]{64}")
+_OFFLINE_DOMAIN = b"smart-home/offline-images/v1\x00"
 _DOMAIN = b"smart-home/updates-stable/v1\x00"
 _NUMBER = r"(?:0|[1-9][0-9]{0,8})"
 
@@ -122,6 +124,39 @@ def verify(data: bytes, public_key: str, repository: str) -> dict:
     except InvalidSignature as error:
         raise ValueError("升级清单签名不匹配") from error
     return {**payload, "signature": signature}
+
+
+def _offline_message(payload: dict, release: dict) -> bytes:
+    # Docker save/load does not always preserve repository references. Authenticate
+    # the exact local IDs independently, bound to one verified release.
+    ids = payload.get("ids")
+    if (set(payload) != {"release", "ids", "libretv"} or payload["release"] != release["signature"]
+            or not isinstance(ids, dict) or set(ids) != {"hub", "cinema", "libretv", "updater"}
+            or not all(isinstance(v, str) and DIGEST.fullmatch(v) for v in ids.values())
+            or len(set(ids.values())) != len(ids) or not isinstance(payload["libretv"], str)
+            or not LIBRETV_REFERENCE.fullmatch(payload["libretv"])):
+        raise ValueError("离线镜像清单与初始版本不匹配")
+    return _OFFLINE_DOMAIN + _encode(payload)
+
+
+def sign_offline(release: dict, ids: dict, libretv: str, key: Ed25519PrivateKey) -> str:
+    verify(_encode(release), public_key(key), release["repository"])
+    payload = {"release": release["signature"], "ids": ids, "libretv": libretv}
+    signature = key.sign(_offline_message(payload, release))
+    return _base64(_encode({**payload, "signature": _base64(signature)}))
+
+
+def verify_offline(encoded: str, release: dict, public_key: str) -> dict:
+    if not isinstance(encoded, str) or len(encoded) > 4096:
+        raise ValueError("无效的离线镜像清单")
+    payload = parse(base64.b64decode(encoded, validate=True))
+    signature = _decode(payload.pop("signature", None), 64)
+    try:
+        key = Ed25519PublicKey.from_public_bytes(_decode(public_key, 32))
+        key.verify(signature, _offline_message(payload, release))
+    except InvalidSignature as error:
+        raise ValueError("离线镜像签名不匹配") from error
+    return {**payload, "sources": release["images"]}
 
 
 def digest(data: bytes) -> str:

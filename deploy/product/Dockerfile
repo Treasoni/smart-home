@@ -61,6 +61,7 @@ HEALTHCHECK --interval=5s --timeout=4s --start-period=15s --retries=8 \
 
 FROM runtime AS smart-home
 LABEL io.smart-home.managed="hub-v1"
+LABEL io.smart-home.claim="v1"
 LABEL io.smart-home.wall-bridge="1"
 ENV SMART_HOME_DB=/data/smart-home.sqlite3
 RUN apt-get update && apt-get install -y --no-install-recommends openssh-client ca-certificates \

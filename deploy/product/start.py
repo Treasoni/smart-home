@@ -310,7 +310,11 @@ def serve(product):
                                               else "/setup-data/tls.sha256").read_text().strip(), flush=True)
     if automatic and product == "home":
         print("如果未启用局域网名称发现，请用部署机 IPv4 生成首次连接二维码。", flush=True)
-        print("命令：docker compose exec -T hub python /opt/product/start.py connection <部署机IPv4>", flush=True)
+        if os.getenv("SMART_HOME_UPDATES") == "1":
+            print("家庭连接卡只含地址。首位管理员还需要本机认领卡。", flush=True)
+            print("命令：docker exec smart-home-managed-hub python /opt/product/start.py connection <部署机IPv4>", flush=True)
+        else:
+            print("命令：docker compose exec -T hub python /opt/product/start.py connection <部署机IPv4>", flush=True)
         print_connection(lan_host)
     subprocess.run([*NGINX, "-t", "-q"], check=True)
     search = None

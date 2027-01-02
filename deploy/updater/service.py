@@ -84,7 +84,7 @@ def serve(manager):
         os.chown(path, 10001, 10001)
         path.chmod(0o660)
         server.timeout = 1
-        next_check = 0
+        next_check = float("inf") if manager.engine.offline else 0
         while True:
             # A worker can fail to persist even the error state, e.g. on a full
             # disk. Exit so recovery reads the last durable record under flock.
@@ -127,6 +127,9 @@ def main():
             engine = Engine(os.environ["PROJECT"], os.environ["REPOSITORY"])
             manager = Manager(engine, os.environ["PUBLIC_KEY"], base64.b64decode(
                 os.environ["INITIAL_RELEASE"], validate=True))
+            if "OFFLINE_BUNDLE" in os.environ:
+                engine.offline = channel.verify_offline(
+                    os.environ["OFFLINE_BUNDLE"], manager.initial, manager.public_key)
             try:
                 engine.controls()
             except Exception:
