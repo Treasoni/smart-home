@@ -2,8 +2,6 @@
 
 ## 进行中
 
-T-HOME-01 · Codex 接手第一阶段。先整理 20 项产品决策，验证家庭入口的离线首注、认领卡、隐私默认值、重启及升级兼容和 NAS 离线安装。只在独立测试环境验证，不修改在用服务或卷。
-
 T-DIST-18 · development P5 本地开发交接完成，负责人 Codex。面向首次交付的双产品合装。新增[安装包和升级服务](../../deploy/updates.md)、[签名通道](../../deploy/update-publishing.md)、管理员「系统更新」、维护模式、四卷校验与独立卷恢复。现网根配置、旧安装流程和正式仓库未改。按[18 项验收记录](../../deploy/update-acceptance.md)继续阶段六。
 
 - `python3.12 .ai/agent.py verify --run development T-DIST-18` 最终同轮四项通过。后端和部署 2037 项通过，宿主机没有 FFmpeg 跳过 1 项。使用刚构建的隔离影视镜像运行 `python -m pytest -p no:cacheprovider -q /tmp/check/test_fnos_playback.py`，包含跳过项在内的 2 项通过。前端构建通过，仍有大分块提示。Chrome 280 项通过。源码 Compose、可选 HTTPS、权限及重建持久化均通过。首次完整验证暴露开发构建白名单遗漏，已补齐两份 `.dockerignore`，以独立共享测试目录复验 `python3.12 -B tests/compose_smoke.py` 并重跑全套。
@@ -55,6 +53,15 @@ T-DIST-13 · development P5 本地开发交接完成。阶段 1～6 代码由独
 下一步按[家庭网络实测](../../deploy/dockerhub.md#家庭网络实测)在各目标机记录系统与版本、CPU、Compose、镜像摘要、访问终端、换址耗时、容器 ID、重启数及结果。实际手机及路由器 DHCP 未验。Docker Hub 发布与匿名拉取见 T-DIST-14，公开仓库安装见 T-DIST-15。
 
 ## 已完成
+
+T-HOME-01 · Codex 完成 development P5。已整理[20 项决策和六阶段验收](home-delivery.md)，实现托管盒子和 NAS 的[离线首装](../../deploy/home-offline.md)、[本机认领](../../deploy/home-claim.md)和管理员自愿登记。保留原账号、原卷和既有绑定。未发版，未替换在用的 v1.5.0。
+
+- `python3.12 -B .ai/agent.py verify --run development T-HOME-01` 最终同轮通过。后端 2636 项通过，1 项因宿主缺少 FFmpeg 跳过。前端构建、352 项浏览器测试和 Compose 冒烟通过。单独在隔离影视镜像内运行 `test_fnos_playback.py` 两项全过，含宿主跳过项。首次中止浏览器测试后修正深色终端扫码和首次建号提交失败后的重试，第二次因会话中断停止。其后 Compose 因证书临时目录未共享而失败。通过 `SMART_HOME_TLS_TEST_ROOT` 指向 Colima 已共享位置中的独立临时目录后重新全测。
+- 后端覆盖错卡、补发、并发首注、限流、重放、首次建号回滚及未获同意时不登记。单独运行 `apps/api/.venv/bin/python -m pytest -q apps/api/tests/test_update*.py` 161 项通过，`deploy/test_media_guard.py` 33 项通过。三种认领状态在 320 至 1240 像素间共 36 个布局组合无横向溢出。
+- `apps/api/.venv/bin/python -B tests/offline_smoke.py` 用本地镜像和临时签名打包、导入，禁用升级服务网络并拦截镜像拉取。两套独立数据验证编号不同、浏览器识别卡片、跨机拒绝、手输认领、模拟换址、重启、重新登录及房间数据保留。
+- 用临时脚本 `python3.12 -B workspace/T-HOME-01/network-move.py` 将同一个中枢依次接到三个无默认路由的 Docker 内部网络，客户端分别连接三个实际分配的私网 IP。连接二维码只含当前地址，出厂认领卡在第二个网络可建号。第三个网络重启后拒绝已用卡，原账号、房间、本地名称和证书均保留。脚本只用于本次补验，未纳入仓库。
+- `apps/api/.venv/bin/python -B tests/upgrade_smoke.py --browser` 从旧版中枢通过临时签名通道验证升级、故障回退和重复安装。`--interrupt` 验证升级服务中断恢复、重试成功和重启后数据保留。复测遇到过空间保护、升级后访问影视页时 TLS 握手超时，以及并行浏览器测试时登录超出 5 秒断言时间。清理本任务中已淘汰的两个测试镜像。在全量验证结束后单独复测，四次操作和重复安装全部通过，故障回退耗时 49.73 秒。演练使用独立项目和临时卷，结束后已清理。
+- `python3.12 -B .ai/agent.py check --offline` 和 `git diff --check` 通过。合装演练在本地 ARM64 容器进行，Chrome 固定本次测试的证书公钥。未做真机断网、手机信任、跨架构 NAS 或客户公网验收。下一步 T-HOME-02 验证随装 HA、复用已有实例及跳过三条路径。其余验收见[已知问题](issues.md)。
 
 T-DIST-24 · Codex。用正式 v1.5.0 附件启动本机独立的 `smart-home-managed` 项目及新数据卷。原中枢占用 Wi-Fi 的 8443，测试使用 macOS 仅本机解析的 `.local` 名称和标准端口。保留现用项目及其数据，测试环境持续运行。
 
