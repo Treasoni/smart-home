@@ -15,6 +15,7 @@ const remoteStatus = {
   activation_waiting: '等待联网',
   activation_failed: '激活未成功',
   activation_config_error: '配置异常',
+  factory_ready: '未登记',
   factory_failed: '预装开通失败',
   revoked: '已撤销',
   unbound: '待绑定',
@@ -86,12 +87,13 @@ export function PhoneConnect({ title, close, back, remoteSession }: {
   }, [remote, busy])
 
   async function activate() {
-    if (busy || !code.trim()) return
+    const factory = remote?.status === 'factory_ready'
+    if (busy || remoteSession || (!factory && !code.trim())) return
     setBusy(true)
     setRemoteError('')
     setCode('')
     try {
-      publish(await accounts.activate(code.trim()))
+      publish(factory ? await accounts.activateFactory() : await accounts.activate(code.trim()))
     } catch (error) {
       setRemoteError(error instanceof ApiError ? error.message : '提交失败，请刷新状态。')
     } finally {
@@ -146,7 +148,13 @@ export function PhoneConnect({ title, close, back, remoteSession }: {
         </div>
         {busy && !remote && <p className="account-note" role="status">正在读取连接信息…</p>}
         {remote?.status === 'disabled' && <p className="account-note">公网服务尚未开通。</p>}
-        {remote?.status === 'activating' && <p className="account-note">设备正在自动开通，完成后可选择域名。</p>}
+        {remote?.status === 'factory_ready' && <>
+          <p className="account-note">仅在家中使用无需登记。需要外出访问时，可将本机的预装凭据提交给平台。登记后再选择并绑定域名。</p>
+          {!remoteSession && <div className="actions">
+            <button type="button" disabled={busy} className="primary" onClick={() => void activate()}>同意并登记本机</button>
+          </div>}
+        </>}
+        {remote?.status === 'activating' && <p className="account-note">正在向平台登记本机，完成后可选择域名。</p>}
         {remote?.status === 'activation_waiting' && <p className="account-note">暂时连不上开通服务，设备会自动重试。家庭 Wi-Fi 入口仍可使用。</p>}
         {remote?.status === 'revoked' && <p className="account-note">公网服务已撤销，请联系安装人员。</p>}
         {(remote?.status === 'factory_failed' || remote?.status === 'activation_config_error') &&
@@ -159,7 +167,7 @@ export function PhoneConnect({ title, close, back, remoteSession }: {
                 <input type="password" value={code} maxLength={64} autoComplete="off" spellCheck={false}
                   placeholder="粘贴一次性激活码" onChange={event => { setCode(event.target.value); setRemoteError('') }} />
               </label>
-              <p className="account-note">每个码只能开通一台设备。选定并绑定域名后才能从外网访问。</p>
+              <p className="account-note">仅在家中使用无需激活。点击激活将向平台登记本机，绑定域名后才能从外网访问。</p>
               <div className="actions"><button type="submit" className="primary" disabled={!code.trim()}>激活设备</button></div>
             </fieldset>
           </form>}
@@ -180,7 +188,8 @@ export function PhoneConnect({ title, close, back, remoteSession }: {
                 autoCapitalize="none" spellCheck={false} aria-describedby="connect-domain-preview"
                 onChange={event => { setPrefix(event.target.value); setRemoteError(''); setNotice('') }} />
             </label>
-            <p id="connect-domain-preview" className="account-note">https://{prefixValue || 'myhome'}.{domain}/</p>
+            <p id="connect-domain-preview" className="account-note">{prefixValue
+              ? `https://${prefixValue}.${domain}/` : '填写前缀后预览网址，绑定成功后才能使用。'}</p>
             <div className="actions">
               {remote?.prefix && <button type="button" className="secondary" onClick={() => void changeBinding(true)}>停用公网访问</button>}
               <button type="submit" className="primary" disabled={!prefixValue || prefixValue === remote?.prefix}>

@@ -1,4 +1,4 @@
-"""Durable first-boot enrollment. No domain is requested during activation."""
+"""Durable enrollment after the local administrator opts in. No domain is requested during activation."""
 
 import json
 import os
@@ -51,11 +51,32 @@ def state(directory):
         pending = read_json(directory / "activation.json")
     except FileNotFoundError:
         return "activation_required"
+    return _status(pending)
+
+
+def _status(pending):
     if pending.get("rejected"):
         return "factory_failed" if pending["factory"] else "activation_failed"
-    if pending.get("endpoint") != endpoint():
+    factory = pending.get("factory")
+    code = pending.get("code")
+    if (pending.get("endpoint") != endpoint() or type(factory) is not bool or not isinstance(code, str)
+            or not re.fullmatch(("F" if factory else "S") + "[A-Z2-7]{26}", code)):
         return "activation_config_error"
+    # Old factory records (including retries) do not imply the owner's consent.
+    # A self-install code is submitted by the authenticated local administrator.
+    if factory and pending.get("consent") is not True:
+        return "factory_ready"
     return "activation_waiting" if pending.get("attempt") else "activating"
+
+
+def consent(directory: Path):
+    with exclusive(directory):
+        if ((directory / "access.json").exists() or (directory / "binding.json").exists()
+                or state(directory) != "factory_ready"):
+            raise FileExistsError
+        path = directory / "activation.json"
+        pending = read_json(path)
+        persist(path, {**pending, "consent": True})
 
 
 def stage(directory, raw, *, factory):
@@ -111,7 +132,7 @@ def tick(directory: Path):
                         and saved.tunnel_token == pending.get("tunnel_token")):
                     path.unlink()
                 return 30
-            if pending.get("rejected") or pending["endpoint"] != endpoint():
+            if _status(pending) not in {"activating", "activation_waiting"}:
                 return 2
             if pending.get("next", 0) > time.time():
                 return min(300, pending["next"] - time.time())

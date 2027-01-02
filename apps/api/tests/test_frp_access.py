@@ -322,6 +322,8 @@ def test_activation_survives_lost_reply(db, cert, tmp_path, monkeypatch, factory
     assert activation.state(directory) == "activation_config_error"
     assert activation.tick(directory) == 2
     monkeypatch.setenv("SMART_HOME_PROVISION_URL", db.control)
+    if factory:
+        activation.consent(directory)
     sent = []
     client = httpx2.Client
     with TestClient(main.create_app(db, (secrets.token_hex(32), cert))) as api:
@@ -372,6 +374,8 @@ def test_activation_rejection_throttle_and_retry(db, cert, tmp_path, monkeypatch
         directory = tmp_path / str(factory)
         code = ("F" if factory else "S") + "A" * 26
         activation.stage(directory, code, factory=factory)
+        if factory:
+            activation.consent(directory)
         activation.tick(directory)
         assert code not in (directory / "activation.json").read_text()
         assert activation.state(directory) == ("factory_failed" if factory else "activation_failed")

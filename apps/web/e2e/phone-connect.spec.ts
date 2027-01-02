@@ -32,6 +32,14 @@ async function household(page: Page, { remote = false, member = false } = {}) {
     if (path === '/api/connect') {
       return route.fulfill({ json: { available: true, url: localUrl, host: 'smart-home-ab12cd34.local', fingerprint, qr } })
     }
+    if (path === '/api/account/remote-access/activate-factory') {
+      expect(request.method()).toBe('POST')
+      expect(request.headers()['x-smart-home']).toBe('1')
+      expect(request.postDataJSON()).toEqual({ confirm: true })
+      state.activation = 'activating'
+      state.writes.push('consent')
+      return route.fulfill({ status: 202, json: { status: state.activation } })
+    }
     if (path === '/api/account/remote-access/activate') {
       expect(request.method()).toBe('POST')
       expect(request.headers()['x-smart-home']).toBe('1')
@@ -186,4 +194,31 @@ test('预装设备离线自动重试，保留家庭连接卡，撤销后不重�
   await expect(panel.getByText('已撤销', { exact: true })).toBeVisible()
   await expect(panel.getByLabel('自装激活码')).toHaveCount(0)
   expect(state.writes).toEqual([])
+})
+
+test('预装盒子查看、刷新或放弃均不登记，管理员主动登记后才选域名', async ({ page }) => {
+  await page.setViewportSize({ width: 340, height: 710 })
+  const state = await household(page)
+  state.activation = 'factory_ready'
+  await page.goto('/')
+  await page.getByRole('button', { name: '我的账号' }).click()
+  const panel = await openPhoneConnect(page)
+  await expect(panel.getByText(/仅在家中使用无需登记/)).toBeVisible()
+  await expect(panel.getByLabel('自装激活码')).toHaveCount(0)
+  await expect(panel.getByLabel('域名前缀')).toHaveCount(0)
+  await panel.getByRole('button', { name: '刷新状态' }).click()
+  await expect(panel.getByRole('img', { name: '家庭 Wi-Fi 二维码' })).toBeVisible()
+  await panel.getByRole('button', { name: '返回', exact: true }).click()
+  await openPhoneConnect(page)
+  expect(state.writes).toEqual([])
+  await panel.getByRole('button', { name: '同意并登记本机' }).click()
+  await expect(panel.getByText('开通中', { exact: true })).toBeVisible()
+  state.activation = ''
+  const prefix = panel.getByLabel('域名前缀')
+  await expect(prefix).toBeVisible({ timeout: 8000 })
+  await expect(panel.getByText('https://myhome.' + domain + '/')).toHaveCount(0)
+  await prefix.fill('happy')
+  await expect(panel.getByText('https://happy.' + domain + '/')).toBeVisible()
+  expect(state.writes).toEqual(['consent'])
+  expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
 })

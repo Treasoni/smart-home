@@ -145,3 +145,86 @@ def test_only_local_admin_can_submit_self_code(provisioned, browser, owner, monk
         assert result.json()["status"] == "activating" and data["code"] not in result.text
         assert admin.post(endpoint, json=data).status_code == 409
         assert admin.put(ROUTE, json={"prefix": "testbox"}).status_code == 409
+
+
+def test_factory_enrollment_requires_explicit_local_administrator_consent(provisioned, browser, owner, monkeypatch):
+    activation = remote_access.remote_activation
+    monkeypatch.setenv("SMART_HOME_PROVISION_URL", "https://provision.example.net")
+    (provisioned / "access.json").unlink()
+    proof = "F" + "A" * 26
+    activation.stage(provisioned, proof, factory=True)
+    pending = provisioned / "activation.json"
+    exchange = Mock(return_value=None)
+    monkeypatch.setattr(activation, "exchange", exchange)
+    for _ in range(3):
+        activation.tick(provisioned)
+    exchange.assert_not_called()
+    assert activation.state(provisioned) == "factory_ready"
+    assert "control_token" not in pending.read_text()
+    original = pending.read_bytes()
+    endpoint = ROUTE + "/activate-factory"
+    data = {"confirm": True}
+    with browser(LAN) as admin, browser(LAN) as member:
+        for connection in (admin, member):
+            connection.headers.update({"X-Forwarded-Proto": "https", "Origin": LAN})
+        assert admin.post(endpoint, json=data).status_code == 401
+        assert admin.post("/api/auth/setup", json=owner).status_code == 201
+        status = admin.get(ROUTE)
+        assert status.json()["status"] == "factory_ready" and proof not in status.text
+        account = {"username": "member", "password": "family-member-pass"}
+        assert admin.post("/api/users", json=account).status_code == 201
+        assert member.post("/api/auth/login", json=account).status_code == 200
+        assert member.post(endpoint, json=data).status_code == 403
+        assert admin.post(endpoint, json=data, headers={"Origin": PUBLIC}).status_code == 403
+        for invalid in ({"confirm": False}, {"confirm": 1}, {}, {**data, "code": proof}):
+            response = admin.post(endpoint, json=invalid)
+            assert response.status_code == 422 and proof not in response.text
+        assert pending.read_bytes() == original
+        exchange.assert_not_called()
+        # Do not let the background worker race the explicit check below.
+        tick = activation.tick
+        monkeypatch.setattr(activation, "tick", lambda directory: 60)
+        result = admin.post(endpoint, json=data)
+        assert result.status_code == 202 and result.json()["status"] == "activating"
+        assert admin.post(endpoint, json=data).status_code == 409
+        assert proof not in result.text
+        tick(provisioned)
+        exchange.assert_called_once()
+        assert activation.state(provisioned) == "factory_failed"
+
+
+def test_legacy_pending_factory_waits_without_new_registration(provisioned, monkeypatch):
+    activation = remote_access.remote_activation
+    url = "https://provision.example.net"
+    monkeypatch.setenv("SMART_HOME_PROVISION_URL", url)
+    (provisioned / "access.json").unlink()
+    record = {"code": "F" + "A" * 26, "endpoint": url, "factory": True, "attempt": 1,
+              "control_token": "a" * 43, "tunnel_token": "b" * 43}
+    exchange = Mock(return_value=None)
+    monkeypatch.setattr(activation, "exchange", exchange)
+    for fields in ({}, {"consent": 1}, {"consent": "yes"}):
+        activation.persist(provisioned / "activation.json", {**record, **fields})
+        assert activation.state(provisioned) == "factory_ready"
+        activation.tick(provisioned)
+        exchange.assert_not_called()
+    activation.consent(provisioned)
+    activation.tick(provisioned)
+    exchange.assert_called_once()
+
+
+def test_remote_admin_cannot_confirm_factory_activation(provisioned, browser, owner, monkeypatch, tmp_path):
+    (provisioned / "access.json").unlink()
+    activation = remote_access.remote_activation
+    monkeypatch.setenv("SMART_HOME_PROVISION_URL", "https://provision.example.net")
+    activation.stage(provisioned, "F" + "A" * 26, factory=True)
+    host = "myhome." + DOMAIN
+    bound = tmp_path / "bound"
+    bound.write_text(host + "\n")
+    monkeypatch.setenv("SMART_HOME_PUBLIC_HOST_FILE", str(bound))
+    with browser(LAN) as admin, browser("https://" + host) as remote:
+        admin.headers.update({"X-Forwarded-Proto": "https", "Origin": LAN})
+        assert admin.post("/api/auth/setup", json=owner).status_code == 201
+        remote.headers.update({"X-Forwarded-Proto": "https", "X-Smart-Home-Public": "1", "Origin": "https://" + host})
+        assert remote.post("/api/auth/login", json=owner).status_code == 200
+        assert remote.post(ROUTE + "/activate-factory", json={"confirm": True}).status_code == 403
+        assert activation.state(provisioned) == "factory_ready"

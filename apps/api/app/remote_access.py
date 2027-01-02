@@ -33,9 +33,14 @@ class ActivationRequest(BaseModel):
     code: str
 
 
+class FactoryConsent(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    confirm: bool
+
+
 class RemoteStatus(BaseModel):
     status: Literal["disabled", "unbound", "online", "offline", "revoked", "activation_required",
-                    "activation_failed", "factory_failed", "activating", "activation_waiting", "activation_config_error"]
+                    "activation_failed", "factory_ready", "factory_failed", "activating", "activation_waiting", "activation_config_error"]
     base_domain: str | None = None
     prefix: str | None = None
     url: str | None = None
@@ -163,22 +168,38 @@ async def follow_binding(data: Path) -> None:
         await asyncio.sleep(delay)
 
 
-@router.post("/activate", status_code=202)
-def activate(payload: ActivationRequest, request: Request) -> RemoteStatus:
+def start_activation(request: Request, code: str | None = None) -> RemoteStatus:
     with authorized(request, admin=True):
         if (request.state.remote or not request.state.lan or not request.app.state.auto_lan
                 or os.getenv("SMART_HOME_REMOTE_CAPABLE") != "1" or not remote_activation.endpoint()):
             raise HTTPException(403, "请从已配置开通服务的中枢家庭入口激活")
-    directory = Path(request.app.state.db_path).parent / "remote"
-    try:
-        remote_activation.stage(directory, payload.code, factory=False)
-    except (BlockingIOError, FileExistsError):
-        raise HTTPException(409, "已有开通记录，请刷新状态") from None
-    except ValueError:
-        raise HTTPException(422, "请检查自装激活码的格式") from None
-    except OSError:
-        raise HTTPException(503, "无法保存开通信息，请检查设备存储") from None
+        directory = request.app.state.db_path.parent / "remote"
+        try:
+            if code is None:
+                remote_activation.consent(directory)
+            else:
+                remote_activation.stage(directory, code, factory=False)
+        except (BlockingIOError, FileExistsError):
+            raise HTTPException(409, "开通记录已变化，请刷新状态") from None
+        except (ValueError, KeyError):
+            if code is None:
+                raise HTTPException(503, "请检查设备的预装配置") from None
+            raise HTTPException(422, "请检查自装激活码的格式") from None
+        except OSError:
+            raise HTTPException(503, "无法保存开通信息，请检查设备存储") from None
     return RemoteStatus(status="activating")
+
+
+@router.post("/activate", status_code=202)
+def activate(payload: ActivationRequest, request: Request) -> RemoteStatus:
+    return start_activation(request, payload.code)
+
+
+@router.post("/activate-factory", status_code=202)
+def activate_factory(payload: FactoryConsent, request: Request) -> RemoteStatus:
+    if not payload.confirm:
+        raise HTTPException(422, "请确认是否向平台登记本机")
+    return start_activation(request)
 
 
 @router.get("")
@@ -215,7 +236,7 @@ def provision(action: str) -> None:
         raise ValueError("配置文件过大")
     if action == "factory":
         remote_activation.stage(directory, raw.decode("ascii"), factory=True)
-        print("出厂凭据已写入，联网后将自动开通。")
+        print("出厂凭据已写入，等待家庭管理员选择是否登记。")
         return
     with remote_activation.exclusive(directory):
         if (directory / "activation.json").exists():
