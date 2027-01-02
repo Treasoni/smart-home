@@ -150,6 +150,7 @@ src/**
 !src/http.ts
 !src/accounts.ts
 !src/Auth.tsx
+!src/ClaimCard.tsx
 !src/AccountDialog.tsx
 !src/PhoneConnect.tsx
 !src/cinemaRoutes.ts

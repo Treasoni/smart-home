@@ -67,7 +67,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends openssh-client 
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 10001 smart-home \
     && useradd --uid 10001 --gid 10001 --no-create-home --home-dir /nonexistent smart-home
-COPY apps/api/app/auth.py apps/api/app/connect.py apps/api/app/device_events.py apps/api/app/devices.py \
+COPY apps/api/app/auth.py apps/api/app/claim.py apps/api/app/connect.py apps/api/app/device_events.py apps/api/app/devices.py \
      apps/api/app/floor_plan.py apps/api/app/partitions.py apps/api/app/geometry.py apps/api/app/ha*.py \
      apps/api/app/main.py apps/api/app/mobile_access.py apps/api/app/model_validation.py apps/api/app/models.py \
      apps/api/app/permissions.py apps/api/app/remote_access.py apps/api/app/remote_activation.py apps/api/app/remote_config.py apps/api/app/rooms.py apps/api/app/security.py \

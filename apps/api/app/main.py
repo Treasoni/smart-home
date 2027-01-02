@@ -8,7 +8,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from . import auth, devices, floor_plan, ha, ha_events, mobile_access, models, permissions, rooms, textures, updates, users
+from . import auth, claim, devices, floor_plan, ha, ha_events, mobile_access, models, permissions, rooms, textures, updates, users
 from . import connect as lan_connect, remote_access
 from .database import connect, initialize
 from .device_events import DeviceEvents, router as events_router
@@ -32,10 +32,7 @@ async def lifespan(app: FastAPI):
     app.state.mobile_grant = None
     app.state.db_path = Path(os.getenv("SMART_HOME_DB", "data/smart-home.sqlite3"))
     initialize(app.state.db_path)
-    if os.getenv("SMART_HOME_UPDATES") == "1" and (app.state.db_path.parent / ".hub-claimed").exists():
-        with connect(app.state.db_path) as db:
-            if not db.execute("SELECT 1 FROM users WHERE role='admin' AND enabled=1").fetchone():
-                raise RuntimeError("中枢管理员记录缺失，请检查原数据卷")
+    app.state.claim_required = claim.initialize(app.state.db_path)
     app.state.active_lights = set()
     app.state.light_channel = LightChannel()
     app.state.device_events = DeviceEvents()

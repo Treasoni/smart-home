@@ -6,6 +6,8 @@ import secrets
 import httpx2
 import pytest
 
+from app import claim
+
 HOST = "192.168.1.20"
 ORIGIN = f"https://{HOST}:8443"
 BASE = "/api/updates"
@@ -46,6 +48,14 @@ def service(monkeypatch, tmp_path):
     return calls, responses
 
 
+def setup(client, owner):
+    state = client.get("/api/auth/session").json()
+    if "claim" in state:
+        _, code = claim.issue(client.app.state.db_path)
+        owner = {**owner, "claim_code": code}
+    return client.post("/api/auth/setup", json=owner)
+
+
 @pytest.fixture
 def hub(service, browser):
     with browser(ORIGIN) as client:
@@ -59,7 +69,7 @@ def test_anonymous_and_cinema_members_cannot_read_check_or_apply(hub, owner, ser
         assert hub.post(BASE + "/check").status_code == expected
         assert hub.post(BASE + "/apply", json=TARGET).status_code == expected
         if expected == 401:
-            assert hub.post("/api/auth/setup", json=owner).status_code == 201
+            assert setup(hub, owner).status_code == 201
             member = {"username": "家人", "password": secrets.token_urlsafe(16)}
             user = hub.post("/api/users", json=member).json()
             assert hub.patch("/api/users/" + user["id"], json={"cinema": True}).status_code == 200
@@ -72,7 +82,7 @@ def test_not_installed(monkeypatch, service, browser, owner, feature):
     monkeypatch.delenv(feature)
     with browser(ORIGIN) as client:
         client.headers.update({"origin": ORIGIN, "x-forwarded-proto": "https"})
-        assert client.post("/api/auth/setup", json=owner).status_code == 201
+        assert setup(client, owner).status_code == 201
         assert client.get(BASE).json() == {"enabled": False}
         assert client.post(BASE + "/check").status_code == 404
         assert client.post(BASE + "/apply", json=TARGET).status_code == 404
@@ -81,7 +91,7 @@ def test_not_installed(monkeypatch, service, browser, owner, feature):
 
 def test_fixed_socket_commands_and_public_fields_only(hub, owner, service):
     calls, _ = service
-    assert hub.post("/api/auth/setup", json=owner).status_code == 201
+    assert setup(hub, owner).status_code == 201
     hub.headers["authorization"] = "test"
     assert hub.get(BASE + "?path=/apply").json() == STATUS
     assert hub.post(BASE + "/check", json={"arbitrary": True}).json() == STATUS
@@ -95,7 +105,7 @@ def test_fixed_socket_commands_and_public_fields_only(hub, owner, service):
 
 
 def test_bad_requests_never_reach_service(hub, owner, service):
-    assert hub.post("/api/auth/setup", json=owner).status_code == 201
+    assert setup(hub, owner).status_code == 201
     for data in ({}, {"version": "latest"}, {"version": "v1.4.0\n"}, {**TARGET, "image": "other"}):
         assert hub.post(BASE + "/apply", json=data).status_code == 422
     for headers in ({"origin": "https://evil.invalid"}, {"x-smart-home": ""}):
@@ -107,7 +117,7 @@ def test_bad_requests_never_reach_service(hub, owner, service):
 
 def test_conflict_and_service_failures_are_not_retried(hub, owner, service):
     calls, responses = service
-    assert hub.post("/api/auth/setup", json=owner).status_code == 201
+    assert setup(hub, owner).status_code == 201
     responses.extend([
         httpx2.Response(409, json={"detail": "升级正在进行", "private": "internal"}),
         httpx2.Response(307, headers={"location": "http://other/"}),
@@ -125,7 +135,7 @@ def test_conflict_and_service_failures_are_not_retried(hub, owner, service):
 def test_revoke_an_open_admin_session_before_apply(hub, owner, service, database):
     from app.database import connect
 
-    assert hub.post("/api/auth/setup", json=owner).status_code == 201
+    assert setup(hub, owner).status_code == 201
     assert hub.get(BASE).json()["available"]
     with connect(database) as db:
         db.execute("UPDATE users SET role='member'")
@@ -136,7 +146,7 @@ def test_revoke_an_open_admin_session_before_apply(hub, owner, service, database
 def test_claimed_home_cannot_offer_first_setup_again(hub, owner, database, browser):
     from app.database import connect
 
-    assert hub.post("/api/auth/setup", json=owner).status_code == 201
+    assert setup(hub, owner).status_code == 201
     with connect(database) as db:
         db.execute("DELETE FROM users")
     with pytest.raises(RuntimeError, match="中枢管理员记录缺失"):

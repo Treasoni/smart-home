@@ -167,6 +167,7 @@
 !/apps/api/tests/test_textures.py
 !/apps/api/tests/test_model_validation.py
 !/apps/api/app/auth.py
+!/apps/api/app/claim.py
 !/apps/api/app/security.py
 !/apps/api/app/users.py
 !/apps/api/app/permissions.py
@@ -190,6 +191,7 @@
 !/apps/api/tests/test_permissions.py
 !/apps/api/tests/conftest.py
 !/apps/api/tests/test_auth.py
+!/apps/api/tests/test_claim.py
 !/apps/api/tests/test_lan_cert.py
 !/apps/api/tests/test_lan.py
 !/apps/api/tests/test_cinema_lan.py
@@ -336,6 +338,7 @@
 !/apps/web/src/http.ts
 !/apps/web/src/accounts.ts
 !/apps/web/src/Auth.tsx
+!/apps/web/src/ClaimCard.tsx
 !/apps/web/src/AccountDialog.tsx
 !/apps/web/src/RoomPermissions.tsx
 !/apps/web/src/DeviceCenter.tsx
@@ -692,6 +695,7 @@ data/
 !/deploy/updater/Dockerfile.dockerignore
 !/deploy/publish_update.py
 !/deploy/update-publishing.md
+!/deploy/home-claim.md
 !/deploy/updates.md
 !/deploy/update-acceptance.md
 !/apps/api/app/maintenance.py
@@ -718,6 +722,7 @@ data/
 !/apps/web/src/PhoneConnect.tsx
 !/apps/web/src/cinemaRoutes.ts
 !/apps/web/e2e/phone-connect.spec.ts
+!/apps/web/e2e/claim.spec.ts
 !/deploy/compose.discovery.yaml
 !/deploy/connection-card.py
 !/deploy/product/mdns.py

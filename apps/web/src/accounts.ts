@@ -4,7 +4,8 @@ import type { Access, Kind } from './rooms'
 
 export type Role = 'admin' | 'member'
 export type User = { id: string; username: string; role: Role; enabled: boolean; cinema?: boolean }
-export type Session = { setup_required: boolean; user: User | null; box?: boolean; remote?: boolean }
+export type Claim = { device_id: string; issued: boolean }
+export type Session = { setup_required: boolean; claim?: Claim; user: User | null; box?: boolean; remote?: boolean }
 export type ConnectInfo = { available: boolean; host: string; url: string; fingerprint: string; qr: string }
 export type RemoteAccess = {
   status: 'disabled' | 'unbound' | 'online' | 'offline' | 'revoked' | 'activation_required'
@@ -26,8 +27,8 @@ export const cinemaUrl = (page: 'watch' | 'manage', remote: boolean) =>
 export const roles = { admin: '管理员', member: '家庭成员' }
 export const accounts = {
   session: () => request<Session>('auth/session'),
-  signIn: (setup: boolean, username: string, password: string) =>
-    request<User>(setup ? 'auth/setup' : 'auth/login', 'POST', { username, password }),
+  signIn: (setup: boolean, username: string, password: string, claim_code?: string) =>
+    request<User>(setup ? 'auth/setup' : 'auth/login', 'POST', { username, password, claim_code }),
   logout: () => request<void>('auth/logout', 'POST'),
   password: (current_password: string, new_password: string) =>
     request<void>('auth/password', 'POST', { current_password, new_password }),

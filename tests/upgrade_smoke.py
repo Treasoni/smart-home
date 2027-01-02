@@ -200,7 +200,13 @@ print(json.dumps(report))
 
     def register(self):
         self.owner = credentials()
-        self.admin(HOME, "/api/auth/setup", self.owner, 201)
+        data = self.owner
+        if "claim" in self.admin(HOME, "/api/auth/session"):
+            card = docker("exec", "--user", "10001:10001", self.project + "-hub",
+                          "python", "-m", "app.claim", "issue", "--html")
+            code = re.findall(r"<code>([A-Z2-9-]+)</code>", card)[1]
+            data = {**self.owner, "claim_code": code}
+        self.admin(HOME, "/api/auth/setup", data, 201)
         check(not self.admin(ADMIN, "/api/admin/session")["claimed"], "Expected unclaimed cinema")
         self.room = self.admin(HOME, "/api/rooms", {"name": "客厅", "kind": "living"}, 201)
         member = credentials()

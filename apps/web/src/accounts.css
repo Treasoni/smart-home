@@ -16,6 +16,17 @@
 .welcome-art .brand { position: absolute; top: 34px; left: 36px; color: white }
 .welcome-art .brand img { box-shadow: 0 2px 12px #351f1030; border-radius: 12px }
 .welcome-body { display: grid; align-items: center; padding: 52px clamp(34px, 5vw, 68px) }
+.welcome-body, .welcome-body > *, .claim-form .field, .claim-form input { min-width: 0 }
+.claim-device, .claim-command { display: grid; gap: 5px; border-radius: 14px; background: var(--tint); padding: 14px 16px }
+.claim-device span { color: var(--muted); font-size: 13px }
+.claim-device code { font-size: 17px; color: var(--accent); letter-spacing: .04em; font-weight: 600 }
+.claim-command, .claim-device code { overflow-wrap: anywhere; user-select: all }
+.claim-actions { display: flex; gap: 9px; margin: 16px 0 24px }
+.claim-actions .secondary { flex: auto; font-size: 14px; min-height: 46px; padding-inline: 7px; gap: 6px }
+.claim-actions input[hidden] { display: none }
+.claim-camera { display: grid; gap: 12px; margin-top: 16px }
+.claim-camera video { width: 100%; max-height: 36svh; border-radius: 14px; background: var(--bg) }
+.claim-back { display: flex; gap: 6px; align-items: center; margin: -17px 0 13px; min-height: 40px; color: var(--accent); font-size: 14px }
 .login-form h1 { font-size: 32px }
 .subtitle, .local-note, .account-note { color: var(--muted); font-size: 14px; line-height: 1.6 }
 .subtitle { margin: 10px 0 30px }

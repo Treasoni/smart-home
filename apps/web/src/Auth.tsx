@@ -1,6 +1,7 @@
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react'
 import { ArrowRight, CircleAlert, Eye, EyeOff, RotateCw, ShieldCheck } from 'lucide-react'
 import { accounts, type Session, type User } from './accounts'
+import { ClaimCard } from './ClaimCard'
 import { applyTheme, Brand } from './Design'
 import { ApiError } from './http'
 import { ConnectButton, MobileAccess } from './MobileAccess'
@@ -32,9 +33,10 @@ export function Alert({ message }: { message: string }) {
   return message && <p className="error-text" role="alert"><CircleAlert size={16} />{message}</p>
 }
 
-function Login({ setup, box, message, onLogin, refresh }: {
-  setup: boolean; box?: boolean; message: string; onLogin: (user: User) => void; refresh: () => void
+function Login({ setup, box, claim, message, onLogin, refresh }: {
+  setup: boolean; box?: boolean; claim?: Session['claim']; message: string; onLogin: (user: User) => void; refresh: () => void
 }) {
+  const [card, setCard] = useState('')
   const [busy, setBusy] = useState(false)
   const [mobile, setMobile] = useState(false)
   const [error, setError] = useState('')
@@ -48,22 +50,29 @@ function Login({ setup, box, message, onLogin, refresh }: {
     setBusy(true)
     setError('')
     try {
-      onLogin(await accounts.signIn(setup, username, password))
+      onLogin(await accounts.signIn(setup, username, password, card || undefined))
     } catch (err) {
       setBusy(false)
+      if (card && err instanceof ApiError && err.status === 403) setCard('')
       if (setup && err instanceof ApiError && err.status === 409) return refresh()
       setError(err instanceof ApiError ? err.message : '无法登录，请稍后重试')
     }
   }
 
+  if (setup && claim && !card) return <ClaimCard claim={claim} refresh={refresh} message={error}
+    accept={code => { setError(''); setCard(code) }} />
+
+  const setupMessage = card ? '创建本地账号后，认领卡自动失效。'
+    : box ? '第一个注册成功的账号将成为管理员。请在可信的家庭网络中完成设置。' : '首次使用，先为这个家设置一个本地账号。'
   return <div><form className="login-form" onSubmit={event => {
     event.preventDefault()
     void submit(new FormData(event.currentTarget))
   }}>
     <h1>{setup ? '创建管理员' : '欢迎回家'}</h1>
-    <p className="subtitle">{setup
-      ? box ? '第一个注册成功的账号将成为管理员。请在可信的家庭网络中完成设置。' : '首次使用，先为这个家设置一个本地账号。'
-      : message || '使用本地账号登录家庭中控。'}</p>
+    <p className="subtitle">{setup ? setupMessage : message || '使用本地账号登录家庭中控。'}</p>
+    {card && <button type="button" className="claim-back" disabled={busy} onClick={() => {
+      setError(''); setCard('')
+    }}><RotateCw size={16} />重新选卡</button>}
     <fieldset className="credentials" disabled={busy}>
       <Username />
       <Password label="密码" name="password" current={!setup} />
@@ -75,7 +84,7 @@ function Login({ setup, box, message, onLogin, refresh }: {
     </button>
     <p className="local-note"><ShieldCheck size={16} />账号和房间数据保存在本机</p>
   </form>
-    {['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname) &&
+    {!claim && ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname) &&
       <ConnectButton open={() => setMobile(true)} login />}
     {mobile && <MobileAccess close={() => setMobile(false)} setup={setup} />}
   </div>
@@ -205,7 +214,8 @@ export function Auth({ children }: {
           <h1>请先在服务主机上创建管理员</h1>
           <p className="subtitle">在运行中控的电脑上打开本机入口，完成初始设置后再回到这里登录。</p>
           <button className="secondary" onClick={() => void refresh()}><RotateCw />已设置，重新检查</button>
-        </div> : session && !session.user ? <Login key={title} setup={session.setup_required} box={session.box} message={message} refresh={refresh} onLogin={user => {
+        </div> : session && !session.user ? <Login key={title + (session.claim?.device_id ?? '') + !!session.claim?.issued}
+          claim={session.setup_required ? session.claim : undefined} setup={session.setup_required} box={session.box} message={message} refresh={refresh} onLogin={user => {
           ++generation.current
           setMessage('')
           setSession({ ...session, user, setup_required: false })

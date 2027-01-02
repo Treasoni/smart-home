@@ -1,4 +1,3 @@
-import os
 import secrets
 import sqlite3
 import time
@@ -7,6 +6,7 @@ from typing import Annotated
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
+from . import claim as ownership
 from .database import connect
 from .security import (
     Credentials, Password, User, authorized, cinema_access, clear_session_cookie, cookie_digest, create_user,
@@ -19,9 +19,14 @@ internal = APIRouter(prefix="/internal", include_in_schema=False)
 
 class Session(BaseModel):
     setup_required: bool
+    claim: ownership.CardStatus | None = Field(default=None, exclude_if=lambda value: value is None)
     box: bool | None = Field(default=None, exclude_if=lambda value: value is None)
     remote: bool | None = Field(default=None, exclude_if=lambda value: value is None)
     user: User | None
+
+
+class Setup(Credentials):
+    claim_code: Annotated[str, Field(max_length=64)] | None = None
 
 
 class ChangePassword(BaseModel):
@@ -66,7 +71,10 @@ def verify_credentials(
 @router.get("/session")
 def session(request: Request) -> Session:
     with connect(request.app.state.db_path) as db:
-        return Session(setup_required=not request.state.remote and needs_setup(db), user=current_user(db, request),
+        db.execute("BEGIN")
+        setup = not request.state.remote and needs_setup(db)
+        card = ownership.status(db) if setup and request.app.state.claim_required else None
+        return Session(setup_required=setup, claim=card, user=current_user(db, request),
                        box=True if request.state.lan and request.app.state.box else None,
                        remote=True if request.state.remote else None)
 
@@ -88,18 +96,23 @@ def check_cinema_session(request: Request) -> Response:
 
 
 @router.post("/setup", status_code=201)
-def setup(data: Credentials, request: Request, response: Response) -> User:
+def setup(data: Setup, request: Request, response: Response) -> User:
     if request.state.remote or (request.state.lan and not request.app.state.box):
         raise HTTPException(403, "请先在服务主机上通过本机地址创建管理员")
     with connect(request.app.state.db_path) as db:
         db.execute("BEGIN IMMEDIATE")
         if not needs_setup(db):
             raise HTTPException(409, "管理员已创建，请登录")
+        if request.app.state.claim_required:
+            ownership.consume(db, data.claim_code or "")
+        elif data.claim_code is not None:
+            raise HTTPException(422, "此安装不接受认领码，请核对地址")
         user = create_user(db, data, "admin")
         issue_session(db, request, response, user.id)
-        if os.getenv("SMART_HOME_UPDATES") == "1":
+        result = cinema_access(db, request, user)
+        if request.app.state.claim_required:
             (request.app.state.db_path.parent / ".hub-claimed").touch(mode=0o600, exist_ok=False)
-        return cinema_access(db, request, user)
+        return result
 
 
 @router.post("/login")

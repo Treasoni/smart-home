@@ -90,6 +90,7 @@ app/**
 !app/model_validation.py
 !app/geometry.py
 !app/auth.py
+!app/claim.py
 !app/security.py
 !app/users.py
 !app/permissions.py
