@@ -96,10 +96,14 @@ class Manager:
                 require(self.state["offer"] == self.state["highest"])
         else:
             self.engine.fresh()
+            mode = getattr(self.engine, "ha_mode", None)
             require(not self.ready.exists())
-            self._save(schema=1, project=self.engine.project, owner=uuid4().hex, highest=self.initial,
+            self._save(schema=1, project=self.engine.project, owner=uuid4().hex, highest=self.initial, ha_mode=mode,
                        active=None, phase="initial", job=None, taskId=None, checkedAt=None, message="",
                        offer=None, claimed=False)
+        # An existing household cannot turn into a bundled HA install on a
+        # Compose re-import. The choice belongs to first installation.
+        require(self.state.get("ha_mode") == getattr(self.engine, "ha_mode", None))
         self.engine.bind(self.state["owner"])
         active = self.state["active"]
         if not active:

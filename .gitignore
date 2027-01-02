@@ -172,6 +172,7 @@
 !/apps/api/app/users.py
 !/apps/api/app/permissions.py
 !/apps/api/app/ha.py
+!/apps/api/app/ha_onboarding.py
 !/apps/api/app/devices.py
 !/apps/api/app/ha_events.py
 !/apps/api/app/device_events.py
@@ -179,6 +180,7 @@
 !/apps/api/app/ha_lights.py
 !/apps/api/app/ha_store.py
 !/apps/api/tests/test_ha.py
+!/apps/api/tests/test_ha_onboarding.py
 !/apps/api/tests/test_ha_events.py
 !/apps/api/tests/test_device_events.py
 !/apps/api/tests/test_devices.py
@@ -344,6 +346,10 @@
 !/apps/web/src/DeviceCenter.tsx
 !/apps/web/src/HAConnection.tsx
 !/apps/web/src/BrandCatalog.tsx
+!/apps/web/src/AddDevices.tsx
+!/apps/web/src/ImportResults.tsx
+!/apps/web/src/onboarding.ts
+!/apps/web/src/onboarding.css
 !/apps/web/src/MarketplaceGuide.tsx
 !/apps/web/src/marketplace.ts
 !/apps/web/src/marketplace.css
@@ -364,6 +370,7 @@
 !/apps/web/src/accounts.css
 !/apps/web/e2e/rooms.spec.ts
 !/apps/web/e2e/marketplace.spec.ts
+!/apps/web/e2e/onboarding.spec.ts
 
 # 共享文档
 !/docs/home.md
@@ -375,6 +382,9 @@
 !/docs/ai/changelog.md
 !/docs/ai/decisions.md
 !/docs/ai/home-delivery.md
+!/docs/ai/ha-compatibility.md
+!/tests/ha_compatibility.py
+!/tests/ha_browser.mjs
 !/docs/ai/issues.md
 !/docs/ai/overview.md
 !/docs/ai/progress.md
@@ -687,6 +697,9 @@ data/
 !/deploy/updater/__init__.py
 !/deploy/updater/channel.py
 !/deploy/updater/engine.py
+!/deploy/updater/bundled_ha.py
+!/tests/bundled_ha_smoke.py
+!/apps/api/tests/test_bundled_ha.py
 !/deploy/updater/install.py
 !/deploy/updater/manager.py
 !/deploy/updater/service.py

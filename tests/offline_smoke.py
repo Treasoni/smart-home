@@ -1,11 +1,14 @@
 """Build/load a test bundle, then claim two fresh managed homes using only local images."""
 
+import argparse
+import asyncio
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import secrets
+import socket
 import subprocess
 import tempfile
 
@@ -13,6 +16,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from upgrade_smoke import HOME, UPDATES, Client, Stack, channel, check, credentials, docker, image_id, smoke_environment
 from deploy import pack_offline
+from ha_compatibility import Household, bundled_ha
 
 # Only test network routing is replaced. The installer, signatures, application
 # images, CLI, data, HTTPS, first setup and restart all use production paths.
@@ -30,7 +34,7 @@ service.main()
 """
 
 
-def bundle(output, images, project):
+def bundle(output, images, project, ha_mode=None):
     repository = "docker.io/thome" + secrets.token_hex(8) + "/smart-home"
     ids = {s: image_id(tag) for s, tag in images.items()}
     key = Ed25519PrivateKey.generate()
@@ -44,7 +48,7 @@ def bundle(output, images, project):
             docker("image", "tag", identifier, tag)
             tags.append(tag)
         pack_offline.build(output, signed, key, channel.public_key(key), ids["updater"],
-                           repository=repository, project=project)
+                           repository=repository, project=project, ha_mode=ha_mode)
     finally:
         if tags:
             docker("image", "rm", *tags)
@@ -57,13 +61,21 @@ def bundle(output, images, project):
     return (output / "compose.offline.yaml").read_text()
 
 
-def launch(stack, source):
+def launch(stack, source, mode=None):
     config = json.loads(stack.compose("config", "--format", "json", source=source))
     check(config["name"] == stack.project and set(config["services"]) == {"updater"}, "Unsafe test project")
     updater = config["services"]["updater"]
     check(updater["pull_policy"] == "never" and updater["environment"]["OFFLINE_BUNDLE"], "Expected offline mode")
     updater.pop("networks", None)
-    updater.update(network_mode="none", entrypoint=["python", "-c"], command=[ISOLATE])
+    isolate = ISOLATE
+    if mode:
+        check(updater["environment"]["HOME_HA_MODE"] == "bundled", "Wrong installation default")
+        updater["environment"]["HOME_HA_MODE"] = mode
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            port = listener.getsockname()[1]
+        isolate = f"from deploy.updater import bundled_ha\nbundled_ha.SETUP_PORT = '{port}'\n" + isolate
+    updater.update(network_mode="none", entrypoint=["python", "-c"], command=[isolate])
     stack.config = json.dumps(config)
     stack.start()
 
@@ -101,26 +113,75 @@ def claim(stack, *, previous=None):
     other = Client(stack)
     check(not other(HOME, "/api/auth/session")["setup_required"], "First setup reopened")
     other(HOME, "/api/auth/login", owner)
+    stack.admin = other  # Only the new host has a fresh session after the simulated move.
     check(other(HOME, "/api/rooms") == [room], "Lost room on restart")
     check(other(HOME, UPDATES)["checkedAt"] is None, "Unexpected update check after restart")
     return device, code
 
 
+def check_mode(stack, mode):
+    state = stack.admin(HOME, "/api/ha")
+    check(state.get("installation") == mode and state["status"] == "unconfigured", "Wrong initial HA state")
+    managed = stack.project + "-ha"
+    active = docker("ps", "-q", "--filter", "name=^/" + managed + "$")
+    check(bool(active) == (mode == "bundled"), "Unexpected HA container")
+    if mode == "skip":
+        return
+
+    # Only this test bridge substitutes for household LAN access. No host networking.
+    if mode == "bundled":
+        name = managed
+        docker("network", "connect", stack.project + "-lan", managed)
+    else:
+        name = stack.project + "-external"
+        active = docker("run", "--rm", "--detach", "--pull=never", "--name", name,
+                        "--network", stack.project + "-lan", "--publish", "127.0.0.1::8123",
+                        bundled_ha.staged_image(bundled_ha.DEFAULT_DIGEST))
+    try:
+        house = Household(name)
+        house.setup()
+        asyncio.run(house.wait_for("config"))
+        print("Private test HA ready", mode, flush=True)
+        stack.connect()
+        connection = dict(url="http://" + name + ":8123", token=house.token)
+        state = stack.admin(HOME, "/api/ha", connection, method="PUT")
+        check(state["status"] == "connected", "Home failed to sync HA")
+        path = "/api/ha/onboarding?config_version=" + str(state["config_version"])
+        result = stack.admin(HOME, path, {})
+        check(result["guidance"]["areas_available"] and result["state"]["status"] == "connected",
+              "Missing live HA registry")
+        print("Live HA inventory available", mode, flush=True)
+        stack.start(recreate=True)
+        check(docker("inspect", "--format", "{{.Id}}", name).startswith(active), "Unrequested HA replacement")
+        check(stack.admin(HOME, path, {})["state"]["status"] == "connected", "Lost connection on restart")
+    finally:
+        if mode == "existing":
+            docker("stop", "--time", "60", active, timeout=90)
+
+
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--with-ha", action="store_true", help="Exercise new HA bundle and all three setup choices")
+    args = parser.parse_args()
     endpoint = os.getenv("DOCKER_HOST") or docker("context", "inspect", "--format", "{{.Endpoints.docker.Host}}")
     check(endpoint.startswith(("unix://", "npipe://")), "Only use a local Docker daemon")
     images = {"hub": os.environ["UPGRADE_TEST_HUB"], "cinema": os.environ["UPGRADE_TEST_CINEMA"],
               "updater": os.environ["UPGRADE_TEST_UPDATER"]}
-    first, second = Stack(False), Stack(False)
+    modes = ("bundled", "existing", "skip") if args.with_ha else (None, None)
+    first = Stack(False)
     with tempfile.TemporaryDirectory() as directory:
-        source = bundle(Path(directory) / "installer", images, first.project)
+        source = bundle(Path(directory) / "installer", images, first.project, modes[0])
         print("Local signed bundle and image import passed", flush=True)
     previous = None
-    for stack in (first, second):
+    for index, mode in enumerate(modes):
+        stack = Stack(False) if index else first
         print("Disposable offline project:", stack.project, flush=True)
         try:
-            launch(stack, source.replace(first.project, stack.project))
+            launch(stack, source.replace(first.project, stack.project), mode)
             previous = claim(stack, previous=previous)
+            if mode:
+                check_mode(stack, mode)
+                print("HA installation mode passed:", mode, flush=True)
             print("First setup, IP change, restart, re-login and room data passed", flush=True)
         finally:
             stack.cleanup()

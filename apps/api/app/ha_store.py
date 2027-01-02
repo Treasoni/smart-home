@@ -14,6 +14,7 @@ from .ha_client import Device, Entity, HAError, Snapshot
 
 
 class HAState(BaseModel):
+    installation: Literal["bundled", "existing", "skip"] | None = Field(default=None, exclude_if=lambda v: v is None)
     config_version: int = Field(default=0, ge=0)
     url: str | None = None
     version: str | None = None
@@ -92,7 +93,8 @@ def read(db: sqlite3.Connection) -> HAState:
            FROM ha_connection WHERE id = 1"""
     ).fetchone()
     if row["url"] is None:
-        return HAState()
+        mode = os.getenv("SMART_HOME_HA_MODE")
+        return HAState(installation=mode if mode in ("bundled", "existing", "skip") else None)
     snapshot = Snapshot.model_validate_json(row["snapshot"])
     return HAState(
         config_version=row["config_version"], url=row["url"], status=row["status"], last_sync=row["last_sync"],

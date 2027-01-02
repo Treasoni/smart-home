@@ -116,6 +116,7 @@ class Engine:
         validate_project(project)
         self.project, self.repository = project, repository
         self.offline = None
+        self.ha_mode = None
         self.network = project + "-lan"
         self.libretv_network = project + "-libretv"
 
@@ -312,6 +313,12 @@ class Engine:
         require(item["Name"] == "/" + name)
         return item
 
+    def _environment(self, service, bundled):
+        values = environment(service, bundled)
+        if service == "hub" and self.ha_mode:
+            values["SMART_HOME_HA_MODE"] = self.ha_mode
+        return values
+
     def matches(self, item, service, deployment):
         if service not in deployment["ids"]:
             return False
@@ -330,7 +337,7 @@ class Engine:
                 and host["NetworkMode"] == network and not host["Privileged"]
                 and "no-new-privileges:true" in (host.get("SecurityOpt") or [])
                 and (host.get("PortBindings") or {}) == ports
-                and all(f"{k}={v}" in config["Env"] for k, v in environment(service, bundled).items()))
+                and all(f"{k}={v}" in config["Env"] for k, v in self._environment(service, bundled).items()))
         if not matches or service not in LIBRETV:
             return matches
         entrypoint, command, health = _companion_command(service)
@@ -360,7 +367,7 @@ class Engine:
         for port in PORTS[service]:
             args.extend(["--publish", port])
         bundled = LIBRETV_DATA in deployment["volumes"]
-        for key, value in environment(service, bundled).items():
+        for key, value in self._environment(service, bundled).items():
             args.extend(["--env", key + "=" + value])
         for target, (name, writable) in self.mounts(service, deployment["volumes"]).items():
             mount = f"type=volume,source={name},target={target}" + ("" if writable else ",readonly")

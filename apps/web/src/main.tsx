@@ -12,6 +12,7 @@ import { ApiError } from './http'
 import { deviceEventsLive } from './deviceEvents'
 import { Auth } from './Auth'
 import { DeviceCenter } from './DeviceCenter'
+import { pendingJourney } from './onboarding'
 import { AccountDialog } from './AccountDialog'
 import { ConnectButton, MobileAccess } from './MobileAccess'
 import { useSystemUpdates } from './SystemUpdates'
@@ -28,7 +29,7 @@ const pages = { control: '3D 家庭', rooms: '房间管理', devices: '设备中
 
 function Home({ user, signOut, remote }: { user: User; signOut: (message?: string) => void; remote: boolean }) {
   const canEdit = user.role === 'admin'
-  const [page, setPage] = useState<keyof typeof pages>('control')
+  const [page, setPage] = useState<keyof typeof pages>(() => canEdit && pendingJourney(user.id) ? 'devices' : 'control')
   const [startRoom, setStartRoom] = useState('')
   const dirty = useRef(false)
   const [startImport, setStartImport] = useState(false)
@@ -226,7 +227,7 @@ function Home({ user, signOut, remote }: { user: User; signOut: (message?: strin
     </Suspense> : canEdit && page === 'plan' ? <Suspense fallback={<main className="container">正在打开户型…</main>}>
       <FloorPlan rooms={rooms} startImport={startImport} dirty={dirty} create={() => create()} refresh={refresh}
         startRoom={startRoom} control={id => navigate('control', id)} />
-    </Suspense> : canEdit && page === 'devices' ? <DeviceCenter onOpenRoom={id => void openDetails(id)}
+    </Suspense> : canEdit && page === 'devices' ? <DeviceCenter userId={user.id} rooms={rooms} onOpenRoom={id => void openDetails(id)}
       createRoom={online && empty ? () => create() : undefined} /> : <main className="container">
       <section className="hero" aria-labelledby="home-title">
         <div className="summary">

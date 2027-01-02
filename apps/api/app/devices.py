@@ -12,7 +12,7 @@ from uuid import uuid4
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import floor_plan, ha_client, ha_store
+from . import floor_plan, ha_client, ha_onboarding, ha_store
 from .ha_client import Entity, HAError, Snapshot
 from .permissions import Grant
 from .rooms import Room, SharedRoom, require_room_access, visible_rooms
@@ -218,6 +218,99 @@ async def bind(request: Request, data: BindingChange) -> list[Binding]:
                 ha_store.failed(db, error)
         raise HTTPException(502, error.message) from None
     return await asyncio.to_thread(_save_binding, request, data, config, snapshot)
+
+
+class Assignment(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    target_id: str = Field(min_length=1, max_length=255)
+    room_id: str = Field(min_length=1, max_length=64)
+
+
+class BatchAssignment(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    config_version: int = Field(ge=1, strict=True)
+    assignments: list[Assignment] = Field(min_length=1, max_length=200)
+
+
+def _review_batch(db: sqlite3.Connection, changes: list[BindingChange]) -> sqlite3.Row:
+    current = ha_store.config(db)
+    for change in changes:
+        _check_change(db, change)
+    if current["status"] != "connected":
+        raise HTTPException(409, _OFFLINE)
+    cached = ha_store.read(db)
+    for change in changes:
+        _target_name(cached, change)
+    return current
+
+
+def _prepare_batch(request: Request, changes: list[BindingChange]) -> sqlite3.Row:
+    with authorized(request, admin=True) as (db, _):
+        return _review_batch(db, changes)
+
+
+def _check_duplicates(db: sqlite3.Connection, changes: list[BindingChange], groups: dict[str, str]):
+    if not groups:
+        return
+    occupied = set()
+    channels = {ha_client.channel_prefix(device): group for device, group in groups.items()}
+    for kind, target in db.execute("SELECT kind,target_id FROM room_bindings"):
+        group = groups.get(target) if kind == "device" else channels.get(target.rpartition(":")[0] + ":")
+        if group:
+            occupied.add(group)
+    for change in changes:
+        group = groups.get(change.target_id)
+        if group and group in occupied:
+            raise HTTPException(409, "可能有同一设备的多个入口，请在完整清单中核对后只选一个")
+        if group:
+            occupied.add(group)
+
+
+def _save_batch(
+    request: Request, changes: list[BindingChange], original: sqlite3.Row, live: Snapshot | HAError,
+    groups: dict[str, str],
+) -> list[Binding]:
+    with authorized(request, admin=True) as (db, _):
+        current = _review_batch(db, changes)
+        if isinstance(live, HAError):
+            if current["revision"] == original["revision"]:
+                ha_store.failed(db, live)
+        else:
+            # Resolve all targets before inserting any. A concurrent binding,
+            # split or newer inventory must never be overwritten by this form.
+            _check_duplicates(db, changes, groups)
+            rows = [(str(uuid4()), change.target_id, _target_name(live, change), change.room_id)
+                    for change in changes]
+            if current["revision"] == original["revision"]:
+                ha_store.save(db, current["url"], current["encrypted_token"], live)
+            db.executemany(
+                "INSERT INTO room_bindings (id,kind,target_id,name,room_id) VALUES (?,'device',?,?,?)",
+                rows,
+            )
+            return _bindings(db)
+    raise HTTPException(502, live.message)
+
+
+@router.post("/bindings/batch")
+async def assign_devices(request: Request, data: BatchAssignment) -> list[Binding]:
+    changes = [
+        BindingChange(kind="device", target_id=item.target_id, room_id=item.room_id,
+                      previous_id=None, config_version=data.config_version)
+        for item in data.assignments
+    ]
+    if len({change.target_id for change in changes}) != len(changes):
+        raise HTTPException(422, "每台设备只能选择一个房间")
+    config = await asyncio.to_thread(_prepare_batch, request, changes)
+    devices = {}
+    try:
+        token = await asyncio.to_thread(
+            ha_store.decrypt, request.app.state.db_path, config["url"], config["encrypted_token"],
+        )
+        result = await ha_client.fetch_snapshot(config["url"], token, device_rows=devices)
+    except HAError as error:
+        result = error
+    groups = ha_onboarding.duplicate_groups(devices)
+    return await asyncio.to_thread(_save_batch, request, changes, config, result, groups)
 
 
 class SplitBinding(BaseModel):

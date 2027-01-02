@@ -1,0 +1,85 @@
+.device-heading .ha-tools { flex-wrap: wrap }
+.add-devices.container { max-width: 928px; overflow-wrap: anywhere }
+.add-devices .device-heading { margin-bottom: 18px }
+.add-devices h1[tabindex="-1"]:focus { outline: none }
+.add-devices h2 { font-size: 19px }
+.add-devices h3 { font-size: 16px }
+.add-devices a { text-decoration: none }
+.add-devices a.secondary { color: var(--text) }
+.add-nav, .add-section-heading, .add-section-heading h2, .add-link, .add-option, .add-buttons,
+.add-guide summary, .import-device, .import-device label, .import-save, .import-capability {
+  display: flex; align-items: center; gap: 10px;
+}
+.add-nav, .add-section-heading, .import-save { justify-content: space-between; flex-wrap: wrap }
+.add-nav { margin-bottom: 12px }
+.add-link, .add-guide summary { cursor: pointer; gap: 5px; color: var(--accent); font-size: 14px; font-weight: 560; min-height: 44px }
+.add-link svg, .add-guide summary svg, .import-capability svg { width: 16px; height: 16px }
+.add-search h2 { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden }
+.add-search .search { width: 100%; height: 52px; padding-inline: 16px 6px; border-radius: 15px; gap: 10px }
+.add-search .search input { font-size: 16px }
+.add-search .search .icon-button { width: 44px; height: 44px }
+.add-section, .import-results, .add-existing, .add-matches:not(:empty) {
+  margin-top: 18px; background: var(--surface); border: 1px solid var(--stroke); box-shadow: var(--shadow);
+  padding: 16px 24px; border-radius: 19px;
+}
+.add-section-heading { min-height: 44px }
+.add-section-heading h2 svg, .add-existing > svg:first-child { color: var(--accent); width: 22px }
+.add-brands { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 24px }
+.add-option { width: 100%; min-height: 68px; text-align: left; line-height: 1.6 }
+.add-section .add-option, .add-matches .add-option + .add-option { border-top: 1px solid var(--stroke) }
+.add-option strong, .import-device strong { font-weight: 610; font-size: 16px }
+.add-option small, .import-device p, .import-device label, .import-device > span {
+  display: block; font-size: 13px; color: var(--muted); line-height: 1.65;
+}
+.add-option svg:last-child { color: var(--muted); margin-left: auto; width: 18px }
+.add-existing { gap: 14px }
+.add-guide p, .add-note, .add-empty, .import-counts, .add-progress { font-size: 14px; line-height: 1.75; color: var(--muted); margin: 6px 0 }
+.add-guide .stale-note { color: inherit }
+.add-guide code { color: var(--text) }
+.add-model, .add-devices .add-progress { border-radius: 13px; background: var(--tint); padding: 12px 15px; margin: 12px 0; color: var(--accent) }
+.add-model { font-size: 14px; line-height: 1.6 }
+.add-model p { color: var(--text) }
+.add-empty { padding: 16px 0 }
+.add-empty strong { color: var(--text); font-size: 16px }
+.add-buttons { flex-wrap: wrap; gap: 12px; margin-block: 16px }
+.add-devices :is(.primary,.secondary) { min-height: 44px }
+.add-guide details { padding-top: 6px; border-top: 1px solid var(--stroke) }
+.add-guide summary::-webkit-details-marker { display: none }
+.add-guide details[open] summary { color: var(--text) }
+.add-guide details[open] summary .lucide-chevron-right { transform: rotate(90deg) }
+.import-counts { font-variant-numeric: tabular-nums; border-bottom: 1px solid var(--stroke); padding-bottom: 14px }
+.import-device { justify-content: space-between; gap: 16px; border-top: 1px solid var(--stroke); padding: 16px 0 }
+.import-device > div { min-width: 0; flex: 1 }
+.import-device strong small { background: var(--tint); color: var(--accent); font-size: 12px; margin-left: 9px; padding: 3px 7px; border-radius: 7px }
+.import-device label { display: flex; max-width: 46%; min-width: 0 }
+.import-device label span { flex: none }
+.import-device select {
+  width: 160px; max-width: 100%; min-width: 0; min-height: 44px; font: inherit; font-size: 15px; color: var(--text);
+  border: 1px solid var(--stroke); border-radius: 11px; padding: 0 10px; background: var(--surface);
+}
+.import-device .add-link { text-align: left; max-width: 45% }
+.import-device .import-review { color: var(--accent); margin-top: 7px }
+.import-capability { font-size: 13px; line-height: 1.55; gap: 5px; margin-top: 3px }
+.import-save {
+  border-top: 1px solid var(--stroke); background: var(--surface);
+  padding: 12px 0 max(4px, env(safe-area-inset-bottom)); margin-top: 4px;
+}
+.import-list select { scroll-margin-block: 90px }
+@media (hover: hover) {
+  .add-link:hover, .add-guide summary:hover { text-decoration: underline }
+  .add-option:hover :is(strong,svg) { color: var(--accent) }
+}
+@media (max-width: 600px) {
+  .device-heading .ha-tools .add-entry { grid-column: 1 / -1; grid-row: 1; min-height: 44px }
+  .add-devices .device-heading { gap: 8px }
+  .add-devices .device-heading .secondary { font-size: 13px; padding-inline: 11px }
+  .add-section, .import-results, .add-existing, .add-matches:not(:empty) { padding: 12px 16px; margin-top: 13px }
+  .add-devices h2 { font-size: 17px }
+  .add-brands { grid-template-columns: 1fr }
+  .add-buttons .primary { flex: auto }
+  .import-device { flex-wrap: wrap; gap: 8px }
+  .import-device > div { flex-basis: 100% }
+  .import-device label, .import-device .add-link { width: 100%; max-width: none }
+  .import-device select { flex: 1; font-size: 16px }
+  .import-save .primary { padding-inline: 12px }
+}

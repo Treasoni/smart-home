@@ -216,7 +216,9 @@ class CommandStream:
             self.pending.pop(number, None)
 
 
-async def _command(ws: ClientConnection | CommandStream, number: int, command: str, **params):
+async def _command(
+    ws: ClientConnection | CommandStream, number: int, command: str, *, optional: bool = False, **params,
+):
     if isinstance(ws, CommandStream):
         number, reply = await ws.exchange(command, params)
     else:
@@ -227,6 +229,11 @@ async def _command(ws: ClientConnection | CommandStream, number: int, command: s
     if reply.get("success") is not True:
         error = reply.get("error")
         code = error.get("code") if isinstance(error, dict) else None
+        if optional:
+            # Missing integration and unknown capability are different decisions.
+            if command == "manifest/get" and code == "not_found":
+                return False
+            return None
         if command == "config/entity_registry/get" and code == "not_found":
             return None  # The channel will re-check inventory and reject this attempt.
         if command in ("subscribe_events", "config/entity_registry/get") and code in (
@@ -351,7 +358,7 @@ async def _authenticate(ws: ClientConnection, token: str) -> str:
 
 async def _sync(
     ws: ClientConnection | CommandStream, token: str, version: str, first_id: int = 1,
-    *, entry_ids: dict[str, str] | None = None,
+    *, entry_ids: dict[str, str] | None = None, device_rows: dict[str, dict] | None = None,
 ) -> Snapshot:
     states = await _read(ws, first_id, "get_states", "entity_id")
     devices = await _read(ws, first_id + 1, "config/device_registry/list", "id")
@@ -363,6 +370,8 @@ async def _sync(
     # Check after decoding and projecting, so JSON escapes cannot hide a reflected credential.
     if json.dumps(token, ensure_ascii=False)[1:-1] in result.model_dump_json():
         raise HAError("error", "Home Assistant 响应包含敏感信息，已停止同步。")
+    if device_rows is not None:
+        device_rows.update(devices)
     if entry_ids is not None:
         for key, item in registry.items():
             value = item.get("id")
@@ -405,9 +414,9 @@ async def _connection(url: str, token: str) -> AsyncIterator[tuple[ClientConnect
         raise HAError("error", _INVALID_DATA) from None
 
 
-async def fetch_snapshot(url: str, token: str) -> Snapshot:
+async def fetch_snapshot(url: str, token: str, *, device_rows: dict[str, dict] | None = None) -> Snapshot:
     async with _connection(url, token) as (ws, version, _):
-        return await _sync(ws, token, version)
+        return await _sync(ws, token, version, device_rows=device_rows)
 
 
 async def set_light(

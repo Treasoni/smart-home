@@ -131,7 +131,9 @@ def _offline_message(payload: dict, release: dict) -> bytes:
     # the exact local IDs independently, bound to one verified release.
     ids = payload.get("ids")
     if (set(payload) != {"release", "ids", "libretv"} or payload["release"] != release["signature"]
-            or not isinstance(ids, dict) or set(ids) != {"hub", "cinema", "libretv", "updater"}
+            or not isinstance(ids, dict)
+            or set(ids) not in ({"hub", "cinema", "libretv", "updater"},
+                                {"hub", "cinema", "libretv", "updater", "ha"})
             or not all(isinstance(v, str) and DIGEST.fullmatch(v) for v in ids.values())
             or len(set(ids.values())) != len(ids) or not isinstance(payload["libretv"], str)
             or not LIBRETV_REFERENCE.fullmatch(payload["libretv"])):

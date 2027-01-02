@@ -16,6 +16,7 @@ export function entityKey(item: Entity) {
 }
 
 export type HAState = {
+  installation?: 'bundled' | 'existing' | 'skip'
   config_version: number
   url: string | null
   version: string | null

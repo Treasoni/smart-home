@@ -157,6 +157,10 @@ src/**
 !src/SystemUpdates.tsx
 !src/RoomPermissions.tsx
 !src/DeviceCenter.tsx
+!src/AddDevices.tsx
+!src/ImportResults.tsx
+!src/onboarding.ts
+!src/onboarding.css
 !src/HAConnection.tsx
 !src/BrandCatalog.tsx
 !src/MarketplaceGuide.tsx

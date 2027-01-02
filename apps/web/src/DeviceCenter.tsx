@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Check, CircleAlert, HouseWifi, LayoutGrid, RefreshCw, Settings2, Store, WifiOff } from 'lucide-react'
+import { Check, CircleAlert, HouseWifi, LayoutGrid, Plus, RefreshCw, Settings2, Store, WifiOff } from 'lucide-react'
 import { Modal } from './Dialogs'
 import { Alert } from './Auth'
 import { ApiError } from './http'
@@ -7,6 +7,9 @@ import { ha, type Credentials, type HAState } from './ha'
 import { BindingChanges, BindingImpact, ConnectForm } from './HAConnection'
 import { Inventory, type InventoryScope } from './Inventory'
 import { BrandCatalog } from './BrandCatalog'
+import { AddDevices } from './AddDevices'
+import { pendingJourney, remember } from './onboarding'
+import type { Room } from './rooms'
 import { BindingEditor, type BindingTarget } from './BindingEditor'
 import { devicesApi, type Binding } from './devices'
 
@@ -19,9 +22,11 @@ const timestamp = (value: string | null) => value
 
 type Action = 'test' | 'connect' | 'sync' | 'disconnect' | 'bind'
 
-export function DeviceCenter({ onOpenRoom, createRoom }: {
+export function DeviceCenter({ onOpenRoom, createRoom, userId, rooms }: {
+  userId: string; rooms: Room[]
   onOpenRoom: (roomId: string) => void; createRoom?: () => void
 }) {
+  const [add, setAdd] = useState(() => pendingJourney(userId) ? 'resume' : '')
   const [bindings, setBindings] = useState<Binding[]>()
   const [bindingError, setBindingError] = useState('')
   const [target, setTarget] = useState<BindingTarget>()
@@ -41,6 +46,8 @@ export function DeviceCenter({ onOpenRoom, createRoom }: {
     if (!(err instanceof ApiError) || ![401, 403].includes(err.status)) return false
     setState(undefined)
     setBindings(undefined)
+    setAdd('')
+    remember(userId)
     setTarget(undefined)
     setCatalog(undefined)
     setSelection(undefined)
@@ -48,7 +55,7 @@ export function DeviceCenter({ onOpenRoom, createRoom }: {
     setReadError(describe(err))
     if (err.status === 403) window.dispatchEvent(new Event('session-expired'))
     return true
-  }, [])
+  }, [userId])
 
   const load = useCallback(async () => {
     if (document.hidden) return
@@ -75,8 +82,19 @@ export function DeviceCenter({ onOpenRoom, createRoom }: {
 
   useEffect(() => setSyncError(''), [state?.last_attempt])
 
+  const adding = !!add && !!state
+  const leaveAdd = useCallback((changed = false) => {
+    remember(userId)
+    setAdd('')
+    setState(undefined)
+    setBindings(undefined)
+    setSelection(undefined)
+    setNotice(changed ? '连接已变更，请重新选择接入设备' : '')
+    window.scrollTo(0, 0)
+  }, [userId])
+
   useEffect(() => {
-    if (panel || target || busy) return
+    if (panel || target || busy || adding) return
     void load()
     const timer = window.setInterval(load, 15000)
     window.addEventListener('focus', load)
@@ -85,7 +103,7 @@ export function DeviceCenter({ onOpenRoom, createRoom }: {
       window.clearInterval(timer)
       window.removeEventListener('focus', load)
     }
-  }, [load, panel, target, busy])
+  }, [load, panel, target, busy, adding])
 
   useEffect(() => {
     if (!notice) return
@@ -196,11 +214,14 @@ export function DeviceCenter({ onOpenRoom, createRoom }: {
   }
 
   const configured = state && state.status !== 'unconfigured'
-  const form = <ConnectForm key={panel ?? 'setup'} current={state?.url ?? null} replacing={panel === 'replace'}
+  const form = <ConnectForm key={panel ?? 'setup'} installation={state?.installation} current={state?.url ?? null} replacing={panel === 'replace'}
     bindings={bindings} busy={busy} run={run} connect={connect} change={open} error={error} clearError={() => setError('')} />
   const stale = state?.status !== 'connected' || !!readError
+  if (adding && state) return <AddDevices userId={userId} initial={state} start={add}
+    rooms={rooms} createRoom={createRoom} leave={leaveAdd} lostAccess={lostAccess} onOpenRoom={onOpenRoom} />
   if (catalog && state) return <BrandCatalog key={state.config_version} initialView={catalog}
     state={state} stale={stale} busy={!!busy} error={readError || syncError}
+    onAdd={start => { setCatalog(undefined); setAdd(start) }}
     onSync={sync} onBack={showInventory} clearError={() => setSyncError('')} />
   return <main className="container device-center">
     <div className="device-heading">
@@ -215,8 +236,11 @@ export function DeviceCenter({ onOpenRoom, createRoom }: {
         <button className="secondary" disabled={!!busy} onClick={() => browse('community')} aria-label="Marketplace 社区集成">
           <Store />社区集成
         </button>
-        <button className="primary" disabled={!!busy} onClick={() => browse('brands')}>
+        <button className="secondary" disabled={!!busy} onClick={() => browse('brands')}>
           <LayoutGrid />品牌目录
+        </button>
+        <button className="primary add-entry" disabled={!!busy} onClick={() => setAdd('choose')}>
+          <Plus />添加设备
         </button>
       </div>}
     </div>

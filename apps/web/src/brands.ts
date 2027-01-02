@@ -80,7 +80,7 @@ export const brands: Brand[] = [
     categories: ['开关插座', '照明', '传感器', '家电'], manufacturers: ['Tuya', 'Tuya Smart', 'Smart Life', '涂鸦智能'],
     integrations: [{
       domain: 'tuya', name: 'Tuya', via: '涂鸦云', keywords: '蓝牙网关 Smart Life',
-      prepare: '先通过涂鸦智能或智能生活（Smart Life）应用添加设备。蓝牙设备需适配的网关，接入依赖云服务。',
+      prepare: '准备第二块屏幕显示二维码，用涂鸦智能或智能生活（Smart Life）应用扫码。蓝牙设备需适配的网关，接入依赖云服务。',
       configure: '将应用中“账号与安全”的用户码填入 HA，再用应用扫码授权。新增设备后可先在 HA 重新加载 Tuya。',
     }],
   },

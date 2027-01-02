@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 
 from . import publish_update
-from .updater import channel, engine, install
+from .updater import bundled_ha, channel, engine, install
 
 
 def save_images(images, path):
@@ -17,7 +17,8 @@ def save_images(images, path):
                    check=True, stdin=subprocess.DEVNULL, timeout=1800)
 
 
-def build(output, signed, key, public_key, updater_digest, *, repository=install.REPOSITORY, project=install.PROJECT):
+def build(output, signed, key, public_key, updater_digest, *, repository=install.REPOSITORY, project=install.PROJECT,
+          ha_mode=None, ha_digest=bundled_ha.DEFAULT_DIGEST):
     if output.exists():
         raise FileExistsError("请使用新的输出目录")
     release = channel.verify(signed, public_key, repository)
@@ -33,9 +34,13 @@ def build(output, signed, key, public_key, updater_digest, *, repository=install
     reference = engine._libretv_reference(ids["cinema"])
     engine.require(reference)
     ids.update(updater=updater["Id"], libretv=host.resolve_libretv(reference, pull=False))
+    if ha_mode is not None:
+        engine.require(updater["Config"]["Labels"].get("io.smart-home.ha") == "v1")
+        if ha_mode == "bundled":
+            ids["ha"] = bundled_ha.staged_image(ha_digest)
     bundle = channel.sign_offline(release, ids, reference, key)
     compose = install.render(signed, public_key, ids["updater"], project=project, repository=repository,
-                             offline=bundle)
+                             offline=bundle, ha_mode=ha_mode)
     # Publish only complete sets. Never overwrite a prior installer or include
     # a signing key, a writable volume, an activation code or a customer's card.
     with tempfile.TemporaryDirectory(dir=output.parent) as staging:
@@ -60,12 +65,16 @@ def main():
     parser.add_argument("--updater-digest", required=True)
     parser.add_argument("--repository", default=install.REPOSITORY)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--ha-mode", choices=install.HA_MODES, default="bundled",
+                        help="随装 HA、复用已有实例或暂时跳过")
+    parser.add_argument("--ha-digest", default=bundled_ha.DEFAULT_DIGEST, help="本地已核验的官方 HA 镜像摘要")
     args = parser.parse_args()
     endpoint = os.getenv("DOCKER_HOST") or engine.docker("context", "inspect", "--format", "{{.Endpoints.docker.Host}}")
     if not endpoint.startswith(("unix://", "npipe://")):
         raise SystemExit("离线打包请使用本机 Docker")
     build(args.output, args.release.read_bytes(), publish_update.load_key(args.private_key),
-          args.public_key, args.updater_digest, repository=args.repository)
+          args.public_key, args.updater_digest, repository=args.repository,
+          ha_mode=args.ha_mode, ha_digest=args.ha_digest)
     print("已生成离线安装文件。请在目标平台验证并通过可信渠道分发。")
 
 

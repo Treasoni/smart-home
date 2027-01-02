@@ -8,6 +8,7 @@ from . import channel
 
 REPOSITORY = "docker.io/zhqnboutlook/smart-home"
 PROJECT = "smart-home-managed"
+HA_MODES = ("bundled", "existing", "skip")
 
 
 def validate_project(project: str):
@@ -16,7 +17,7 @@ def validate_project(project: str):
 
 
 def render(data: bytes, public_key: str, updater_digest: str, *, project=PROJECT, repository=REPOSITORY,
-           offline: str | None = None) -> str:
+           offline: str | None = None, ha_mode: str | None = None) -> str:
     validate_project(project)
     initial = channel.verify(data, public_key, repository)
     if not channel.DIGEST.fullmatch(updater_digest) or updater_digest in initial["images"].values():
@@ -29,6 +30,10 @@ def render(data: bytes, public_key: str, updater_digest: str, *, project=PROJECT
             raise ValueError("离线升级服务镜像不匹配")
         image = updater_digest + "\n    pull_policy: never"
         settings = f'\n      OFFLINE_BUNDLE: "{offline}"'
+    if ha_mode is not None:
+        if not offline or ha_mode not in HA_MODES or (ha_mode == "bundled" and "ha" not in mapping["ids"]):
+            raise ValueError("请核对随装 HA 镜像和安装方式")
+        settings += f'\n      HOME_HA_MODE: "${{HOME_HA_MODE:-{ha_mode}}}"'
     encoded = base64.b64encode(data).decode("ascii")
     return f"""# 全新安装 {initial['version']}。仅导入可信来源的文件。升级服务需要本机 Docker 管理权限。
 name: {project}

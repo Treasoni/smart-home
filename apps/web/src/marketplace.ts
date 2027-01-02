@@ -1,21 +1,21 @@
 import { instanceUrl, type HAState } from './ha'
 
-// Search examples only. The live catalog, installation and updates belong to HA.
-const projects = [
+// Curated links only. The live catalog, installation and updates belong to HA.
+export const projects = [
   {
-    name: 'Xiaomi Home', repository: 'XiaoMi/ha_xiaomi_home', keywords: '小米 米家 xiaomi_home',
+    domain: 'xiaomi_home', name: 'Xiaomi Home', repository: 'XiaoMi/ha_xiaomi_home', keywords: '小米 米家 xiaomi_home',
     note: '核对米家账号地区并在 HA 按提示授权。此项目使用 xiaomi_home，内置同名集成使用 xiaomi_miio。',
   },
   {
-    name: 'Sonoff LAN', repository: 'AlexxIT/SonoffLAN', keywords: '易微联 eWeLink 继电器 开关',
+    domain: 'sonoff', name: 'Sonoff LAN', repository: 'AlexxIT/SonoffLAN', keywords: '易微联 eWeLink 继电器 开关',
     note: '适用于部分使用易微联原厂固件的设备。核对账号要求，局域网发现需要 mDNS。',
   },
   {
-    name: 'LocalTuya', repository: 'rospogrigio/localtuya', keywords: '涂鸦 智能生活 Smart Life',
+    domain: 'localtuya', name: 'LocalTuya', repository: 'rospogrigio/localtuya', keywords: '涂鸦 智能生活 Smart Life',
     note: '先核对型号和协议版本。需要设备 ID 和本地密钥，仅在可信的 HA 实例中填写。',
   },
   {
-    name: 'Xiaomi Miot', repository: 'al-one/hass-xiaomi-miot', keywords: '米家 小米 MIoT',
+    domain: 'xiaomi_miot', name: 'Xiaomi Miot', repository: 'al-one/hass-xiaomi-miot', keywords: '米家 小米 MIoT',
     note: '先核对设备型号和接入模式。只有支持 MIoT 本地协议的型号才能使用相应的本地功能。',
   },
 ]

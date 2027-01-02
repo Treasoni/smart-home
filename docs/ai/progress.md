@@ -2,6 +2,15 @@
 
 ## 进行中
 
+T-HOME-02 · Codex，development P4 审查验收。独立分支 `feat/home-device-onboarding` 从 `dd3d2fb` 继承第一阶段文档，完成[跨品牌添加设备](../home.md#从添加设备接入)、HA 可选能力检查、项目直达和授权返回复检、按来源与稳定标识核对、批量分房及[随装、已有、跳过](../../deploy/home-offline.md#选择-ha-安装方式)。现有房间、3D 关联、权限与灯控沿用原链路。未推送、发布、部署或代替持有人操作现场授权。
+
+- 本地合并使用 `git merge --ff-only feat/home-device-onboarding`，包含第一阶段离线安装和认领，未纳入独立的 PWA 分支。合并前在临时副本核实全部 48 个改动文件，核对验证指纹、快进条件和原主分支两份未提交文档的保留方式。实机联测继续暂停。
+
+- `python3.12 -B .ai/agent.py verify --run development T-HOME-02` 最终同轮四项通过。API 2664 项通过，宿主没有 FFmpeg 跳过 1 项，另在禁用外网的隔离影视镜像执行 `python -B -m pytest -p no:cacheprovider -q /tmp/check/test_fnos_playback.py`，两项通过。Web 构建、Chrome 359 项和 Compose 的源码、HTTPS、重建、权限与影视墙演练通过。初次全量检查因 Docker 共享目录限制中断，改用专用的临时挂载目录和独立端口复验。
+- `apps/api/.venv/bin/python -B tests/ha_compatibility.py --xiaomi-archive "$XIAOMI_ARCHIVE"` 及 `--browser`、`--marketplace`、`--mainland`、`--marketplace --mainland` 各路径已验证。2026.12.4 使用官方容器，另在同一 Python 环境分别加载 2026.12.3、2026.10.4 对应 Core 和前端。两版 12 月 HA 从未安装走通真实集市、小米 v0.5.0、原页配置、模拟授权与选户、三台模拟设备归属及分房。另以 `apps/api/.venv/bin/python -B workspace/T-HOME-02/large_inventory.py` 复核六批 1,200 台设备的拒绝、重试与重开，脚本仅本机保留。
+- `apps/api/.venv/bin/python -B tests/bundled_ha_smoke.py` 与 `apps/api/.venv/bin/python -B tests/offline_smoke.py --with-ha` 使用独立容器、签名、卷和测试镜像。三次新装、首次认领、保留独立实例、换址、重启、备份重建与换卷恢复通过。低内存测试机曾并行启动多套 HA 导致临时实例被内核回收，已串行重测。`git diff --check` 与改动文档的本地链接和锚点检查通过。额外运行 `apps/api/.venv/bin/python -B deploy/check.py`，影视墙的一条旧静态断言在原基线也失败，已登记[遗留问题](issues.md#待验证)。
+- [隔离结果与现场记录](ha-compatibility.md)分开登记。现场只进行未登录的版本握手。持有人确认 Android 能访问回调主机和专用 HA 2026.12.3，已自行安装小米集成。按要求暂停现场联测，未核实真实账号回跳、选户、米家设备数量、多品牌实灯、物理断网、NAS 和新手试用。恢复时从原 HA 配置状态继续。
+
 T-DIST-18 · development P5 本地开发交接完成，负责人 Codex。面向首次交付的双产品合装。新增[安装包和升级服务](../../deploy/updates.md)、[签名通道](../../deploy/update-publishing.md)、管理员「系统更新」、维护模式、四卷校验与独立卷恢复。现网根配置、旧安装流程和正式仓库未改。按[18 项验收记录](../../deploy/update-acceptance.md)继续阶段六。
 
 - `python3.12 .ai/agent.py verify --run development T-DIST-18` 最终同轮四项通过。后端和部署 2037 项通过，宿主机没有 FFmpeg 跳过 1 项。使用刚构建的隔离影视镜像运行 `python -m pytest -p no:cacheprovider -q /tmp/check/test_fnos_playback.py`，包含跳过项在内的 2 项通过。前端构建通过，仍有大分块提示。Chrome 280 项通过。源码 Compose、可选 HTTPS、权限及重建持久化均通过。首次完整验证暴露开发构建白名单遗漏，已补齐两份 `.dockerignore`，以独立共享测试目录复验 `python3.12 -B tests/compose_smoke.py` 并重跑全套。
@@ -53,6 +62,8 @@ T-DIST-13 · development P5 本地开发交接完成。阶段 1～6 代码由独
 下一步按[家庭网络实测](../../deploy/dockerhub.md#家庭网络实测)在各目标机记录系统与版本、CPU、Compose、镜像摘要、访问终端、换址耗时、容器 ID、重启数及结果。实际手机及路由器 DHCP 未验。Docker Hub 发布与匿名拉取见 T-DIST-14，公开仓库安装见 T-DIST-15。
 
 ## 已完成
+
+T-HOME-02P · Codex 完成[跨品牌设备接入开发计划](home-delivery.md#跨品牌设备接入开发计划)。记录四批实施顺序、接入后的归属和恢复规则、自动化及混合品牌真机验收。`git diff --check` 和 17 个新增本地链接及锚点检查通过。本次为规划，业务验证和真机验收留待 T-HOME-02。首步用独立 HA 验证发现、集成来源识别与手机授权回跳。目标 HA 版本、首批型号及非米家试验设备待确定。
 
 T-HOME-01 · Codex 完成 development P5。已整理[20 项决策和六阶段验收](home-delivery.md)，实现托管盒子和 NAS 的[离线首装](../../deploy/home-offline.md)、[本机认领](../../deploy/home-claim.md)和管理员自愿登记。保留原账号、原卷和既有绑定。未发版，未替换在用的 v1.5.0。
 

@@ -99,6 +99,7 @@ app/**
 !app/ha_events.py
 !app/device_events.py
 !app/ha_client.py
+!app/ha_onboarding.py
 !app/ha_lights.py
 !app/ha_store.py
 !app/cinema.py

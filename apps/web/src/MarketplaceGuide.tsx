@@ -9,7 +9,9 @@ import './marketplace.css'
 
 const docs = 'https://www.home-assistant.io/integrations/marketplace/'
 
-function ProjectExamples({ initialQuery, backToGuide }: { initialQuery: string; backToGuide: () => void }) {
+function ProjectExamples({ initialQuery, backToGuide, onAdd }: {
+  initialQuery: string; backToGuide: () => void; onAdd: CatalogProps['onAdd']
+}) {
   const [query, setQuery] = useState(initialQuery)
   const [copy, setCopy] = useState<{ keyword: string; ok: boolean }>()
   const projects = searchProjects(query)
@@ -26,7 +28,7 @@ function ProjectExamples({ initialQuery, backToGuide }: { initialQuery: string; 
   return <section className="community-examples" aria-label="社区项目示例">
     <div className="community-search">
       <div><h2>社区项目示例</h2>
-        <p>复制搜索词后，在 HA 的 Marketplace 查找。收录情况和支持的型号以实时目录和项目说明为准。</p>
+        <p>选择接入引导可直达当前 HA 的项目。无法打开时可复制搜索词查找，支持范围以项目说明为准。</p>
       </div>
       <div className="search">
         <Search size={17} />
@@ -49,6 +51,8 @@ function ProjectExamples({ initialQuery, backToGuide }: { initialQuery: string; 
           <a href={'https://github.com/' + project.repository} target="_blank" rel="noopener noreferrer">
             {project.repository} <ArrowUpRight size={15} /></a>
           <p>{project.note}</p>
+          {onAdd && <button className="add-link" onClick={() => onAdd(project.domain)}>
+            引导我接入{project.domain === 'xiaomi_home' ? '米家' : project.name} <ChevronRight /></button>}
           {result && <p role="status">{result.ok ? '已复制搜索词' : '请手动复制搜索词'}「{keyword}」</p>}
         </article>
       })}
@@ -137,6 +141,8 @@ export function MarketplaceGuide({ initialQuery, ...props }: CatalogProps & { in
         <h1 ref={heading} tabIndex={-1}>Marketplace 社区集成</h1>
         <p>当官方集成不支持你的设备时，可以在 HA 中查找社区方案。</p>
         <div className="community-shortcuts">
+          {props.onAdd && <button disabled={props.busy} onClick={() => props.onAdd?.('choose')}>
+            按设备查找接入方式 <ChevronRight size={15} /></button>}
           <button onClick={showExamples}><Search size={15} />查找社区项目</button>
           <a href={docs} target="_blank" rel="noopener noreferrer">
             <BookOpen size={16} />HA 官方使用说明 <ArrowUpRight size={15} /></a>
@@ -151,14 +157,14 @@ export function MarketplaceGuide({ initialQuery, ...props }: CatalogProps & { in
       <section className="community-steps">
         <h2>如何接入设备</h2>
         <ol className="integration-steps">
-          <li><strong>进入 HA 的“设置 → Marketplace”</strong>
-            <p>需要 Home Assistant 2026.11 或更新版本。请使用 HA 管理员账号登录，首次打开时阅读风险提示，自行决定是否接受。</p></li>
-          <li><strong>筛选“集成”，搜索项目或仓库名</strong>
-            <p>核对设备型号、HA 版本和依赖。确认来源可信后，在 HA 项目页选择安装，复核版本后再确认。中控不会代为安装或更新。</p></li>
+          <li><strong>先查设备型号</strong>
+            <p>点“按设备查找接入方式”，输入设备铭牌上的完整型号。已有推荐时，按引导打开对应项目。已装好的集成可以直接配置。</p></li>
+          <li><strong>在 HA 核对并确认</strong>
+            <p>使用 HA 管理员账号，核对项目作者、型号、版本和依赖。首次打开请阅读风险提示，信任后再确认安装。找不到项目时可复制下方搜索词，到 HA 2026.11 或更新版本的 Marketplace 查找。</p></li>
           <li><strong>按项目说明完成配置</strong>
             <p>如果 HA 要求重启，先完成重启。按提示配置，或在“设备与服务 → 添加集成”中查找项目。部分项目需要按文档配置 YAML。</p></li>
           <li><strong>回到中控同步并绑定房间</strong>
-            <p>点击“同步设备”，核对新增项的名称和型号后绑定。已有设备增加的实体可在完整清单中查看。</p></li>
+            <p>返回添加设备页面，核对新增项并分配房间。手动安装的项目也可点“同步设备”。已有设备增加的实体可在完整清单中查看。</p></li>
         </ol>
         <details>
           <summary>找不到 Marketplace 或无法打开？</summary>
@@ -169,7 +175,7 @@ export function MarketplaceGuide({ initialQuery, ...props }: CatalogProps & { in
       <MarketplaceAccess {...props} />
     </div>
     <div ref={examples} tabIndex={-1}>
-      <ProjectExamples initialQuery={initialQuery} backToGuide={() => {
+      <ProjectExamples initialQuery={initialQuery} onAdd={props.onAdd} backToGuide={() => {
         heading.current?.focus({ preventScroll: true })
         window.scrollTo(0, 0)
       }} />

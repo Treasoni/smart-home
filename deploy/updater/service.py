@@ -11,7 +11,7 @@ import stat
 import sys
 import time
 
-from . import channel
+from . import bundled_ha, channel
 from .engine import Engine
 from .manager import BUSY, Conflict, Manager, diagnose, encode
 
@@ -134,7 +134,10 @@ def main():
                 engine.controls()
             except Exception:
                 raise SystemExit("无法访问本机 Docker 或升级卷。请检查本机套接字权限和安装包挂载。") from None
+            engine.ha_mode = bundled_ha.selected_mode(engine.offline)
             manager.startup()
+            if engine.ha_mode == "bundled" and manager.state["phase"] != "attention":
+                bundled_ha.operate(engine, STATE, "start")
             print("升级服务已启动，系统状态", manager.status()["phase"], flush=True)
             serve(manager)
     except Exception:

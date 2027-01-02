@@ -11,7 +11,7 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 
-from . import ha_client, ha_store
+from . import ha_client, ha_onboarding, ha_store
 from .database import connect
 from .ha_client import HAError, Snapshot
 from .ha_store import HAState
@@ -180,6 +180,35 @@ async def configure(request: Request, data: ConfigureInput, config_version: int 
     state = await asyncio.to_thread(_finish, request.app.state.db_path, request, current, snapshot, data)
     await request.app.state.light_channel.retire(config_version)
     return state
+
+
+class OnboardingResult(BaseModel):
+    state: HAState
+    guidance: ha_onboarding.Guidance | None
+
+
+@router.post("/onboarding")
+async def onboarding(request: Request, config_version: int) -> OnboardingResult:
+    path = request.app.state.db_path
+    # Reconnection also triggers a background inventory refresh. Retry a lost
+    # read once, but only after re-authorizing the exact same HA configuration.
+    for attempt in range(2):
+        current = await asyncio.to_thread(_config, path, request, config_version)
+        if not current["url"]:
+            raise HTTPException(409, "请先配置 Home Assistant 连接")
+        try:
+            token = await asyncio.to_thread(ha_store.decrypt, path, current["url"], current["encrypted_token"])
+            snapshot, guidance = await ha_onboarding.inspect(current["url"], token)
+        except HAError as error:
+            snapshot, guidance = error, None
+        try:
+            state = await asyncio.to_thread(_finish, path, request, current, snapshot)
+        except HTTPException as conflict:
+            if conflict.status_code != 409 or attempt:
+                raise
+            continue
+        return OnboardingResult(state=state, guidance=guidance)
+    raise HTTPException(409, _CHANGED)
 
 
 @router.post("/sync")

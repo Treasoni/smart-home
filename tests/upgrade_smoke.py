@@ -359,7 +359,7 @@ print(json.dumps(report))
         # Only resources with this invocation's random name and managed labels.
         if self.config:
             self.compose("stop", "updater")
-            for service in (*BASE, "libretv", LIBRETV_GATEWAY):
+            for service in (*BASE, "libretv", LIBRETV_GATEWAY, "ha"):
                 name = self.project + "-" + service
                 ids = docker("ps", "-aq", "--filter", "name=^/" + name + "$",
                              "--filter", "label=io.smart-home.role=" + service).split()
@@ -368,12 +368,12 @@ print(json.dumps(report))
             self.compose("down", "--volumes")
             names = docker("volume", "ls", "-q", "--filter", "label=io.smart-home.owner").split()
             volumes = [name for name in names if re.fullmatch(
-                self.project + r"_[0-9a-f]{32}_(hub_data|hub_tls|hub_bridge|wall_bridge|cinema_data|cinema_setup|libretv_auth)", name)]
+                self.project + r"_[0-9a-f]{32}_(hub_data|hub_tls|hub_bridge|wall_bridge|cinema_data|cinema_setup|libretv_auth|ha)", name)]
             if volumes:
                 docker("volume", "rm", *volumes)
             networks = docker("network", "ls", "--filter", "label=io.smart-home.owner",
                               "--format", "{{.Name}}").split()
-            for suffix in ("-lan", "-libretv"):
+            for suffix in ("-lan", "-libretv", "-ha-setup"):
                 network = self.project + suffix
                 if network in networks:
                     docker("network", "rm", network)

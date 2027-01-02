@@ -17,6 +17,7 @@ export type CatalogProps = {
   stale: boolean
   busy: boolean
   error: string
+  onAdd?: (start: string) => void
   onSync: (done: () => void) => void
   onBack: (scope?: InventoryScope) => void
   clearError: () => void

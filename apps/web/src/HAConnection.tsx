@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { ArrowRight, Check, CircleAlert, Eye, EyeOff, LoaderCircle, RefreshCw, ShieldCheck, Unlink } from 'lucide-react'
 import { Alert } from './Auth'
 import type { Binding } from './devices'
-import { ha, type Credentials } from './ha'
+import { ha, type Credentials, type HAState } from './ha'
 
 export function BindingChanges({ reviewed, current }: { reviewed: Binding[]; current: Binding[] }) {
   // A move changes the binding ID. Only compare targets within the same HA configuration.
@@ -33,7 +33,8 @@ export function BindingImpact({ bindings }: { bindings: Binding[] }) {
   </section>
 }
 
-export function ConnectForm({ current, replacing, bindings, busy, run, connect, change, error, clearError }: {
+export function ConnectForm({ current, replacing, bindings, busy, run, connect, change, error, clearError, installation }: {
+  installation?: HAState['installation']
   current: string | null
   replacing: boolean
   bindings?: Binding[]
@@ -89,6 +90,10 @@ export function ConnectForm({ current, replacing, bindings, busy, run, connect, 
           </li>)}
       </ol>
       <h2>连接 Home Assistant</h2>
+      {installation && <p className="ha-description">{installation === 'bundled'
+        ? '本机随装了 HA。请先完成 HA 的首次设置，由安装方开放家庭网络访问，再填写手机可以访问的地址。'
+        : installation === 'existing' ? '请填写你家原有 HA 的地址和令牌。原实例的升级和备份仍由你管理。'
+        : '安装时已跳过 HA。你可以先使用房间管理，准备好 HA 后再回来连接。'}</p>}
     </>}
     <p className="ha-description">{renewing ?
       '更新原实例的令牌会保留房间绑定和 3D 灯具关联。如果已重装或换了主机，即使地址相同，也请选择“更换实例”。' :
