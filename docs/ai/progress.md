@@ -2,6 +2,8 @@
 
 ## 进行中
 
+T-HOME-01 · Codex 接手第一阶段。先整理 20 项产品决策，验证家庭入口的离线首注、认领卡、隐私默认值、重启及升级兼容和 NAS 离线安装。只在独立测试环境验证，不修改在用服务或卷。
+
 T-DIST-18 · development P5 本地开发交接完成，负责人 Codex。面向首次交付的双产品合装。新增[安装包和升级服务](../../deploy/updates.md)、[签名通道](../../deploy/update-publishing.md)、管理员「系统更新」、维护模式、四卷校验与独立卷恢复。现网根配置、旧安装流程和正式仓库未改。按[18 项验收记录](../../deploy/update-acceptance.md)继续阶段六。
 
 - `python3.12 .ai/agent.py verify --run development T-DIST-18` 最终同轮四项通过。后端和部署 2037 项通过，宿主机没有 FFmpeg 跳过 1 项。使用刚构建的隔离影视镜像运行 `python -m pytest -p no:cacheprovider -q /tmp/check/test_fnos_playback.py`，包含跳过项在内的 2 项通过。前端构建通过，仍有大分块提示。Chrome 280 项通过。源码 Compose、可选 HTTPS、权限及重建持久化均通过。首次完整验证暴露开发构建白名单遗漏，已补齐两份 `.dockerignore`，以独立共享测试目录复验 `python3.12 -B tests/compose_smoke.py` 并重跑全套。
@@ -53,6 +55,12 @@ T-DIST-13 · development P5 本地开发交接完成。阶段 1～6 代码由独
 下一步按[家庭网络实测](../../deploy/dockerhub.md#家庭网络实测)在各目标机记录系统与版本、CPU、Compose、镜像摘要、访问终端、换址耗时、容器 ID、重启数及结果。实际手机及路由器 DHCP 未验。Docker Hub 发布与匿名拉取见 T-DIST-14，公开仓库安装见 T-DIST-15。
 
 ## 已完成
+
+T-DIST-24 · Codex。用正式 v1.5.0 附件启动本机独立的 `smart-home-managed` 项目及新数据卷。原中枢占用 Wi-Fi 的 8443，测试使用 macOS 仅本机解析的 `.local` 名称和标准端口。保留现用项目及其数据，测试环境持续运行。
+
+- `docker compose config --quiet`、`up -d --wait` 和托管状态检查通过。中枢、影视墙、LibreTV、HTTPS 网关和升级服务均健康，升级服务报告 v1.5.0 和 `idle`。原中枢两个容器仍健康。
+- `curl --cacert` 验证四个 HTTPS 入口。Chrome 实测中枢首注、影视墙设置和 LibreTV 首页可打开。匿名直达观影返回预期的 403。首注接口为 `setup_required=true`、`user=null`，由用户创建测试管理员。实体手机、真实家电、网盘和公网接入未实测。
+- `git diff --check` 通过。`python3.12 -B .ai/agent.py check --offline` 提示此工作树缺少本地生成的客户端配置，未在部署任务中同步配置。用户可在本机先创建管理员，再从中枢进入影视墙和测系统更新。
 
 T-DIST-23 · Codex · release P3。以 `9f2f6a2` 为基线，已发布 [托管合装 v1.5.0](https://github.com/Treasoni/smart-home/releases/tag/managed-v1.5.0)，源码 `a0436f6`。Docker Hub 仓库 `zhqnboutlook/smart-home` 的 `v1.5.0`、`cinema-v1.5.0`、`updater-v1.5.0` 全部支持 Linux AMD64 和 ARM64。中枢通过构建参数接收公开的 HTTPS 登记地址，不打包设备凭据。保留原公钥及最低托管版本 v1.4.0。稳定通道摘要 `sha256:57817cc2d590085a847910a540bd6ad52c411ac50a6d00f180961e0487a61a5d`。
 
