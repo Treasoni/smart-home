@@ -304,7 +304,7 @@ print(json.dumps(report))
             replaced = expected == "restored" or service in products
             check((identifier != previous[service]) == replaced, "Unexpected container replacement: " + service)
         for key, name in before["volumes"].items():
-            changed = expected == "restored" and key != "hub_bridge"
+            changed = expected == "restored" and key not in {"hub_bridge", "wall_bridge"}
             check((record["volumes"][key] != name) == changed, "Unexpected recovery volume selection")
         if self.libretv and self.active >= 4:
             check("libretv_auth" in record["volumes"], "Missing managed LibreTV credential volume")
@@ -354,7 +354,7 @@ print(json.dumps(report))
             self.compose("down", "--volumes")
             names = docker("volume", "ls", "-q", "--filter", "label=io.smart-home.owner").split()
             volumes = [name for name in names if re.fullmatch(
-                self.project + r"_[0-9a-f]{32}_(hub_data|hub_tls|hub_bridge|cinema_data|cinema_setup|libretv_auth)", name)]
+                self.project + r"_[0-9a-f]{32}_(hub_data|hub_tls|hub_bridge|wall_bridge|cinema_data|cinema_setup|libretv_auth)", name)]
             if volumes:
                 docker("volume", "rm", *volumes)
             networks = docker("network", "ls", "--filter", "label=io.smart-home.owner",

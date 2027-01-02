@@ -2,6 +2,8 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
 export default defineConfig(({ mode }) => ({
+  // The same cinema image serves LAN pages and the public /wall/ prefix.
+  base: mode === 'cinema' ? './' : '/',
   // Tests run on their own port and must not share the developer's Vite lock.
   cacheDir: mode === 'e2e' || process.env.SMART_HOME_E2E === '1' ? 'node_modules/.vite-e2e' : undefined,
   plugins: [react()],

@@ -17,6 +17,7 @@ services:
       - hub_data:/data
       - hub_tls:/tls
       - hub_bridge:/run/bridge
+      - wall_bridge:/run/wall-bridge:ro
 
   cinema:
     image: docker.io/zhqnboutlook/smart-home:cinema-v1.3.0
@@ -40,10 +41,12 @@ services:
       - cinema_setup:/setup-data
       - hub_tls:/certs:ro
       - hub_bridge:/run/bridge:ro
+      - wall_bridge:/run/wall-bridge
 
 volumes:
   hub_data:
   hub_tls:
   hub_bridge:
+  wall_bridge:
   cinema_data:
   cinema_setup:

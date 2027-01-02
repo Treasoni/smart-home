@@ -3,7 +3,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { disconnectHA, loginAdmin } from './homeSession'
 import type { LoadedPlan } from '../src/plan'
 
-const fixture = 'http://127.0.0.1:18733'
+const fixture = 'http://127.0.0.1:' + (process.env.SMART_HOME_E2E_HA_PORT ?? '18733')
 const path = '/api/floor-plan?version=3'
 const write = { headers: { 'X-Smart-Home': '1' }, failOnStatusCode: true }
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })

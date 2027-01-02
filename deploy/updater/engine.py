@@ -31,9 +31,11 @@ LIBRETV_HEALTH = (
     """node -e "fetch('http://127.0.0.1:8080/api/status').then(r=>r.json()).then("""
     """s=>process.exit(s.passwordRequired===true&&s.verified===false?0:1)).catch(()=>process.exit(1))" """
 ).strip()
+EXCLUSIVE = (*DATA, LIBRETV_DATA, "wall_bridge")
 OWNER = "io.smart-home.owner"
 ROLE = "io.smart-home.role"
 MANAGED = "io.smart-home.managed"
+WALL_BRIDGE = "io.smart-home.wall-bridge"
 
 
 def require(ok):
@@ -141,23 +143,27 @@ class Engine:
         require(re.fullmatch("[0-9a-f]{32}", owner))
         self.owner = owner
 
-    def volume_names(self, generation, bridge=None, *, libretv=False):
+    def volume_names(self, generation, bridge=None, wall_bridge=None, *, libretv=False):
         require(re.fullmatch("[0-9a-f]{32}", generation))
         prefix = self.project + "_" + generation + "_"
         roles = (*DATA, LIBRETV_DATA) if libretv else DATA
-        return {**{key: prefix + key for key in roles}, "hub_bridge": bridge or prefix + "hub_bridge"}
+        volumes = {**{key: prefix + key for key in roles}, "hub_bridge": bridge or prefix + "hub_bridge"}
+        if not bridge or wall_bridge:
+            volumes["wall_bridge"] = wall_bridge or prefix + "wall_bridge"
+        return volumes
 
     def _volume(self, name, key):
         require(re.fullmatch(self.project + "_[0-9a-f]{32}_" + key, name))
         entry = inspect("volume", name)
+        labels = entry.get("Labels") or {}
         require(entry["Name"] == name and entry["Driver"] == "local" and not entry.get("Options")
-                and entry["Labels"][OWNER] == self.owner and entry["Labels"][ROLE] == key)
+                and labels.get(OWNER) == self.owner and labels.get(ROLE) == key)
 
     def provision(self, volumes, *, first):
         if first and self.network not in docker("network", "ls", "--format", "{{.Name}}").split():
             docker("network", "create", "--label", OWNER + "=" + self.owner, self.network)
         roles = _data_roles(volumes)
-        for key in (*roles, "hub_bridge") if first else roles:
+        for key in volumes if first else roles:
             self._create_volume(key, volumes[key])
         if LIBRETV_DATA in volumes:
             self._provision_libretv_network()
@@ -184,6 +190,10 @@ class Engine:
 
     def provision_companion(self, target, old):
         original, volumes = old["volumes"], target["volumes"]
+        if "wall_bridge" in volumes and "wall_bridge" not in original:
+            expected = original["hub_bridge"].removesuffix("hub_bridge") + "wall_bridge"
+            require(volumes["wall_bridge"] == expected)
+            original = {**original, "wall_bridge": expected}
         if LIBRETV_DATA in original or LIBRETV_DATA not in volumes:
             require(original == volumes)
             return
@@ -194,8 +204,10 @@ class Engine:
 
     def validate(self, volumes):
         roles = _data_roles(volumes)
-        require(set(volumes) == {*roles, "hub_bridge"})
+        require(set(volumes) in ({*roles, "hub_bridge"}, {*roles, "hub_bridge", "wall_bridge"}))
         require(len({volumes[key].removesuffix("_" + key) for key in roles}) == 1)
+        if "wall_bridge" in volumes:
+            require(volumes["wall_bridge"] == volumes["hub_bridge"].removesuffix("hub_bridge") + "wall_bridge")
         network = inspect("network", self.network)
         require(network["Labels"][OWNER] == self.owner and network["Driver"] == "bridge")
         if LIBRETV_DATA in volumes:
@@ -222,6 +234,15 @@ class Engine:
         require(reference in (image.get("RepoDigests") or []) and channel.DIGEST.fullmatch(image["Id"]))
         return image["Id"]
 
+    def _ensure_wall_bridge(self, volumes):
+        self.validate(volumes)
+        name = volumes["hub_bridge"].removesuffix("hub_bridge") + "wall_bridge"
+        if name not in docker("volume", "ls", "-q").split():
+            self._create_volume("wall_bridge", name)
+        self._volume(name, "wall_bridge")
+        require(not docker("ps", "-q", "--filter", "volume=" + name))
+        return {**volumes, "wall_bridge": name}
+
     def prepare(self, release, volumes, old=None):
         images = release["images"]
         ids = {}
@@ -230,6 +251,12 @@ class Engine:
             ids[s] = self.resolve(s, images[s], pull=changed)
             if not changed:
                 require(ids[s] == old["ids"][s])
+        # Leave the committed/rollback layout untouched. Only the new target
+        # mounts this socket volume, which can be reused after a failed attempt.
+        if old is not None and "wall_bridge" not in volumes and all(
+            inspect("image", ids[s])["Config"]["Labels"].get(WALL_BRIDGE) == "1" for s in PRODUCTS
+        ):
+            volumes = self._ensure_wall_bridge(volumes)
         reference = _libretv_reference(ids["cinema"])
         if reference:
             previous = old and old["ids"].get("libretv")
@@ -250,6 +277,8 @@ class Engine:
             return {LIBRETV_AUTH: (volumes[LIBRETV_DATA], False)}
         if service == "libretv-gateway":
             return {**common, "/tls": (volumes["hub_tls"], False)}
+        if "wall_bridge" in volumes:
+            common["/run/wall-bridge"] = (volumes["wall_bridge"], service == "cinema")
         if service == "hub":
             return {**common, "/data": (volumes["hub_data"], True), "/tls": (volumes["hub_tls"], True),
                     "/run/bridge": (volumes["hub_bridge"], True), "/run/updater": (self.project + "_socket", False)}
@@ -405,7 +434,7 @@ class Engine:
         if check_network:
             self._exclusive_libretv_network(items)
         ids = {item["Id"] for item in items.values() if item}
-        for name in {d["volumes"][key] for d in allowed for key in _data_roles(d["volumes"])}:
+        for name in {d["volumes"][key] for d in allowed for key in EXCLUSIVE if key in d["volumes"]}:
             users = docker("ps", "-q", "--no-trunc", "--filter", "volume=" + name)
             require(set(users.split()) <= ids)
         return items
@@ -418,5 +447,5 @@ class Engine:
             if item and (item["State"]["Running"] or item["State"]["Restarting"]):
                 docker("stop", "--time", "40", item["Id"], timeout=60)
         self._exclusive_libretv_network(items)
-        for name in {d["volumes"][key] for d in allowed for key in _data_roles(d["volumes"])}:
+        for name in {d["volumes"][key] for d in allowed for key in EXCLUSIVE if key in d["volumes"]}:
             require(not docker("ps", "-q", "--filter", "volume=" + name))

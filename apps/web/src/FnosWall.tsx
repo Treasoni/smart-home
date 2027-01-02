@@ -11,6 +11,7 @@ import { Arrivals, FamilyList, Want, useRequests, type Target } from './FnosRequ
 import { FollowPicker } from './FnosFollows'
 import { FnosLibrary } from './FnosLibrary'
 import { Trailer, hasTrailer } from './FnosTrailer'
+import { cinemaAsset, cinemaPath } from './cinemaRoutes'
 import '@radix-ui/themes/styles.css'
 import './cinema.css'
 import './fnos-wall.css'
@@ -116,7 +117,7 @@ function Facts({ film }: { film: Film }) {
 // Family links only come from a verified availability lookup. Share URLs never reach this component.
 function Preview({ name, result, seriesOnly = false }: { name: string; result: Result; seriesOnly?: boolean }) {
   if (result.local && !seriesOnly) return <Button asChild radius="full" className="fn-open">
-    <a href={'/cinema?section=local&play=' + result.local}><Play size={16} />在影视墙播放</a>
+    <a href={cinemaPath('watch') + '?section=local&play=' + result.local}><Play size={16} />在影视墙播放</a>
   </Button>
   if (result.live) return seriesOnly ? null :
     <p>已找到飞牛片目。请管理员在「本机与 NAS 片库」连接影片所在的共享文件夹，再在影视墙播放。</p>
@@ -514,7 +515,7 @@ function Browse({ feed = waitingFeed, reload }: { feed?: Feed; reload: () => voi
           {query && <TextField.Slot side="right"><IconButton aria-label="清空搜索" size="1" variant="ghost"
             onClick={() => navigate(section, local)}><X size={16} /></IconButton></TextField.Slot>}
         </TextField.Root>
-        {!family && <a className="home" href="/setup" aria-label="影院设置" title="影院设置"><Settings size={18} /></a>}
+        {!family && <a className="home" href={cinemaPath('manage')} aria-label="影院设置" title="影院设置"><Settings size={18} /></a>}
       </div>
     </header>
     <main>
@@ -574,7 +575,7 @@ function Browse({ feed = waitingFeed, reload }: { feed?: Feed; reload: () => voi
             在线观影会在新标签页打开 LibreTV。
             {requests.live ? '收录状态来自已连接的飞牛影视。' : requests.wallOnly ? '已接入本机或 NAS 的影片可以在本地片库播放。' : '收录状态和详情来自飞牛模拟片库。'}
             「想看」会发起家庭订阅，后台持续找片。本机收藏不会自动订阅。</Dialog.Description>
-          <a href="https://www.themoviedb.org/" target="_blank" rel="noreferrer"><img className="tmdb-logo" src="/tmdb.svg" width="110" alt="TMDB" /></a>
+          <a href="https://www.themoviedb.org/" target="_blank" rel="noreferrer"><img className="tmdb-logo" src={cinemaAsset('tmdb.svg')} width="110" alt="TMDB" /></a>
           <p className="credits" lang="en">This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
           <Dialog.Close><Button mt="4">关闭</Button></Dialog.Close>
         </Dialog.Content>

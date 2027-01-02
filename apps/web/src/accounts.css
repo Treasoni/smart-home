@@ -45,6 +45,25 @@
 .account-link svg { width: 19px; height: 19px }
 .account-link svg:last-child, .member svg { margin-left: auto; color: var(--soft) }
 .member:last-child, .account-link:last-of-type { border-bottom: none }
+.connect-panel, .connect-section, .connect-edit, .connect-local-body { display: grid; gap: 12px; min-width: 0 }
+.connect-section { padding: 14px; border: 1px solid var(--stroke); border-radius: 14px }
+.connect-heading { display: flex; justify-content: space-between; align-items: center; gap: 8px }
+.connect-heading h3, .connect-local summary { font-size: 15px; font-weight: 600 }
+.connect-status { color: var(--muted); font-size: 13px }
+.connect-status[data-online="true"] { color: var(--accent) }
+.connect-code { display: grid; justify-items: center; gap: 8px }
+.connect-qr { width: min(100%, 180px); height: auto; padding: 8px; background: #fff; border-radius: 12px; border: 1px solid var(--stroke) }
+.connect-address { width: 100%; display: grid; gap: 4px; padding: 10px 12px; background: var(--tint); border-radius: 12px; text-align: left }
+.connect-address span { color: var(--muted); font-size: 12px }
+.connect-address :is(a, code) { font-size: 13px; overflow-wrap: anywhere }
+.connect-address code { user-select: all }
+.connect-address a { color: var(--accent) }
+.connect-address button { justify-self: start }
+.connect-edit, .connect-panel :is(.account-note, .error-text, .actions) { margin: 0; overflow-wrap: anywhere }
+.connect-panel .actions { flex-wrap: wrap }
+.connect-download { display: inline-flex; align-items: center; gap: 6px; text-decoration: none }
+.connect-local summary { cursor: pointer }
+.connect-local-body { margin-top: 12px }
 .logout { color: var(--red) }
 .enable-account { gap: 8px; font-size: 14px }
 .cinema-access .account-note { margin: 5px 0 0 23px }

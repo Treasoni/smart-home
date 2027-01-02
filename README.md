@@ -31,6 +31,8 @@ docker compose up -d
 
 首次拉取和生成证书需要一点时间。需要查看进度时，在同一目录执行 `docker compose ps`。等 `hub` 和 `cinema` 都显示 `healthy` 后打开中枢。以后 Docker 启动时会自动恢复服务，手动停止的服务除外。
 
+含扫码功能的开发版请参阅[手机扫码与公网访问](deploy/remote-access.md)，其中说明了首次连接卡和管理员绑定公网域名的步骤。
+
 <a id="选择测试入口"></a>
 
 ## 我该打开哪个网址

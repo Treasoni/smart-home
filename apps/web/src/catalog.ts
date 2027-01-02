@@ -1,3 +1,5 @@
+import { cinemaAsset } from './cinemaRoutes'
+
 export interface Film {
   id: string
   kind: 'movie' | 'tv'
@@ -23,20 +25,20 @@ const examples: Film[] = [
     id: 'sample-tide', kind: 'movie', title: '潮汐邮局', original: 'Tidal Letters',
     year: '2026', genres: ['剧情', '奇幻'], rating: 8.7,
     overview: '离岛的最后一班船开走前，邮递员林遥收到一封来自十年前的信。收件人的地址，指向一座早已熄灯的灯塔。',
-    poster: '/tide.webp', backdrop: '/tide.webp',
+    poster: cinemaAsset('tide.webp'), backdrop: cinemaAsset('tide.webp'),
     example: { library: '本地收藏', online: '高清线路', drive: '115 网盘' },
   },
   {
     id: 'sample-orbit', kind: 'tv', title: '回声航线', original: 'Echo Orbit',
     year: '2026', genres: ['科幻', '悬疑'], rating: 8.9,
     overview: '返航前夕，宇航员从冰原深处收到一段求救信号。发出信号的人，正是七天后的自己。',
-    poster: null, artwork: 0, backdrop: '/orbit.webp', example: { online: '高清线路', drive: '夸克网盘' },
+    poster: null, artwork: 0, backdrop: cinemaAsset('orbit.webp'), example: { online: '高清线路', drive: '夸克网盘' },
   },
   {
     id: 'sample-autumn', kind: 'movie', title: '第七个秋天', original: 'The Seventh Autumn',
     year: '2025', genres: ['爱情', '剧情'], rating: 8.4,
     overview: '老电影院放映最后一场电影的那天，一对久别的恋人在银杏树下重逢。两张过期的票根，藏着一场错过了七年的约会。',
-    poster: null, artwork: 1, backdrop: '/autumn.webp', example: { drive: '115 网盘' },
+    poster: null, artwork: 1, backdrop: cinemaAsset('autumn.webp'), example: { drive: '115 网盘' },
   },
   {
     id: 'sample-rain', kind: 'tv', title: '夜雨过站', original: 'Last Stop',

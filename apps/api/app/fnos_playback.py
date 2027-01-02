@@ -39,7 +39,7 @@ class Stop(Body):
 
 def audience(request):
     if setup._signed_in(request):
-        who = request.cookies[request.app.state.setup_cookie]
+        who = request.cookies[setup._cookie(request)]
     elif getattr(request.app.state.setup, "combined", False):
         who = setup.home_session(request)
     else:

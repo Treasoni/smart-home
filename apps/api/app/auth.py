@@ -20,6 +20,7 @@ internal = APIRouter(prefix="/internal", include_in_schema=False)
 class Session(BaseModel):
     setup_required: bool
     box: bool | None = Field(default=None, exclude_if=lambda value: value is None)
+    remote: bool | None = Field(default=None, exclude_if=lambda value: value is None)
     user: User | None
 
 
@@ -65,8 +66,9 @@ def verify_credentials(
 @router.get("/session")
 def session(request: Request) -> Session:
     with connect(request.app.state.db_path) as db:
-        return Session(setup_required=needs_setup(db), user=current_user(db, request),
-                       box=True if request.state.lan and request.app.state.box else None)
+        return Session(setup_required=not request.state.remote and needs_setup(db), user=current_user(db, request),
+                       box=True if request.state.lan and request.app.state.box else None,
+                       remote=True if request.state.remote else None)
 
 
 @internal.get("/watch")
@@ -87,7 +89,7 @@ def check_cinema_session(request: Request) -> Response:
 
 @router.post("/setup", status_code=201)
 def setup(data: Credentials, request: Request, response: Response) -> User:
-    if request.state.lan and not request.app.state.box:
+    if request.state.remote or (request.state.lan and not request.app.state.box):
         raise HTTPException(403, "请先在服务主机上通过本机地址创建管理员")
     with connect(request.app.state.db_path) as db:
         db.execute("BEGIN IMMEDIATE")

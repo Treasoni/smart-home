@@ -291,6 +291,97 @@ def test_libretv_enables_existing_labeled_cinema_after_updater_refresh(active):
     assert [args[-1] for args in docker.calls if args[0] == "pull"] == [LIBRETV_REF]
 
 
+@pytest.fixture
+def legacy(machine):
+    host, docker = machine
+    volumes = host.volume_names("1" * 32)
+    del volumes["wall_bridge"]
+    host.provision(volumes, first=True)
+    current = host.prepare(RELEASE, volumes)
+    host.boot(current)
+    return host, docker, current
+
+
+def offer(docker, previous, service, version):
+    digest = channel.digest(f"{service} {version}".encode())
+    item = docker.add_image(service, digest)
+    item["Config"]["Labels"][engine.WALL_BRIDGE] = "1"
+    return {**previous, "version": version, "images": {**previous["images"], service: digest}}
+
+
+def test_legacy_upgrade_adds_wall_bridge_and_libretv_together_and_can_roll_back(legacy):
+    host, docker, old = legacy
+    release = offer(docker, offer(docker, RELEASE, "hub", "v2.1.0"), "cinema", "v2.1.0")
+    cinema = docker.objects["image"][REPO + "@" + release["images"]["cinema"]]
+    cinema["Config"]["Labels"][engine.LIBRETV_IMAGE] = LIBRETV_REF
+    docker.add_libretv()
+    target = host.prepare(release, old["volumes"], old)
+    assert set(target["volumes"]) - set(old["volumes"]) == {"wall_bridge", "libretv_auth"}
+    host.stop(old)
+    host.provision_companion(target, old)
+    host.boot(target, old)
+    for service in engine.LIBRETV:
+        assert "/run/wall-bridge" not in host.mounts(service, target["volumes"])
+    host.stop(target, old)
+    host.boot(old, target)
+    assert all(host.container(service) is None for service in engine.LIBRETV)
+    assert all("/run/wall-bridge" not in host.mounts(s, old["volumes"]) for s in engine.PRODUCTS)
+
+
+def test_legacy_managed_build_adds_wall_bridge_only_when_both_images_support_it(legacy):
+    host, docker, old = legacy
+    before = host.container("hub")["Id"]
+    wall_release = offer(docker, RELEASE, "cinema", "v2.1.0")
+    wall_only = host.prepare(wall_release, old["volumes"], old)
+    assert wall_only["volumes"] == old["volumes"]
+    host.stop(old)
+    host.boot(wall_only, old)
+    assert host.container("hub")["Id"] == before
+    hub_release = offer(docker, wall_release, "hub", "v2.2.0")
+    target = host.prepare(hub_release, wall_only["volumes"], wall_only)
+    bridge = target["volumes"]["wall_bridge"]
+    assert target["volumes"] == {**old["volumes"], "wall_bridge": bridge}
+    assert bridge == host.volume_names("1" * 32)["wall_bridge"]
+    assert "wall_bridge" not in wall_only["volumes"] and "wall_bridge" not in old["volumes"]
+    docker.calls.clear()
+    assert host.prepare(hub_release, wall_only["volumes"], wall_only) == target
+    assert not any(cmd[:2] == ("volume", "create") for cmd in docker.calls)
+    host.stop(wall_only)
+    host.boot(target, wall_only)
+    for service in engine.PRODUCTS:
+        assert host.mounts(service, target["volumes"])["/run/wall-bridge"] == (bridge, service == "cinema")
+    docker.busy = bridge
+    with pytest.raises(RuntimeError):
+        host.audit(target)
+    docker.busy = None
+    host.stop(target)
+    host.boot(wall_only, target)
+    assert all("/run/wall-bridge" not in host.mounts(s, wall_only["volumes"]) for s in engine.PRODUCTS)
+
+
+@pytest.mark.parametrize("problem", ["owner", "role", "options", "writer"])
+def test_legacy_migration_rejects_untrusted_wall_bridge(legacy, problem):
+    host, docker, old = legacy
+    bridge = host.volume_names("1" * 32)["wall_bridge"]
+    labels = {engine.OWNER: OWNER, engine.ROLE: "wall_bridge"}
+    item = {"Name": bridge, "Driver": "local", "Labels": labels}
+    if problem == "owner":
+        labels[engine.OWNER] = "another-install"
+    elif problem == "role":
+        labels[engine.ROLE] = "unexpected"
+    elif problem == "options":
+        item["Options"] = {"type": "bind"}
+    else:
+        docker.busy = bridge
+    docker.objects["volume"][bridge] = item
+    release = offer(docker, offer(docker, RELEASE, "hub", "v2.1.0"), "cinema", "v2.1.0")
+    docker.calls.clear()
+    with pytest.raises(RuntimeError):
+        host.prepare(release, old["volumes"], old)
+    host.audit(old)
+    assert not any(cmd[:2] == ("volume", "create") or cmd[0] == "stop" for cmd in docker.calls)
+
+
 @pytest.mark.parametrize("problem", ["read-only", "bind", "wrong-state", "external-driver"])
 def test_refuse_incorrect_updater_mounts(machine, problem):
     host, docker = machine

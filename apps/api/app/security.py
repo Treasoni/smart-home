@@ -17,9 +17,9 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from .database import connect
-from .lan_authority import PRIVATE_IPV4, health_probe, lan_address, mobile_state
+from .lan_authority import HOME_COOKIE, PRIVATE_IPV4, PUBLIC_HOME_COOKIE, health_probe, lan_address, mobile_state, public_address
 
-COOKIE = "smart_home_session"
+COOKIE = HOME_COOKIE
 SESSION_SECONDS = 12 * 60 * 60
 LOCAL_HOST = re.compile(r"(?:localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?", re.I)
 
@@ -71,8 +71,10 @@ def lan_host(address: str | None, port: str | None) -> str | None:
 async def local_requests(request: Request, call_next):
     headers = request.headers
     host = headers.get("host", "")
+    remote = False
     if request.app.state.auto_lan:
-        lan = lan_address(request, ("8443",)) is not None
+        remote = public_address(request) is not None
+        lan = remote or lan_address(request, ("8443",)) is not None
         allowed = lan or health_probe(request)
     elif request.app.state.mobile_dir and not LOCAL_HOST.fullmatch(host):
         current = await asyncio.to_thread(mobile_state, request.app.state.mobile_dir)
@@ -94,6 +96,7 @@ async def local_requests(request: Request, call_next):
     if (lan or protocols) and protocols != [scheme]:
         return JSONResponse({"detail": "访问协议无效"}, status_code=400)
     request.state.lan = lan
+    request.state.remote = remote
     request.state.lan_host = host if lan else None
     request.state.combined = lan and request.app.state.combined
     request.scope["scheme"] = scheme
@@ -137,7 +140,7 @@ def create_user(db: sqlite3.Connection, data: Credentials, role: Role) -> User:
 
 def cookie_digest(request: Request, token: str | None = None) -> bytes:
     if token is None:
-        token = request.cookies.get(COOKIE, "")
+        token = request.cookies.get(session_cookie(request), "")
     # Preserve local digests. The leading 0xff cannot occur in a UTF-8 cookie,
     # and each HTTPS authority gets a separate session scope.
     scope = b"\xff" + request.state.lan_host.encode() + b"\0" if request.state.lan else b""
@@ -150,6 +153,10 @@ def cookie_digest(request: Request, token: str | None = None) -> bytes:
     return hashlib.sha256(scope + token.encode()).digest()
 
 
+def session_cookie(request: Request) -> str:
+    return PUBLIC_HOME_COOKIE if getattr(request.state, "remote", False) else COOKIE
+
+
 def issue_session(db: sqlite3.Connection, request: Request, response: Response, user_id: str) -> None:
     now = int(time.time())
     db.execute("DELETE FROM sessions WHERE expires_at <= ? OR digest = ?", (now, cookie_digest(request)))
@@ -158,25 +165,29 @@ def issue_session(db: sqlite3.Connection, request: Request, response: Response, 
         "INSERT INTO sessions (digest, user_id, expires_at) VALUES (?, ?, ?)",
         (cookie_digest(request, token), user_id, now + SESSION_SECONDS),
     )
-    if request.state.lan and COOKIE in request.cookies:
+    if request.state.lan and not request.state.remote and COOKIE in request.cookies:
         # Remove the other path before switching between standalone and
         # combined installations. Both ports share the same host cookie jar.
         response.delete_cookie(COOKIE, path="/api" if request.state.combined else "/",
                                httponly=True, secure=True, samesite="strict")
     response.set_cookie(
-        COOKIE, token, path="/" if request.state.combined else "/api", max_age=SESSION_SECONDS, httponly=True,
+        session_cookie(request), token, path="/" if request.state.combined else "/api",
+        max_age=SESSION_SECONDS, httponly=True,
         secure=request.url.scheme == "https", samesite="strict",
     )
 
 
 def clear_session_cookie(request: Request, response: Response) -> None:
     response.delete_cookie(
-        COOKIE, path="/" if request.state.combined else "/api", httponly=True,
+        session_cookie(request), path="/" if request.state.combined else "/api", httponly=True,
         secure=request.url.scheme == "https", samesite="strict",
     )
 
 
 def current_user(db: sqlite3.Connection, request: Request) -> User | None:
+    # A streaming request may outlive the public domain it started on.
+    if getattr(request.state, "remote", False) and public_address(request) is None:
+        return None
     row = db.execute(
         """SELECT id, username, role, enabled FROM sessions JOIN users ON users.id = user_id
            WHERE digest = ? AND expires_at > ? AND enabled = 1""",

@@ -8,16 +8,19 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from .lan_authority import health_probe, lan_address
+from .lan_authority import HOME_COOKIE, PUBLIC_HOME_COOKIE, health_probe, lan_address, public_address
 from .settings import using
 from .setup_store import SESSION_SECONDS, SetupStore
 
 COOKIE = "fnos_setup_session"
-HOME_COOKIE = "smart_home_session"
+
+
+def _home_cookie(request: Request) -> str:
+    return PUBLIC_HOME_COOKIE if getattr(request.state, "remote", False) else HOME_COOKIE
 
 
 def home_session(request: Request) -> str:
-    token = request.cookies.get(HOME_COOKIE, "")
+    token = request.cookies.get(_home_cookie(request), "")
     return token if re.fullmatch(r"[A-Za-z0-9_-]{43}", token) else ""
 
 
@@ -27,11 +30,13 @@ async def home_allowed(request: Request, *, manage: bool) -> bool:
     if not token or not _https(request):
         return False
     path = "/internal/manage" if manage else "/internal/watch"
-    headers = {"cookie": f"{HOME_COOKIE}={token}"}
+    headers = {"cookie": f"{_home_cookie(request)}={token}"}
     if request.app.state.auto_lan:
         # The transport is always the same Unix socket. Only the validated
         # address used to check the hub's session varies between requests.
         headers["host"] = request.state.home_authority
+        if request.state.remote:
+            headers["x-smart-home-public"] = "1"
     try:
         response = await request.app.state.home_bridge.get(path, headers=headers)
     except (httpx2.HTTPError, OSError):
@@ -40,7 +45,7 @@ async def home_allowed(request: Request, *, manage: bool) -> bool:
 
 
 def check_lan_entry(request: Request) -> Response | None:
-    """Bind the cinema entry and hub session to the same private IPv4 address."""
+    """Bind the cinema entry to the corresponding hub authority and audience."""
     if health_probe(request):
         return None
     path = request.scope["path"]
@@ -50,8 +55,11 @@ def check_lan_entry(request: Request) -> Response | None:
         ports = ("18622",)
     else:
         ports = ("18621", "18622")
-    ip = lan_address(request, ports)
-    if ip is None:
+    public_watch = "18622" in ports and public_address(request, "watch") is not None
+    public_manage = "18621" in ports and public_address(request, "manage") is not None
+    remote = public_watch or public_manage
+    authority = request.headers["host"] if remote else lan_address(request, ports)
+    if authority is None:
         return JSONResponse({"detail": "访问地址无效"}, status_code=400)
     headers = request.headers
     if request.method not in {"GET", "HEAD", "OPTIONS"}:
@@ -60,8 +68,9 @@ def check_lan_entry(request: Request) -> Response | None:
                 or len(headers.getlist("x-cinema-action")) > 1
                 or (path.startswith("/api/admin/") and headers.getlist("x-smart-home") != ["1"])):
             return JSONResponse({"detail": "请求来源无效"}, status_code=403)
-    request.state.home_authority = f"{ip}:8443"
-    request.state.viewer_entry = headers["host"] == f"{ip}:18622"
+    request.state.remote = remote
+    request.state.home_authority = authority if remote else f"{authority}:8443"
+    request.state.viewer_entry = public_watch or headers["host"] == f"{authority}:18622"
     request.scope["scheme"] = "https"
     return None
 
@@ -127,7 +136,8 @@ async def _guard(request: Request):
 
 def _cookie(request: Request) -> str:
     # Different HTTPS ports on the same NAS share a browser cookie jar.
-    return getattr(request.app.state, "setup_cookie", COOKIE)
+    name = getattr(request.app.state, "setup_cookie", COOKIE)
+    return "__Host-" + name if getattr(request.state, "remote", False) else name
 
 
 def _signed_in(request: Request) -> bool:

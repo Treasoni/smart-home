@@ -269,7 +269,8 @@ class Manager:
                 if "recovery" in job:
                     previous.append(job["recovery"])
                 volumes = self.engine.volume_names(
-                    uuid4().hex, old["volumes"]["hub_bridge"], libretv=LIBRETV_DATA in old["volumes"],
+                    uuid4().hex, old["volumes"]["hub_bridge"],
+                    wall_bridge=old["volumes"].get("wall_bridge"), libretv=LIBRETV_DATA in old["volumes"],
                 )
                 recovery = {**old, "volumes": volumes}
                 self._save(phase="rollback", job={**job, "recovery": recovery, "attempts": attempts + 1})

@@ -1,0 +1,22 @@
+bindPort = 7000
+proxyBindAddr = "127.0.0.1"
+subDomainHost = "devices.example.com"
+vhostHTTPPort = 8080
+auth.method = "token"
+auth.token = "REPLACE_WITH_RANDOM_TOKEN"
+auth.additionalScopes = ["HeartBeats", "NewWorkConns"]
+transport.tls.force = true
+transport.tls.certFile = "/opt/frps/frps.crt"
+transport.tls.keyFile = "/opt/frps/frps.key"
+webServer.addr = "127.0.0.1"
+webServer.port = 7500
+webServer.user = "admin"
+webServer.password = "REPLACE_WITH_RANDOM_PASSWORD"
+log.level = "warn"
+
+[[httpPlugins]]
+name = "device-access"
+addr = "127.0.0.1:8000"
+path = "/_frps"
+ops = ["Login", "NewProxy"]
+timeoutSeconds = 4

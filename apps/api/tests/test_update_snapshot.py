@@ -31,7 +31,8 @@ def installation(tmp_path, monkeypatch):
         (tmp_path / name).mkdir(mode=0o700)
     (tmp_path / WITH_LIBRETV["libretv_auth"]).chmod(0o750)
     hub, tls, wall, setup = (tmp_path / VOLUMES[key] for key in guard._DATA)
-    fingerprint = init.prepare_auto_tls("home", tls, tmp_path / "unused", setup)
+    host = init.prepare_lan_host(hub, tls)
+    fingerprint = init.prepare_auto_tls("home", tls, tmp_path / "unused", setup, host)
     (setup / "tls.sha256").write_text(fingerprint)
     home = hub / "smart-home.sqlite3"
     database.initialize(home)

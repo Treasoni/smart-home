@@ -6,6 +6,7 @@ import sqlite3
 
 import pytest
 
+from app.lan_authority import PUBLIC_HOME_COOKIE
 from app.security import COOKIE
 
 HOST = "192.168.1.20"
@@ -128,6 +129,7 @@ def automatic(monkeypatch):
     monkeypatch.setenv("SMART_HOME_BOX", "1")
     monkeypatch.setenv("SMART_HOME_COMBINED", "1")
     monkeypatch.setenv("SMART_HOME_AUTO_LAN", "1")
+    monkeypatch.setenv("SMART_HOME_LAN_HOST", "smart-home-1a2b3c4d.local")
     monkeypatch.delenv("SMART_HOME_LAN_IP", raising=False)
 
 
@@ -203,6 +205,7 @@ def test_auto_lan_rejects_fixed_address_sessions(box, monkeypatch, owner):
         assert fixed.post("/api/auth/setup", json=owner).status_code == 201
         fixed_cookie = fixed.cookies[COOKIE]
     monkeypatch.setenv("SMART_HOME_AUTO_LAN", "1")
+    monkeypatch.setenv("SMART_HOME_LAN_HOST", "smart-home-1a2b3c4d.local")
     with pytest.raises(ValueError, match="固定 IP"), box():
         pass
     monkeypatch.delenv("SMART_HOME_LAN_IP")
@@ -213,3 +216,42 @@ def test_auto_lan_rejects_fixed_address_sessions(box, monkeypatch, owner):
     monkeypatch.setenv("SMART_HOME_COMBINED", "0")
     with pytest.raises(ValueError, match="合装模式"), box():
         pass
+
+
+def test_bound_public_host_requires_local_first_setup_and_owns_its_session(
+    automatic, browser, owner, tmp_path, monkeypatch,
+):
+    host = "our-house.homes.example"
+    url = "https://" + host
+    binding = tmp_path / "public-host"
+    monkeypatch.setenv("SMART_HOME_PUBLIC_HOST_FILE", str(binding))
+    remote_headers = {"x-forwarded-proto": "https", "x-smart-home-public": "1", "origin": url}
+    local_headers = {"x-forwarded-proto": "https", "origin": ORIGIN}
+    with browser(ORIGIN) as local, browser(url) as remote:
+        assert remote.get("/api/auth/session", headers=remote_headers).status_code == 400
+        binding.write_text(host + "\n")
+        for override in ({"host": host + ":443"}, {"host": "other.homes.example"},
+                         {"host": HOST + ":8443"}, {"x-smart-home-public": ""},
+                         {"x-forwarded-host": host}, {"x-forwarded-proto": "http"}):
+            assert remote.get("/api/auth/session", headers={**remote_headers, **override}).status_code == 400
+        info = remote.get("/api/auth/session", headers=remote_headers).json()
+        assert info == {"setup_required": False, "box": True, "remote": True, "user": None}
+        assert remote.post("/api/auth/setup", headers=remote_headers, json=owner).status_code == 403
+        assert local.post("/api/auth/setup", headers=local_headers, json=owner).status_code == 201
+        assert remote.get("/api/auth/session", headers={
+            **remote_headers, "cookie": f"{PUBLIC_HOME_COOKIE}={local.cookies[COOKIE]}",
+        }).json()["user"] is None
+        assert remote.post("/api/auth/login", headers={**remote_headers, "origin": ORIGIN}, json=owner).status_code == 403
+        login = remote.post("/api/auth/login", headers=remote_headers, json=owner)
+        login.raise_for_status()
+        cookie = login.headers["set-cookie"]
+        assert cookie.startswith(PUBLIC_HOME_COOKIE + "=")
+        assert "Domain=" not in cookie
+        assert all(flag in cookie for flag in ("Path=/", "Secure", "HttpOnly", "SameSite=strict"))
+        assert remote.get("/internal/manage", headers=remote_headers).status_code == 204
+        assert local.get("/internal/manage", headers={
+            **local_headers, "cookie": f"{COOKIE}={remote.cookies[PUBLIC_HOME_COOKIE]}",
+        }).status_code == 401
+        binding.write_text("other.homes.example\n")
+        assert remote.get("/internal/manage", headers=remote_headers).status_code == 400
+        assert local.get("/internal/manage", headers=local_headers).status_code == 204

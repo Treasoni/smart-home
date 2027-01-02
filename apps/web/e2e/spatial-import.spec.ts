@@ -311,7 +311,7 @@ test('触屏上选择模型，SVG 回退、分类、放置、旋转及还原', a
 
 test('T-38 导入 GLB 后按名称绑定灯带，调整家具高度后标记跟随，全程不误控', async ({ page }) => {
   const { request } = page
-  const ha = 'http://127.0.0.1:18733'
+  const ha = 'http://127.0.0.1:' + (process.env.SMART_HOME_E2E_HA_PORT ?? '18733')
   const write = { headers, failOnStatusCode: true }
   await login(page)
   await page.setViewportSize({ width: 1420, height: 1050 })

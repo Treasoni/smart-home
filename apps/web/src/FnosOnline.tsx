@@ -3,6 +3,7 @@ import { Button, IconButton, Spinner } from '@radix-ui/themes'
 import { Check, ChevronDown, Cloud, MonitorPlay, Play, RefreshCw, SkipBack, SkipForward, X } from 'lucide-react'
 import { admin, Alert, Input, RequestError } from './setup-client'
 import type { Film } from './catalog'
+import { cinemaPath, isCinemaSetup } from './cinemaRoutes'
 import {
   candidate, detect, equivalents, identity, playable, preference, qualityLabel, relative, storePreference,
   type Candidate, type Preference, type Stream, type Track,
@@ -737,8 +738,8 @@ export function OnlineResults({ film, fallback }: { film: Title; fallback?: () =
             : data.status === 'incompatible' ? '找到了影片，但当前片源没有可在影视墙播放的线路。请换个片源再试。'
               : data.status === 'empty' ? '暂未找到这部影片，试试其他片名。' : '没有可在影视墙中播放的片源。'}</p>
           <div className="fo-actions">
-            {!family && ['unconfigured', 'incompatible', 'partial', 'error'].includes(data.status) && location.pathname !== '/setup' && <Button asChild radius="full">
-              <a href="/setup#online">设置在线片源</a>
+            {!family && ['unconfigured', 'incompatible', 'partial', 'error'].includes(data.status) && !isCinemaSetup() && <Button asChild radius="full">
+              <a href={cinemaPath('manage') + '#online'}>设置在线片源</a>
             </Button>}
             <Button radius="full" variant="soft" onClick={() => setRetry(n => n + 1)}><RefreshCw size={15} />重新查找</Button>
             {fallback && <Button radius="full" variant="soft" onClick={fallback}><Cloud size={16} />改用网盘观影</Button>}

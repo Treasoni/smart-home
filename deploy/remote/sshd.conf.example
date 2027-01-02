@@ -1,0 +1,22 @@
+# Include this for the same dedicated account configured by control.py.
+Match User smart-home-tunnel
+    AuthenticationMethods publickey
+    PubkeyAuthentication yes
+    AuthorizedKeysFile /etc/smart-home/authorized_keys
+    AuthorizedKeysCommand none
+    AuthorizedPrincipalsFile none
+    AuthorizedPrincipalsCommand none
+    TrustedUserCAKeys none
+    PasswordAuthentication no
+    KbdInteractiveAuthentication no
+    AllowTcpForwarding remote
+    GatewayPorts no
+    AllowStreamLocalForwarding no
+    AllowAgentForwarding no
+    PermitTTY no
+    PermitTunnel no
+    X11Forwarding no
+    MaxSessions 0
+    ClientAliveInterval 30
+    ClientAliveCountMax 2
+Match all

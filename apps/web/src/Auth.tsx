@@ -82,7 +82,7 @@ function Login({ setup, box, message, onLogin, refresh }: {
 }
 
 export function Auth({ children }: {
-  children: (user: User, signOut: (message?: string) => void) => ReactNode
+  children: (user: User, signOut: (message?: string) => void, remote: boolean) => ReactNode
 }) {
   const [session, setSession] = useState<Session>()
   const [message, setMessage] = useState('')
@@ -111,7 +111,7 @@ export function Auth({ children }: {
 
   function signOut(reason = '') {
     ++generation.current
-    setSession({ setup_required: false, user: null })
+    setSession(previous => ({ ...previous, setup_required: false, user: null }))
     setMessage(reason)
     channel.current?.postMessage('changed')
   }
@@ -192,7 +192,7 @@ export function Auth({ children }: {
   useEffect(() => { if (title) document.title = title + ' · Smart Home' }, [title])
 
   if (session?.user && !(locked && offline)) return <div className="app-shell" hidden={locked} inert={locked}>
-    {children(session.user, signOut)}
+    {children(session.user, signOut, !!session.remote)}
   </div>
   return <main className="welcome">
     <section className="welcome-panel">
@@ -208,7 +208,7 @@ export function Auth({ children }: {
         </div> : session && !session.user ? <Login key={title} setup={session.setup_required} box={session.box} message={message} refresh={refresh} onLogin={user => {
           ++generation.current
           setMessage('')
-          setSession({ user, setup_required: false })
+          setSession({ ...session, user, setup_required: false })
           setLocked(document.hidden)
           channel.current?.postMessage('changed')
         }} /> : offline ? <div>

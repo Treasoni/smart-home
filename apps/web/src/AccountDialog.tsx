@@ -1,16 +1,19 @@
 import { useState } from 'react'
-import { ArrowUpCircle, ChevronRight, Clapperboard, DoorOpen, KeyRound, LogOut, ShieldCheck, UserPlus, Users } from 'lucide-react'
+import {
+  ArrowUpCircle, ChevronRight, Clapperboard, DoorOpen, KeyRound, LogOut, QrCode, ShieldCheck, UserPlus, Users,
+} from 'lucide-react'
 import { accounts, cinemaUrl, roles, type Role, type User, type UserChanges } from './accounts'
 import { Alert, Password, Username } from './Auth'
 import { Modal } from './Dialogs'
+import { PhoneConnect } from './PhoneConnect'
 import { RoomPermissions } from './RoomPermissions'
 import { SystemUpdates, type Updates } from './SystemUpdates'
 import { ApiError } from './http'
 
-type Panel = 'profile' | 'password' | 'list' | 'create' | 'edit' | 'reset' | 'permissions' | 'updates'
+type Panel = 'profile' | 'password' | 'list' | 'create' | 'edit' | 'reset' | 'permissions' | 'updates' | 'connect'
 const titles = {
   profile: '我的账号', password: '修改密码', list: '成员管理', create: '添加成员',
-  edit: '管理成员', reset: '重置密码', permissions: '房间权限', updates: '系统更新',
+  edit: '管理成员', reset: '重置密码', permissions: '房间权限', updates: '系统更新', connect: '手机连接',
 }
 
 function Identity({ user, self }: { user: User; self?: boolean }) {
@@ -33,9 +36,9 @@ function RoleField({ role, change }: { role: Role; change: (value: Role) => void
   </fieldset>
 }
 
-export function AccountDialog({ user, close, signOut, updates, unsaved }: {
+export function AccountDialog({ user, close, signOut, updates, unsaved, remote }: {
   user: User; close: () => void; signOut: (message?: string) => void
-  updates: Updates; unsaved: boolean
+  updates: Updates; unsaved: boolean; remote: boolean
 }) {
   const [panel, setPanel] = useState<Panel>('profile')
   const [members, setMembers] = useState<User[]>([])
@@ -127,6 +130,8 @@ export function AccountDialog({ user, close, signOut, updates, unsaved }: {
       : <p role="alert">系统更新暂不可用。</p>}
   </Modal>
 
+  if (panel === 'connect') return <PhoneConnect title={titles.connect} close={close} back={back} remoteSession={remote} />
+
   return <Modal title={titles[panel]} close={close} busy={busy}>
     {panel === 'profile' ? <>
       <div className="user-card"><Identity user={user} /></div>
@@ -134,7 +139,10 @@ export function AccountDialog({ user, close, signOut, updates, unsaved }: {
         setMembers(await accounts.list())
         show('list')
       })}><Users />成员管理<ChevronRight /></button>}
-      {user.role === 'admin' && user.cinema && <a className="account-link" href={cinemaUrl('manage')}
+      {user.role === 'admin' && <button className="account-link" disabled={busy} onClick={() => show('connect')}>
+        <QrCode />手机连接<ChevronRight />
+      </button>}
+      {user.role === 'admin' && user.cinema && <a className="account-link" href={cinemaUrl('manage', remote)}
         target="_blank" rel="noopener noreferrer"><Clapperboard />影视墙设置<ChevronRight /></a>}
       {updates && <button className="account-link" disabled={busy} onClick={() => show('updates')}
         aria-label="系统更新" aria-description={updates.badge || undefined}>

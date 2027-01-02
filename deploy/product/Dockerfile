@@ -33,6 +33,12 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH go build -mod=readonly -trimpath -ldflags="-s -w" -o /out/pansou .
 
 FROM scratch AS cli-archive
+FROM scratch AS frp-archive
+FROM --platform=$BUILDPLATFORM python:3.12-slim AS frp-fetch
+ARG TARGETARCH
+RUN --mount=type=bind,from=frp-archive,target=/offline \
+    --mount=type=bind,source=deploy/product/fetch_frpc.py,target=/fetch_frpc.py python /fetch_frpc.py
+
 FROM --platform=$BUILDPLATFORM python:3.12-slim AS cli-fetch
 ARG TARGETARCH
 RUN --mount=type=bind,from=cli-archive,target=/offline \
@@ -55,16 +61,24 @@ HEALTHCHECK --interval=5s --timeout=4s --start-period=15s --retries=8 \
 
 FROM runtime AS smart-home
 LABEL io.smart-home.managed="hub-v1"
+LABEL io.smart-home.wall-bridge="1"
 ENV SMART_HOME_DB=/data/smart-home.sqlite3
-COPY apps/api/app/auth.py apps/api/app/device_events.py apps/api/app/devices.py \
+RUN apt-get update && apt-get install -y --no-install-recommends openssh-client ca-certificates \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --gid 10001 smart-home \
+    && useradd --uid 10001 --gid 10001 --no-create-home --home-dir /nonexistent smart-home
+COPY apps/api/app/auth.py apps/api/app/connect.py apps/api/app/device_events.py apps/api/app/devices.py \
      apps/api/app/floor_plan.py apps/api/app/partitions.py apps/api/app/geometry.py apps/api/app/ha*.py \
      apps/api/app/main.py apps/api/app/mobile_access.py apps/api/app/model_validation.py apps/api/app/models.py \
-     apps/api/app/permissions.py apps/api/app/rooms.py apps/api/app/security.py \
+     apps/api/app/permissions.py apps/api/app/remote_access.py apps/api/app/remote_activation.py apps/api/app/remote_config.py apps/api/app/rooms.py apps/api/app/security.py \
      apps/api/app/structures.py apps/api/app/textures.py apps/api/app/updates.py apps/api/app/users.py app/
 COPY apps/web/nginx.conf /opt/product/site.conf
 COPY apps/web/smart-home.inc /etc/nginx/smart-home.inc
 COPY apps/web/lan.conf.template /etc/nginx/lan/lan.conf.template
-COPY deploy/init.py deploy/product/bridge.conf deploy/product/auto-lan.conf /opt/product/
+COPY deploy/init.py deploy/product/bridge.conf deploy/product/auto-lan.conf deploy/product/mdns.py /opt/product/
+COPY deploy/product/public.conf deploy/product/public-wall.conf deploy/product/remote_runtime.py /opt/product/
+COPY --from=frp-fetch --chmod=0555 /frpc /usr/local/bin/frpc
+COPY --from=frp-fetch /LICENSE.frp /opt/product/
 RUN echo home > /opt/product/product \
     && install -d -m 0700 /tls /certs \
     && sed -i 's/api:8000/127.0.0.1:8000/g' /etc/nginx/smart-home.inc
@@ -74,6 +88,7 @@ EXPOSE 8080 8443
 FROM runtime AS smart-cinema
 LABEL io.smart-home.managed="cinema-v1"
 LABEL io.smart-home.libretv="ghcr.io/librespark/libretv@sha256:8d2d91c6be418089c198c1ca9f719c5dd292386ecc36d1d4b90b502472ae0c43"
+LABEL io.smart-home.wall-bridge="1"
 # The search worker runs with a private filesystem and only this read-only program.
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg ca-certificates tzdata \
     && rm -rf /var/lib/apt/lists/* \

@@ -1,0 +1,63 @@
+{
+	auto_https disable_redirects
+	servers {
+		strict_sni_host on
+	}
+}
+
+{$SMART_HOME_CONTROL_HOST}, *.{$SMART_HOME_PUBLIC_DOMAIN} {
+	tls {$SMART_HOME_TLS_CERT} {$SMART_HOME_TLS_KEY}
+	header Strict-Transport-Security "max-age=31536000"
+
+	@control host {$SMART_HOME_CONTROL_HOST}
+	handle @control {
+		@binding {
+			method GET PUT DELETE
+			path /v1/binding
+		}
+		route {
+			reverse_proxy @binding 127.0.0.1:17880 {
+				header_up -Forwarded
+				header_up -X-Smart-Home-Original-Host
+				header_up -X-Smart-Home-Upstream
+				header_up -X-Smart-Home-Gateway-Token
+				header_up -Cookie
+				transport http {
+					response_header_timeout 10s
+				}
+			}
+			respond 404
+		}
+	}
+
+	handle {
+		route {
+			request_header -X-Smart-Home-Original-Host
+			request_header -X-Smart-Home-Upstream
+			request_header -X-Smart-Home-Gateway-Token
+			request_header -Forwarded
+			forward_auth 127.0.0.1:17880 {
+				uri /_route
+				header_up X-Smart-Home-Original-Host {http.request.host}
+				header_up -Authorization
+				header_up -Cookie
+				copy_headers X-Smart-Home-Upstream X-Smart-Home-Gateway-Token
+				transport http {
+					response_header_timeout 5s
+				}
+			}
+			reverse_proxy {http.request.header.X-Smart-Home-Upstream} {
+				header_up Host {http.request.host}
+				header_up X-Forwarded-Host {http.request.host}
+				header_up X-Forwarded-Proto https
+				header_up -X-Smart-Home-Upstream
+				header_down -X-Smart-Home-Gateway-Token
+				header_down -X-Smart-Home-Upstream
+				transport http {
+					dial_timeout 3s
+					response_header_timeout 60s
+				}
+			}
+		}
+	}
+}

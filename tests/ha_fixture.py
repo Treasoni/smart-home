@@ -171,7 +171,8 @@ async def handle(ws):
 
 
 async def main():
-    async with serve(handle, "127.0.0.1", 18733, process_request=process_request) as server:
+    port = int(os.getenv("SMART_HOME_E2E_HA_PORT", "18733"))
+    async with serve(handle, "127.0.0.1", port, process_request=process_request) as server:
         await server.serve_forever()
 
 
