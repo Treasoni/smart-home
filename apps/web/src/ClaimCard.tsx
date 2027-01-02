@@ -14,7 +14,7 @@ async function read(source: HTMLVideoElement | ImageBitmap, width: number, heigh
   const context = canvas.getContext('2d')!
   context.drawImage(source, 0, 0, canvas.width, canvas.height)
   const data = context.getImageData(0, 0, canvas.width, canvas.height)
-  return jsQR(data.data, data.width, data.height, { inversionAttempts: 'dontInvert' })?.data
+  return jsQR(data.data, data.width, data.height, { inversionAttempts: 'attemptBoth' })?.data
 }
 
 function Camera({ onRead, close }: { onRead: (text: string) => void; close: (message?: string) => void }) {

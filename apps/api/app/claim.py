@@ -3,6 +3,7 @@ import argparse
 import base64
 import hashlib
 from io import BytesIO
+import logging
 import os
 from pathlib import Path
 import re
@@ -68,6 +69,18 @@ def initialize(path: Path) -> bool:
         if admin and not marker.exists():
             marker.touch(mode=0o600, exist_ok=False)
     return True
+
+
+def mark_claimed(path: Path) -> None:
+    # The database transaction is authoritative. A marker written before COMMIT
+    # would strand an empty device if SQLite rejects that commit.
+    try:
+        (path.parent / ".hub-claimed").touch(mode=0o600, exist_ok=False)
+    except FileExistsError:
+        pass
+    except OSError:
+        # Startup reconstructs this extra loss-of-database guard from the admin.
+        logging.getLogger(__name__).warning("管理员已保存，认领标记写入失败，请检查存储")
 
 
 def status(db: sqlite3.Connection) -> CardStatus:

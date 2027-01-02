@@ -40,7 +40,7 @@ def card(action="issue", *, fail=False):
         assert process.returncode and not process.stdout
         return process.stderr
     assert process.returncode == 0, process.stderr
-    assert "data:image/png;base64," in process.stdout and "http" not in process.stdout
+    assert "data:image/png;base64," in process.stdout and "://" not in process.stdout
     device, code = re.findall(r"<code>([A-Z2-9-]+)</code>", process.stdout)
     return device.replace("-", ""), code
 
@@ -146,9 +146,30 @@ def test_existing_admin_keeps_access_and_lost_admin_fails_closed(managed, browse
         assert updated.post("/api/auth/login", json=owner).status_code == 200
         with pytest.raises(ValueError, match="已认领"):
             claim.issue(database)
+    marker = database.parent / ".hub-claimed"
+    marker.unlink()
+    with at(browser) as again:
+        assert marker.exists() and not again.get(SESSION).json()["setup_required"]
     with connect(database) as db:
         db.execute("DELETE FROM users")
-    (database.parent / ".hub-claimed").unlink()
+    marker.unlink()
     monkeypatch.delenv("SMART_HOME_UPDATES")
     with pytest.raises(RuntimeError, match="中枢管理员记录缺失"), at(browser):
         pytest.fail("A missing marker or changed environment cannot reopen first setup")
+
+
+def test_failed_commit_leaves_card_usable_after_restart(managed, browser, database, owner):
+    with at(browser) as client:
+        _, code = claim.issue(database)
+        with connect(database) as db:
+            db.executescript("""
+                CREATE TABLE deferred_check (user_id TEXT REFERENCES users(id) DEFERRABLE INITIALLY DEFERRED);
+                CREATE TRIGGER fail_commit AFTER INSERT ON sessions
+                BEGIN INSERT INTO deferred_check VALUES ('nonexistent'); END;
+            """)
+        assert client.post(SETUP, json={**owner, "claim_code": code}).status_code == 503
+        assert not (database.parent / ".hub-claimed").exists()
+        with connect(database) as db:
+            db.execute("DROP TRIGGER fail_commit")
+    with at(browser) as again:
+        assert again.post(SETUP, json={**owner, "claim_code": code}).status_code == 201

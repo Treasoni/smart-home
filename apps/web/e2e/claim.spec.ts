@@ -87,7 +87,7 @@ test('关掉相机权限后可改为手动输入', async ({ page }) => {
   await expect(page.getByLabel('认领码', { exact: true })).toBeEditable()
 })
 
-test('扫描完成立即释放相机，只读取认领卡内容', async ({ page }) => {
+test('相机识别深色终端的反色认领卡，完成后立即停止取景', async ({ page }) => {
   await page.addInitScript(src => {
     Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
       value: async () => {
@@ -96,13 +96,15 @@ test('扫描完成立即释放相机，只读取认领卡内容', async ({ page 
         await image.decode()
         const canvas = document.createElement('canvas')
         canvas.width = canvas.height = image.width
+        const context = canvas.getContext('2d')!
+        context.filter = 'invert(1)'
         const stream = canvas.captureStream(12)
         const track = stream.getVideoTracks()[0]
         const timer = window.setInterval(() => {
           if (track.readyState === 'ended') {
             document.documentElement.dataset.cameraStopped = 'true'
             clearInterval(timer)
-          } else canvas.getContext('2d')!.drawImage(image, 0, 0)
+          } else context.drawImage(image, 0, 0)
         }, 70)
         return stream
       },

@@ -104,15 +104,17 @@ def setup(data: Setup, request: Request, response: Response) -> User:
         if not needs_setup(db):
             raise HTTPException(409, "管理员已创建，请登录")
         if request.app.state.claim_required:
+            if (request.app.state.db_path.parent / ".hub-claimed").exists():
+                raise HTTPException(503, "中枢已认领，请检查原数据卷")
             ownership.consume(db, data.claim_code or "")
         elif data.claim_code is not None:
             raise HTTPException(422, "此安装不接受认领码，请核对地址")
         user = create_user(db, data, "admin")
         issue_session(db, request, response, user.id)
         result = cinema_access(db, request, user)
-        if request.app.state.claim_required:
-            (request.app.state.db_path.parent / ".hub-claimed").touch(mode=0o600, exist_ok=False)
-        return result
+    if request.app.state.claim_required:
+        ownership.mark_claimed(request.app.state.db_path)
+    return result
 
 
 @router.post("/login")
