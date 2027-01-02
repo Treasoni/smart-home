@@ -6,6 +6,14 @@ smart-home 使用 Monorepo、模块化单体后端和 Docker Compose。Web 使�
 
 ## 目录与模块
 
+### 家庭网络中的手机连接
+
+T-HOME-03A · 自动 HTTPS 中枢在启动和续证时将公开的叶证书写到运行目录。API 比对安装专属名称、有效期、用途及已发布的证书指纹。安装端通过 `python -m app.connect` 制卡，家庭网络内的管理员通过 `/api/connect` 查看。手机连接卡只含名称和公钥摘要。私钥留在中枢，首位管理员的认领凭据走独立流程。
+
+`deploy/product/mdns.py` 发布 `_homehub._tcp.local.` 的 PTR、SRV、TXT 和主机 A 记录，检测到网卡地址变化后重新公告。用[安装端命令](../../apps/mobile/README.md#在新版托管盒子或-nas-上启用)独立部署时只传名称，不挂载数据卷。隔离内测的 Compose 只向发现服务只读共享名称目录。网卡筛选限制服务发现，HTTPS 监听和防火墙需由安装端单独控制。
+
+`apps/mobile/android` 用系统服务发现和指定网络的套接字核对候选私网 IPv4。WebView 的读取和主页面消息端口的写入都走绑定的 HTTPS 客户端。会话按设备密钥加密保存。`apps/mobile/ios` 用 Bonjour、系统名称解析和网络变化通知驱动匿名健康检查，URLSession 与 WKWebView 均按连接卡核验，按绑定隔离网页数据。两端保持同一 HTTPS 来源。网页仍由中枢提供，账号权限由服务端检查。断连不排队，重新找到后读取实际状态。
+
 ### Home 桌面入口
 
 T-HOME-04A · `entry.ts` 在加载中枢主界面前调用 `homeInstall.ts`。安全的顶层页面先声明 `/home.webmanifest` 和主屏幕图标，供浏览器安装时重新读取。注册 `/home-sw.js` 失败后撤下安装信息。`InstallHome.tsx` 只在用户操作时请求安装。各家庭入口按来源独立安装，启动路径固定为 `/`，不继承参数、认领码或片单。普通开发服务器不注册，生产构建与专用浏览器测试启用。成品影视墙镜像不带中枢安装资源。

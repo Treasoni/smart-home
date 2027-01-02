@@ -6,7 +6,10 @@ export type Role = 'admin' | 'member'
 export type User = { id: string; username: string; role: Role; enabled: boolean; cinema?: boolean }
 export type Claim = { device_id: string; issued: boolean }
 export type Session = { setup_required: boolean; claim?: Claim; user: User | null; box?: boolean; remote?: boolean }
-export type ConnectInfo = { available: boolean; host: string; url: string; fingerprint: string; qr: string }
+export type ConnectInfo = {
+  available: boolean; host: string; url: string; fingerprint: string; qr: string
+  phone?: { host: string; link: string; qr: string }
+}
 export type RemoteAccess = {
   status: 'disabled' | 'unbound' | 'online' | 'offline' | 'revoked' | 'activation_required'
     | 'activating' | 'activation_waiting' | 'activation_failed' | 'factory_ready' | 'factory_failed' | 'activation_config_error'

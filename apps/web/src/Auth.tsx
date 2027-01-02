@@ -170,14 +170,14 @@ export function Auth({ children }: {
     }
   }, [])
 
-  // The document can load while the API is still unavailable. Retry just the
-  // session check when connectivity returns, never a pending login or command.
+  // Discovery can recover before the old check times out. Supersede it by
+  // generation and retry only the session read, never a login or a command.
   useEffect(() => {
-    if (!offline) return
+    if (session && !offline && !locked) return
     const retry = () => void refresh()
     window.addEventListener('online', retry)
     return () => window.removeEventListener('online', retry)
-  }, [offline])
+  }, [session, offline, locked])
 
   // A member may have no rooms and thus no room event stream. Keep the
   // shortcut in sync with grant changes without replacing an open dialog.

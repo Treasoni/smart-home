@@ -14,5 +14,8 @@ if (import.meta.env.MODE === 'cinema' ||
   }
 } else {
   void prepareHomeInstall()
-  void import('./main')
+  void import('./main').then(
+    () => window.dispatchEvent(new Event('home-started')),
+    () => window.dispatchEvent(new Event('home-start-failed')),
+  )
 }

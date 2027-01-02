@@ -2,6 +2,8 @@
 
 ## 进行中
 
+T-GIT-11 · Codex 正在核对 T-HOME-03A、T-HOME-04A 与本地主线差异。整理内测使用、验证范围与真机验收清单，保留其他分支及工作区的第二阶段记录。
+
 T-DIST-18 · development P5 本地开发交接完成，负责人 Codex。面向首次交付的双产品合装。新增[安装包和升级服务](../../deploy/updates.md)、[签名通道](../../deploy/update-publishing.md)、管理员「系统更新」、维护模式、四卷校验与独立卷恢复。现网根配置、旧安装流程和正式仓库未改。按[18 项验收记录](../../deploy/update-acceptance.md)继续阶段六。
 
 - `python3.12 .ai/agent.py verify --run development T-DIST-18` 最终同轮四项通过。后端和部署 2037 项通过，宿主机没有 FFmpeg 跳过 1 项。使用刚构建的隔离影视镜像运行 `python -m pytest -p no:cacheprovider -q /tmp/check/test_fnos_playback.py`，包含跳过项在内的 2 项通过。前端构建通过，仍有大分块提示。Chrome 280 项通过。源码 Compose、可选 HTTPS、权限及重建持久化均通过。首次完整验证暴露开发构建白名单遗漏，已补齐两份 `.dockerignore`，以独立共享测试目录复验 `python3.12 -B tests/compose_smoke.py` 并重跑全套。
@@ -53,6 +55,13 @@ T-DIST-13 · development P5 本地开发交接完成。阶段 1～6 代码由独
 下一步按[家庭网络实测](../../deploy/dockerhub.md#家庭网络实测)在各目标机记录系统与版本、CPU、Compose、镜像摘要、访问终端、换址耗时、容器 ID、重启数及结果。实际手机及路由器 DHCP 未验。Docker Hub 发布与匿名拉取见 T-DIST-14，公开仓库安装见 T-DIST-15。
 
 ## 已完成
+
+T-HOME-03A · Codex 完成 development P5。按 [Q2、Q3、Q8、Q13、Q14](home-delivery.md#产品决策) 实现[连接卡、家庭网发现和手机端](../../apps/mobile/README.md)。内部试用，无须客户安装证书。现有账号权限、PWA 的网址、第二阶段设备接入、在用服务和正式安装包保持原样。
+
+- `python3.12 -B .ai/agent.py verify --run development T-HOME-03A` 最终同轮四项通过。后端 2652 项通过，宿主机缺少 FFmpeg 跳过 1 项。隔离影视镜像运行 `python -B -m pytest -p no:cacheprovider -q /tmp/check/test_fnos_playback.py` 两项通过，含跳过项。网页构建、Chrome 371 项和 Compose 回归通过。首轮为修正离线包的 Docker 镜像标识兼容性手动中止，之后完整重跑。
+- `docker buildx build --load --platform linux/arm64` 和 `linux/amd64` 构建中枢。对两种镜像分别运行 `python3.12 -B tests/phone_link_smoke.py --home <中枢镜像>`，独立网络中两台中枢交换 IP，验证原卡与原登录继续使用、拒绝旧地址上的另一台设备。x86 使用模拟环境。另用独立 DNS-SD 客户端确认地址更新并移除过期地址，双网卡验证仅指定接口响应。两份离线包均已复核校验值、内容和镜像导入。在 Linux 虚拟机中将宿主端口限制到回环、发现限制在测试网络，验证 `sh phone-test.sh` 首装、文件权限和再次运行不覆盖。未测试真实主机网络广播。
+- `python3.12 -B tests/product_smoke.py --home smart-home:thome03a-check --cinema smart-cinema:thome03a-check --platform linux/arm64` 通过。用 `python3.12 apps/mobile/android/build.py --offline --test` 构建，`apksigner verify --verbose` 通过。Android API 37 模拟器在受限测试网络验证模拟相机读卡、图片认领、一次性建号、冷启动、Wi-Fi 恢复、换址、错误证书、退出重登和草稿保留。模拟 HA 仅收到一次关灯和一次开灯。高负载并行构建期间一次登录超时，手动重试成功，降载后两次独立重新登录均一次成功。
+- `plutil -lint`、Swift iOS 目标语法解析、macOS 共享代码编译和 `LinkTest.swift` 通过。macOS WebKit 隔离联调用本地模拟路由，URLSession 与页面均拒绝错误身份，恢复正确中枢后原页面和登录继续使用。未编译 iPhone 安装包。下一步按[真机步骤](../../deploy/phone-test.md#换-ip-实测)验收实体 Android、iPhone、家庭路由器和本地灯具。公网和商店分发不在本轮范围。
 
 T-HOME-04A · Codex 完成 development P5。按 [Q21、Q22](home-delivery.md#手机入口补充决策) 提供[主屏幕安装](../home.md#把-home-添加到主屏幕)、独立启动、断连重试与同域影视往返。临时试用环境仅开放本机，未替换 v1.5.0，未发版，未改第二阶段 HA 接入。
 

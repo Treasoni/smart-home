@@ -27,7 +27,7 @@ def write(path: Path, data: bytes):
         Path(tmp.name).unlink(missing_ok=True)
 
 
-def issue(host: str, now: datetime):
+def issue(host: str, now: datetime, *, key=None):
     names = [x509.DNSName("localhost"), x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]
     if host not in ("", "localhost", "0.0.0.0", "127.0.0.1"):
         try:
@@ -36,7 +36,8 @@ def issue(host: str, now: datetime):
             if any(c not in "abcdefghijklmnopqrstuvwxyz0123456789-." for c in host.lower()):
                 raise ValueError("Invalid certificate host")
             names.append(x509.DNSName(host))
-    key = ec.generate_private_key(ec.SECP256R1())
+    if key is None:
+        key = ec.generate_private_key(ec.SECP256R1())
     subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Smart Home Cinema")])
     cert = (
         x509.CertificateBuilder().subject_name(subject).issuer_name(subject)
@@ -69,8 +70,16 @@ def _certificate(tls: Path, custom: Path, host: str, *, require_custom=False, ke
         legacy = keep_legacy_lan and previous == b"local:" + LEGACY_AUTO_HOST.encode("ascii")
         if (previous == source or legacy) and active.exists() and private.exists():
             chain, secret = active.read_bytes(), private.read_bytes()
-            if x509.load_pem_x509_certificate(chain).not_valid_after_utc < now + timedelta(days=14):
-                chain, secret = issue(host, now)
+            installed = x509.load_pem_x509_certificate(chain)
+            if installed.not_valid_after_utc < now + timedelta(days=14):
+                # Local mobile pairings pin the installation's key, not the
+                # short-lived leaf. Never reuse a key from a different source.
+                key = None
+                if keep_legacy_lan:
+                    key = pem.load_pem_private_key(secret, password=None)
+                    if key.public_key() != installed.public_key():
+                        raise ValueError("Mismatched installation key")
+                chain, secret = issue(host, now, key=key)
             else:
                 # Keep the installed identity and its fingerprint until regular renewal.
                 source = previous

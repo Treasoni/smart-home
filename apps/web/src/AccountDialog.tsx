@@ -1,3 +1,4 @@
+import { isNativeHome } from './nativeHome'
 import { useState, type MouseEventHandler } from 'react'
 import {
   ArrowUpCircle, ChevronRight, Clapperboard, DoorOpen, KeyRound, LogOut, QrCode, ShieldCheck, Smartphone, UserPlus, Users,
@@ -152,7 +153,7 @@ export function AccountDialog({ user, close, signOut, updates, unsaved, remote, 
       {!inHomeWindow() && <button className="account-link" disabled={busy} onClick={() => show('install')}>
         <Smartphone />{titles.install}<ChevronRight />
       </button>}
-      {user.role === 'admin' && user.cinema && <a className="account-link" href={cinemaUrl('manage', remote)}
+      {user.role === 'admin' && user.cinema && !isNativeHome && <a className="account-link" href={cinemaUrl('manage', remote)}
         rel="noreferrer" onClick={onCinemaClick}><Clapperboard />影视墙设置<ChevronRight /></a>}
       {updates && <button className="account-link" disabled={busy} onClick={() => show('updates')}
         aria-label="系统更新" aria-description={updates.badge || undefined}>

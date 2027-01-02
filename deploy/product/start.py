@@ -119,12 +119,21 @@ def lan_config(lan_host=None):
 
 
 def sync_certificate(product, lan_host):
-    from init import _public_file, prepare_auto_tls
+    from init import _public_file, prepare_auto_tls, write
     tls = Path("/tls")
     tls.chmod(0o700)
     fingerprint = prepare_auto_tls(
         product, tls, Path("/certs"), tls if product == "home" else Path("/setup-data"), lan_host)
     if product == "home":
+        # Only publish the public leaf for the unprivileged API. Keep the key
+        # and any custom certificate bundle outside the API's readable paths.
+        from cryptography import x509
+        from cryptography.hazmat.primitives.serialization import Encoding
+        leaf = x509.load_pem_x509_certificate((tls / "server.crt").read_bytes()).public_bytes(Encoding.DER)
+        public = Path("/run/home-lan.der")
+        if not public.is_file() or public.read_bytes() != leaf:
+            write(public, leaf)
+            public.chmod(0o644)
         pin = Path("/data/tls.sha256")
         contents = (fingerprint + "\n").encode("ascii")
         if not pin.exists() or pin.read_bytes() != contents:
@@ -276,6 +285,13 @@ def serve(product):
         from init import prepare_lan_host
         try:
             lan_host = prepare_lan_host(Path("/data"), Path("/tls"))
+            # A discovery companion only needs this public name. Never share
+            # the SQLite, private TLS or Docker volumes with the host listener.
+            names = Path("/run/home-discovery")
+            if names.is_dir():
+                from init import write
+                write(names / "lan-host", (lan_host + "\n").encode("ascii"))
+                (names / "lan-host").chmod(0o644)
         except (ValueError, OSError):
             raise SystemExit("局域网名称文件无效，请检查中枢数据卷") from None
     if product == "wall":
@@ -309,7 +325,8 @@ def serve(product):
         print("HTTPS 证书 SHA-256 指纹", Path("/tls/tls.sha256" if product == "home"
                                               else "/setup-data/tls.sha256").read_text().strip(), flush=True)
     if automatic and product == "home":
-        print("如果未启用局域网名称发现，请用部署机 IPv4 生成首次连接二维码。", flush=True)
+        print("Home 手机端使用独立连接卡，可在本机中枢终端运行 python -m app.connect。", flush=True)
+        print("浏览器入口若未启用局域网名称发现，请使用部署机 IPv4。", flush=True)
         if os.getenv("SMART_HOME_UPDATES") == "1":
             print("家庭连接卡只含地址。首位管理员还需要本机认领卡。", flush=True)
             print("命令：docker exec smart-home-managed-hub python /opt/product/start.py connection <部署机IPv4>", flush=True)

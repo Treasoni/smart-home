@@ -33,6 +33,7 @@ src/**
 !src/main.tsx
 !src/InstallHome.tsx
 !src/homeInstall.ts
+!src/nativeHome.ts
 !src/MobileAccess.tsx
 !src/mobile-access.css
 !src/plan.ts

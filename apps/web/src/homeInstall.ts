@@ -1,3 +1,5 @@
+import { isNativeHome } from './nativeHome'
+
 interface InstallPrompt extends Event {
   prompt(): Promise<void>
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>
@@ -29,12 +31,12 @@ export function claimPrompt(prompt: InstallPrompt) {
 }
 
 export function inHomeWindow() {
-  return matchMedia('(display-mode: standalone)').matches ||
+  return isNativeHome || matchMedia('(display-mode: standalone)').matches ||
     (navigator as Navigator & { standalone?: boolean }).standalone === true
 }
 
 export async function prepareHomeInstall() {
-  if (window.top !== window || !window.isSecureContext || !('serviceWorker' in navigator) ||
+  if (isNativeHome || window.top !== window || !window.isSecureContext || !('serviceWorker' in navigator) ||
       (import.meta.env.DEV && import.meta.env.MODE !== 'e2e')) {
     update({ worker: 'unavailable' })
     return
