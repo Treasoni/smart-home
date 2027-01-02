@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { Button, Dialog, IconButton, Select, Spinner, TextField, Theme } from '@radix-ui/themes'
 import {
   ArrowLeft, Bookmark, BookmarkCheck, Check, ChevronLeft, ChevronRight, CircleCheck,
-  CircleHelp, CircleMinus, Info, Library, ListFilter, MonitorPlay, Play, RefreshCw, Search, Settings, Sparkles, Star, X,
+  CircleHelp, CircleMinus, House, Info, Library, ListFilter, MonitorPlay, Play, RefreshCw, Search, Settings, Sparkles, Star, X,
 } from 'lucide-react'
 import { type Feed, type Film, loadTrending, offlinePreview, readWatchlist } from './catalog'
 import { Art, useTitleSearch } from './shelf'
@@ -11,7 +11,7 @@ import { Arrivals, FamilyList, Want, useRequests, type Target } from './FnosRequ
 import { FollowPicker } from './FnosFollows'
 import { FnosLibrary } from './FnosLibrary'
 import { Trailer, hasTrailer } from './FnosTrailer'
-import { cinemaAsset, cinemaPath } from './cinemaRoutes'
+import { cinemaAsset, cinemaPath, hubUrl, isRemoteCinema } from './cinemaRoutes'
 import '@radix-ui/themes/styles.css'
 import './cinema.css'
 import './fnos-wall.css'
@@ -516,6 +516,9 @@ function Browse({ feed = waitingFeed, reload }: { feed?: Feed; reload: () => voi
             onClick={() => navigate(section, local)}><X size={16} /></IconButton></TextField.Slot>}
         </TextField.Root>
         {!family && <a className="home" href={cinemaPath('manage')} aria-label="影院设置" title="影院设置"><Settings size={18} /></a>}
+        {family && (isRemoteCinema() || location.hash === '#home') &&
+          <a className="home back-home" href={hubUrl()} aria-label="返回家庭中枢"
+          title="返回家庭中枢"><House size={19} /></a>}
       </div>
     </header>
     <main>

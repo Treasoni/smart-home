@@ -11,6 +11,11 @@
 !public/
 public/**
 !public/favicon.svg
+!public/home.webmanifest
+!public/home-sw.js
+!public/home-180.png
+!public/home-192.png
+!public/home-512.png
 !public/interior.webp
 !public/spaces/
 public/spaces/**
@@ -26,6 +31,8 @@ public/spaces/**
 !src/
 src/**
 !src/main.tsx
+!src/InstallHome.tsx
+!src/homeInstall.ts
 !src/MobileAccess.tsx
 !src/mobile-access.css
 !src/plan.ts

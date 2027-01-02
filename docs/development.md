@@ -2,6 +2,18 @@
 
 全新安装中枢和影视墙请看[仓库首页](../README.md)。根目录的 `compose.yaml` 使用两个成品镜像。本文介绍源码开发和本地验证，命令默认在仓库根目录执行。
 
+## 验证 Home 主屏幕入口
+
+普通 Vite 开发服务器不注册工作线程，以免干扰同端口的其他项目。按下方方式启用本机 API 后，用构建预览或源码容器检查桌面图标。命令行预览仅绑定本机，打开 [本机预览](http://127.0.0.1:4173/) 后登录，在「我的账号」中点「添加到主屏幕」。测试完关闭预览，必要时在浏览器站点设置中移除该测试入口。
+
+```bash
+npm --prefix apps/web run build
+cd apps/web
+npm exec -- vite preview --host 127.0.0.1 --port 4173 --strictPort
+```
+
+在仓库根目录运行 `npm --prefix apps/web run test:e2e -- home-pwa.spec.ts` 可验证清单、图标、安装事件、重连和影视往返。手机请使用浏览器信任的 HTTPS 地址。桌面模拟只覆盖软件行为。实机还需分别关闭蜂窝数据和家庭外网、保持 Wi-Fi，完全退出后重新点原图标，检查本地灯具动作和状态回报，再测试更换地址。详见[阶段验收](ai/home-delivery.md#阶段验收)。
+
 ## 前端设计
 
 Web 接入 [Radix UI](https://www.radix-ui.com/primitives/docs/overview/introduction) 与 [Radix Colors](https://www.radix-ui.com/colors/docs/overview/installation)。登录后可用右上角的月亮或太阳切换深浅色。房间网格、列表和设备、实体视图可以用方向键移动焦点，按空格选中。点击设备卡片可查看完整实体和设备 ID。

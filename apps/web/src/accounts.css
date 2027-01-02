@@ -56,6 +56,16 @@
 .account-link svg { width: 19px; height: 19px }
 .account-link svg:last-child, .member svg { margin-left: auto; color: var(--soft) }
 .member:last-child, .account-link:last-of-type { border-bottom: none }
+.install-home { display: grid; gap: 16px; font-size: 15px; line-height: 1.65 }
+.install-identity { display: flex; align-items: center; gap: 14px }
+.install-identity img { border-radius: 14px }
+.install-identity strong { font-size: 18px; letter-spacing: -.02em }
+.install-identity p { color: var(--muted); font-size: 13px }
+.install-home ol { padding: 14px 16px 14px 36px; margin: 0; border-radius: 15px; background: var(--bg) }
+.install-home li + li { margin-top: 9px }
+.install-home li::marker { color: var(--accent); font-weight: 650 }
+.install-home svg { color: var(--accent); vertical-align: -.16em; margin-inline: 4px }
+.install-home + .actions { justify-content: space-between; flex-wrap: wrap }
 .connect-panel, .connect-section, .connect-edit, .connect-local-body { display: grid; gap: 12px; min-width: 0 }
 .connect-section { padding: 14px; border: 1px solid var(--stroke); border-radius: 14px }
 .connect-heading { display: flex; justify-content: space-between; align-items: center; gap: 8px }

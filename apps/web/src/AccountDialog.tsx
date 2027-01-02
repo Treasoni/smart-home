@@ -1,19 +1,22 @@
-import { useState } from 'react'
+import { useState, type MouseEventHandler } from 'react'
 import {
-  ArrowUpCircle, ChevronRight, Clapperboard, DoorOpen, KeyRound, LogOut, QrCode, ShieldCheck, UserPlus, Users,
+  ArrowUpCircle, ChevronRight, Clapperboard, DoorOpen, KeyRound, LogOut, QrCode, ShieldCheck, Smartphone, UserPlus, Users,
 } from 'lucide-react'
 import { accounts, cinemaUrl, roles, type Role, type User, type UserChanges } from './accounts'
 import { Alert, Password, Username } from './Auth'
 import { Modal } from './Dialogs'
 import { PhoneConnect } from './PhoneConnect'
+import { inHomeWindow } from './homeInstall'
+import { InstallHome } from './InstallHome'
 import { RoomPermissions } from './RoomPermissions'
 import { SystemUpdates, type Updates } from './SystemUpdates'
 import { ApiError } from './http'
 
-type Panel = 'profile' | 'password' | 'list' | 'create' | 'edit' | 'reset' | 'permissions' | 'updates' | 'connect'
+type Panel = 'profile' | 'password' | 'list' | 'create' | 'edit' | 'reset' | 'permissions' | 'updates' | 'connect' | 'install'
 const titles = {
   profile: '我的账号', password: '修改密码', list: '成员管理', create: '添加成员',
   edit: '管理成员', reset: '重置密码', permissions: '房间权限', updates: '系统更新', connect: '手机连接',
+  install: '添加到主屏幕',
 }
 
 function Identity({ user, self }: { user: User; self?: boolean }) {
@@ -36,9 +39,10 @@ function RoleField({ role, change }: { role: Role; change: (value: Role) => void
   </fieldset>
 }
 
-export function AccountDialog({ user, close, signOut, updates, unsaved, remote }: {
+export function AccountDialog({ user, close, signOut, updates, unsaved, remote, onCinemaClick }: {
   user: User; close: () => void; signOut: (message?: string) => void
   updates: Updates; unsaved: boolean; remote: boolean
+  onCinemaClick: MouseEventHandler<HTMLAnchorElement>
 }) {
   const [panel, setPanel] = useState<Panel>('profile')
   const [members, setMembers] = useState<User[]>([])
@@ -131,6 +135,9 @@ export function AccountDialog({ user, close, signOut, updates, unsaved, remote }
   </Modal>
 
   if (panel === 'connect') return <PhoneConnect title={titles.connect} close={close} back={back} remoteSession={remote} />
+  if (panel === 'install') return <Modal title={titles.install} close={close}>
+    <InstallHome back={back} remote={remote} />
+  </Modal>
 
   return <Modal title={titles[panel]} close={close} busy={busy}>
     {panel === 'profile' ? <>
@@ -142,8 +149,11 @@ export function AccountDialog({ user, close, signOut, updates, unsaved, remote }
       {user.role === 'admin' && <button className="account-link" disabled={busy} onClick={() => show('connect')}>
         <QrCode />手机连接<ChevronRight />
       </button>}
+      {!inHomeWindow() && <button className="account-link" disabled={busy} onClick={() => show('install')}>
+        <Smartphone />{titles.install}<ChevronRight />
+      </button>}
       {user.role === 'admin' && user.cinema && <a className="account-link" href={cinemaUrl('manage', remote)}
-        target="_blank" rel="noopener noreferrer"><Clapperboard />影视墙设置<ChevronRight /></a>}
+        rel="noreferrer" onClick={onCinemaClick}><Clapperboard />影视墙设置<ChevronRight /></a>}
       {updates && <button className="account-link" disabled={busy} onClick={() => show('updates')}
         aria-label="系统更新" aria-description={updates.badge || undefined}>
         <ArrowUpCircle />系统更新{updates.badge && <span className="update-badge">{updates.badge}</span>}<ChevronRight />

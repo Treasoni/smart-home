@@ -29,6 +29,12 @@ body { margin: 0; background: #101214 }
   font-size: 14px; color: var(--muted);
 }
 .setup header .cinema-brand { font-size: 20px; font-weight: 650; color: white; gap: 10px }
+.setup header a.back-home { margin-left: auto; min-height: 44px; min-width: 44px; justify-content: center }
+.setup header .back-home + button { margin-left: 18px }
+@media (max-width: 520px) {
+  .setup header .back-home span { display: none }
+  .setup header .back-home + button { margin-left: 5px }
+}
 .setup .cinema-brand svg { color: var(--gold); stroke-width: 1.8 }
 .setup header :is(a,button:not(.rt-reset)):hover { color: white }
 .setup .kicker { min-height: 0; font-size: 14px; font-weight: 550; letter-spacing: .08em; color: var(--gold) }

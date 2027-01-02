@@ -38,7 +38,8 @@ span.fn-online { color: #bdbdc5 }
 .fn-wall .bar .film-search { width: clamp(176px, 16vw, 285px); height: 38px; margin: 0; background: #13151991; border-color: #ffffff42; box-shadow: none }
 .fn-wall .bar .film-search input { color: white }
 .fn-wall .bar .film-search input::placeholder { color: #e0e3e5bf }
-.fn-wall .bar .home { justify-content: center; width: 32px }
+/* Keep the 44px target centred in the space reserved for the header icon. */
+.fn-wall .bar .home { justify-content: center; width: 44px; margin-inline: -6px }
 .fn-wall .bar .home svg { width: 21px; height: 21px }
 .fn-wall .bar .home:hover { color: var(--gold) }
 
@@ -150,7 +151,7 @@ span.fn-online { color: #bdbdc5 }
   .fn-wall .bar .fn-online { padding-inline: 9px }
   .fn-wall .bar .fn-online svg { display: none }
   .fn-wall .bar .film-search { width: 17vw }
-  .fn-wall .bar .home { width: 23px }
+  .fn-wall .bar .home { margin-inline: -10px }
   .fn-wall .fn-focus-actions button:not(.fn-save) { padding-inline: 16px }
   .fn-copy { width: min(52vw,450px) }
 }
@@ -162,8 +163,8 @@ span.fn-online { color: #bdbdc5 }
   .fn-wall .bar .brand { justify-self: start }
   .fn-wall .bar .brand svg { width: 28px; height: 25px }
   .fn-wall .bar .film-search { grid-column: 2; grid-row: 1; width: min(48vw, 275px); height: 34px }
-  .fn-wall .bar .home { grid-row: 1; grid-column: 3; min-height: 38px }
-  [data-cinema-lan] .fn-wall .bar .film-search { grid-column: 2 / -1 }
+  .fn-wall .bar .home { grid-row: 1; grid-column: 3; margin-block: -3px }
+  [data-cinema-lan] .fn-wall .bar:not(:has(.back-home)) .film-search { grid-column: 2 / -1 }
   .fn-wall .bar nav { grid-column: 1; grid-row: 2; justify-self: start; gap: 4vw }
   .fn-wall .bar nav button { font-size: 15px }
   .fn-wall .bar .fn-online { grid-column: 2 / -1; grid-row: 2; justify-self: end; padding: 7px 15px }
@@ -178,7 +179,7 @@ span.fn-online { color: #bdbdc5 }
   .fn-wall.cinema { --card: clamp(123px, 34vw, 168px); --gutter: 12px; --bar: 98px }
   .fn-wall .bar, [data-cinema-lan] .fn-wall .bar { grid-template-columns: 1fr auto 24px; column-gap: 11px; row-gap: 3px; padding-bottom: 3px }
   .fn-wall .bar .film-search { width: min(48vw,240px) }
-  [data-cinema-lan] .fn-wall .bar .film-search { width: min(55vw,240px) }
+  [data-cinema-lan] .fn-wall .bar:not(:has(.back-home)) .film-search { width: min(55vw,240px) }
   .fn-wall .bar nav { gap: clamp(14px,4vw,26px); grid-column: 1 / -1 }
   .fn-wall .bar .fn-online { grid-column: 1 / -1; padding: 7px 10px; font-size: 12px; gap: 4px }
   .fn-wall .bar .fn-online svg { width: 14px; height: 14px }

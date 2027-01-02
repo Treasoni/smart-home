@@ -230,6 +230,14 @@
 !/apps/web/e2e/homeSession.ts
 !/apps/web/index.html
 !/apps/web/public/favicon.svg
+!/apps/web/public/home.webmanifest
+!/apps/web/public/home-sw.js
+!/apps/web/public/home-180.png
+!/apps/web/public/home-192.png
+!/apps/web/public/home-512.png
+!/apps/web/src/InstallHome.tsx
+!/apps/web/src/homeInstall.ts
+!/apps/web/e2e/home-pwa.spec.ts
 !/apps/web/public/living-room.webp
 !/apps/web/public/interior.webp
 !/apps/web/public/spaces/living.webp

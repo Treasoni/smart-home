@@ -10,6 +10,8 @@ COPY apps/web/public/favicon.svg public/
 
 FROM web AS home-ui
 COPY apps/web/public/interior.webp public/
+COPY apps/web/public/home.webmanifest apps/web/public/home-sw.js apps/web/public/home-180.png \
+     apps/web/public/home-192.png apps/web/public/home-512.png public/
 COPY apps/web/public/spaces/ public/spaces/
 RUN npm run build -- --mode home
 

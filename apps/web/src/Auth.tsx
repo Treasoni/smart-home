@@ -170,6 +170,15 @@ export function Auth({ children }: {
     }
   }, [])
 
+  // The document can load while the API is still unavailable. Retry just the
+  // session check when connectivity returns, never a pending login or command.
+  useEffect(() => {
+    if (!offline) return
+    const retry = () => void refresh()
+    window.addEventListener('online', retry)
+    return () => window.removeEventListener('online', retry)
+  }, [offline])
+
   // A member may have no rooms and thus no room event stream. Keep the
   // shortcut in sync with grant changes without replacing an open dialog.
   useEffect(() => {

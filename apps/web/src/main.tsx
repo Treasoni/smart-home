@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type MouseEvent } from 'react'
 import { Provider as TooltipProvider } from '@radix-ui/react-tooltip'
 import { applyTheme, Brand, Hint, RoomView } from './Design'
 import { createRoot } from 'react-dom/client'
@@ -13,6 +13,7 @@ import { deviceEventsLive } from './deviceEvents'
 import { Auth } from './Auth'
 import { DeviceCenter } from './DeviceCenter'
 import { AccountDialog } from './AccountDialog'
+import { inHomeWindow } from './homeInstall'
 import { ConnectButton, MobileAccess } from './MobileAccess'
 import { useSystemUpdates } from './SystemUpdates'
 import { cinemaUrl, type User } from './accounts'
@@ -33,13 +34,19 @@ function Home({ user, signOut, remote }: { user: User; signOut: (message?: strin
   const dirty = useRef(false)
   const [startImport, setStartImport] = useState(false)
   function navigate(next: keyof typeof pages, roomId = '', trace = false) {
-    if (next === page) return
-    if (dirty.current && !window.confirm('户型尚未保存，确定放弃修改并离开吗？')) return
+    if (next === page) return true
+    if (dirty.current && !window.confirm('户型尚未保存，确定放弃修改并离开吗？')) return false
     dirty.current = false
     setDialog(null)
     setStartRoom(roomId)
     setStartImport(trace)
     setPage(next)
+    return true
+  }
+  function leaveForCinema(event: MouseEvent<HTMLAnchorElement>) {
+    if (!dirty.current || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
+    // Close the editor on confirmation so its beforeunload guard won't ask twice.
+    if (!navigate('control')) event.preventDefault()
   }
   useEffect(() => {
     document.title = pages[page] + ' · Smart Home'
@@ -189,9 +196,8 @@ function Home({ user, signOut, remote }: { user: User; signOut: (message?: strin
         <nav className="home-nav" aria-label="家庭管理">
           <button aria-current={page === 'control' ? 'page' : undefined} onClick={() => navigate('control')}><Box />3D 家庭</button>
           <button aria-current={page === 'rooms' ? 'page' : undefined} onClick={() => navigate('rooms')}><House />房间</button>
-          {user.cinema && <a href={cinemaUrl('watch', remote)} rel="noreferrer" onClick={event => {
-            if (dirty.current && !window.confirm('户型尚未保存，确定放弃修改并离开吗？')) event.preventDefault()
-          }}><Clapperboard />影视</a>}
+          {user.cinema && <a href={cinemaUrl('watch', remote) + (!remote && inHomeWindow() ? '#home' : '')}
+            rel="noreferrer" onClick={leaveForCinema}><Clapperboard />影视</a>}
           {canEdit && <button aria-current={page === 'plan' ? 'page' : undefined} onClick={() => navigate('plan')}><PanelsTopLeft />户型设计</button>}
           {canEdit && <button aria-current={page === 'devices' ? 'page' : undefined} onClick={() => navigate('devices')}><Cpu />设备中心</button>}
         </nav>
@@ -291,7 +297,7 @@ function Home({ user, signOut, remote }: { user: User; signOut: (message?: strin
       </section>)}
     </main>}
     {dialog === 'account' ? <AccountDialog user={user} signOut={signOut} close={() => setDialog(null)}
-      updates={updates} unsaved={dirty.current} remote={remote} /> :
+      updates={updates} unsaved={dirty.current} remote={remote} onCinemaClick={leaveForCinema} /> :
       dialog === 'mobile' ? <MobileAccess close={() => setDialog(null)} /> :
       dialog === 'help' ? <Help cinema={user.cinema} devices={page === 'devices'} plan={page === 'plan'} control={page === 'control'}
         canEdit={canEdit} close={() => setDialog(null)} /> : dialog &&

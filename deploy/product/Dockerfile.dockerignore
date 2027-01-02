@@ -14,6 +14,11 @@
 !apps/web/src/*.css
 !apps/web/public/*.webp
 !apps/web/public/*.svg
+!apps/web/public/home.webmanifest
+!apps/web/public/home-sw.js
+!apps/web/public/home-180.png
+!apps/web/public/home-192.png
+!apps/web/public/home-512.png
 !apps/web/public/spaces/*.webp
 !apps/web/nginx.conf
 !apps/web/lan.conf.template

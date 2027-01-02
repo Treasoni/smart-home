@@ -46,6 +46,19 @@ location /api/ {
     add_header Cache-Control "no-store" always;
 }
 
+location = /home.webmanifest {
+    types { application/manifest+json webmanifest; }
+    add_header Cache-Control "no-cache" always;
+    try_files $uri =404;
+}
+
+location = /home-sw.js {
+    types { application/javascript js; }
+    add_header Cache-Control "no-cache" always;
+    add_header X-Content-Type-Options nosniff always;
+    try_files $uri =404;
+}
+
 location / {
     add_header Content-Security-Policy "frame-ancestors 'none'" always;
     try_files $uri $uri/ /index.html;

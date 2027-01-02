@@ -54,6 +54,13 @@ T-DIST-13 · development P5 本地开发交接完成。阶段 1～6 代码由独
 
 ## 已完成
 
+T-HOME-04A · Codex 完成 development P5。按 [Q21、Q22](home-delivery.md#手机入口补充决策) 提供[主屏幕安装](../home.md#把-home-添加到主屏幕)、独立启动、断连重试与同域影视往返。临时试用环境仅开放本机，未替换 v1.5.0，未发版，未改第二阶段 HA 接入。
+
+- `python3.12 -B .ai/agent.py verify --run development T-HOME-04A` 最终同轮四项通过。后端 2636 项通过，宿主机缺少 FFmpeg 跳过 1 项。在隔离影视镜像内运行 `python -B -m pytest -p no:cacheprovider -q /tmp/check/test_fnos_playback.py`，含跳过项的 2 项均通过。前端构建、365 项浏览器测试、Compose 重建持久化、局域网 HTTPS 和影视墙验证均通过。此前中止旧轮次后重新全测。
+- `npm --prefix apps/web run test:e2e -- home-pwa.spec.ts fnos-companion.spec.ts --reporter=list` 16 项通过，含 13 项 PWA 测试。修正浏览器二次读取安装清单的时机、窄屏返回按钮的触控范围和未保存户型的重复确认。WebKit 与 Chromium 在 20 个宽度检查两个影视页面，共 80 种组合无溢出和按钮遮挡。
+- 通过 `docker buildx build --load --platform linux/arm64` 构建两个成品镜像，`python3.12 -B tests/product_smoke.py --home smart-home:thome04a-check --cinema smart-cinema:thome04a-check --platform linux/arm64` 验证入口隔离、安装资源和重启。按[本机预览步骤](../development.md#验证-home-主屏幕入口)用临时数据库实测认领卡图片、建号和登录。Mac Chrome 可请求安装，未在宿主机安装应用。
+- 在无外网的隔离 Chromium 中安装并选择独立窗口，用真实中枢和模拟 HA 分别开关一次灯，恢复网络后没有补发。中枢不可达时从图标冷启动仅显示重连页，退出后重连仍须登录。WebKit 恢复后重新请求会话。`git diff --check` 和 `python3.12 -B .ai/agent.py check --offline` 通过。手机真机、实际灯具、地址切换和外网未验，接续 T-HOME-03、T-HOME-04，见[待验证项](issues.md#待验证)。
+
 T-HOME-01 · Codex 完成 development P5。已整理[20 项决策和六阶段验收](home-delivery.md)，实现托管盒子和 NAS 的[离线首装](../../deploy/home-offline.md)、[本机认领](../../deploy/home-claim.md)和管理员自愿登记。保留原账号、原卷和既有绑定。未发版，未替换在用的 v1.5.0。
 
 - `python3.12 -B .ai/agent.py verify --run development T-HOME-01` 最终同轮通过。后端 2636 项通过，1 项因宿主缺少 FFmpeg 跳过。前端构建、352 项浏览器测试和 Compose 冒烟通过。单独在隔离影视镜像内运行 `test_fnos_playback.py` 两项全过，含宿主跳过项。首次中止浏览器测试后修正深色终端扫码和首次建号提交失败后的重试，第二次因会话中断停止。其后 Compose 因证书临时目录未共享而失败。通过 `SMART_HOME_TLS_TEST_ROOT` 指向 Colima 已共享位置中的独立临时目录后重新全测。
