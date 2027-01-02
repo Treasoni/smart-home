@@ -3,6 +3,7 @@ import { Copy, Download, RotateCw } from 'lucide-react'
 import { accounts, type ConnectInfo, type RemoteAccess } from './accounts'
 import { Alert } from './Auth'
 import { Modal } from './Dialogs'
+import { isNativeHome } from './nativeHome'
 import { ApiError } from './http'
 
 const remoteUnavailable: RemoteAccess = {
@@ -26,8 +27,37 @@ const remoteStatus = {
 function ConnectionQr({ image, name, file }: { image: string; name: string; file: string }) {
   return <div className="connect-code">
     <img className="connect-qr" src={image} alt={name} />
-    <a className="secondary connect-download" href={image} download={file}><Download size={17} />下载{name}</a>
+    {!isNativeHome && <a className="secondary connect-download" href={image} download={file}><Download size={17} />下载{name}</a>}
   </div>
+}
+
+function HomeCard({ card }: { card: NonNullable<ConnectInfo['phone']> }) {
+  const [feedback, setFeedback] = useState('')
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(card.link)
+      setFeedback('已复制，在 Home 手机端选择“输入连接码”。')
+    } catch {
+      setFeedback('请长按连接码复制。')
+    }
+  }
+  return <section className="connect-section" aria-labelledby="home-connect-title">
+    <div className="connect-heading">
+      <h3 id="home-connect-title">用 Home 手机端连接</h3>
+      <span className="connect-status" data-online="true">家庭 Wi-Fi</span>
+    </div>
+    <p className="account-note">手机连上家里的 Wi-Fi，打开 Home 扫码，再用自己的账号登录。无需安装证书或开通公网。</p>
+    <ConnectionQr image={card.qr} name="手机连接卡" file="home-phone.png" />
+    <p className="account-note">连接卡只标识这台中枢。启用局域网发现后，换 IP 仍可自动连接。</p>
+    <details className="connect-local">
+      <summary>无法扫码？使用连接码</summary>
+      <div className="connect-address">
+        <span>{card.host}</span><code>{card.link}</code>
+        <button type="button" className="secondary" onClick={() => void copy()}><Copy size={16} />复制连接码</button>
+        {feedback && <p role="status" className="account-note">{feedback}</p>}
+      </div>
+    </details>
+  </section>
 }
 
 export function PhoneConnect({ title, close, back, remoteSession }: {
@@ -62,8 +92,9 @@ export function PhoneConnect({ title, close, back, remoteSession }: {
           }
         }),
         accounts.connect().then(setLocal).catch((error: unknown) => {
-          if (error instanceof ApiError && error.status === 404) setLocal(undefined)
-          else setLocalError('家庭连接信息暂不可用，请刷新重试。')
+          setLocal(undefined)
+          if (error instanceof ApiError && error.status === 404) return
+          setLocalError('家庭连接信息暂不可用，请刷新重试。')
         }),
       ])
     } finally {
@@ -141,6 +172,7 @@ export function PhoneConnect({ title, close, back, remoteSession }: {
   const prefixValue = prefix.trim()
   return <Modal title={title} close={close} busy={busy}>
     <div className="connect-panel">
+      {local?.phone && !remoteSession && <HomeCard key={local.phone.link} card={local.phone} />}
       <section className="connect-section" aria-labelledby="public-connect-title">
         <div className="connect-heading">
           <h3 id="public-connect-title">公网访问</h3>
@@ -174,7 +206,7 @@ export function PhoneConnect({ title, close, back, remoteSession }: {
         {remote?.status === 'offline' && <p className="account-note">公网连接暂不可用，请连接家庭 Wi-Fi 后使用家庭网址。</p>}
         {url && <div className="connect-address">
           <span>公网网址</span>
-          <a href={url} target="_blank" rel="noopener noreferrer">{url}</a>
+          {isNativeHome ? <code>{url}</code> : <a href={url} target="_blank" rel="noopener noreferrer">{url}</a>}
           <button type="button" className="secondary" onClick={() => void copyUrl(url)}><Copy size={16} />复制网址</button>
         </div>}
         {remote?.qr && <ConnectionQr image={remote.qr} name="公网二维码" file="smart-home-public.png" />}
@@ -201,8 +233,8 @@ export function PhoneConnect({ title, close, back, remoteSession }: {
         <Alert message={remoteError} />
         {notice && <p className="account-note" role="status">{notice}</p>}
       </section>
-      {local && <details className="connect-section connect-local" open={remote?.status !== 'online'}>
-        <summary>家庭 Wi-Fi 入口</summary>
+      {local && <details className="connect-section connect-local" open={!local.phone && remote?.status !== 'online'}>
+        <summary>{local.phone ? '用浏览器打开家庭网址' : '家庭 Wi-Fi 入口'}</summary>
         <div className="connect-local-body">
           <ConnectionQr image={local.qr} name="家庭 Wi-Fi 二维码" file="smart-home-local.png" />
           <p className="account-note">手机连上家庭 Wi-Fi 后扫码打开登录页，再用自己的账号登录。</p>

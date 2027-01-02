@@ -2,6 +2,8 @@
 
 在一台电脑或 NAS 上同时运行中枢和影视墙。家人从中枢登录，按各自权限管理房间、控制设备或观看影片。
 
+**体验开发版的手机连接**　参阅[手机入口与内测验收说明](docs/home-mobile-acceptance.md)。在家庭网内使用配套的 Home 轻量应用，换 IP 后可以继续使用原图标，无需给手机安装根证书。正式版和普通网页的使用方式见下文。
+
 **沿用普通 Compose 部署？** 请在原项目里[备份并升级到 v1.3.0](#停机备份与升级)。新版内置自动找片、飞牛授权和视频转换，支持站内播放与 NAS 片库。
 
 **想同时安装 LibreTV 并使用一键升级？** 从 [v1.5.0 正式发布](https://github.com/Treasoni/smart-home/releases/tag/managed-v1.5.0)下载 `compose.managed.yaml`，按[托管合装说明](deploy/updates.md#第一次安装)导入。中枢、影视墙和 LibreTV 会一起安装。普通 Compose 和源码试用的旧项目数据需要另行迁移。

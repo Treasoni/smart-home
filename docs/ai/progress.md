@@ -63,6 +63,28 @@ T-DIST-13 · development P5 本地开发交接完成。阶段 1～6 代码由独
 
 ## 已完成
 
+T-GIT-11 · Codex 完成 HA 接入、PWA 和手机连接的合并与联合内测。保留主线的跨品牌设备接入、授权返回和批量分房。管理员可从轻量应用复制配置链接，在系统浏览器中完成授权后返回 Home 继续分房。详见[手机入口与内测验收说明](../home-mobile-acceptance.md)。
+
+- 核对共同祖先 `dd3d2fb`、HA 主线 `8ba4bfc` 和手机分支 `b916003`。逐处处理 `main.tsx`、决策和进度的冲突。两处工作区原有的文档草稿保留在本地。验证 22 项决策、六阶段任务及新增内部链接，`git diff --check` 通过。
+- 首次回归因临时环境磁盘紧张中断，清理后重跑。HA 中文向导先显示地区标签，再显示默认值。联测改为等到可见的地区选择框显示中国大陆，并验证选错地区时测试仍会失败。修改后重跑 `python3.12 -B .ai/agent.py verify --run development T-GIT-11`，API 2680 项通过，因宿主机缺少 FFmpeg 跳过 1 项。隔离影院镜像运行 `python -B -m pytest -p no:cacheprovider -q /tmp/check/test_fnos_playback.py` 补测 2 项通过。网页构建、Chrome 382 项、Compose 部署回归通过。
+- `apps/api/.venv/bin/python -B tests/bundled_ha_smoke.py` 在独立 HA 2026.12.4 验证首次配置、备份、原卷重建和换卷恢复。`tests/ha_compatibility.py --xiaomi-archive <已校验归档>` 验证取消授权、拒绝错误回调和模拟授权成功三种情况。另测 `--browser`、`--mainland`、`--marketplace` 和 `--marketplace --mainland`，均能返回 Home 为选中家庭的 3 台模拟设备分房。在 Chrome 中模拟从轻量应用切换到系统浏览器，直接配置及 Marketplace 安装两条路径均通过。
+- `tests/phone_link_smoke.py --home <内测镜像>` 在 ARM64 和模拟 AMD64 的隔离网络中验证换址后能拒绝错误中枢并恢复原会话，两份 ZIP 重新导入后通过相同检查。`tests/product_smoke.py` 验证中枢、影视墙和入口隔离。Linux 测试机仅监听回环地址，并隔离发现服务，用 `sh phone-test.sh` 验证首次启动、两张卡的权限及重复安装保护，保留数据卷重建后连接卡一致。
+- `python3.12 -B apps/mobile/android/build.py --offline --test` 和 `apksigner verify` 通过。Swift 身份和连接测试在 macOS 通过。未发版、未更新现用家庭服务。缺少 iOS 构建环境与签名，实体 Android、iPhone、真实路由器、厂商登录和断网控制真实灯具按 T-HOME-02、T-HOME-03 继续验收。
+
+T-HOME-03A · Codex 完成 development P5。按 [Q2、Q3、Q8、Q13、Q14](home-delivery.md#产品决策) 实现[连接卡、家庭网发现和手机端](../../apps/mobile/README.md)。内部试用，无须客户安装证书。现有账号权限、PWA 的网址、第二阶段设备接入、在用服务和正式安装包保持原样。
+
+- `python3.12 -B .ai/agent.py verify --run development T-HOME-03A` 最终同轮四项通过。后端 2652 项通过，宿主机缺少 FFmpeg 跳过 1 项。隔离影视镜像运行 `python -B -m pytest -p no:cacheprovider -q /tmp/check/test_fnos_playback.py` 两项通过，含跳过项。网页构建、Chrome 371 项和 Compose 回归通过。首轮为修正离线包的 Docker 镜像标识兼容性手动中止，之后完整重跑。
+- `docker buildx build --load --platform linux/arm64` 和 `linux/amd64` 构建中枢。对两种镜像分别运行 `python3.12 -B tests/phone_link_smoke.py --home <中枢镜像>`，独立网络中两台中枢交换 IP，验证原卡与原登录继续使用、拒绝旧地址上的另一台设备。x86 使用模拟环境。另用独立 DNS-SD 客户端确认地址更新并移除过期地址，双网卡验证仅指定接口响应。两份离线包均已复核校验值、内容和镜像导入。在 Linux 虚拟机中将宿主端口限制到回环、发现限制在测试网络，验证 `sh phone-test.sh` 首装、文件权限和再次运行不覆盖。未测试真实主机网络广播。
+- `python3.12 -B tests/product_smoke.py --home smart-home:thome03a-check --cinema smart-cinema:thome03a-check --platform linux/arm64` 通过。用 `python3.12 apps/mobile/android/build.py --offline --test` 构建，`apksigner verify --verbose` 通过。Android API 37 模拟器在受限测试网络验证模拟相机读卡、图片认领、一次性建号、冷启动、Wi-Fi 恢复、换址、错误证书、退出重登和草稿保留。模拟 HA 仅收到一次关灯和一次开灯。高负载并行构建期间一次登录超时，手动重试成功，降载后两次独立重新登录均一次成功。
+- `plutil -lint`、Swift iOS 目标语法解析、macOS 共享代码编译和 `LinkTest.swift` 通过。macOS WebKit 隔离联调用本地模拟路由，URLSession 与页面均拒绝错误身份，恢复正确中枢后原页面和登录继续使用。未编译 iPhone 安装包。下一步按[真机步骤](../../deploy/phone-test.md#换-ip-实测)验收实体 Android、iPhone、家庭路由器和本地灯具。公网和商店分发不在本轮范围。
+
+T-HOME-04A · Codex 完成 development P5。按 [Q21、Q22](home-delivery.md#手机入口补充决策) 提供[主屏幕安装](../home.md#把-home-添加到主屏幕)、独立启动、断连重试与同域影视往返。临时试用环境仅开放本机，未替换 v1.5.0，未发版，未改第二阶段 HA 接入。
+
+- `python3.12 -B .ai/agent.py verify --run development T-HOME-04A` 最终同轮四项通过。后端 2636 项通过，宿主机缺少 FFmpeg 跳过 1 项。在隔离影视镜像内运行 `python -B -m pytest -p no:cacheprovider -q /tmp/check/test_fnos_playback.py`，含跳过项的 2 项均通过。前端构建、365 项浏览器测试、Compose 重建持久化、局域网 HTTPS 和影视墙验证均通过。此前中止旧轮次后重新全测。
+- `npm --prefix apps/web run test:e2e -- home-pwa.spec.ts fnos-companion.spec.ts --reporter=list` 16 项通过，含 13 项 PWA 测试。修正浏览器二次读取安装清单的时机、窄屏返回按钮的触控范围和未保存户型的重复确认。WebKit 与 Chromium 在 20 个宽度检查两个影视页面，共 80 种组合无溢出和按钮遮挡。
+- 通过 `docker buildx build --load --platform linux/arm64` 构建两个成品镜像，`python3.12 -B tests/product_smoke.py --home smart-home:thome04a-check --cinema smart-cinema:thome04a-check --platform linux/arm64` 验证入口隔离、安装资源和重启。按[本机预览步骤](../development.md#验证-home-主屏幕入口)用临时数据库实测认领卡图片、建号和登录。Mac Chrome 可请求安装，未在宿主机安装应用。
+- 在无外网的隔离 Chromium 中安装并选择独立窗口，用真实中枢和模拟 HA 分别开关一次灯，恢复网络后没有补发。中枢不可达时从图标冷启动仅显示重连页，退出后重连仍须登录。WebKit 恢复后重新请求会话。`git diff --check` 和 `python3.12 -B .ai/agent.py check --offline` 通过。手机真机、实际灯具、地址切换和外网未验，接续 T-HOME-03、T-HOME-04，见[待验证项](issues.md#待验证)。
+
 T-HOME-02P · Codex 完成[跨品牌设备接入开发计划](home-delivery.md#跨品牌设备接入开发计划)。记录四批实施顺序、接入后的归属和恢复规则、自动化及混合品牌真机验收。`git diff --check` 和 17 个新增本地链接及锚点检查通过。本次为规划，业务验证和真机验收留待 T-HOME-02。首步用独立 HA 验证发现、集成来源识别与手机授权回跳。目标 HA 版本、首批型号及非米家试验设备待确定。
 
 T-HOME-01 · Codex 完成 development P5。已整理[20 项决策和六阶段验收](home-delivery.md)，实现托管盒子和 NAS 的[离线首装](../../deploy/home-offline.md)、[本机认领](../../deploy/home-claim.md)和管理员自愿登记。保留原账号、原卷和既有绑定。未发版，未替换在用的 v1.5.0。

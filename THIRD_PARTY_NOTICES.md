@@ -191,3 +191,11 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
+
+## Home 手机端
+
+Android 内测包使用下列 Apache License 2.0 组件，许可全文见 [Apache License 2.0](apps/mobile/android/LICENSE-Apache-2.0.txt)。构建时将许可与本说明放入安装包的 assets 目录。
+
+- [ZXing Core 3.5.4](https://github.com/zxing/zxing) 负责在手机本地识别二维码。Copyright ZXing authors.
+- [OkHttp 4.12.0](https://github.com/square/okhttp) 和 [Okio 3.6.0](https://github.com/square/okio) 负责中枢的网络请求。Copyright Square, Inc.
+- [Kotlin 标准库 1.9.25](https://github.com/JetBrains/kotlin) 是上述组件的运行依赖。Copyright JetBrains s.r.o. and Kotlin Programming Language contributors.

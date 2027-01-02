@@ -46,7 +46,8 @@ def initialize(path: Path) -> bool:
     with connect(path) as db:
         db.execute("BEGIN IMMEDIATE")
         exists = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='home_identity'").fetchone()
-        if not exists and not marker.exists() and os.getenv("SMART_HOME_UPDATES") != "1":
+        required = os.getenv("SMART_HOME_UPDATES") == "1" or os.getenv("SMART_HOME_REQUIRE_CLAIM") == "1"
+        if not exists and not marker.exists() and not required:
             return False
         admin = db.execute("SELECT 1 FROM users WHERE role='admin' AND enabled=1").fetchone()
         if not exists:

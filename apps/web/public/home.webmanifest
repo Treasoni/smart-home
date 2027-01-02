@@ -1,0 +1,16 @@
+{
+  "id": "/",
+  "name": "Smart Home",
+  "short_name": "Home",
+  "lang": "zh-CN",
+  "description": "打开家庭中枢，查看房间、控制设备和进入家庭影视墙。",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#f8f7f3",
+  "background_color": "#f8f7f3",
+  "icons": [
+    { "src": "/home-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/home-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

@@ -1,4 +1,5 @@
 import { isCinemaSetup } from './cinemaRoutes'
+import { prepareHomeInstall } from './homeInstall'
 
 // Only the dedicated HTTPS gateway should load the family wall or its settings.
 // Release builds select a single entry at build time. Local builds still support both apps.
@@ -12,5 +13,9 @@ if (import.meta.env.MODE === 'cinema' ||
     void import('./FnosWall')
   }
 } else {
-  void import('./main')
+  void prepareHomeInstall()
+  void import('./main').then(
+    () => window.dispatchEvent(new Event('home-started')),
+    () => window.dispatchEvent(new Event('home-start-failed')),
+  )
 }

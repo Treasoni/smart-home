@@ -93,6 +93,15 @@ def web_client(address):
         with response:
             payload = response.read()
             check(response.status == status, f"{method} {path} 预期 {status}，实际 {response.status}")
+            if path in ("/home.webmanifest", "/home-sw.js"):
+                expected = "application/manifest+json" if path.endswith("webmanifest") else "application/javascript"
+                check(response.headers.get_content_type() == expected, f"安装资源类型错误 {path}")
+                check(response.headers.get("Cache-Control") == "no-cache", f"安装资源未重新验证 {path}")
+                return json.loads(payload) if path.endswith("webmanifest") else payload
+            if path.startswith("/home-") and path.endswith(".png"):
+                check(response.headers.get_content_type() == "image/png" and payload[:8] == b"\x89PNG\r\n\x1a\n",
+                      f"桌面图标缺失 {path}")
+                return struct.unpack(">II", payload[16:24])
             if path.startswith(TEXTURES + "/") and path.endswith(("/file", "/thumbnail")) and status == 200:
                 check(response.headers.get_content_type() == "image/webp"
                       and payload[:4] == b"RIFF" and payload[8:12] == b"WEBP", "贴图未转为 WebP")
@@ -118,6 +127,11 @@ def web_client(address):
                 raise
             time.sleep(0.25)
     check('id="root"' in page, "首页缺少应用挂载点")
+    manifest = request("GET", "/home.webmanifest")
+    check(manifest["display"] == "standalone" and manifest["start_url"] == "/", "中枢桌面入口异常")
+    check(b"addEventListener('fetch'" in request("GET", "/home-sw.js"), "离线连接页未打包")
+    for size in (180, 192, 512):
+        check(request("GET", f"/home-{size}.png") == (size, size), f"{size} 图标尺寸错误")
     for path in ("/cinema", "/cinema/tv", "/setup", "/api/admin/session", "/api/cinema/trending",
                  "/internal/cinema-access", "/internal/setup-access"):
         request("GET", path, status=404)

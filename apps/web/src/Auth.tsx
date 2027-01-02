@@ -170,6 +170,15 @@ export function Auth({ children }: {
     }
   }, [])
 
+  // Discovery can recover before the old check times out. Supersede it by
+  // generation and retry only the session read, never a login or a command.
+  useEffect(() => {
+    if (session && !offline && !locked) return
+    const retry = () => void refresh()
+    window.addEventListener('online', retry)
+    return () => window.removeEventListener('online', retry)
+  }, [session, offline, locked])
+
   // A member may have no rooms and thus no room event stream. Keep the
   // shortcut in sync with grant changes without replacing an open dialog.
   useEffect(() => {

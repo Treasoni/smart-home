@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Check, CircleAlert, HouseWifi, LayoutGrid, Plus, RefreshCw, Settings2, Store, WifiOff } from 'lucide-react'
+import { Check, CircleAlert, Copy, HouseWifi, LayoutGrid, Plus, RefreshCw, Settings2, Store, WifiOff } from 'lucide-react'
+import { isNativeHome } from './nativeHome'
 import { Modal } from './Dialogs'
 import { Alert } from './Auth'
 import { ApiError } from './http'
@@ -22,10 +23,48 @@ const timestamp = (value: string | null) => value
 
 type Action = 'test' | 'connect' | 'sync' | 'disconnect' | 'bind'
 
-export function DeviceCenter({ onOpenRoom, createRoom, userId, rooms }: {
+type DeviceProps = {
   userId: string; rooms: Room[]
   onOpenRoom: (roomId: string) => void; createRoom?: () => void
-}) {
+}
+
+function BrowserLink({ url, close }: { url: string; close: () => void }) {
+  const [feedback, setFeedback] = useState('')
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(url)
+      setFeedback('链接已复制')
+    } catch {
+      setFeedback('请长按上方链接复制。')
+    }
+  }
+  return <Modal title="在浏览器中继续" close={close}>
+    <p className="account-note">请核对地址，复制到手机浏览器打开。完成设置后，回到 Home 检查新设备。</p>
+    <div className="connect-address">
+      <code>{url}</code>
+      <button type="button" className="secondary" onClick={() => void copy()}><Copy size={16} />复制链接</button>
+      {feedback && <p role="status" className="account-note">{feedback}</p>}
+    </div>
+  </Modal>
+}
+
+export function DeviceCenter(props: DeviceProps) {
+  const [link, setLink] = useState('')
+  if (!isNativeHome) return <DevicePage {...props} />
+  // The bound WebView only accepts the hub origin. Capture the link before
+  // the onboarding click saves its step and replaces the original element.
+  return <div style={{ display: 'contents' }} onClickCapture={event => {
+    const anchor = event.target instanceof Element && event.target.closest('a[target="_blank"]')
+    if (!(anchor instanceof HTMLAnchorElement)) return
+    event.preventDefault()
+    if (['http:', 'https:'].includes(anchor.protocol) && !anchor.username && !anchor.password) setLink(anchor.href)
+  }}>
+    <DevicePage {...props} />
+    {link && <BrowserLink url={link} close={() => setLink('')} />}
+  </div>
+}
+
+function DevicePage({ onOpenRoom, createRoom, userId, rooms }: DeviceProps) {
   const [add, setAdd] = useState(() => pendingJourney(userId) ? 'resume' : '')
   const [bindings, setBindings] = useState<Binding[]>()
   const [bindingError, setBindingError] = useState('')

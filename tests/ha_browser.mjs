@@ -101,13 +101,16 @@ try {
   step = 'accept test notice'
   await next()
   step = 'region'
+  const region = { name: label(/Login Region/, /登录地区/) }
+  const picker = setup.getByRole('button', region).or(setup.getByRole('combobox', region))
   if (mainland) {
-    await setup.getByText(/登录地区/).filter({ visible: true }).first().waitFor()
-    assert.ok((await setup.locator('body').ariaSnapshot()).includes('中国大陆'))
+    // HA can expose the label before the selected value. Only accept the
+    // current control, even if the region also appears in explanatory text.
+    const active = picker.filter({ visible: true })
+    await expect.poll(async () => (await active.count()) === 1 &&
+      (await active.ariaSnapshot()).includes('中国大陆')).toBe(true)
   } else {
-    const region = { name: /Login Region/ }
-    await setup.getByRole('button', region).or(setup.getByRole('combobox', region))
-      .or(setup.getByText('中国大陆', { exact: true })).filter({ visible: true }).first().click()
+    await picker.or(setup.getByText('中国大陆', { exact: true })).filter({ visible: true }).first().click()
     await setup.getByText('United States', { exact: true }).filter({ visible: true }).last().click()
   }
   await next()

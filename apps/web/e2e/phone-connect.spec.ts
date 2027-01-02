@@ -2,11 +2,12 @@ import { expect, test, type Page } from '@playwright/test'
 import { ground } from '../src/plan'
 
 const qr = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg=='
+const phone = { host: 'smart-home-1234abcd.local', qr, link: 'smarthome-lan://pair/v1/smart-home-1234abcd.local/' + '8a'.repeat(32) }
 const fingerprint = Array(32).fill('A1').join(':')
 const localUrl = 'https://smart-home-ab12cd34.local:8443/'
 const domain = 'homes.example.com'
 
-async function household(page: Page, { remote = false, member = false } = {}) {
+async function household(page: Page, { remote = false, member = false, withCard = false } = {}) {
   const state = { activation: '', prefix: remote ? 'myhome' : '', offline: false, signedIn: true, writes: [] as string[] }
   const user = { id: '1', username: '家人', role: member ? 'member' : 'admin', enabled: true, cinema: true }
   await page.route('**/api/**', route => {
@@ -30,7 +31,8 @@ async function household(page: Page, { remote = false, member = false } = {}) {
       return route.fulfill({ json: { revision: 0, levels: [{ ...ground, rooms: [] }] } })
     }
     if (path === '/api/connect') {
-      return route.fulfill({ json: { available: true, url: localUrl, host: 'smart-home-ab12cd34.local', fingerprint, qr } })
+      return route.fulfill({ json: { available: true, url: localUrl, host: 'smart-home-ab12cd34.local', fingerprint, qr,
+        phone: withCard ? phone : undefined } })
     }
     if (path === '/api/account/remote-access/activate-factory') {
       expect(request.method()).toBe('POST')
@@ -221,4 +223,48 @@ test('预装盒子查看、刷新或放弃均不登记，管理员主动登记�
   await expect(panel.getByText('https://happy.' + domain + '/')).toBeVisible()
   expect(state.writes).toEqual(['consent'])
   expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+})
+
+
+test('Home 手机卡优先显示，浏览器二维码可单独展开，复制连接码不会绑定公网', async ({ page }) => {
+  await page.setViewportSize({ width: 340, height: 730 })
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  const state = await household(page, { withCard: true })
+  await page.goto('/')
+  await page.getByRole('button', { name: '我的账号' }).click()
+  const panel = await openPhoneConnect(page)
+  await expect(panel.getByRole('heading', { name: '用 Home 手机端连接' })).toBeVisible()
+  await expect(panel.getByRole('link', { name: '下载手机连接卡' })).toHaveAttribute('download', 'home-phone.png')
+  await expect(panel.getByRole('img', { name: '手机连接卡' })).toHaveAttribute('src', qr)
+  await expect(panel.getByRole('img', { name: '家庭 Wi-Fi 二维码' })).toBeHidden()
+  await panel.getByText('无法扫码？使用连接码').click()
+  await panel.getByRole('button', { name: '复制连接码' }).click()
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(phone.link)
+  expect(await panel.evaluate(p => p.scrollWidth <= p.clientWidth)).toBe(true)
+  await panel.getByText('用浏览器打开家庭网址').click()
+  await expect(panel.getByRole('img', { name: '家庭 Wi-Fi 二维码' })).toBeVisible()
+  expect(state.writes).toEqual([])
+})
+
+test('公网管理员不会看到本地手机连接卡', async ({ page }) => {
+  await household(page, { remote: true, withCard: true })
+  await page.goto('/')
+  await page.getByRole('button', { name: '我的账号' }).click()
+  const panel = await openPhoneConnect(page)
+  await expect(panel.getByRole('img', { name: '公网二维码' })).toBeVisible()
+  await expect(panel.getByText('用 Home 手机端连接')).toHaveCount(0)
+  await expect(panel.getByText(phone.link)).toHaveCount(0)
+})
+
+test('支持连接卡的中枢从工具栏直达手机连接，不显示旧的证书安装指南', async ({ page }) => {
+  await household(page, { withCard: true })
+  await page.route('**/', async route => {
+    const response = await route.fetch()
+    const body = (await response.text()).replace('<html', '<html data-home-lan data-home-pairing')
+    await route.fulfill({ response, body })
+  })
+  await page.goto('/')
+  await page.getByRole('button', { name: '连接手机和平板' }).click()
+  await expect(page.getByRole('dialog', { name: '手机连接' }).getByRole('img', { name: '手机连接卡' })).toBeVisible()
+  await expect(page.getByText('仅限本机使用')).toHaveCount(0)
 })

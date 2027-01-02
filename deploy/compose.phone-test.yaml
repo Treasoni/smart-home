@@ -1,0 +1,46 @@
+# 内部手机联调专用。在可信家庭局域网的空闲主机上启动，避免复用已有家庭的卷。
+name: home-phone-lab
+services:
+  hub:
+    image: smart-home:phone-internal
+    pull_policy: never
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      EXPECTED_PRODUCT: home
+      SMART_HOME_BOX: "1"
+      SMART_HOME_COMBINED: "1"
+      SMART_HOME_AUTO_LAN: "1"
+      SMART_HOME_REQUIRE_CLAIM: "1"
+    ports:
+      - "0.0.0.0:8443:8443"
+    volumes:
+      - data:/data
+      - tls:/tls
+      - public_name:/run/home-discovery
+    tmpfs:
+      - /run/bridge:rw,nosuid,nodev,noexec,mode=0755
+    networks: [home]
+  discovery:
+    image: smart-home:phone-internal
+    pull_policy: never
+    restart: unless-stopped
+    network_mode: host
+    command: ["python", "/opt/product/mdns.py", "/run/home-discovery/lan-host"]
+    user: "10001:10001"
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - public_name:/run/home-discovery:ro
+    healthcheck:
+      disable: true
+    depends_on:
+      hub:
+        condition: service_healthy
+volumes:
+  data:
+  tls:
+  public_name:
+networks:
+  home:

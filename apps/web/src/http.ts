@@ -1,3 +1,5 @@
+import { androidWrite, isAndroidHome } from './nativeHome'
+
 export class ApiError extends Error {
   constructor(readonly status: number, message: string, readonly code?: string) {
     super(message)
@@ -7,14 +9,16 @@ export class ApiError extends Error {
 export async function fetchLocal(path: string, options: RequestInit): Promise<Response> {
   let response: Response
   try {
-    response = await fetch('/api/' + path, {
-      ...options,
-      cache: 'no-store',
-      headers: {
-        ...options.headers,
-        ...(options.method && options.method !== 'GET' ? { 'X-Smart-Home': '1' } : {}),
-      },
-    })
+    response = isAndroidHome && options.method && options.method !== 'GET' && options.method !== 'HEAD'
+      ? await androidWrite(path, options)
+      : await fetch('/api/' + path, {
+          ...options,
+          cache: 'no-store',
+          headers: {
+            ...options.headers,
+            ...(options.method && options.method !== 'GET' ? { 'X-Smart-Home': '1' } : {}),
+          },
+        })
   } catch {
     throw new ApiError(0, '无法连接本地服务，请检查连接后重试')
   }

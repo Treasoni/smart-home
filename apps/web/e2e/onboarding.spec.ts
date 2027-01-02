@@ -299,3 +299,40 @@ test('旧版、未知型号、能力受限和实例变更均有退路', async ({
     await expect(link(page, '在 HA 配置米家')).toHaveCount(0)
   })
 })
+
+test.describe('轻量应用在家庭窗口之外完成 HA 授权', () => {
+  test.use({ userAgent: 'SmartHomeLink/1 iOS', viewport: { width: 320, height: 670 } })
+  test('复制项目地址后保留原步骤，不在家庭窗口加载外站', async ({ page, context }) => {
+    let copied = ''
+    await page.exposeFunction('saveLink', (text: string) => { copied = text })
+    await page.addInitScript(() => Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: (text: string) => (window as unknown as { saveLink: (s: string) => Promise<void> }).saveLink(text) },
+    }))
+    await setup(page, 'onboard', async () => {
+      const home = page.url()
+      await page.getByLabel('搜索品牌或准确型号').fill('xiaomi.motion.pir1')
+      await page.getByRole('button', { name: /小米人体传感器.*Home 待验证/ }).click()
+      const target = link(page, '打开小米官方项目')
+      const path = url + '/marketplace/repository?owner=XiaoMi&repository=ha_xiaomi_home&category=integration'
+      await expect(target).toHaveAttribute('href', path)
+      await target.click()
+      const prompt = page.getByRole('dialog', { name: '在浏览器中继续' })
+      await expect(prompt).toBeVisible()
+      await expect(prompt.locator('code')).toHaveText(path)
+      await page.screenshot({ path: 'test-results/native-ha-link.png' })
+      await checkWidth(page)
+      expect(context.pages()).toHaveLength(1)
+      expect(page.url()).toBe(home)
+      expect(copied).toBe('')
+      await prompt.getByRole('button', { name: '复制链接' }).click()
+      await expect(prompt.getByRole('status')).toHaveText('链接已复制')
+      expect(copied).toBe(path)
+      await prompt.getByRole('button', { name: '关闭' }).click()
+      await mode(page, 'installed')
+      await page.reload()
+      await expect(page.getByText(/已识别米家集成/)).toBeVisible()
+      await expect(prompt).toHaveCount(0)
+      await reopenGuide(page, '在 HA 配置米家')
+    })
+  })
+})

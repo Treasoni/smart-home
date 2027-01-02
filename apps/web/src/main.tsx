@@ -1,4 +1,5 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { isNativeHome } from './nativeHome'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type MouseEvent } from 'react'
 import { Provider as TooltipProvider } from '@radix-ui/react-tooltip'
 import { applyTheme, Brand, Hint, RoomView } from './Design'
 import { createRoot } from 'react-dom/client'
@@ -14,6 +15,8 @@ import { Auth } from './Auth'
 import { DeviceCenter } from './DeviceCenter'
 import { pendingJourney } from './onboarding'
 import { AccountDialog } from './AccountDialog'
+import { inHomeWindow } from './homeInstall'
+import { PhoneConnect } from './PhoneConnect'
 import { ConnectButton, MobileAccess } from './MobileAccess'
 import { useSystemUpdates } from './SystemUpdates'
 import { cinemaUrl, type User } from './accounts'
@@ -29,18 +32,25 @@ const pages = { control: '3D 家庭', rooms: '房间管理', devices: '设备中
 
 function Home({ user, signOut, remote }: { user: User; signOut: (message?: string) => void; remote: boolean }) {
   const canEdit = user.role === 'admin'
+  const pairing = !remote && (isNativeHome || document.documentElement.hasAttribute('data-home-pairing'))
   const [page, setPage] = useState<keyof typeof pages>(() => canEdit && pendingJourney(user.id) ? 'devices' : 'control')
   const [startRoom, setStartRoom] = useState('')
   const dirty = useRef(false)
   const [startImport, setStartImport] = useState(false)
   function navigate(next: keyof typeof pages, roomId = '', trace = false) {
-    if (next === page) return
-    if (dirty.current && !window.confirm('户型尚未保存，确定放弃修改并离开吗？')) return
+    if (next === page) return true
+    if (dirty.current && !window.confirm('户型尚未保存，确定放弃修改并离开吗？')) return false
     dirty.current = false
     setDialog(null)
     setStartRoom(roomId)
     setStartImport(trace)
     setPage(next)
+    return true
+  }
+  function leaveForCinema(event: MouseEvent<HTMLAnchorElement>) {
+    if (!dirty.current || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
+    // Close the editor on confirmation so its beforeunload guard won't ask twice.
+    if (!navigate('control')) event.preventDefault()
   }
   useEffect(() => {
     document.title = pages[page] + ' · Smart Home'
@@ -190,9 +200,8 @@ function Home({ user, signOut, remote }: { user: User; signOut: (message?: strin
         <nav className="home-nav" aria-label="家庭管理">
           <button aria-current={page === 'control' ? 'page' : undefined} onClick={() => navigate('control')}><Box />3D 家庭</button>
           <button aria-current={page === 'rooms' ? 'page' : undefined} onClick={() => navigate('rooms')}><House />房间</button>
-          {user.cinema && <a href={cinemaUrl('watch', remote)} rel="noreferrer" onClick={event => {
-            if (dirty.current && !window.confirm('户型尚未保存，确定放弃修改并离开吗？')) event.preventDefault()
-          }}><Clapperboard />影视</a>}
+          {user.cinema && !isNativeHome && <a href={cinemaUrl('watch', remote) + (!remote && inHomeWindow() ? '#home' : '')}
+            rel="noreferrer" onClick={leaveForCinema}><Clapperboard />影视</a>}
           {canEdit && <button aria-current={page === 'plan' ? 'page' : undefined} onClick={() => navigate('plan')}><PanelsTopLeft />户型设计</button>}
           {canEdit && <button aria-current={page === 'devices' ? 'page' : undefined} onClick={() => navigate('devices')}><Cpu />设备中心</button>}
         </nav>
@@ -201,7 +210,7 @@ function Home({ user, signOut, remote }: { user: User; signOut: (message?: strin
             {online ? '本地服务在线' : status === 'offline' ? '连接中断' : '正在连接'}
           </span>
           <span className="divider" />
-          <ConnectButton open={() => setDialog('mobile')} />
+          {(!pairing || canEdit) && <ConnectButton open={() => setDialog('mobile')} />}
           <Hint label={themeLabel}>
             <button className="icon-button" aria-label={themeLabel} onClick={() => setDark(!dark)}>
               {dark ? <Sun /> : <Moon />}
@@ -292,9 +301,11 @@ function Home({ user, signOut, remote }: { user: User; signOut: (message?: strin
       </section>)}
     </main>}
     {dialog === 'account' ? <AccountDialog user={user} signOut={signOut} close={() => setDialog(null)}
-      updates={updates} unsaved={dirty.current} remote={remote} /> :
+      updates={updates} unsaved={dirty.current} remote={remote} onCinemaClick={leaveForCinema} /> :
+      dialog === 'mobile' && pairing && canEdit ? <PhoneConnect title="手机连接" close={() => setDialog(null)}
+        back={() => setDialog(null)} remoteSession={false} /> :
       dialog === 'mobile' ? <MobileAccess close={() => setDialog(null)} /> :
-      dialog === 'help' ? <Help cinema={user.cinema} devices={page === 'devices'} plan={page === 'plan'} control={page === 'control'}
+      dialog === 'help' ? <Help cinema={user.cinema && !isNativeHome} devices={page === 'devices'} plan={page === 'plan'} control={page === 'control'}
         canEdit={canEdit} close={() => setDialog(null)} /> : dialog &&
       <RoomDialog key={'room' in dialog ? dialog.room.id : 'create'} canEdit={canEdit}
         selection={dialog} close={() => setDialog(null)} onError={handleError}
