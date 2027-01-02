@@ -83,6 +83,10 @@ RUN echo home > /opt/product/product \
     && install -d -m 0700 /tls /certs \
     && sed -i 's/api:8000/127.0.0.1:8000/g' /etc/nginx/smart-home.inc
 COPY --from=home-ui /web/dist/ /usr/share/nginx/html/
+# The managed hub has no user-supplied Compose environment. Only the public
+# enrollment URL is a build input. Activation material stays on the device.
+ARG SMART_HOME_PROVISION_URL=""
+ENV SMART_HOME_PROVISION_URL=$SMART_HOME_PROVISION_URL
 EXPOSE 8080 8443
 
 FROM runtime AS smart-cinema

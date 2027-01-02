@@ -4,7 +4,9 @@
 
 **沿用普通 Compose 部署？** 请在原项目里[备份并升级到 v1.3.0](#停机备份与升级)。新版内置自动找片、飞牛授权和视频转换，支持站内播放与 NAS 片库。
 
-**想同时安装 LibreTV 并使用一键升级？** 从 [v1.4.0 正式发布](https://github.com/Treasoni/smart-home/releases/tag/managed-v1.4.0)下载 `compose.managed.yaml`，按[托管合装说明](deploy/updates.md#第一次安装)导入。中枢、影视墙和 LibreTV 会一起安装。普通 Compose 和源码试用的旧项目数据需要另行迁移。
+**想同时安装 LibreTV 并使用一键升级？** 从 [v1.5.0 正式发布](https://github.com/Treasoni/smart-home/releases/tag/managed-v1.5.0)下载 `compose.managed.yaml`，按[托管合装说明](deploy/updates.md#第一次安装)导入。中枢、影视墙和 LibreTV 会一起安装。普通 Compose 和源码试用的旧项目数据需要另行迁移。
+
+托管 v1.5.0 支持[局域网扫码和设备开通](deploy/remote-access.md)。公网服务仍待跨网验收。已有托管 v1.4.0 的设备如需公网功能，先由维护者[更新升级服务](deploy/updates.md#更新早期托管环境的升级服务)，再通过网页升级。
 
 本页下方的根目录 Compose 安装方式适用于原有 v1.3.0 双服务部署，由管理员手动升级。
 
